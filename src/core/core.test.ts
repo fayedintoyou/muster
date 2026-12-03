@@ -98,6 +98,30 @@ describe('grid', () => {
     expect(london.cells[2][1]?.key).toBe('2026-11-02/1200');
     expect(london.cells[11][0]).toBeNull();
   });
+
+  it('aligns a full-week 24-hour poll to midnight in the viewer’s own zone', () => {
+    const fullWeek: PollSettings = {
+      ...weekly,
+      days: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'],
+      start: 0,
+      end: 0,
+    };
+    const la = buildGrid(fullWeek, 'America/Los_Angeles', NOW);
+    expect(la.columns.map((c) => c.weekday)).toEqual([1, 2, 3, 4, 5, 6, 0]);
+    expect(la.rows[0].minute).toBe(0);
+    expect(la.rows[la.rows.length - 1].minute).toBe(1410);
+    // Monday 9pm Pacific is Tuesday 12am Eastern.
+    expect(la.cells[42][0]?.key).toBe('w2/0');
+    // Sunday 11pm Pacific is Monday 2am Eastern.
+    expect(la.cells[46][6]?.key).toBe('w1/120');
+    // Every poll slot appears once.
+    expect(la.byKey.size).toBe(7 * 48);
+
+    // Same when the poll itself starts at 6am (keys 360..1770).
+    const sixToSix = buildGrid({ ...fullWeek, start: 360, end: 360 }, 'America/Los_Angeles', NOW);
+    expect(sixToSix.cells[46][6]?.key).toBe('w0/1560');
+    expect(sixToSix.byKey.size).toBe(7 * 48);
+  });
 });
 
 describe('best windows', () => {
@@ -160,6 +184,43 @@ describe('best windows', () => {
     const result = bestWindows(grid, { length: 600, people });
     expect(result.clamped).toBe(true);
     expect(result.span).toBe(10);
+  });
+
+  it('finds windows that cross midnight on a 24-hour poll', () => {
+    const fullWeek: PollSettings = {
+      ...weekly,
+      days: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'],
+      start: 0,
+      end: 0,
+    };
+    const g = buildGrid(fullWeek, NY, NOW);
+    // Friday 11pm–Saturday 2am, and Sunday 11pm–Monday 1am.
+    const lateFri = ['w5/1380', 'w5/1410', 'w6/0', 'w6/30', 'w6/60', 'w6/90'];
+    const lateSun = ['w0/1380', 'w0/1410', 'w1/0', 'w1/30'];
+    const group = [
+      person('a', fill([...lateFri, ...lateSun])),
+      person('b', fill([...lateFri, ...lateSun])),
+    ];
+    const r = bestWindows(g, { length: 180, people: group });
+    expect(r.candidates[0].col).toBe(4);
+    expect(g.columns[4].slots[r.candidates[0].first].key).toBe('w5/1380');
+    expect(r.candidates[0].attend).toEqual(['a', 'b']);
+
+    const sunWrap = bestWindows(g, { length: 120, people: [person('a', fill(lateSun)), person('b', fill(lateSun))] });
+    expect(sunWrap.candidates[0].col).toBe(6);
+    expect(g.columns[6].slots[sunWrap.candidates[0].first].key).toBe('w0/1380');
+
+    // Non-consecutive 24-hour dates do not stitch across the missing day.
+    const gapDates = buildGrid(
+      { ...weekly, mode: 'dates', days: ['2026-12-04', '2026-12-06'], start: 0, end: 0 },
+      NY,
+      NOW,
+    );
+    const gapPeople = [
+      person('a', fill(['2026-12-04/1380', '2026-12-04/1410', '2026-12-06/0', '2026-12-06/30'])),
+      person('b', fill(['2026-12-04/1380', '2026-12-04/1410', '2026-12-06/0', '2026-12-06/30'])),
+    ];
+    expect(bestWindows(gapDates, { length: 120, people: gapPeople }).candidates).toEqual([]);
   });
 });
 

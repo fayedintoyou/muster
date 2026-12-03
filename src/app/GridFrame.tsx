@@ -33,6 +33,10 @@ export function slotLabel(grid: Grid, slot: GridSlot, long = false): string {
   return `${day}${date}, ${formatMinute(minute, undefined, false)}${after}`;
 }
 
+export type GridSegment =
+  | { kind: 'rows'; start: number; end: number }
+  | { kind: 'band'; key: string; content: ReactNode };
+
 export function GridFrame({
   grid,
   className,
@@ -41,6 +45,7 @@ export function GridFrame({
   onRow,
   columnTitle,
   rowTitle,
+  segments,
 }: {
   grid: Grid;
   className: string;
@@ -49,11 +54,63 @@ export function GridFrame({
   onRow?: (row: number) => void;
   columnTitle?: (col: number) => string;
   rowTitle?: (row: number) => string;
+  segments?: GridSegment[];
 }) {
   const firstNextDay = grid.rows.findIndex((r) => r.minute >= 1440);
-  const style = { '--cols': grid.columns.length, '--rows': grid.rows.length } as CSSProperties;
+  const parts: GridSegment[] = segments ?? [{ kind: 'rows', start: 0, end: grid.rows.length }];
+  const visibleRows = parts.reduce((sum, s) => sum + (s.kind === 'rows' ? s.end - s.start : 0), 0);
+  const style = { '--cols': grid.columns.length, '--rows': visibleRows } as CSSProperties;
+  const renderRow = (row: number) => {
+    const label = rowLabel(grid, row);
+    const head = (
+      <>
+        <span className={label.minor ? 'row-minor' : 'row-hour'}>{label.text}</span>
+      </>
+    );
+    return [
+      onRow ? (
+        <button
+          type="button"
+          key={`h${row}`}
+          className="row-head"
+          data-midnight={row === firstNextDay || undefined}
+          onClick={() => onRow(row)}
+          title={rowTitle?.(row)}
+          aria-label={rowTitle?.(row)}
+        >
+          {head}
+        </button>
+      ) : (
+        <div key={`h${row}`} className="row-head" data-midnight={row === firstNextDay || undefined}>
+          {head}
+        </div>
+      ),
+      ...grid.columns.map((_, col) => {
+        const slot = grid.cells[row][col];
+        return slot ? (
+          <div
+            key={slot.key}
+            className="cell-wrap"
+            data-midnight={row === firstNextDay || undefined}
+            data-midnight-label={(row === firstNextDay && col === 0) || undefined}
+            data-hour={!label.minor || undefined}
+          >
+            {renderCell(slot)}
+          </div>
+        ) : (
+          <div
+            key={`x${row}-${col}`}
+            className="cell-wrap empty"
+            aria-hidden="true"
+            data-midnight={row === firstNextDay || undefined}
+            data-midnight-label={(row === firstNextDay && col === 0) || undefined}
+          />
+        );
+      }),
+    ];
+  };
   return (
-    <div className={`slot-grid ${className}`} style={style}>
+    <div className={`slot-grid ${className}`} style={style} data-tall={visibleRows > 32 || undefined}>
       <div className="slot-grid-corner" aria-hidden="true" />
       {grid.columns.map((_, col) => {
         const label = columnLabel(grid, col);
@@ -80,54 +137,11 @@ export function GridFrame({
           </div>
         );
       })}
-      {grid.rows.map((_, row) => {
-        const label = rowLabel(grid, row);
-        const head = (
-          <>
-            <span className={label.minor ? 'row-minor' : 'row-hour'}>{label.text}</span>
-          </>
-        );
-        return [
-          onRow ? (
-            <button
-              type="button"
-              key={`h${row}`}
-              className="row-head"
-              data-midnight={row === firstNextDay || undefined}
-              onClick={() => onRow(row)}
-              title={rowTitle?.(row)}
-              aria-label={rowTitle?.(row)}
-            >
-              {head}
-            </button>
-          ) : (
-            <div key={`h${row}`} className="row-head" data-midnight={row === firstNextDay || undefined}>
-              {head}
-            </div>
-          ),
-          ...grid.columns.map((_, col) => {
-            const slot = grid.cells[row][col];
-            return slot ? (
-              <div
-                key={slot.key}
-                className="cell-wrap"
-                data-midnight={row === firstNextDay || undefined}
-                data-midnight-label={(row === firstNextDay && col === grid.columns.length - 1) || undefined}
-                data-hour={!label.minor || undefined}
-              >
-                {renderCell(slot)}
-              </div>
-            ) : (
-              <div
-                key={`x${row}-${col}`}
-                className="cell-wrap empty"
-                aria-hidden="true"
-                data-midnight={row === firstNextDay || undefined}
-                data-midnight-label={(row === firstNextDay && col === grid.columns.length - 1) || undefined}
-              />
-            );
-          }),
-        ];
+      {parts.flatMap((part) => {
+        if (part.kind === 'band') return [part.content];
+        const out: ReactNode[] = [];
+        for (let r = part.start; r < part.end; r++) out.push(...renderRow(r));
+        return out;
       })}
     </div>
   );

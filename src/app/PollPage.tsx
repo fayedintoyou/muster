@@ -3,7 +3,7 @@ import type { Mark, Marks, Person, PollState } from '../core/types';
 import { buildGrid } from '../core/grid';
 import { sharedSlots, tallySlots } from '../core/best';
 import { formatDuration, formatRange, plural, serverTime, zonePlace } from '../core/format';
-import { MINUTE } from '../core/time';
+import { DAY_MINUTES, MINUTE, windowLength } from '../core/time';
 import { LIMITS } from '../core/validate';
 import { ApiError, api } from './api';
 import { Wordmark, navigate } from './App';
@@ -357,13 +357,14 @@ export function PollPage({ id }: { id: string }) {
     (r) => !r.event!.off && r.event!.at - nowMs < 7 * 24 * 60 * MINUTE && (!r.seats?.closed || (me && r.seats.members.includes(me.id))),
   );
   const firstSlot = grid.columns[0]?.slots[0];
+  const allDay = windowLength(poll.start, poll.end) === DAY_MINUTES;
   const nightEnd = firstSlot ? firstSlot.instant + grid.columns[0].slots.length * poll.slot * MINUTE : 0;
-  const nightRange = firstSlot ? formatRange(firstSlot.instant, nightEnd, zone) : '';
-  const serverRange = firstSlot ? serverTime(poll.realm, zone, firstSlot.instant, nightEnd) : null;
-  const onServerTime = Boolean(poll.realm && firstSlot && !serverRange);
+  const nightRange = allDay ? 'all 24 hours' : firstSlot ? formatRange(firstSlot.instant, nightEnd, zone) : '';
+  const serverRange = !allDay && firstSlot ? serverTime(poll.realm, zone, firstSlot.instant, nightEnd) : null;
+  const onServerTime = Boolean(!allDay && poll.realm && firstSlot && !serverRange);
   const when =
     poll.mode === 'weekly'
-      ? `Every week, ${plural(poll.days.length, 'night')} to choose from`
+      ? `Every week, ${plural(poll.days.length, allDay ? 'day' : 'night')} to choose from`
       : `${plural(poll.days.length, 'date')} to choose from`;
   const activeTab = tab ?? 'mine';
   const focusKey = hovered ?? selected;

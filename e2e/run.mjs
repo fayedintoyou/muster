@@ -142,6 +142,7 @@ try {
   await shot(p1, '01-home-phone');
 
   await p1.fill('#poll-title', 'Raid nights');
+  assert.equal(await p1.locator('.time-presets .chip[aria-pressed="true"]').innerText(), 'all 24 hours', 'new polls default to all 24 hours');
   for (const d of ['Mon', 'Fri', 'Sat', 'Sun']) await p1.click(`.day-chips button:text-is("${d}")`);
   const times = p1.locator('.poll-form .time-row select');
   await times.nth(0).selectOption(String(20 * 60));
@@ -1192,6 +1193,61 @@ try {
   await p5.waitForSelector('.org-edit button:text("saved")');
   assert.equal(await p5.locator('h1.title').innerText(), 'Launch week raids', 'editing renames the poll');
   await shot(p5, '11-dates-admin-desk');
+
+  // ---- A 24-hour weekly poll: empty hours fold on everyone, and best times crosses midnight ----
+  const fullRes = await fetch(`${BASE}/api/polls`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      title: 'All-day guild poll',
+      notes: '',
+      mode: 'weekly',
+      days: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'],
+      start: 0,
+      end: 0,
+      slot: 30,
+      tz: 'America/New_York',
+      realm: 'America/Chicago',
+      roles: ['tank', 'healer', 'dps'],
+      length: 180,
+    }),
+  }).then((r) => r.json());
+  const lateMarks = {
+    'w5/1140': 2, 'w5/1170': 2, 'w5/1200': 2, 'w5/1230': 2, 'w5/1260': 2, 'w5/1290': 2, 'w5/1320': 2, 'w5/1350': 2, 'w5/1380': 2, 'w5/1410': 2,
+    'w6/0': 2, 'w6/30': 2, 'w6/60': 2, 'w6/90': 2,
+  };
+  for (const [name, cls, specs] of [['Faye', 'paladin', ['protection']], ['Gwaka', 'warrior', ['protection']], ['Crimson', 'paladin', ['retribution']]]) {
+    await fetch(`${BASE}/api/polls/${fullRes.id}/people`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, cls, specs, marks: lateMarks }),
+    });
+  }
+  // Check desktop (Berlin zone, 24h aligned cleanly to viewer midnight) and phone (Eastern).
+  const fullPhone = await phone.newPage();
+  watch(fullPhone, 'full-phone');
+  await fullPhone.goto(`${BASE}/e/${fullRes.id}`);
+  await fullPhone.waitForSelector('#tab-group');
+  assert.match(await fullPhone.locator('.poll-when').innerText(), /all 24 hours/, '24-hour poll says all 24 hours');
+  await fullPhone.click('#tab-group');
+  await fullPhone.waitForSelector('.heat .empty-band');
+  const foldedRows = await fullPhone.locator('.heat .row-head').count();
+  assert.ok(foldedRows < 48, `empty hours folded on everyone (saw ${foldedRows} rows)`);
+  await shot(fullPhone, '13-full-day-folded-phone');
+  await fullPhone.click('.heat .empty-band');
+  assert.equal(await fullPhone.locator('.heat .row-head').count(), 48, 'clicking show reveals all 48 half-hour rows');
+  await shot(fullPhone, '13b-full-day-expanded-phone');
+  await fullPhone.click('#tab-best');
+  await fullPhone.waitForSelector('.best-item');
+  assert.match(await fullPhone.locator('.best-item').first().innerText(), /Friday/, 'best times ranks Friday');
+
+  const fullDesk = await desk.newPage();
+  watch(fullDesk, 'full-desk');
+  await fullDesk.goto(`${BASE}/e/${fullRes.id}`);
+  await fullDesk.waitForSelector('#tab-group');
+  await fullDesk.click('#tab-group');
+  await fullDesk.waitForSelector('.heat .empty-band');
+  await shot(fullDesk, '13c-full-day-folded-desk');
 
   console.log(`ok: ${pollUrl}`);
 } finally {
