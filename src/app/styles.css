@@ -486,6 +486,7 @@ option { background: var(--wall); color: var(--ink); }
   margin-bottom: 0.1rem;
 }
 .field > legend { margin-bottom: 0.6rem; }
+.time-presets { margin-bottom: 0.6rem; }
 .time-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .time-row .select { flex: 1 1 8rem; max-width: 13rem; }
 .time-row select { font-size: 1rem; }
@@ -721,17 +722,22 @@ option { background: var(--wall); color: var(--ink); }
   -webkit-touch-callout: none;
   min-width: min-content;
 }
+.slot-grid[data-tall] { --cell-h: 1.35rem; gap: 2px; }
+@media (max-width: 600px) {
+  .slot-grid[data-tall] { --cell-h: 1.6rem; }
+}
 .paint-wrap, .heat-wrap { overflow-x: auto; padding: 2px 2px 4px; margin: 0 -2px; }
 /* Freeze panes: the nights stick under the tabs while the page scrolls past a tall grid. A grid too wide
    for the screen scrolls inside its own frame, nights along its top and times down its side. The night
    shadow covers the gaps cells slide under. */
-.heat-wrap { --heads-top: calc(3.7rem + 1px); }
-.heat-wrap:not([data-wide]) { overflow: visible; }
+.heat-wrap, .paint-wrap { --heads-top: calc(3.7rem + 1px); }
+.heat-wrap:not([data-wide]), .paint-wrap:not([data-wide]) { overflow: visible; }
 .heat-wrap[data-wide] { --heads-top: 0px; max-height: calc(100svh - 5rem); overflow: auto; overscroll-behavior-x: contain; }
-.heat .col-head, .heat .slot-grid-corner { position: sticky; top: var(--heads-top); background: var(--night); }
-.heat .col-head { z-index: 3; box-shadow: 0 -3px 0 var(--night), 3px 0 0 var(--night), 0 3px 0 var(--night); }
+.heat .col-head, .heat .slot-grid-corner,
+.paint-wrap:not([data-wide]) .col-head, .paint-wrap:not([data-wide]) .slot-grid-corner { position: sticky; top: var(--heads-top); background: var(--night); }
+.heat .col-head, .paint-wrap:not([data-wide]) .col-head { z-index: 3; box-shadow: 0 -3px 0 var(--night), 3px 0 0 var(--night), 0 3px 0 var(--night); }
 /* The corner leaves its foot clear: the first time's label sits half a line up into it. */
-.heat .slot-grid-corner {
+.heat .slot-grid-corner, .paint-wrap:not([data-wide]) .slot-grid-corner {
   z-index: 4;
   background: linear-gradient(var(--night) calc(100% - 0.55rem), transparent 0);
   box-shadow: 0 -3px 0 var(--night);
@@ -786,7 +792,7 @@ option { background: var(--wall); color: var(--ink); }
 }
 /* On a desktop the tabs don't follow the page down. */
 @media (min-width: 960px) {
-  .heat-wrap { --heads-top: 0px; }
+  .heat-wrap, .paint-wrap { --heads-top: 0px; }
   .heat-wrap[data-wide] { max-height: calc(100vh - 3rem); }
   .heat-glance { display: none; }
   .group-main { scroll-margin-top: 0; }
@@ -848,7 +854,7 @@ button.row-head:hover { color: var(--lamp); }
 .cell-wrap[data-midnight-label]::after {
   content: 'after midnight';
   position: absolute;
-  right: 0;
+  left: 0.25rem;
   top: calc(-2px - 0.4rem);
   padding: 0 0.35rem;
   font-family: var(--mono);
@@ -862,6 +868,26 @@ button.row-head:hover { color: var(--lamp); }
   pointer-events: none;
   z-index: 2;
 }
+.empty-band {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0 0.75rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.015);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.empty-band:hover { color: var(--ink); border-color: var(--brass); }
+.empty-band-act { color: var(--lamp); text-decoration: underline; text-underline-offset: 2px; }
 .cell-wrap.empty { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255, 255, 255, 0.025) 4px 5px); border-radius: 3px; }
 
 .cell {

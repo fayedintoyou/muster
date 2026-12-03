@@ -8,7 +8,9 @@ import {
   localTime,
   parseDate,
   today,
+  tzOffset,
   weekdayOf,
+  windowLength,
   zonedInstant,
 } from './time';
 
@@ -62,6 +64,54 @@ export function columnDates(settings: Pick<PollSettings, 'mode' | 'days' | 'tz'>
 }
 
 export function buildGrid(settings: PollSettings, viewerTz: string, now = Date.now()): Grid {
+  // A full-week, 24-hour poll covers every slot of the week: show each day midnight-to-midnight in the
+  // viewer's own zone (Monday first) so other zones don't see every column cut mid-evening, while each
+  // cell still reads and writes its original poll-local slot key.
+  if (
+    settings.mode === 'weekly' &&
+    settings.days.length === WEEK_ORDER.length &&
+    windowLength(settings.start, settings.end) === DAY_MINUTES
+  ) {
+    const t = today(viewerTz, now);
+    const monday = addDays(t, -((weekdayOf(t) + 6) % 7));
+    const ref = zonedInstant(monday, 12 * 60, viewerTz);
+    const delta = tzOffset(ref, settings.tz) - tzOffset(ref, viewerTz);
+    if (delta % settings.slot === 0) {
+      const weekMinutes = WEEK_ORDER.length * DAY_MINUTES;
+      const rows: GridRow[] = [];
+      for (let m = 0; m < DAY_MINUTES; m += settings.slot) rows.push({ minute: m });
+      const columns: GridColumn[] = [];
+      const cells: (GridSlot | null)[][] = rows.map(() => WEEK_ORDER.map(() => null));
+      const byKey = new Map<string, GridSlot>();
+
+      WEEK_ORDER.forEach((day, col) => {
+        const date = addDays(monday, col);
+        const slots = rows.map((r, row): GridSlot => {
+          const pollTotal = (((col * DAY_MINUTES + r.minute + delta) % weekMinutes) + weekMinutes) % weekMinutes;
+          let pollDay = Math.floor(pollTotal / DAY_MINUTES);
+          let pollMin = pollTotal % DAY_MINUTES;
+          if (pollMin < settings.start) {
+            pollDay = (pollDay + WEEK_ORDER.length - 1) % WEEK_ORDER.length;
+            pollMin += DAY_MINUTES;
+          }
+          const slot: GridSlot = {
+            key: slotKey(WEEK_ORDER[pollDay], pollMin),
+            instant: zonedInstant(date, r.minute, viewerTz),
+            col,
+            row,
+            index: row,
+          };
+          cells[row][col] = slot;
+          byKey.set(slot.key, slot);
+          return slot;
+        });
+        columns.push({ day, date, weekday: weekdayOf(date), slots });
+      });
+
+      return { mode: settings.mode, tz: viewerTz, slotMinutes: settings.slot, columns, rows, cells, byKey };
+    }
+  }
+
   const minutes = slotMinutes(settings);
   const dates = columnDates(settings, now);
   const columns: GridColumn[] = [];

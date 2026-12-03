@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { Grid, GridSlot } from '../core/grid';
 import type { Mark, Marks } from '../core/types';
 import { GridFrame, columnLabel, rowLabel, slotLabel } from './GridFrame';
@@ -31,12 +31,24 @@ export function PaintGrid({
   onChange: (marks: Marks) => void;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
   const drag = useRef<Drag | null>(null);
   const marksRef = useRef(marks);
   marksRef.current = marks;
   const [focusKey, setFocusKey] = useState(() => grid.columns[0]?.slots[0]?.key ?? '');
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const frame = useRef(0);
+
+  useLayoutEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const measure = () => setWide((el.firstElementChild?.scrollWidth ?? 0) > el.clientWidth + 1);
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    if (el.firstElementChild) seen.observe(el.firstElementChild);
+    return () => seen.disconnect();
+  }, [grid]);
 
   const cellElements = () => Array.from(wrap.current?.querySelectorAll<HTMLElement>('[data-key]') ?? []);
 
@@ -217,6 +229,7 @@ export function PaintGrid({
     <div
       ref={wrap}
       className="paint-wrap"
+      data-wide={wide || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}

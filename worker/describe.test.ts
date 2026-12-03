@@ -36,4 +36,10 @@ describe('link previews', () => {
     );
     expect(many.description).toMatch(/^Tue Dec 1 – Tue Dec 8 \(4 dates\) · .* · 12 people answered\./);
   });
+
+  it('describe a 24-hour poll as all 24 hours', () => {
+    expect(describePoll({ ...base, start: 0, end: 0 }, 3, NOW).description).toBe(
+      'Weekly · Tue, Thu · all 24 hours · 3 people answered. Mark when you’re free; times show in your own time zone.',
+    );
+  });
 });

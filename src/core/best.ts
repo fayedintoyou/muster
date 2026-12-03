@@ -1,6 +1,8 @@
 import { type Seating, seat } from './seating';
-import type { Grid } from './grid';
+import type { Grid, GridSlot } from './grid';
 import type { Marks, Person } from './types';
+import { WEEK_ORDER } from './slots';
+import { DAY_MINUTES, addDays, compareDates, parseDate } from './time';
 
 // Who is free when, and the best windows of a given length: the part when2meet leaves to squinting.
 
@@ -84,6 +86,23 @@ const better = (a: Candidate, b: Candidate) =>
   a.col - b.col ||
   a.first - b.first;
 
+/** When a column covers all 24 hours and the next calendar/week day is also in the grid, return its index so windows can cross midnight. */
+function nextContiguousCol(grid: Grid, col: number): number {
+  const column = grid.columns[col];
+  if (column.slots.length * grid.slotMinutes !== DAY_MINUTES) return -1;
+  if (grid.mode === 'weekly') {
+    const i = WEEK_ORDER.indexOf(column.day as (typeof WEEK_ORDER)[number]);
+    if (i < 0) return -1;
+    const nextDay = WEEK_ORDER[(i + 1) % WEEK_ORDER.length];
+    return grid.columns.findIndex((c) => c.day === nextDay && c.slots.length * grid.slotMinutes === DAY_MINUTES);
+  }
+  const date = parseDate(column.day);
+  const next = grid.columns[col + 1];
+  const nextDate = next ? parseDate(next.day) : null;
+  if (!date || !nextDate || next.slots.length * grid.slotMinutes !== DAY_MINUTES) return -1;
+  return compareDates(addDays(date, 1), nextDate) === 0 ? col + 1 : -1;
+}
+
 export function bestWindows(grid: Grid, opts: BestOptions): BestResult {
   const limit = opts.limit ?? 5;
   const required = opts.required ?? new Set<string>();
@@ -92,17 +111,24 @@ export function bestWindows(grid: Grid, opts: BestOptions): BestResult {
   const span = Math.min(wanted, columnLength);
   const all: Candidate[] = [];
   let sawRequiredMiss = false;
+  const nextCols = grid.columns.map((_, col) => nextContiguousCol(grid, col));
 
   grid.columns.forEach((column, col) => {
     const n = column.slots.length;
     if (n < span || span === 0) return;
+    const nextCol = nextCols[col];
+    const slots: GridSlot[] =
+      nextCol >= 0 && span > 1
+        ? [...column.slots, ...grid.columns[nextCol].slots.slice(0, span - 1)]
+        : column.slots;
+    const totalSlots = slots.length;
     // Per person, prefix counts of slots they're free (≥ if needed) and available.
     const free: number[][] = [];
     const avail: number[][] = [];
     for (const p of opts.people) {
       const f = [0], a = [0];
-      for (let k = 0; k < n; k++) {
-        const mark = p.marks[column.slots[k].key];
+      for (let k = 0; k < totalSlots; k++) {
+        const mark = p.marks[slots[k].key];
         f.push(f[k] + (mark ? 1 : 0));
         a.push(a[k] + (mark === 2 ? 1 : 0));
       }
@@ -118,7 +144,8 @@ export function bestWindows(grid: Grid, opts: BestOptions): BestResult {
       runSignature = '';
     };
 
-    for (let i = 0; i + span <= n; i++) {
+    const maxStart = nextCol >= 0 ? n - 1 : n - span;
+    for (let i = 0; i <= maxStart; i++) {
       const attend: string[] = [];
       const yes: string[] = [];
       opts.people.forEach((p, pi) => {
@@ -168,6 +195,16 @@ export function bestWindows(grid: Grid, opts: BestOptions): BestResult {
 
   all.sort(better);
 
+  const slices = (c: Candidate): [number, number, number][] => {
+    const n = grid.columns[c.col].slots.length;
+    const end = c.last + c.span;
+    const out: [number, number, number][] = [[c.col, c.first, Math.min(end, n)]];
+    if (end > n && nextCols[c.col] >= 0) out.push([nextCols[c.col], 0, end - n]);
+    return out;
+  };
+  const overlaps = (a: Candidate, b: Candidate) =>
+    slices(a).some(([ac, as, ae]) => slices(b).some(([bc, bs, be]) => ac === bc && as < be && bs < ae));
+
   // The best window of each night first, so the list offers different nights; then more windows,
   // apart from those already chosen, if there are fewer nights than places.
   const picked: Candidate[] = [];
@@ -181,9 +218,7 @@ export function bestWindows(grid: Grid, opts: BestOptions): BestResult {
   for (const c of all) {
     if (picked.length >= limit) break;
     if (picked.includes(c)) continue;
-    const clashes = picked.some(
-      (p) => p.col === c.col && c.first < p.last + p.span && p.first < c.first + c.span,
-    );
+    const clashes = picked.some((p) => overlaps(p, c));
     if (!clashes) picked.push(c);
   }
   picked.sort(better);

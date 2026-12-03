@@ -17,8 +17,8 @@ export const DEFAULT_SETTINGS: PollSettings = {
   notes: '',
   mode: 'weekly',
   days: [...WEEK_ORDER],
-  start: 18 * 60,
-  end: 60,
+  start: 0,
+  end: 0,
   slot: 30,
   tz: detectedZone(),
   realm: REALM_TIME,
@@ -30,6 +30,12 @@ export const DEFAULT_SETTINGS: PollSettings = {
   discordOnly: false,
   closed: false,
 };
+
+const TIME_PRESETS: { label: string; start: number; end: number }[] = [
+  { label: 'all 24 hours', start: 0, end: 0 },
+  { label: 'afternoon & night', start: 12 * 60, end: 2 * 60 },
+  { label: 'evening', start: 18 * 60, end: 60 },
+];
 
 const LENGTHS = Array.from({ length: 16 }, (_, i) => (i + 1) * 30);
 
@@ -184,6 +190,22 @@ export function PollForm({
 
       <fieldset className="field">
         <legend>What times?</legend>
+        <div className="day-chips time-presets" role="group" aria-label="Common time windows">
+          {TIME_PRESETS.map((p) => (
+            <button
+              type="button"
+              key={p.label}
+              className="chip"
+              aria-pressed={start === p.start && end === p.end}
+              onClick={() => {
+                setStart(p.start);
+                setEnd(p.end);
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
         <div className="time-row">
           <label className="select">
             <span className="visually-hidden">From</span>
@@ -209,8 +231,12 @@ export function PollForm({
           </label>
         </div>
         <p className="hint">
-          {formatDuration(span)} a night{end <= start && end !== 0 ? ', running past midnight' : ''}. Times are
-          in this zone, and everyone sees them in their own:
+          {span === 1440
+            ? start === 0
+              ? 'All 24 hours each day.'
+              : `All 24 hours a day, starting at ${formatMinute(start)}.`
+            : `${formatDuration(span)} a night${end <= start && end !== 0 ? ', running past midnight' : ''}.`}{' '}
+          Times are in this zone, and everyone sees them in their own:
         </p>
         <ZonePicker value={tz} onChange={setTz} detected={detectedZone()} />
       </fieldset>
