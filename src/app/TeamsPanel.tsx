@@ -6,18 +6,18 @@ import { ROLES, rolesFor } from '../core/classes';
 import { seatsFor } from '../core/seating';
 import { formatDate, formatDuration, formatRange, plural, weekdayName } from '../core/format';
 import { MINUTE, localTime } from '../core/time';
+import { eventKey, roster } from '../core/signup';
 import { api } from './api';
 import { BestTimes } from './BestTimes';
 import { ClassName, classStyle } from './ClassPicker';
 import { Composition } from './Composition';
 import { ClassIcon, RoleIcon } from './icons';
-import { RaidBanner } from './RaidBanner';
 import { RaidSize } from './RaidSize';
-import { EventPanel } from './Signups';
-import { eventTeamIds, raidsOf } from '../core/event';
+import { eventTeamIds, nightsOf, raidsOf } from '../core/event';
 
-// Raid teams, picked from everyone who answered. The poll finds when the guild is free; here its maker
-// splits people into teams, and each team finds and locks in its own time from its members' answers.
+// Raid teams: the guild's rosters. Each team groups its people into Tanks / Healers / DPS, shows any
+// linked scheduled raids (linking straight to the Raids tab to sign up), and lets organizers find the
+// best time from that roster's hours.
 
 type Draft = Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed'>;
 
@@ -34,14 +34,21 @@ function primaryRole(p: Pick<Person, 'cls' | 'specs' | 'roles'>): string {
   return 'other';
 }
 
-function sizeLine(t: Pick<Team, 'size' | 'makeup'>): string {
-  if (!t.size) return 'any size';
+/** Secondary roles a player can flex into beyond their primary column. */
+function flexRoles(p: Pick<Person, 'cls' | 'specs' | 'roles'>, primary: string): string[] {
+  const all = p.cls && p.specs.length > 0 ? rolesFor(p.cls, p.specs) : p.roles;
+  return ROLES.filter((r) => r !== primary && all.includes(r));
+}
+
+function sizeLine(t: Pick<Team, 'size' | 'makeup'>, count: number): string {
+  if (!t.size) return `${plural(count, 'person', 'people')} on team · any size`;
   const s = seatsFor(t.size, t.makeup);
-  return `${t.size} players: ${s.tank} tanks, ${s.healer} healers, ${s.dps} dps`;
+  return `${count} of ${t.size} on team · ${s.tank}/${s.healer}/${s.dps}`;
 }
 
 /** Hours marked available, which helps when picking people who play a lot. */
 function freeHours(p: Person, slot: number): string {
+  if (Object.keys(p.marks).length === 0) return 'no hours yet';
   const n = Object.values(p.marks).filter((m) => m === 2).length;
   return n ? `${formatDuration(n * slot)} free` : 'only if needed';
 }
@@ -53,9 +60,9 @@ export function TeamsPanel({
   zone,
   admin,
   meId,
-  token,
   nameOf,
   onState,
+  onOpenRaid,
 }: {
   poll: Poll;
   state: PollState;
@@ -63,14 +70,18 @@ export function TeamsPanel({
   zone: string;
   admin?: string;
   meId?: string;
-  /** This browser's sign-in, to sign up for a team's nights. */
-  token?: string;
   nameOf: (id: string) => string;
   onState: (state: PollState) => void;
+  onOpenRaid?: (owner: string) => void;
 }) {
   const [making, setMaking] = useState(false);
   const clashes = teamClashes(state.teams);
-  const answered = state.people.filter((p) => Object.keys(p.marks).length > 0);
+  // Include everyone on the roster (including Discord walk-ups without chart hours), people with hours first.
+  const allPeople = [...state.people].sort((a, b) => {
+    const aHas = Object.keys(a.marks).length > 0 ? 0 : 1;
+    const bHas = Object.keys(b.marks).length > 0 ? 0 : 1;
+    return aHas - bHas || a.name.localeCompare(b.name);
+  });
   const assignedIds = new Set(state.teams.flatMap((t) => t.members));
   const unassigned = state.people.filter((p) => !assignedIds.has(p.id));
 
@@ -101,7 +112,7 @@ export function TeamsPanel({
         <section className="team">
           <TeamForm
             initial={{ name: `Team ${state.teams.length + 1}`, members: [], size: poll.size, makeup: poll.makeup, closed: false }}
-            people={answered}
+            people={allPeople}
             teams={state.teams}
             slot={poll.slot}
             classes={poll.classes}
@@ -125,10 +136,11 @@ export function TeamsPanel({
           zone={zone}
           admin={admin}
           meId={meId}
-          token={token}
+          allPeople={allPeople}
           nameOf={nameOf}
           clashes={clashes.get(t.id) ?? []}
           onState={onState}
+          onOpenRaid={onOpenRaid}
         />
       ))}
 
@@ -165,10 +177,11 @@ function TeamCard({
   zone,
   admin,
   meId,
-  token,
+  allPeople,
   nameOf,
   clashes,
   onState,
+  onOpenRaid,
 }: {
   team: Team;
   poll: Poll;
@@ -177,10 +190,11 @@ function TeamCard({
   zone: string;
   admin?: string;
   meId?: string;
-  token?: string;
+  allPeople: Person[];
   nameOf: (id: string) => string;
   clashes: { person: string; team: Team }[];
   onState: (state: PollState) => void;
+  onOpenRaid?: (owner: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -190,14 +204,13 @@ function TeamCard({
   const members = team.members
     .map((id) => state.people.find((p) => p.id === id))
     .filter((p): p is Person => Boolean(p));
-  const answered = state.people.filter((p) => Object.keys(p.marks).length > 0);
 
   if (editing && admin) {
     return (
       <section className="team" aria-label={team.name}>
         <TeamForm
           initial={team}
-          people={answered}
+          people={allPeople}
           teams={state.teams.filter((t) => t.id !== team.id)}
           slot={poll.slot}
           classes={poll.classes}
@@ -213,9 +226,31 @@ function TeamCard({
   }
 
   const nowMs = Date.now();
-  const teamEvents = state.events
-    .filter((e) => eventTeamIds(e).includes(team.id) && (e.repeat === 'weekly' || e.at + e.minutes * MINUTE >= nowMs) && !e.off)
-    .sort((a, b) => a.at - b.at);
+  const allRaids = raidsOf(state, state.people.map((p) => p.id));
+  const linkedRaids = allRaids
+    .filter((r) => {
+      if (r.kind === 'team') return r.owner === team.id;
+      if (r.kind === 'event' && r.event) {
+        return eventTeamIds(r.event).includes(team.id) && !r.event.off && (r.mode === 'weekly' || r.event.at + r.event.minutes * MINUTE >= nowMs);
+      }
+      return false;
+    })
+    .map((r) => {
+      const next = nightsOf(poll, r, nowMs, 4).find((n) => !n.off) ?? nightsOf(poll, r, nowMs, 1)[0];
+      if (!next) return null;
+      const ev = state.signups[eventKey(r.owner, next.night)];
+      const seated = roster(state.people, ev, r.raid, r.seats, poll).seating.seated.length;
+      const size = r.seats ? r.seats.size : poll.size;
+      const t = localTime(next.start, zone);
+      const when =
+        r.mode === 'weekly'
+          ? `${weekdayName(t.weekday, 'long')}s, ${formatRange(next.start, next.end, zone)}`
+          : `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}, ${formatRange(next.start, next.end, zone)}`;
+      return { owner: r.owner, name: r.name, when, seated, size, start: next.start };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => a.start - b.start);
+
   const want = team.size ? seatsFor(team.size, team.makeup) : null;
   const grouped = new Map<string, Person[]>();
   for (const r of ROLES) grouped.set(r, []);
@@ -225,6 +260,7 @@ function TeamCard({
     grouped.get(r)!.push(p);
   }
   const roleCols = [...ROLES, ...(grouped.has('other') ? ['other'] : [])];
+  const wideDps = (grouped.get('dps')?.length ?? 0) > 5;
 
   return (
     <section className="team" aria-label={team.name}>
@@ -233,11 +269,11 @@ function TeamCard({
           <div className="team-head">
             <h3>{team.name}</h3>
             <p className="team-size">
-              {sizeLine(team)}
+              {sizeLine(team, members.length)}
               {team.closed && <span className="team-only"> · team only</span>}
             </p>
           </div>
-          {members.length > 0 && <Composition people={members} classes={poll.classes} lead={`${members.length}:`} />}
+          {members.length > 0 && <Composition people={members} classes={poll.classes} />}
         </div>
         {admin && (
           <div className="team-actions">
@@ -277,65 +313,90 @@ function TeamCard({
           </div>
         )}
       </div>
-      {teamEvents.length > 0 && (
+
+      {linkedRaids.length > 0 && (
         <div className="team-events">
-          {teamEvents.map((e) => {
-            const t = localTime(e.at, zone);
-            const when =
-              e.repeat === 'weekly'
-                ? `${weekdayName(t.weekday, 'long')}s, ${formatRange(e.at, e.at + e.minutes * MINUTE, zone)}`
-                : `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}, ${formatRange(e.at, e.at + e.minutes * MINUTE, zone)}`;
-            return (
-              <span key={e.id} className="team-event-pill">
-                <span className="team-event-name">{e.name}</span>
-                <span className="muted"> · {when}</span>
+          {linkedRaids.map((lr) => (
+            <button
+              key={lr.owner}
+              type="button"
+              className="team-event-pill"
+              onClick={() => onOpenRaid?.(lr.owner)}
+            >
+              <span className="team-event-name">{lr.name}</span>
+              <span className="muted">
+                {' '}
+                · {lr.when} · {lr.size ? `${lr.seated}/${lr.size}` : lr.seated} signed up →
               </span>
-            );
-          })}
+            </button>
+          ))}
         </div>
       )}
+
       {members.length === 0 ? (
         <p className="empty">No one picked yet.</p>
       ) : (
-        <div className="team-roles">
-          {roleCols.map((role) => {
-            const list = grouped.get(role) ?? [];
-            const target = want && role in want ? want[role as keyof typeof want] : undefined;
-            return (
-              <div key={role} className="team-role-col">
-                <h4 className="team-role-head">
-                  <RoleIcon role={role} />
-                  <span>{ROLE_TITLES[role] ?? role}</span>
-                  <span className="team-role-count">
-                    {list.length}
-                    {target !== undefined && target > 0 ? `/${target}` : ''}
-                  </span>
-                </h4>
-                {list.length === 0 ? (
-                  <p className="team-role-empty">—</p>
-                ) : (
-                  <ul className="team-roster">
-                    {list.map((p) => (
-                      <li key={p.id}>
-                        <span className="roster-icon" style={classStyle(p.cls)}>
-                          <ClassIcon cls={p.cls} />
-                        </span>
-                        <span className="roster-entry">
-                          <span className="person-name">
-                            {p.name}
-                            {p.id === meId && <span className="muted"> (you)</span>}
-                          </span>
-                          <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <>
+          <div className="team-role-summary" aria-hidden="true">
+            {ROLES.map((role) => {
+              const count = grouped.get(role)?.length ?? 0;
+              const target = want && role in want ? want[role as keyof typeof want] : undefined;
+              const short = target !== undefined && count < target;
+              return (
+                <span key={role} className={short ? 'team-role-short' : undefined}>
+                  {ROLE_TITLES[role].toLowerCase()} {count}
+                  {target !== undefined && target > 0 ? `/${target}` : ''}
+                </span>
+              );
+            })}
+          </div>
+          <div className="team-roles" data-wide-dps={wideDps || undefined}>
+            {roleCols.map((role) => {
+              const list = grouped.get(role) ?? [];
+              const target = want && role in want ? want[role as keyof typeof want] : undefined;
+              return (
+                <div key={role} className="team-role-col" data-role={role} data-empty={list.length === 0 || undefined}>
+                  <h4 className="team-role-head">
+                    <RoleIcon role={role} />
+                    <span>{ROLE_TITLES[role] ?? role}</span>
+                    <span className="team-role-count">
+                      {list.length}
+                      {target !== undefined && target > 0 ? `/${target}` : ''}
+                    </span>
+                  </h4>
+                  {list.length === 0 ? (
+                    <p className="team-role-empty">—</p>
+                  ) : (
+                    <ul className="team-roster">
+                      {list.map((p) => {
+                        const flex = flexRoles(p, role);
+                        return (
+                          <li key={p.id}>
+                            <span className="roster-icon" style={classStyle(p.cls)}>
+                              <ClassIcon cls={p.cls} />
+                            </span>
+                            <span className="roster-entry">
+                              <span className="roster-line">
+                                <span className="person-name">
+                                  {p.name}
+                                  {p.id === meId && <span className="muted"> (you)</span>}
+                                </span>
+                                {flex.length > 0 && <span className="flex-tag">flex {flex.join('/')}</span>}
+                              </span>
+                              <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
+
       {clashes.length > 0 && (
         <p className="error team-clash">
           {[...new Set(clashes.map((c) => c.team))]
@@ -346,26 +407,6 @@ function TeamCard({
             })
             .join(' ')}
         </p>
-      )}
-      {team.raid && (
-        <RaidBanner
-          poll={poll}
-          raid={team.raid}
-          zone={zone}
-          label={`${team.name}’s raid`}
-          onChange={admin ? async (raid) => onState(await api.lockTeamRaid(poll.id, admin, team.id, raid)) : undefined}
-        />
-      )}
-      {team.raid && (
-        <EventPanel
-          poll={poll}
-          state={state}
-          of={raidsOf(state, state.people.map((p) => p.id)).find((r) => r.owner === team.id)!}
-          zone={zone}
-          me={state.people.find((p) => p.id === meId)}
-          auth={{ token, admin }}
-          onState={onState}
-        />
       )}
       {error && (
         <p className="error" role="alert">
@@ -423,9 +464,20 @@ function TeamForm({
   const [makeup, setMakeup] = useState(initial.makeup);
   const [members, setMembers] = useState<string[]>(initial.members);
   const [closed, setClosed] = useState(initial.closed);
+  const [query, setQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<string>('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const picked = people.filter((p) => members.includes(p.id));
+  const needle = query.trim().toLowerCase();
+  const visible = people.filter((p) => {
+    if (roleFilter !== 'all') {
+      const roles = p.cls && p.specs.length > 0 ? rolesFor(p.cls, p.specs) : p.roles;
+      if (!roles.includes(roleFilter)) return false;
+    }
+    if (!needle) return true;
+    return `${p.name} ${p.cls} ${p.specs.join(' ')} ${p.spec}`.toLowerCase().includes(needle);
+  });
   const nameId = `team-name-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
 
   return (
@@ -464,8 +516,32 @@ function TeamForm({
           Who’s on it? <span className="muted">{size ? `${picked.length} of ${size}` : `${picked.length} picked`}</span>
         </legend>
         {picked.length > 0 && <Composition people={picked} classes={classes} />}
+        {people.length >= 6 && (
+          <div className="team-pick-filter">
+            <input
+              type="search"
+              aria-label="Filter guild members"
+              placeholder="Filter by name or class…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="segmented small" role="radiogroup" aria-label="Filter by role">
+              {(['all', ...ROLES] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  role="radio"
+                  aria-checked={roleFilter === r}
+                  onClick={() => setRoleFilter(r)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <ul className="team-pick">
-          {people.map((p) => {
+          {visible.map((p) => {
             const elsewhere = teams.filter((t) => t.members.includes(p.id)).map((t) => t.name);
             return (
               <li key={p.id}>
@@ -488,7 +564,11 @@ function TeamForm({
             );
           })}
         </ul>
-        {people.length === 0 && <p className="empty">No one has answered yet.</p>}
+        {people.length === 0 ? (
+          <p className="empty">No one on the roster yet.</p>
+        ) : (
+          visible.length === 0 && <p className="empty">No one matches that filter.</p>
+        )}
       </fieldset>
       <fieldset className="field">
         <legend>Who can sign up?</legend>

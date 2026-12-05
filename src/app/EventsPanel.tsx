@@ -1,17 +1,19 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { Poll, PollState } from '../core/types';
 import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../core/event';
-import { POLL_RAID } from '../core/signup';
+import { type RaidNight, raidCalendar } from '../core/raid';
+import { POLL_RAID, eventKey, roster } from '../core/signup';
 import { formatDate, formatDuration, formatMinute, formatRange, serverTime, weekdayName, zonePlace } from '../core/format';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } from '../core/time';
 import { seatsFor } from '../core/seating';
+import { discordTimestamps } from '../core/occurrence';
 import { api } from './api';
-import { RaidBanner } from './RaidBanner';
+import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
-import { EventPanel } from './Signups';
+import { EventPanel, SignupButtons } from './Signups';
 
 // The guild's upcoming raids: recurring weekly raids (for teams or the whole guild) and one-off events
-// (pug nights, attunement runs), sorted by what's coming next, each with sign-ups and groups.
+// (pug nights, attunement runs), sorted by what's coming next, each with compact RSVP-first sign-ups.
 
 type Draft = Omit<OneOff, 'id' | 'version'>;
 
@@ -24,10 +26,20 @@ function sizeLine(o: Pick<OneOff, 'size' | 'makeup'>): string {
   return `${o.size} players: ${s.tank} tanks, ${s.healer} healers, ${s.dps} dps`;
 }
 
-/** "Sat Dec 12, 8:00–11:00pm". */
-function whenLine(o: Pick<OneOff, 'at' | 'minutes'>, zone: string): string {
-  const t = localTime(o.at, zone);
-  return `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}, ${formatRange(o.at, o.at + o.minutes * MINUTE, zone)}`;
+/** "Fridays, 9–11pm" for weekly, "Sat Dec 12, 9–11pm" for one-off. */
+function nightWhen(start: number, end: number, weekly: boolean, zone: string): string {
+  const t = localTime(start, zone);
+  const day = weekly ? `${weekdayName(t.weekday, 'long')}s` : `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}`;
+  return `${day}, ${formatRange(start, end, zone)}`;
+}
+
+function downloadIcs(poll: Poll, title: string, of: RaidOf) {
+  const ics = raidCalendar({ ...poll, title, mode: of.mode }, of.raid, `${location.origin}/e/${poll.id}?raid=${of.owner}`);
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  link.download = `${title.replace(/[^\w -]+/g, '').trim() || 'raid'}.ics`;
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 export function EventsPanel({
@@ -37,6 +49,8 @@ export function EventsPanel({
   admin,
   meId,
   token,
+  focusRaid,
+  onSignIn,
   onState,
 }: {
   poll: Poll;
@@ -45,6 +59,8 @@ export function EventsPanel({
   admin?: string;
   meId?: string;
   token?: string;
+  focusRaid?: { owner: string; night?: string } | null;
+  onSignIn?: () => void;
   onState: (state: PollState) => void;
 }) {
   const [making, setMaking] = useState(false);
@@ -55,37 +71,41 @@ export function EventsPanel({
     .map((r) => {
       if (r.kind === 'event' && r.mode === 'dates') {
         const active = r.event!.at + r.event!.minutes * MINUTE >= now;
-        return active ? { raid: r, at: r.event!.at } : null;
+        const n = nightsOf(poll, r, now, 1)[0];
+        return active && n ? { raid: r, at: r.event!.at, next: n } : null;
       }
       const next = nightsOf(poll, r, now, 4).find((n) => !n.off) ?? nightsOf(poll, r, now, 1)[0];
-      return next ? { raid: r, at: next.start } : { raid: r, at: Infinity };
+      return next ? { raid: r, at: next.start, next } : null;
     })
-    .filter((x): x is { raid: RaidOf; at: number } => x !== null)
+    .filter((x): x is { raid: RaidOf; at: number; next: RaidNight } => x !== null)
     .sort((a, b) => a.at - b.at);
+
+  useEffect(() => {
+    if (!focusRaid) return;
+    const el = document.getElementById(`raid-${focusRaid.owner}`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [focusRaid]);
+
+  // Quick-RSVP rows for signed-in members when there are 2+ open upcoming raids.
+  const quickRows = me
+    ? coming.filter(({ raid: r, next }) => !next.off && (!r.seats?.closed || r.seats.members.includes(me.id)))
+    : [];
   // The zone events are made in: the server's, which is how a guild says "8pm".
   const makeZone = poll.realm || zone;
 
   return (
     <div className="events">
-      <h2 className="panel-heading">Raids</h2>
-      {coming.length === 0 &&
-        (admin ? (
-          <p className="hint">
-            No raids scheduled yet. Add a weekly raid or one-off event below (or lock a team’s time on the teams tab)—each
-            gets its own Discord sign-up post.
-          </p>
-        ) : (
-          <p className="empty">No raids scheduled yet.</p>
-        ))}
-      {coming.map(({ raid: r }) =>
-        r.kind === 'event' ? (
-          <EventCard key={r.owner} of={r} poll={poll} state={state} zone={zone} makeZone={makeZone} admin={admin} meId={meId} token={token} onState={onState} />
-        ) : (
-          <ScheduledRaidCard key={r.owner} of={r} poll={poll} state={state} zone={zone} admin={admin} me={me} token={token} onState={onState} />
-        ),
-      )}
-      {admin &&
-        (making ? (
+      <div className="teams-bar">
+        <h2 className="panel-heading">Raids</h2>
+        {admin && !making && (
+          <button type="button" className="button small" onClick={() => setMaking(true)}>
+            new event
+          </button>
+        )}
+      </div>
+
+      {admin && making && (
+        <section className="team">
           <EventForm
             initial={{
               name: '',
@@ -110,87 +130,262 @@ export function EventsPanel({
               setMaking(false);
             }}
           />
+        </section>
+      )}
+
+      {me && quickRows.length >= 2 && (
+        <section className="week-strip" aria-label="Your upcoming raids">
+          <p className="week-strip-head">Your upcoming raids</p>
+          <ul className="week-list">
+            {quickRows.map(({ raid: r, next }) => {
+              const title = r.owner === POLL_RAID ? 'Guild raid' : r.name;
+              const t = localTime(next.start, zone);
+              const ev = state.signups[eventKey(r.owner, next.night)];
+              const seated = roster(state.people, ev, r.raid, r.seats, poll).seating.seated.length;
+              const size = r.seats ? r.seats.size : poll.size;
+              return (
+                <li key={r.owner} className="week-row">
+                  <a
+                    href={`#raid-${r.owner}`}
+                    className="week-info"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      document.getElementById(`raid-${r.owner}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                  >
+                    <span className="week-name">{title}</span>
+                    <span className="muted week-meta">
+                      {weekdayName(t.weekday, 'short')} {formatDate(t, 'short')}, {formatRange(next.start, next.end, zone)} ·{' '}
+                      {size ? `${seated}/${size}` : seated}
+                    </span>
+                  </a>
+                  <SignupButtons
+                    key={`${r.owner}/${next.night}`}
+                    pollId={poll.id}
+                    owner={r.owner}
+                    night={next.night}
+                    me={me}
+                    current={ev?.people[me.id]}
+                    auth={{ token, admin }}
+                    compact
+                    onState={onState}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {coming.length === 0 &&
+        (admin ? (
+          <p className="hint">
+            No raids scheduled yet. Click <strong>new event</strong> above to add a weekly raid or one-off run (or lock
+            a team’s time on the teams tab)—each gets its own Discord sign-up post.
+          </p>
         ) : (
-          <button type="button" className="button small" onClick={() => setMaking(true)}>
-            new event
-          </button>
+          <p className="empty">No raids scheduled yet.</p>
         ))}
+
+      {coming.map(({ raid: r, next }) =>
+        r.kind === 'event' ? (
+          <EventCard
+            key={r.owner}
+            of={r}
+            first={next}
+            poll={poll}
+            state={state}
+            zone={zone}
+            makeZone={makeZone}
+            admin={admin}
+            me={me}
+            token={token}
+            initialNight={focusRaid?.owner === r.owner ? focusRaid.night : undefined}
+            onSignIn={onSignIn}
+            onState={onState}
+          />
+        ) : (
+          <ScheduledRaidCard
+            key={r.owner}
+            of={r}
+            first={next}
+            poll={poll}
+            state={state}
+            zone={zone}
+            admin={admin}
+            me={me}
+            token={token}
+            initialNight={focusRaid?.owner === r.owner ? focusRaid.night : undefined}
+            onSignIn={onSignIn}
+            onState={onState}
+          />
+        ),
+      )}
     </div>
   );
 }
 
 function ScheduledRaidCard({
   of,
+  first,
   poll,
   state,
   zone,
   admin,
   me,
   token,
+  initialNight,
+  onSignIn,
   onState,
 }: {
   of: RaidOf;
+  first: RaidNight;
   poll: Poll;
   state: PollState;
   zone: string;
   admin?: string;
   me?: PollState['people'][number];
   token?: string;
+  initialNight?: string;
+  onSignIn?: () => void;
   onState: (state: PollState) => void;
 }) {
   const team = of.team;
-  const onChange = admin
-    ? async (next: Parameters<typeof api.lockRaid>[2] | null) => {
-        if (of.owner === POLL_RAID) {
-          onState(next ? await api.lockRaid(poll.id, admin, next) : await api.unlockRaid(poll.id, admin));
-        } else if (team) {
-          onState(await api.lockTeamRaid(poll.id, admin, team.id, next));
-        }
+  const title = of.owner === POLL_RAID ? 'Guild raid' : of.name;
+  const [copied, copy] = useCopied();
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState('');
+  const weekly = of.mode === 'weekly';
+  const server = serverTime(poll.realm, zone, first.start, first.end);
+
+  const saveRaid = async (next: Parameters<typeof api.lockRaid>[2] | null) => {
+    if (!admin) return;
+    setError('');
+    try {
+      if (of.owner === POLL_RAID) {
+        onState(next ? await api.lockRaid(poll.id, admin, next) : await api.unlockRaid(poll.id, admin));
+      } else if (team) {
+        onState(await api.lockTeamRaid(poll.id, admin, team.id, next));
       }
-    : undefined;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   return (
-    <section className="team" aria-label={of.name}>
+    <section className="team" id={`raid-${of.owner}`} aria-label={of.name}>
       <div className="team-head">
-        <h3>{of.name}</h3>
+        <h3>{title}</h3>
         <p className="team-size">
           {sizeLine({ size: team ? team.size : poll.size, makeup: team ? team.makeup : poll.makeup })}
-          {team ? (team.closed ? <span className="team-only"> · team only</span> : ' · weekly team raid') : ' · weekly guild raid'}
+          {weekly && ' · weekly'}
+          {team ? (team.closed ? <span className="team-only"> · team only</span> : ` · for ${team.name}`) : ' · guild raid'}
         </p>
       </div>
-      <RaidBanner poll={poll} raid={of.raid} zone={zone} label={poll.mode === 'weekly' ? 'weekly:' : 'raid:'} onChange={onChange} />
-      <EventPanel poll={poll} state={state} of={of} zone={zone} me={me} auth={{ token, admin }} onState={onState} />
+      <p className="raid-when">
+        {nightWhen(first.start, first.end, weekly, zone)} <span className="muted">{zonePlace(zone)} time</span>
+        {server && <span className="muted"> ({server} server)</span>}
+      </p>
+      <EventPanel
+        poll={poll}
+        state={state}
+        of={of}
+        zone={zone}
+        me={me}
+        auth={{ token, admin }}
+        initialNight={initialNight}
+        onSignIn={onSignIn}
+        onState={onState}
+        renderFooter={(night) => (
+          <div className="raid-foot">
+            <button type="button" className="text-button" onClick={() => downloadIcs(poll, title, of)}>
+              add to calendar
+            </button>
+            {!night.off && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => copy('raid', discordTimestamps(title, night.start, night.end))}
+              >
+                {copied === 'raid' ? 'copied for discord' : 'copy for discord'}
+              </button>
+            )}
+            {admin && weekly && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  const skips = of.raid.skips.includes(night.night)
+                    ? of.raid.skips.filter((s) => s !== night.night)
+                    : [...of.raid.skips, night.night];
+                  void saveRaid({ start: of.raid.start, minutes: of.raid.minutes, skips });
+                }}
+              >
+                {night.off ? 'back on' : 'call off night'}
+              </button>
+            )}
+            {admin &&
+              (removing ? (
+                <span className="confirm">
+                  Remove {title}?{' '}
+                  <button type="button" className="button small danger" onClick={() => void saveRaid(null)}>
+                    remove it
+                  </button>{' '}
+                  <button type="button" className="text-button" onClick={() => setRemoving(false)}>
+                    keep it
+                  </button>
+                </span>
+              ) : (
+                <button type="button" className="text-button danger" onClick={() => setRemoving(true)}>
+                  remove weekly raid
+                </button>
+              ))}
+          </div>
+        )}
+      />
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
 
 function EventCard({
   of,
+  first,
   poll,
   state,
   zone,
   makeZone,
   admin,
-  meId,
+  me,
   token,
+  initialNight,
+  onSignIn,
   onState,
 }: {
   of: RaidOf;
+  first: RaidNight;
   poll: Poll;
   state: PollState;
   zone: string;
   makeZone: string;
   admin?: string;
-  meId?: string;
+  me?: PollState['people'][number];
   token?: string;
+  initialNight?: string;
+  onSignIn?: () => void;
   onState: (state: PollState) => void;
 }) {
   const o = of.event!;
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
+  const [copied, copy] = useCopied();
   const weekly = o.repeat === 'weekly';
-  const server = serverTime(poll.realm, zone, o.at, o.at + o.minutes * MINUTE);
+  const server = serverTime(poll.realm, zone, first.start, first.end);
   const teams = of.teams && of.teams.length > 0 ? of.teams : of.team ? [of.team] : [];
   const teamLabel =
     teams.length === 0
@@ -220,7 +415,7 @@ function EventCard({
 
   if (editing && admin) {
     return (
-      <section className="team" aria-label={o.name}>
+      <section className="team" id={`raid-${o.id}`} aria-label={o.name}>
         <EventForm
           initial={draft()}
           poll={poll}
@@ -238,7 +433,7 @@ function EventCard({
   }
 
   return (
-    <section className="team" aria-label={o.name} data-off={o.off || undefined}>
+    <section className="team" id={`raid-${o.id}`} aria-label={o.name} data-off={o.off || undefined}>
       <div className="team-head">
         <h3>{o.name}</h3>
         <p className="team-size">
@@ -248,68 +443,82 @@ function EventCard({
           {of.seats?.closed && <span className="team-only"> · team only</span>}
         </p>
       </div>
-      {weekly ? (
-        <RaidBanner
-          poll={{ ...poll, mode: 'weekly' }}
-          raid={of.raid}
-          zone={zone}
-          label="weekly:"
-          allowUnlock={false}
-          onChange={
-            admin
-              ? async (next) => {
-                  if (!next) return;
-                  onState(await api.saveEvent(poll.id, admin, { ...draft(), skips: next.skips }, o.id));
-                }
-              : undefined
-          }
-        />
-      ) : (
-        <p className="raid-when">
-          {whenLine(o, zone)} <span className="muted">{zonePlace(zone)} time</span>
-          {server && <span className="muted"> ({server} server)</span>}
-          {o.off && <span className="raid-off"> called off</span>}
-        </p>
-      )}
+      <p className="raid-when">
+        {nightWhen(first.start, first.end, weekly, zone)} <span className="muted">{zonePlace(zone)} time</span>
+        {server && <span className="muted"> ({server} server)</span>}
+        {o.off && <span className="raid-off"> called off</span>}
+      </p>
       {o.note && <p className="poll-notes">{o.note}</p>}
-      {(weekly || !o.off) && (
-        <EventPanel poll={poll} state={state} of={of} zone={zone} me={state.people.find((p) => p.id === meId)} auth={{ token, admin }} onState={onState} />
-      )}
-      {admin && (
-        <div className="team-actions">
-          <button type="button" className="button small" onClick={() => setEditing(true)}>
-            change event
-          </button>
-          {!weekly && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => void run(async () => onState(await api.saveEvent(poll.id, admin, { ...draft(), off: !o.off }, o.id)))}
-            >
-              {o.off ? 'back on' : 'call off'}
+      <EventPanel
+        poll={poll}
+        state={state}
+        of={of}
+        zone={zone}
+        me={me}
+        auth={{ token, admin }}
+        initialNight={initialNight}
+        onSignIn={onSignIn}
+        onState={onState}
+        renderFooter={(night) => (
+          <div className="raid-foot">
+            <button type="button" className="text-button" onClick={() => downloadIcs(poll, o.name, of)}>
+              add to calendar
             </button>
-          )}
-          {deleting ? (
-            <span className="confirm">
-              Delete {o.name} and its sign-ups?{' '}
+            {!night.off && (
               <button
                 type="button"
-                className="button small danger"
-                onClick={() => void run(async () => onState(await api.deleteEvent(poll.id, admin, o.id)))}
+                className="text-button"
+                onClick={() => copy('event', discordTimestamps(o.name, night.start, night.end))}
               >
-                delete it
-              </button>{' '}
-              <button type="button" className="text-button" onClick={() => setDeleting(false)}>
-                keep it
+                {copied === 'event' ? 'copied for discord' : 'copy for discord'}
               </button>
-            </span>
-          ) : (
-            <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
-              delete event
-            </button>
-          )}
-        </div>
-      )}
+            )}
+            {admin && (
+              <>
+                <button type="button" className="text-button" onClick={() => setEditing(true)}>
+                  change event
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() =>
+                    void run(async () => {
+                      if (weekly) {
+                        const prev = o.skips ?? [];
+                        const skips = prev.includes(night.night) ? prev.filter((s) => s !== night.night) : [...prev, night.night];
+                        onState(await api.saveEvent(poll.id, admin, { ...draft(), skips }, o.id));
+                      } else {
+                        onState(await api.saveEvent(poll.id, admin, { ...draft(), off: !o.off }, o.id));
+                      }
+                    })
+                  }
+                >
+                  {weekly ? (night.off ? 'back on' : 'call off night') : o.off ? 'back on' : 'call off'}
+                </button>
+                {deleting ? (
+                  <span className="confirm">
+                    Delete {o.name} and its sign-ups?{' '}
+                    <button
+                      type="button"
+                      className="button small danger"
+                      onClick={() => void run(async () => onState(await api.deleteEvent(poll.id, admin, o.id)))}
+                    >
+                      delete it
+                    </button>{' '}
+                    <button type="button" className="text-button" onClick={() => setDeleting(false)}>
+                      keep it
+                    </button>
+                  </span>
+                ) : (
+                  <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
+                    delete event
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      />
       {error && (
         <p className="error" role="alert">
           {error}

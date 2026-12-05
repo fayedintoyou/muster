@@ -1200,6 +1200,10 @@ export class PollObject extends DurableObject<Env> {
     return `${this.kv.get<string>('bot-origin') ?? 'https://muster.fayelore.com'}/e/${poll?.id ?? ''}`;
   }
 
+  private raidUrl(owner: string, night: string): string {
+    return `${this.url()}?raid=${owner}&night=${night}`;
+  }
+
   /** One night's card as it stands, or null when that night isn't one of a raid's. */
   private card(owner: string, night: string, gone?: 'off' | 'moved', emojis?: EmojiMap): DiscordMessage | null {
     const state = this.state();
@@ -1216,7 +1220,7 @@ export class PollObject extends DurableObject<Env> {
       raid: r.raid,
       night: n,
       event: state.signups[eventKey(owner, night)],
-      url: this.url(),
+      url: this.raidUrl(owner, night),
       gone: gone ?? (n.off ? 'off' : undefined),
       emojis,
     });
@@ -1230,14 +1234,18 @@ export class PollObject extends DurableObject<Env> {
     const say = (content: string, components?: object[]): PressReply => ({
       reply: { flags: EPHEMERAL, content, components, allowed_mentions: { parse: [] } },
     });
-    const open = [{ type: 1, components: [{ type: 2, style: 5, label: 'open muster', url: this.url() }] }];
-    if (!poll) return say('This raid’s poll is gone.');
+    const raidLink = this.raidUrl(owner, night);
+    const open = [{ type: 1, components: [{ type: 2, style: 5, label: 'open muster', url: raidLink }] }];
+    if (!poll) return say('This guild schedule is gone.');
+    const raid = this.eventRaid(poll, owner, night);
+    if ('ok' in raid) return say(raid.error);
     const stored = this.people().find((p) => p.discord?.id === actor.id);
     if (!stored) {
       const intent: OnboardIntent = press === 'late' || press === 'tentative' || press === 'out' ? press : 'in';
       const needle = nameKey(actor.name);
+      const allowedMembers = raid.seats?.closed ? new Set(raid.seats.members) : null;
       const claimable = this.people()
-        .filter((p) => !p.discord && !p.pass)
+        .filter((p) => !p.discord && !p.pass && (!allowedMembers || allowedMembers.has(p.id)))
         .sort((a, b) => {
           const score = (p: StoredPerson) => {
             if (p.key === needle) return 0;
@@ -1247,9 +1255,10 @@ export class PollObject extends DurableObject<Env> {
           return score(a) - score(b) || a.name.localeCompare(b.name);
         })
         .map((p) => ({ id: p.id, name: p.name, cls: p.cls ?? '', specs: p.specs ?? [] }));
-      const classes = poll.closed ? [] : poll.classes;
+      const classes = poll.closed || raid.seats?.closed ? [] : poll.classes;
       if (!claimable.length && !classes.length) {
-        return say('muster doesn’t know your Discord account yet. Open the poll and link Discord to sign up here.', open);
+        if (raid.seats?.closed) return say(`This raid is team-only for **${plain(raid.seats.name)}**. Open muster to link your account if you’re on the team.`, open);
+        return say('muster doesn’t know your Discord account yet. Open muster and link Discord to sign up here.', open);
       }
       return {
         reply: onboardAsk({
@@ -1257,7 +1266,7 @@ export class PollObject extends DurableObject<Env> {
           owner,
           night,
           intent,
-          url: this.url(),
+          url: raidLink,
           claimable,
           classes,
           emojis,
@@ -1265,8 +1274,6 @@ export class PollObject extends DurableObject<Env> {
       };
     }
     const person = publicPerson(stored);
-    const raid = this.eventRaid(poll, owner, night);
-    if ('ok' in raid) return say(raid.error);
     const shut = this.shutOut(raid, person.id, person.name);
     if (shut) return say(shut.error);
     const key = eventKey(owner, night);
@@ -1275,7 +1282,10 @@ export class PollObject extends DurableObject<Env> {
 
     // Questions first: how late, which spec, which character, or a short note.
     if (press === 'late') return { reply: lateAsk(poll.id, owner, night) };
-    if (press === 'note') return { modal: noteModal(poll.id, owner, night, before?.note) };
+    if (press === 'note') {
+      if (!before) return say('Tap **in**, **late**, **maybe**, or **out** first, then add a note.');
+      return { modal: noteModal(poll.id, owner, night, before.note) };
+    }
     if (press === 'spec') {
       if (!specsFor(now.cls).length) return say('Pick your class on muster first, then you can change spec here.', open);
       return { reply: specAsk(poll.id, owner, night, now.cls, before?.specs) };
@@ -1327,7 +1337,7 @@ export class PollObject extends DurableObject<Env> {
       reply: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } },
     });
     const poll = this.poll();
-    if (!poll) return say('This guild chart is gone.');
+    if (!poll) return say('This guild schedule is gone.');
     const stored = this.people().find((p) => p.discord?.id === actor.id);
     if (!stored) return say('Tap a sign-up button first to link your Discord account.');
     const person = publicPerson(stored);
@@ -1337,7 +1347,8 @@ export class PollObject extends DurableObject<Env> {
     if (shut) return say(shut.error);
     const key = eventKey(owner, night);
     const before = this.kv.get<EventSignups>(`s:${key}`)?.people[person.id];
-    const status = before ? { status: before.status, late: before.late } : { status: 'in' as const };
+    if (!before) return say('Tap **in**, **late**, **maybe**, or **out** first, then add a note.');
+    const status = { status: before.status, late: before.late };
     const valid = validateSignup({ ...status, note: noteText });
     if (!valid.ok || !valid.value) return say('That note didn’t save. Try again.');
     const checked = checkPlaying(person, valid.value, before);
@@ -1348,7 +1359,8 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put(`s:${key}`, event);
     this.bump();
     this.touch([key]);
-    return say(next.note ? `Saved your note: “${plain(next.note)}”.` : 'Cleared your note.');
+    const stateWord = next.status === 'tentative' ? 'maybe' : next.status === 'late' ? `${next.late}m late` : next.status;
+    return say(next.note ? `Saved your note (${stateWord}): “${plain(next.note)}”.` : `Cleared your note (${stateWord}).`);
   }
 
   /** Completes a walk-up claim or class+spec sign-up directly inside Discord, then applies the original tap. */
@@ -1595,7 +1607,7 @@ export class PollObject extends DurableObject<Env> {
                 if (!user) continue;
                 await discord
                   .dm(env, user, {
-                    content: `**${title(r, n)}** is <t:${s}:R>. Coming? Tap a button on the raid post, or answer here: ${this.url()}`,
+                    content: `**${title(r, n)}** is <t:${s}:R>. Coming? Tap a button on the raid post, or answer here: ${this.raidUrl(owner, n.night)}`,
                     allowed_mentions: { parse: [] },
                   })
                   // Someone who doesn't take messages from server members just isn't nudged.

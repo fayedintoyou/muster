@@ -276,6 +276,7 @@ try {
   const teamButtons = buttonsOf(teamPost.body);
   assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'muster', 'change spec', 'on my alt', 'add note']);
   assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
+  assert.match(teamPost.body.embeds[0].url, new RegExp(`\\?raid=${team.id}&night=${tomorrow}$`), 'card links directly to the raid and night');
   assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
   assert.match(embedText(teamPost), /<t:\d+:F>/, 'times as Discord timestamps');
   assert.match(embedText(teamPost), /8–11pm server time/, 'and in server time');
@@ -315,7 +316,7 @@ try {
   const claimMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('c:'));
   const joinMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
   assert.ok(claimMenu && joinMenu, 'shows both claim-existing-name and pick-class menus');
-  assert.equal(strangerControls.find((c) => c.url)?.url, `${BASE}/e/${pollId}`);
+  assert.equal(strangerControls.find((c) => c.url)?.url, `${BASE}/e/${pollId}?raid=${team.id}&night=${tomorrow}`);
   // Walk-up claim: someone already on the poll links their Discord account and signs up right in Discord.
   mark = sent.length;
   const claimed = await press(STRANGER, claimMenu.custom_id, { nick: 'Dee', values: [dee.person.id] });
@@ -459,6 +460,9 @@ try {
   assert.match(embedText(shadowCard), /DPS 1\/5[^}]*Bo · shadow priest/, 'Bo is seated as dps for the night');
 
   // ---- Optional signup note via Discord modal ----
+  const noRsvpNote = await press(CY, pollButton('add note'));
+  assert.equal(noRsvpNote.body.type, 4, 'unanswered user is asked to RSVP before adding a note');
+  assert.match(noRsvpNote.body.data.content, /Tap \*\*in\*\*/);
   const noteModalRes = await press(BO, pollButton('add note'));
   assert.equal(noteModalRes.body.type, 9, 'pressing add note opens a Discord modal');
   mark = sent.length;

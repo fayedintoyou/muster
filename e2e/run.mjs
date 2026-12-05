@@ -586,23 +586,24 @@ try {
   await p1.locator('.best-item').first().locator('button:text("lock in this time")').click();
   await p1.locator('.best-item').first().locator('button:text("locked in")').waitFor();
   await goTab(p1, 'raids');
-  await p1.waitForSelector('.raid-banner');
-  assert.match(await p1.locator('.raid-when').innerText(), /^Thursdays, /, 'the raid repeats on its night');
-  assert.match(await p1.locator('.raid-server').innerText(), /server time$/);
-  assert.match(await p1.locator('.raid-next').innerText(), /^Next: Thu .+, (in \d+ (days?|hours?|minutes?)|on now)\.$/, 'with the next night and how long until it');
-  assert.equal(await p1.locator('.raid-nights li').count(), 4, 'and the nights coming up');
-  await p1.locator('.raid-nights li').first().locator('button:text("call off")').click();
-  await p1.waitForSelector('.raid-nights li[data-off]');
-  assert.match(await p1.locator('.raid-next').innerText(), /^Next: Thu /, 'calling a night off moves next to the one after');
-  const [download] = await Promise.all([p1.waitForEvent('download'), p1.click('.raid-actions button:text("add to calendar")')]);
+  const guildCard = p1.locator('.team[aria-label="Raid nights"]');
+  await guildCard.waitFor();
+  assert.match(await guildCard.locator('.raid-when').innerText(), /^Thursdays, /, 'the raid repeats on its night');
+  assert.match(await guildCard.locator('.raid-when').innerText(), /server\)$/);
+  assert.equal(await guildCard.locator('.event-nights button').count(), 4, 'and the nights coming up');
+  await guildCard.locator('.raid-foot button:text("call off night")').click();
+  await guildCard.locator('.event-nights button[data-off]').waitFor();
+  const [download] = await Promise.all([p1.waitForEvent('download'), guildCard.locator('.raid-foot button:text("add to calendar")').click()]);
   const ics = readFileSync(await download.path(), 'utf8');
   assert.match(ics, /RRULE:FREQ=WEEKLY/, 'the calendar file repeats weekly');
   assert.match(ics, /EXDATE;TZID=America\/New_York:/, 'without the night called off');
+  await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06b-raid-phone');
   await p2.reload();
-  await p2.waitForSelector('.raid-banner');
-  assert.match(await p2.locator('.raid-when').innerText(), /^[A-Z][a-z]+days, \d{2}:\d{2}/, 'Berlin sees the raid on its own night and 24-hour clock');
-  assert.equal(await p2.locator('.raid-banner button:text("call off"), .raid-banner button:text("unlock")').count(), 0, 'only the maker can change the raid');
+  const guildCardDesk = p2.locator('.team[aria-label="Raid nights"]');
+  await guildCardDesk.waitFor();
+  assert.match(await guildCardDesk.locator('.raid-when').innerText(), /^[A-Z][a-z]+days, \d{2}:\d{2}/, 'Berlin sees the raid on its own night and 24-hour clock');
+  assert.equal(await guildCardDesk.locator('.raid-foot button:text("call off"), .raid-foot button:text("remove weekly raid")').count(), 0, 'only the maker can change the raid');
 
   // ---- Teams: the maker splits everyone into raid teams, each with its own time ----
   await p1.click('.tabs button:text("teams")');
@@ -619,7 +620,7 @@ try {
   await team.locator('.best-item').first().waitFor();
   assert.match(await team.locator('.best-item').first().locator('.best-count').innerText(), /3\s*\/10\s*seated/, 'best times for the team reads only its members');
   await team.locator('.best-item').first().locator('button:text("lock in this time")').click();
-  await team.locator('.raid-banner .raid-label:text("Thursday 10’s raid")').waitFor();
+  await team.locator('.team-event-pill', { hasText: 'Thursday 10' }).waitFor();
   // A second team sharing Bo, locked in at the same time, is flagged.
   await p1.click('.teams button:text("new team")');
   await p1.fill('.team-form input[id^="team-name"]', 'Alt run');
@@ -630,8 +631,9 @@ try {
   await alt.locator('button:text("find a time")').click();
   // Bo and Cy share Wednesday and Thursday, so that entry offers a button for each night.
   await alt.locator('.best-item').first().locator('.best-lock button:text-is("Thu")').click();
-  await alt.locator('.raid-banner').waitFor();
+  await alt.locator('.team-event-pill', { hasText: 'Alt run' }).waitFor();
   assert.match(await alt.locator('.team-clash').innerText(), /Bo and Cy are also on Thursday 10, which raids at the same time\./, 'a clash is flagged');
+  await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06c-teams-phone');
   await p2.reload();
   await p2.locator('.team[aria-label="Thursday 10"]').waitFor();
@@ -639,9 +641,11 @@ try {
   await p2.click('.tabs button:text("teams")');
   assert.equal(await p2.locator('.team button:text("change team")').count(), 0, 'only the maker changes teams');
   await shot(p2, '06d-teams-desk');
+  // Clicking a linked raid pill on Teams jumps straight to Raids.
+  await p2.locator('.team[aria-label="Thursday 10"] .team-event-pill').click();
+  assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'linked raid pill opens raids tab');
 
   // ---- Sign-ups: Bo says in from the raids tab; Faye, not on the team, signs up from its card ----
-  await goTab(p2, 'raids');
   const t10 = p2.locator('.team[aria-label="Thursday 10"]');
   await t10.locator('.event-me button:text-is("in")').click();
   await t10.locator('.event-me button[aria-pressed="true"]:text-is("in")').waitFor();
@@ -649,7 +653,7 @@ try {
   assert.match(await t10.locator('.event-quiet').innerText(), /Cy.*Dee|Dee.*Cy/, 'and Cy and Dee haven’t answered');
   assert.equal(await t10.locator('.event button:text("bench")').count(), 0, 'only the maker moves people');
   await p1.reload();
-  await p1.click('.tabs button:text("teams")');
+  await goTab(p1, 'raids');
   const t10Maker = p1.locator('.team[aria-label="Thursday 10"]');
   await t10Maker.locator('.event-me button:text-is("in")').click();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
@@ -661,15 +665,17 @@ try {
   await t10.locator('.event-roster :text("30 min late")').waitFor();
   // The maker benches Faye for the night, and puts her back.
   await p1.reload();
-  await p1.click('.tabs button:text("teams")');
+  await goTab(p1, 'raids');
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("bench")').click();
   await t10Maker.locator('.event-line:has-text("standby") :text("Faye")').waitFor();
+  await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06e-signups-phone');
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("undo bench")').click();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
   await shot(p2, '06f-signups-desk');
 
   // ---- Groups: the maker splits the night into groups of five, and everyone sees them ----
+  await t10Maker.locator('.event-groups-details summary').click();
   const groups = t10Maker.locator('.groups');
   assert.equal(await groups.locator('.group').count(), 2, 'a 10 makes two groups');
   assert.match(await groups.locator('.groups-unplaced').innerText(), /Faye[\s\S]*Bo|Bo[\s\S]*Faye/, 'everyone seated starts unplaced');
@@ -705,7 +711,7 @@ try {
   assert.equal(notSeated.status, 409, 'someone not seated can’t be put in a group');
   // Bo, on a desktop, sees the groups and can't change them.
   await p2.reload();
-  await p2.click('.tabs button:text("teams")');
+  await goTab(p2, 'raids');
   const boGroups = p2.locator('.team[aria-label="Thursday 10"] .groups');
   await boGroups.waitFor();
   assert.match(await boGroups.locator('.group[data-group="1"]').innerText(), /Faye/, 'another browser sees the groups');
@@ -725,10 +731,11 @@ try {
   });
   assert.equal(cyIn.status, 200, 'the organizer signs Cy up for the next night');
   await p1.reload();
-  await p1.click('.tabs button:text("teams")');
+  await goTab(p1, 'raids');
   await t10Maker.locator('.event-nights button').nth(1).tap();
   await t10Maker.locator('.event-me button:text-is("in")').tap();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
+  await t10Maker.locator('.event-groups-details summary').tap();
   assert.match(await groups.locator('.groups-unplaced').innerText(), /Faye[\s\S]*Cy|Cy[\s\S]*Faye/, 'a new night starts unplaced');
   await groups.locator('button:text("use the template")').tap();
   await groups.locator('.group[data-group="1"] .group-person', { hasText: 'Faye' }).waitFor();
@@ -781,7 +788,7 @@ try {
 
   // The organizer sees him away on a night he hasn't answered, with the note, and not as unanswered.
   await p1.reload();
-  await p1.click('.tabs button:text("teams")');
+  await goTab(p1, 'raids');
   await t10Maker.locator('.event-nights button').nth(1).click();
   await t10Maker.locator('.event-line:has-text("away")').waitFor();
   assert.match(await t10Maker.locator('.event-line:has-text("away")').innerText(), /Bo\s[\s\S]*holidays/, 'Bo is away, with his note');
@@ -792,13 +799,15 @@ try {
   assert.match(await t10Maker.locator('.event-roster').innerText(), /Bo/, 'an answer for the night wins over the absence');
 
   // Nobody else sees it: not a browser that isn't signed in, and not the poll's state.
+  // Also verify deep-linking (?raid=...) opens straight to Raids with a sign-in prompt for signed-out visitors.
   const outsider = await browser.newContext({ viewport: { width: 1366, height: 900 }, timezoneId: 'Europe/Berlin' });
   await outsider.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
   const pub = await outsider.newPage();
   watch(pub, 'outsider');
-  await pub.goto(pollUrl);
-  await pub.click('.tabs button:text("teams")');
+  await pub.goto(`${pollUrl}?raid=${t10Team.id}`);
+  assert.equal(await pub.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'deep link opens raids even when signed out');
   const t10Pub = pub.locator('.team[aria-label="Thursday 10"]');
+  await t10Pub.locator('.event-me button:text("sign in to sign up")').waitFor();
   await t10Pub.locator('.event-nights button').nth(1).click();
   await t10Pub.locator('.event-quiet').waitFor();
   assert.equal(await t10Pub.locator('.event-line:has-text("away")').count(), 0, 'no away line for the public');
@@ -809,7 +818,7 @@ try {
   await outsider.close();
 
   // Bo comes back early: signing up for a night inside the absence counts.
-  await p2.click('.tabs button:text("teams")');
+  await goTab(p2, 'raids');
   const t10Bo = p2.locator('.team[aria-label="Thursday 10"]');
   await t10Bo.locator('.event-nights button').nth(1).click();
   assert.match(await t10Bo.locator('.event-me').innerText(), /away \(holidays\), unless you sign up/, 'Bo is told he counts as away');
@@ -817,7 +826,7 @@ try {
   await t10Bo.locator('.event-roster :text("Bo")').waitFor();
   assert.equal(await t10Bo.locator('.event-line:has-text("away")').count(), 0, 'and is no longer away that night');
   await p1.reload();
-  await p1.click('.tabs button:text("teams")');
+  await goTab(p1, 'raids');
   await t10Maker.locator('.event-nights button').nth(1).click();
   await t10Maker.locator('.event-roster :text("Bo")').waitFor();
   assert.equal(await t10Maker.locator('.event-line:has-text("away")').count(), 0, 'the organizer sees him seated');
@@ -840,7 +849,7 @@ try {
   await p2.click('.alt-form button:text("add the alt")');
   await p2.locator('.alt-list li', { hasText: 'Bolt' }).waitFor();
   await p2.locator('.my-class').screenshot({ path: `${SHOTS}06g-alts-desk.png` });
-  await p2.click('.tabs button:text("teams")');
+  await goTab(p2, 'raids');
   const playing = t10.locator('select[aria-label="Playing"]');
   await playing.selectOption({ label: 'Bolt, holy paladin' });
   await t10.locator('.event-roster :text("Bolt")').waitFor();
@@ -856,12 +865,16 @@ try {
   await p1.locator('.team-form label.check', { hasText: 'Team only' }).locator('input').check();
   await p1.click('.team-form button:text("save the team")');
   await t10Maker.locator('.team-only').waitFor();
+  await goTab(p1, 'raids');
   assert.match(await t10Maker.locator('.event-me').innerText(), /Team only: for the people on Thursday 10/, 'Faye can’t sign up');
   assert.doesNotMatch(await t10Maker.locator('.event-roster').innerText(), /Faye/, 'and isn’t seated');
+  await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06i-team-only-phone');
+  await p1.click('.tabs button:text("teams")');
   await t10Maker.locator('button:text("change team")').click();
   await p1.locator('.team-form label.check', { hasText: 'Team only' }).locator('input').uncheck();
   await p1.click('.team-form button:text("save the team")');
+  await goTab(p1, 'raids');
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
 
   // ---- A one-off event: the maker makes a pug night in two days, 9pm server time ----

@@ -354,7 +354,7 @@ function Officers({ state, admin, onState }: { state: PollState; admin: string; 
         Officers
       </h3>
       <p className="hint">
-        Officers can do everything here except pick officers or delete the poll. They sign in with Discord, so it works on
+        Officers can do everything here except pick officers or delete this schedule. They sign in with Discord, so it works on
         any device and you can take it back.
       </p>
       {officers.length > 0 && (
