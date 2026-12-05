@@ -1,8 +1,8 @@
 import { type Seating, seat } from './seating';
 import type { Grid, GridSlot } from './grid';
-import type { Marks, Person } from './types';
+import type { Marks, Person, PollSettings } from './types';
 import { WEEK_ORDER } from './slots';
-import { DAY_MINUTES, addDays, compareDates, parseDate } from './time';
+import { DAY_MINUTES, MINUTE, addDays, compareDates, dateKey, localTime, parseDate, weekdayOf } from './time';
 
 // Who is free when, and the best windows of a given length: the part when2meet leaves to squinting.
 
@@ -229,4 +229,64 @@ export function bestWindows(grid: Grid, opts: BestOptions): BestResult {
     clamped: span < wanted,
     requiredUnmet: required.size > 0 && all.length === 0 && sawRequiredMiss,
   };
+}
+
+export interface WindowAttendance {
+  /** False if any part of the chosen window falls outside the availability chart's days or hours. */
+  inGrid: boolean;
+  yes: Person[];
+  maybe: Person[];
+  attend: Person[];
+  roles: Record<string, number>;
+  yesRoles: Record<string, number>;
+}
+
+/** Evaluates how many of `people` are free across `[startInstant, startInstant + minutes)` against `grid`. */
+export function attendanceForWindow(
+  poll: Pick<PollSettings, 'mode' | 'tz' | 'slot' | 'roles'>,
+  grid: Grid,
+  people: Person[],
+  startInstant: number,
+  minutes: number,
+): WindowAttendance {
+  const count = Math.max(1, Math.ceil(minutes / poll.slot));
+  const keys: string[] = [];
+  for (let k = 0; k < count; k++) {
+    const lt = localTime(startInstant + k * poll.slot * MINUTE, poll.tz);
+    const day = poll.mode === 'weekly' ? `w${weekdayOf(lt)}` : dateKey(lt);
+    const m = lt.minutes - (lt.minutes % poll.slot);
+    keys.push(`${day}/${m}`);
+  }
+  const inGrid = keys.every((k) => grid.byKey.has(k));
+  const roles: Record<string, number> = {};
+  const yesRoles: Record<string, number> = {};
+  for (const r of poll.roles) {
+    roles[r] = 0;
+    yesRoles[r] = 0;
+  }
+  if (!inGrid) return { inGrid: false, yes: [], maybe: [], attend: [], roles, yesRoles };
+  const yes: Person[] = [];
+  const maybe: Person[] = [];
+  for (const p of people) {
+    let allYes = true;
+    let allFree = true;
+    for (const k of keys) {
+      const m = p.marks[k];
+      if (!m) {
+        allFree = false;
+        allYes = false;
+        break;
+      }
+      if (m !== 2) allYes = false;
+    }
+    if (!allFree) continue;
+    if (allYes) {
+      yes.push(p);
+      for (const r of p.roles) if (r in yesRoles) yesRoles[r]++;
+    } else {
+      maybe.push(p);
+    }
+    for (const r of p.roles) if (r in roles) roles[r]++;
+  }
+  return { inGrid: true, yes, maybe, attend: [...yes, ...maybe], roles, yesRoles };
 }

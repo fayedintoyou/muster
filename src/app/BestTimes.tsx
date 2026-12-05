@@ -32,6 +32,7 @@ export function BestTimes({
   zone,
   raid,
   onLock,
+  onSchedule,
   size = poll.size,
   makeup = poll.makeup,
 }: {
@@ -48,6 +49,8 @@ export function BestTimes({
   raid?: Raid | null;
   /** For the poll's maker: lock in a window as the raid. */
   onLock?: (start: string, minutes: number) => Promise<void>;
+  /** For the poll's maker: prefill a new event from a window. */
+  onSchedule?: (start: string, minutes: number) => void;
   /** The raid's size and make-up, when not the poll's own (a team's). */
   size?: number;
   makeup?: Record<string, number>;
@@ -197,20 +200,31 @@ export function BestTimes({
                     </p>
                   )}
                   {occurrences.length > 0 && (
-                    <button
-                      type="button"
-                      className="button small"
-                      onClick={() =>
-                        copy(
-                          id,
-                          occurrences
-                            .map((o) => discordTimestamps(poll.title, o, o + c.span * poll.slot * MINUTE))
-                            .join('\n'),
-                        )
-                      }
-                    >
-                      {copied === id ? 'copied: paste it in discord' : 'copy for discord'}
-                    </button>
+                    <div className="best-actions">
+                      <button
+                        type="button"
+                        className="button small"
+                        onClick={() =>
+                          copy(
+                            id,
+                            occurrences
+                              .map((o) => discordTimestamps(poll.title, o, o + c.span * poll.slot * MINUTE))
+                              .join('\n'),
+                          )
+                        }
+                      >
+                        {copied === id ? 'copied: paste it in discord' : 'copy for discord'}
+                      </button>
+                      {onSchedule && (
+                        <button
+                          type="button"
+                          className="button small"
+                          onClick={() => onSchedule(grid.columns[c.col].slots[c.first].key, c.span * poll.slot)}
+                        >
+                          schedule event
+                        </button>
+                      )}
+                    </div>
                   )}
                   {onLock && (
                     <div className="best-lock">

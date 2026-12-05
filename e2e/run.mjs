@@ -883,6 +883,14 @@ try {
   await p1.click('.events button:text("new event")');
   const eventForm = p1.locator('.events .team-form');
   await eventForm.locator('input[id^="event-name"]').fill('Pug night');
+  // Best-times assistant updates live with duration and lets the organizer fill date/time in 1 tap.
+  await eventForm.getByLabel('How long').selectOption('60');
+  const firstSuggest = eventForm.locator('.event-suggest-btn').first();
+  await firstSuggest.waitFor();
+  await firstSuggest.click();
+  assert.equal(await firstSuggest.getAttribute('aria-pressed'), 'true', 'clicked best-time suggestion activates');
+  assert.match(await eventForm.locator('.event-picked-avail').innerText(), /free/, 'live picked-time turnout shows');
+  await shot(p1, '06k-event-form-phone');
   await eventForm.locator('input[type="date"]').fill(inTwoDays);
   await eventForm.getByLabel('Starts').selectOption(String(21 * 60));
   await eventForm.getByLabel('How long').selectOption('120');

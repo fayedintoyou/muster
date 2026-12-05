@@ -4,6 +4,7 @@ import { buildGrid } from '../core/grid';
 import { sharedSlots, tallySlots } from '../core/best';
 import { formatDuration, formatRange, plural, serverTime, zonePlace } from '../core/format';
 import { DAY_MINUTES, MINUTE, windowLength } from '../core/time';
+import { nextOccurrence } from '../core/occurrence';
 import { LIMITS } from '../core/validate';
 import { ApiError, api } from './api';
 import { Wordmark, navigate } from './App';
@@ -69,6 +70,7 @@ export function PollPage({ id }: { id: string }) {
   });
   const [tab, setTab] = useState<Tab | null>(null);
   const [availView, setAvailView] = useState<AvailView>('mine');
+  const [draftEvent, setDraftEvent] = useState<{ at: number; minutes: number } | null>(null);
   const [focusRaid, setFocusRaid] = useState<{ owner: string; night?: string } | null>(() => {
     const params = new URLSearchParams(location.search);
     const owner = params.get('raid');
@@ -1020,6 +1022,17 @@ export function PollPage({ id }: { id: string }) {
                     }
                   : undefined
               }
+              onSchedule={
+                membership.admin
+                  ? (start, minutes) => {
+                      const at = nextOccurrence(poll, start);
+                      if (at === null) return;
+                      setDraftEvent({ at, minutes });
+                      setTab('raids');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  : undefined
+              }
             />
             {excluded.size > 0 && (
               <p className="hint">
@@ -1044,6 +1057,8 @@ export function PollPage({ id }: { id: string }) {
               meId={me?.id}
               token={membership.token}
               focusRaid={focusRaid}
+              initialDraft={draftEvent}
+              onDraftConsumed={() => setDraftEvent(null)}
               onSignIn={() => {
                 if (focusRaid) {
                   try {
