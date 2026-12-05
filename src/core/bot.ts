@@ -24,13 +24,15 @@ export interface BotSettings {
   nudge: number;
   /** Who a new post pings, by raid ('raid' or a team's id): a role's id, 'members' or 'none'. */
   pings: Record<string, string>;
+  /** Optional channel override per raid ('raid' or a team's id); omitted uses the poll's connected channel. */
+  channels?: Record<string, string>;
 }
 
 export const LEAD_DAYS = [1, 2, 3, 4, 5, 6, 7];
 export const REMIND_MINUTES = [0, 15, 30, 60, 120];
 export const NUDGE_HOURS = [0, 12, 24, 48];
 
-export const DEFAULT_SETTINGS: BotSettings = { lead: 6, remind: 0, nudge: 0, pings: {} };
+export const DEFAULT_SETTINGS: BotSettings = { lead: 6, remind: 0, nudge: 0, pings: {}, channels: {} };
 
 /** Ids Discord uses for servers, channels, roles and people. */
 export const SNOWFLAKE = /^\d{5,25}$/;
@@ -38,6 +40,11 @@ export const SNOWFLAKE = /^\d{5,25}$/;
 /** Who a raid's new posts ping: its team's people linked to Discord unless the guild picked otherwise. */
 export function pingOf(settings: BotSettings, owner: string): string {
   return settings.pings[owner] ?? 'members';
+}
+
+/** Which channel a raid's new posts go to: its team override, or the poll's connected channel. */
+export function channelOf(link: Pick<BotLink, 'channel' | 'settings'>, owner: string): string {
+  return link.settings.channels?.[owner] || link.channel;
 }
 
 export function validateBotSettings(input: unknown, owners: ReadonlySet<string>, before: BotSettings): Result<BotSettings> {
@@ -58,5 +65,17 @@ export function validateBotSettings(input: unknown, owners: ReadonlySet<string>,
     }
     if (ping !== 'members') pings[owner] = ping as string;
   }
-  return { ok: true, value: { lead, remind, nudge, pings } };
+  const channels: Record<string, string> = {};
+  for (const [owner, ch] of Object.entries({
+    ...(before.channels ?? {}),
+    ...(raw.channels && typeof raw.channels === 'object' ? raw.channels : {}),
+  })) {
+    if (!owners.has(owner)) continue;
+    if (ch === '' || ch === 'default' || ch === null) continue;
+    if (!(typeof ch === 'string' && SNOWFLAKE.test(ch))) {
+      return { ok: false, error: 'Pick a Discord channel or the default.' };
+    }
+    channels[owner] = ch;
+  }
+  return { ok: true, value: { lead, remind, nudge, pings, channels } };
 }

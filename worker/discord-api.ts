@@ -1,8 +1,11 @@
-import type { DiscordMessage } from '../src/core/card';
+import type { DiscordMessage, EmojiMap } from '../src/core/card';
 
 // The bot's side of Discord's REST API, with its own token. Discord limits each channel to about five
 // edits every five seconds; on a 429 this waits as long as Discord asks (a few seconds at most) and tries
 // once more.
+
+let cachedEmojis: { app: string; origin: string; at: number; map: EmojiMap } | null = null;
+const EMOJI_TTL_MS = 10 * 60_000;
 
 export class DiscordError extends Error {
   constructor(
@@ -59,5 +62,38 @@ export const discord = {
   },
   roles(env: Env, guild: string) {
     return call<{ id: string; name: string; managed?: boolean; position: number }[]>(env, 'GET', `guilds/${guild}/roles`);
+  },
+  channels(env: Env, guild: string) {
+    return call<{ id: string; name?: string; type: number; position?: number }[]>(env, 'GET', `guilds/${guild}/channels`);
+  },
+  /** Custom Application Emojis named `muster_<class|role>`, cached per Worker isolate. */
+  async emojis(env: Env): Promise<EmojiMap> {
+    if (!botReady(env) || !env.DISCORD_CLIENT_ID) return {};
+    const now = Date.now();
+    if (
+      cachedEmojis &&
+      cachedEmojis.app === env.DISCORD_CLIENT_ID &&
+      cachedEmojis.origin === env.DISCORD_ORIGIN &&
+      now - cachedEmojis.at < EMOJI_TTL_MS
+    ) {
+      return cachedEmojis.map;
+    }
+    try {
+      const res = await call<{ items?: { id: string; name: string }[] }>(
+        env,
+        'GET',
+        `applications/${env.DISCORD_CLIENT_ID}/emojis`,
+        undefined,
+        false,
+      );
+      const map: EmojiMap = {};
+      for (const e of res.items ?? []) {
+        if (e.name.startsWith('muster_')) map[e.name.slice('muster_'.length)] = { id: e.id, name: e.name };
+      }
+      cachedEmojis = { app: env.DISCORD_CLIENT_ID, origin: env.DISCORD_ORIGIN, at: now, map };
+      return map;
+    } catch {
+      return {};
+    }
   },
 };

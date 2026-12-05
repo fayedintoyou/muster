@@ -25,11 +25,13 @@ mkdirSync(SHOTS, { recursive: true });
 
 const GUILD = '900000000000000001';
 const CHANNEL = '900000000000000002';
+const ALT_CHANNEL = '900000000000000008';
 const ROLE = '900000000000000003';
 const ANA = '100000000000000001';
 const BO = '100000000000000002';
 const CY = '100000000000000003';
 const STRANGER = '100000000000000009';
+const NEWCOMER = '100000000000000010';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const PUBLIC_HEX = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
@@ -61,6 +63,22 @@ const fake = createServer((req, res) => {
     sent.push({ method: req.method, path, body });
     if (path === `guilds/${GUILD}`) return reply(200, { id: GUILD, name: 'Lamplight' });
     if (path === `channels/${CHANNEL}`) return reply(200, { id: CHANNEL, name: 'raids', guild_id: GUILD });
+    if (path === `channels/${ALT_CHANNEL}`) return reply(200, { id: ALT_CHANNEL, name: 'alt-raids', guild_id: GUILD });
+    if (path === `guilds/${GUILD}/channels`) {
+      return reply(200, [
+        { id: CHANNEL, name: 'raids', type: 0, position: 1 },
+        { id: ALT_CHANNEL, name: 'alt-raids', type: 0, position: 2 },
+        { id: '900000000000000005', name: 'voice', type: 2, position: 3 },
+      ]);
+    }
+    if (/^applications\/\d+\/emojis$/.test(path)) {
+      return reply(200, {
+        items: [
+          { id: '800000000000000001', name: 'muster_tank' },
+          { id: '800000000000000002', name: 'muster_warrior' },
+        ],
+      });
+    }
     if (path === `guilds/${GUILD}/roles`) {
       return reply(200, [
         { id: GUILD, name: '@everyone', position: 0 },
@@ -135,8 +153,14 @@ async function interact(payload, { badSignature = false, at = Date.now() } = {})
   });
   return { status: r.status, body: r.status === 200 ? await r.json() : await r.text() };
 }
-const press = (user, customId) =>
-  interact({ type: 3, guild_id: GUILD, channel_id: CHANNEL, member: { user: { id: user } }, data: { custom_id: customId, component_type: 2 } });
+const press = (user, customId, extra = {}) =>
+  interact({
+    type: 3,
+    guild_id: GUILD,
+    channel_id: CHANNEL,
+    member: { nick: extra.nick, user: { id: user, username: extra.username ?? 'raider' } },
+    data: { custom_id: customId, component_type: extra.values ? 3 : 2, ...(extra.values ? { values: extra.values } : {}) },
+  });
 
 /** Waits for the bot to send something matching, from `after` on in the record. */
 async function waitFor(what, test, after = 0, ms = 15_000) {
@@ -202,6 +226,7 @@ try {
   const bo = await joinLinked(pollId, BO, { name: 'Bo', cls: 'priest', specs: ['holy'] });
   const cy = await joinLinked(pollId, CY, { name: 'Cy', cls: 'mage', specs: ['frost'] });
   const dee = await api('POST', `/api/polls/${pollId}/people`, { name: 'Dee', cls: 'rogue', specs: ['combat'] });
+  const fay = await api('POST', `/api/polls/${pollId}/people`, { name: 'Fay', cls: 'rogue', specs: ['combat'] });
 
   // ---- Discord's checks: a bad signature is turned away, a PING answered ----
   assert.equal((await interact({ type: 1 }, { badSignature: true })).status, 401, 'a bad signature is refused');
@@ -244,6 +269,8 @@ try {
   assert.deepEqual(teamPost.body.allowed_mentions, { roles: [ROLE] }, 'and only that role');
   const teamButtons = buttonsOf(teamPost.body);
   assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'muster', 'change spec', 'on my alt']);
+  assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
+  assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
   assert.match(embedText(teamPost), /<t:\d+:F>/, 'times as Discord timestamps');
   assert.match(embedText(teamPost), /8–11pm server time/, 'and in server time');
   const teamMessage = `m${nextMessage - 1}`;
@@ -275,10 +302,32 @@ try {
   const edited = await waitFor('the card edited for Bo', (m) => m.method === 'PATCH' && m.path === `channels/${CHANNEL}/messages/${teamMessage}` && embedText(m).includes('Bo'), mark);
   assert.match(embedText(edited), /Bo · priest \(30m late\)/, 'the card shows Bo, late');
 
-  const stranger = await press(STRANGER, button('in'));
+  const stranger = await press(STRANGER, button('in'), { nick: 'Dee' });
   assert.equal(stranger.body.data.flags, 64);
-  assert.match(stranger.body.data.content, /doesn’t know your Discord account/, 'someone not linked is told how to link');
-  assert.equal(buttonsOf(stranger.body.data)[0].url, `${BASE}/e/${pollId}`);
+  assert.match(stranger.body.data.content, /doesn’t know your Discord account/, 'someone not linked is offered claim or join');
+  const strangerControls = buttonsOf(stranger.body.data);
+  const claimMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('c:'));
+  const joinMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
+  assert.ok(claimMenu && joinMenu, 'shows both claim-existing-name and pick-class menus');
+  assert.equal(strangerControls.find((c) => c.url)?.url, `${BASE}/e/${pollId}`);
+  // Walk-up claim: someone already on the poll links their Discord account and signs up right in Discord.
+  mark = sent.length;
+  const claimed = await press(STRANGER, claimMenu.custom_id, { nick: 'Dee', values: [dee.person.id] });
+  assert.equal(claimed.body.type, 7, 'claiming replaces the private prompt');
+  assert.match(claimed.body.data.content, /Linked as \*\*Dee\*\* and signed you in/);
+  await waitFor('the card edited for claimed Dee', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Dee · rogue'), mark);
+  // Walk-up newcomer: someone not on the poll at all picks class + spec right in Discord.
+  const newcomer = await press(NEWCOMER, button('in'), { nick: 'Erin' });
+  const newcomerJoin = buttonsOf(newcomer.body.data).find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
+  const pickedClass = await press(NEWCOMER, newcomerJoin.custom_id, { nick: 'Erin', values: ['warrior'] });
+  assert.equal(pickedClass.body.type, 7);
+  assert.match(pickedClass.body.data.content, /Which spec on your warrior/);
+  const furyBtn = buttonsOf(pickedClass.body.data).find((b) => b.label === 'fury');
+  mark = sent.length;
+  const joined = await press(NEWCOMER, furyBtn.custom_id, { nick: 'Erin' });
+  assert.equal(joined.body.type, 7);
+  assert.match(joined.body.data.content, /Added \*\*Erin\*\* \(fury warrior\) and signed you in/);
+  await waitFor('the card edited for newcomer Erin', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Erin · warrior'), mark);
 
   // ---- The web and the card stay in step: Cy signs up on the page ----
   mark = sent.length;
@@ -292,21 +341,21 @@ try {
   assert.match(dm.body.content, /on standby for \*\*Thursday 10/);
   await waitFor('the card showing Cy on standby', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && /Standby 1/.test(embedText(m)), mark);
 
-  // ---- A raid within the hour: a reminder to those coming, and a private nudge to who hasn't answered ----
-  state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Alt run', members: [ana.person.id, bo.person.id, cy.person.id, dee.person.id], size: 10, makeup: {} }, adminHeaders);
+  // ---- A raid within the hour: a reminder to those coming, a private nudge, and a per-team channel override ----
+  state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Alt run', members: [ana.person.id, bo.person.id, cy.person.id, fay.person.id], size: 10, makeup: {} }, adminHeaders);
   // Cy is away these days, so isn't nudged.
   await api('PUT', `/api/polls/${pollId}/people/${cy.person.id}/absences`, { absences: [{ from: days[0], to: days[2], note: '' }] }, { authorization: `Bearer ${cy.token}` });
   const alt = state.teams.find((t) => t.name === 'Alt run');
-  await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [alt.id]: 'none' } }, adminHeaders);
+  await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [alt.id]: 'none' }, channels: { [alt.id]: ALT_CHANNEL } }, adminHeaders);
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/teams/${alt.id}/raid`, { start: soonSlot, minutes: 60 }, adminHeaders);
-  const altPost = await waitFor('the alt run’s post', (m) => m.method === 'POST' && embedText(m).includes('Alt run'), mark);
+  const altPost = await waitFor('the alt run’s post in its own channel', (m) => m.method === 'POST' && m.path === `channels/${ALT_CHANNEL}/messages` && embedText(m).includes('Alt run'), mark);
   assert.equal(altPost.body.content, undefined, 'a raid set to ping no one pings no one');
   assert.deepEqual(altPost.body.allowed_mentions, { parse: [] });
   await press(ANA, buttonsOf(altPost.body).find((b) => b.label === 'in').custom_id);
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/bot`, { remind: 120, nudge: 12 }, adminHeaders);
-  const reminder = await waitFor('the reminder', (m) => m.method === 'POST' && /Alt run.*starts <t:\d+:R>/.test(m.body?.content ?? ''), mark);
+  const reminder = await waitFor('the reminder', (m) => m.method === 'POST' && m.path === `channels/${ALT_CHANNEL}/messages` && /Alt run.*starts <t:\d+:R>/.test(m.body?.content ?? ''), mark);
   assert.deepEqual(reminder.body.allowed_mentions, { users: [ANA] }, 'the reminder pings only those coming');
   const nudge = await waitFor('a nudge to Bo', (m) => m.path === `channels/dm-${BO}/messages` && /Alt run/.test(m.body?.content ?? ''), mark);
   assert.match(nudge.body.content, /Coming\?/);
@@ -314,14 +363,14 @@ try {
   assert.equal(sent.slice(mark).filter((m) => /starts <t:/.test(m.body?.content ?? '')).length, 1, 'one reminder, not one per alarm');
   assert.equal(sent.slice(mark).filter((m) => m.path === `channels/dm-${ANA}/messages`).length, 0, 'no nudge for someone who answered');
   assert.equal(sent.slice(mark).filter((m) => m.path === `channels/dm-${CY}/messages`).length, 0, 'no nudge for someone away');
-  assert.equal(sent.slice(mark).filter((m) => m.path.includes('dm-') && m.path.includes('Dee')).length, 0, 'Dee isn’t on Discord');
+  assert.equal(sent.slice(mark).filter((m) => m.path.includes('dm-') && m.path.includes('Fay')).length, 0, 'Fay isn’t on Discord');
 
   // ---- Calling a night off, moving a raid, and unlocking one: cards change and people are told ----
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/teams/${team.id}/raid`, { start: `${tomorrow}/1200`, minutes: 180, skips: [tomorrow] }, adminHeaders);
   await waitFor('the called-off card', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && /Called off/.test(embedText(m)), mark);
   const off = await waitFor('the called-off notice', (m) => m.method === 'POST' && /is called off/.test(m.body?.content ?? ''), mark);
-  assert.deepEqual(off.body.allowed_mentions.users.sort(), [ANA, BO, CY], 'everyone signed up hears, standby too, by name rather than the role');
+  assert.deepEqual(off.body.allowed_mentions.users.sort(), [ANA, BO, CY, STRANGER, NEWCOMER], 'everyone signed up hears, standby and walk-ups too');
 
   await press(BO, pollPost.body.components[0].components[0].custom_id);
   mark = sent.length;
@@ -417,7 +466,7 @@ try {
   const eventPost = await waitFor('the event’s post', (m) => m.method === 'POST' && embedText(m).includes('Pug night'), mark);
   assert.match(embedText(eventPost), /9–11pm server time/, 'at 9pm server time, for two hours');
   assert.match(embedText(eventPost), /Open to the guild\\nBring fire resistance/, 'who it’s for, and the note');
-  assert.deepEqual(eventPost.body.allowed_mentions.users.sort(), [ANA, BO, CY], 'a guild event pings as the guild’s raid does');
+  assert.deepEqual(eventPost.body.allowed_mentions.users.sort(), [ANA, BO, CY, STRANGER, NEWCOMER], 'a guild event pings every linked person');
   state = await api('GET', `/api/polls/${pollId}`);
   const pug = state.events.find((o) => o.name === 'Pug night');
   assert.equal(pug.size, 10);
@@ -476,8 +525,11 @@ try {
     await page.click('.tabs button:text("organizer")');
     await page.waitForSelector('.org-discord .org-bot');
     assert.match(await page.locator('.org-discord').innerText(), /Raid posts go to #raids in Lamplight/);
+    assert.match(await page.locator('.org-discord').innerText(), /Not linked yet \(1\): Fay/);
     const ping = page.locator('.org-discord label', { hasText: 'New posts for Thursday 10 ping' }).locator('select');
     assert.equal(await ping.inputValue(), ROLE, 'the team’s role is picked');
+    const altCh = page.locator('.org-discord label', { hasText: 'Channel for Alt run' }).locator('select');
+    assert.equal(await altCh.inputValue(), ALT_CHANNEL, 'the team’s channel override is shown');
     await page.locator('.org-discord').scrollIntoViewIfNeeded();
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-connected-${name}.png` });
 

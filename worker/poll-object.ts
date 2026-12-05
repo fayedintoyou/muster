@@ -6,13 +6,14 @@ import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlay
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
 import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, nightsOf, parseWhen, raidsOf, validateEvent } from '../src/core/event';
 import { usualMakeup } from '../src/core/seating';
-import { specsFor } from '../src/core/classes';
+import { specsFor, classLabel } from '../src/core/classes';
 import { addDays, dateKey, today } from '../src/core/time';
 import { type Absence, currentAbsences, validateAbsences } from '../src/core/absence';
 import { TEAM_LIMITS, type Team, validateTeam } from '../src/core/team';
 import { REALM_TIME, ROLES, WOW_CLASSES, rolesFor } from '../src/core/classes';
 import {
   LIMITS,
+  cleanLine,
   cleanMarks,
   cleanPersonRoles,
   cleanNote,
@@ -25,8 +26,26 @@ import {
   validateSettings,
 } from '../src/core/validate';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
-import { type BotLink, DEFAULT_SETTINGS, pingOf, validateBotSettings } from '../src/core/bot';
-import { DAY, type DiscordMessage, EPHEMERAL, type Press, altAsk, cardTitle, lateAsk, notice, pingFor, raidCard, specAsk } from '../src/core/card';
+import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, validateBotSettings } from '../src/core/bot';
+import {
+  DAY,
+  type DiscordMessage,
+  EPHEMERAL,
+  type EmojiMap,
+  type OnboardAction,
+  type OnboardIntent,
+  type Press,
+  altAsk,
+  cardTitle,
+  joinSpecAsk,
+  lateAsk,
+  notice,
+  onboardAsk,
+  pingFor,
+  plain,
+  raidCard,
+  specAsk,
+} from '../src/core/card';
 import { DiscordError, discord, botReady } from './discord-api';
 
 // One object per poll. Its storage holds the poll ('poll'), the admin token's hash ('admin'), a version
@@ -1112,10 +1131,19 @@ export class PollObject extends DurableObject<Env> {
   async botDisconnect(admin: string | undefined): Promise<Outcome<{ guild: string | null }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can disconnect Discord.');
     const guild = this.bot()?.guild ?? null;
-    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin']) this.kv.delete(k);
+    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now']) this.kv.delete(k);
     for (const [k] of this.kv.list({ prefix: 'c:' })) this.kv.delete(k);
     this.bump();
     return { ok: true, guild };
+  }
+
+  /** Ask the alarm to post the next upcoming night of every active raid right away, even before the lead time. */
+  async botPostNow(admin: string | undefined): Promise<Outcome<object>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can post raid nights.');
+    if (!this.bot()) return fail(409, 'Connect Discord first.');
+    this.kv.put('bot-post-now', Date.now() + 60_000);
+    this.wake(Date.now());
+    return { ok: true };
   }
 
   private url(): string {
@@ -1124,7 +1152,7 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** One night's card as it stands, or null when that night isn't one of a raid's. */
-  private card(owner: string, night: string, gone?: 'off' | 'moved'): DiscordMessage | null {
+  private card(owner: string, night: string, gone?: 'off' | 'moved', emojis?: EmojiMap): DiscordMessage | null {
     const state = this.state();
     if (!state) return null;
     const r = this.raids().find((x) => x.owner === owner);
@@ -1141,23 +1169,51 @@ export class PollObject extends DurableObject<Env> {
       event: state.signups[eventKey(owner, night)],
       url: this.url(),
       gone: gone ?? (n.off ? 'off' : undefined),
+      emojis,
     });
   }
 
-  /** Someone pressed a card's button. Discord has said who they are; they must be linked to someone here. */
-  async press(discordId: string, owner: string, night: string, press: Press): Promise<PressReply> {
+  /** Someone pressed a card's button. Unlinked Discord accounts get a quick claim-or-join picker right in Discord. */
+  async press(actor: { id: string; name: string }, owner: string, night: string, press: Press): Promise<PressReply> {
+    const emojis = await discord.emojis(this.env);
+    // No await from here.
     const poll = this.poll();
     const say = (content: string, components?: object[]): PressReply => ({
       reply: { flags: EPHEMERAL, content, components, allowed_mentions: { parse: [] } },
     });
     const open = [{ type: 1, components: [{ type: 2, style: 5, label: 'open muster', url: this.url() }] }];
     if (!poll) return say('This raid’s poll is gone.');
-    const stored = this.people().find((p) => p.discord?.id === discordId);
+    const stored = this.people().find((p) => p.discord?.id === actor.id);
     if (!stored) {
-      return say(
-        'muster doesn’t know your Discord account yet. Open the poll, sign in with Discord and answer once (class, spec and when you’re usually free). After that, these buttons sign you up in one tap.',
-        open,
-      );
+      const intent: OnboardIntent = press === 'late' || press === 'tentative' || press === 'out' ? press : 'in';
+      const needle = nameKey(actor.name);
+      const claimable = this.people()
+        .filter((p) => !p.discord && !p.pass)
+        .sort((a, b) => {
+          const score = (p: StoredPerson) => {
+            if (p.key === needle) return 0;
+            if (p.key.includes(needle) || needle.includes(p.key)) return 1;
+            return 2;
+          };
+          return score(a) - score(b) || a.name.localeCompare(b.name);
+        })
+        .map((p) => ({ id: p.id, name: p.name, cls: p.cls ?? '', specs: p.specs ?? [] }));
+      const classes = poll.closed ? [] : poll.classes;
+      if (!claimable.length && !classes.length) {
+        return say('muster doesn’t know your Discord account yet. Open the poll and link Discord to sign up here.', open);
+      }
+      return {
+        reply: onboardAsk({
+          poll: poll.id,
+          owner,
+          night,
+          intent,
+          url: this.url(),
+          claimable,
+          classes,
+          emojis,
+        }),
+      };
     }
     const person = publicPerson(stored);
     const raid = this.eventRaid(poll, owner, night);
@@ -1202,7 +1258,7 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put(`s:${key}`, event);
     this.bump();
     if (['in', 'tentative', 'out'].includes(press)) {
-      const card = this.card(owner, night);
+      const card = this.card(owner, night, undefined, emojis);
       return card ? { card } : say('That night isn’t coming up.');
     }
     // Pressed on their own row: the card itself is edited by the alarm.
@@ -1213,6 +1269,113 @@ export class PollObject extends DurableObject<Env> {
       ? `Got it: ${next.late} minutes late. See you there.`
       : `Got it: you’re ${next.status === 'tentative' ? 'a maybe' : next.status === 'late' ? `in, ${next.late} minutes late,` : 'in'} on ${who}.`;
     return { replace: { content: text, components: [] } };
+  }
+
+  /** Completes a walk-up claim or class+spec sign-up directly inside Discord, then applies the original tap. */
+  async onboard(actor: { id: string; name: string }, action: OnboardAction, value?: string): Promise<PressReply> {
+    const done = (content: string): PressReply => ({
+      replace: { content, components: [], allowed_mentions: { parse: [] } },
+    });
+    const poll = this.poll();
+    if (!poll) return done('This raid’s poll is gone.');
+
+    const finish = (person: StoredPerson, intro: string): PressReply => {
+      const raid = this.eventRaid(poll, action.owner, action.night);
+      if ('ok' in raid) {
+        this.bump();
+        this.touch();
+        return done(`${intro} (${raid.error})`);
+      }
+      const shut = this.shutOut(raid, person.id, person.name);
+      if (shut) {
+        this.bump();
+        this.touch();
+        return done(`${intro} ${shut.error}`);
+      }
+      if (action.intent === 'late') {
+        this.bump();
+        this.touch();
+        return { replace: lateAsk(poll.id, action.owner, action.night) };
+      }
+      const key = eventKey(action.owner, action.night);
+      const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
+      const next = nextSignup(event.people[person.id], { status: action.intent }, Date.now());
+      event.people[person.id] = next;
+      this.kv.put(`s:${key}`, event);
+      this.bump();
+      this.touch([key]);
+      const word = action.intent === 'tentative' ? 'as a maybe' : action.intent === 'out' ? 'as out' : 'in';
+      return done(`${intro} and signed you ${word}. Next time these buttons are one tap.`);
+    };
+
+    const existing = this.people().find((p) => p.discord?.id === actor.id);
+    if (existing) {
+      return finish(existing, `You’re already linked as **${plain(existing.name)}**`);
+    }
+
+    if (action.kind === 'claim') {
+      if (!value) return done('Pick your name from the list to link.');
+      const target = this.kv.get<StoredPerson>(`p:${value}`);
+      if (!target) return done('That person is no longer on the poll.');
+      if (target.discord || target.pass) return done(`${plain(target.name)} is already locked. Open muster to sign in.`);
+      target.discord = { id: actor.id, name: actor.name };
+      target.tokens = [];
+      target.updated = Date.now();
+      this.kv.put(`p:${target.id}`, target);
+      return finish(target, `Linked as **${plain(target.name)}**`);
+    }
+
+    const createNew = (cls: string, specs: string[]): PressReply => {
+      if (poll.closed) return done('This poll is closed to new people. Claim your existing name instead, or ask an organizer.');
+      const people = this.people();
+      if (people.length >= LIMITS.people) return done(`This poll is full (${LIMITS.people} people).`);
+      const base = cleanLine(actor.name, LIMITS.name) || 'Raider';
+      let chosen = base;
+      let suffix = 2;
+      const used = new Set(people.map((p) => p.key));
+      while (used.has(nameKey(chosen))) {
+        const tail = ` ${suffix++}`;
+        chosen = `${base.slice(0, LIMITS.name - tail.length).trim()}${tail}`;
+      }
+      let id = randomId();
+      while (this.kv.get(`p:${id}`)) id = randomId();
+      const roles = rolesFor(cls, specs).filter((r) => poll.roles.includes(r));
+      const now = Date.now();
+      const person: StoredPerson = {
+        id,
+        name: chosen,
+        key: nameKey(chosen),
+        roles,
+        cls,
+        specs,
+        spec: '',
+        note: '',
+        alts: [],
+        marks: {},
+        tokens: [],
+        discord: { id: actor.id, name: actor.name },
+        created: now,
+        updated: now,
+      };
+      this.kv.put(`p:${id}`, person);
+      return finish(person, `Added **${plain(chosen)}** (${classLabel(cls, specs)})`);
+    };
+
+    if (action.kind === 'joinClass') {
+      const cls = value ?? '';
+      if (!poll.classes.includes(cls)) return done('Pick a class from the list.');
+      if (poll.closed) return done('This poll is closed to new people. Claim your existing name instead, or ask an organizer.');
+      const specs = specsFor(cls);
+      if (specs.length > 0) {
+        return { replace: joinSpecAsk({ poll: poll.id, owner: action.owner, night: action.night, intent: action.intent, cls }) };
+      }
+      return createNew(cls, []);
+    }
+
+    const specs = specsFor(action.cls);
+    const spec = specs[action.specIndex];
+    if (!poll.classes.includes(action.cls) || !spec) return done('That spec isn’t valid. Try again.');
+    return createNew(action.cls, [spec]);
   }
 
   /** Who's coming on a night, linked to Discord: seated, standby and late, for reminders and changes. */
@@ -1245,9 +1408,12 @@ export class PollObject extends DurableObject<Env> {
     const poll = this.poll();
     if (!link || !poll || !botReady(this.env)) return;
     const env = this.env;
+    const emojis = await discord.emojis(env);
     const now = Date.now();
     const dirty = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
     this.kv.delete('bot-dirty');
+    const postNow = (this.kv.get<number>('bot-post-now') ?? 0) > now;
+    this.kv.delete('bot-post-now');
     const all = dirty.has('*');
     let next = Infinity;
     const due = (at: number) => {
@@ -1281,30 +1447,35 @@ export class PollObject extends DurableObject<Env> {
     try {
       for (const r of this.raids()) {
         const { owner } = r;
+        let postedFirst = false;
         for (const n of nightsOf(poll, r, now, 4)) {
           const key = eventKey(owner, n.night);
           seen.add(key);
           const record = this.kv.get<CardRecord>(`c:${key}`);
           if (record?.lost) continue;
+          const isFirstActive = !n.off && !postedFirst;
+          if (!n.off) postedFirst = true;
           await attempt(key, record, async () => {
             if (!record) {
-              // A raid's weekly nights go up the guild's lead time ahead; an event's as soon as it's made.
-              if (n.off || (r.kind !== 'event' && !due(n.start - link.settings.lead * DAY))) return;
-              const card = this.card(owner, n.night);
+              // A raid's weekly nights go up the guild's lead time ahead; an event's (or "post now") right away.
+              if (n.off || (r.kind !== 'event' && !(postNow && isFirstActive) && !due(n.start - link.settings.lead * DAY))) return;
+              const card = this.card(owner, n.night, undefined, emojis);
               if (!card) return;
-              // An event pings as its team's raid does, or the guild's.
-              const ping = pingOf(link.settings, r.kind === 'event' ? (r.team?.id ?? POLL_RAID) : owner);
+              // An event pings and routes to its team's channel/ping, or the guild's default.
+              const targetOwner = r.kind === 'event' ? (r.team?.id ?? POLL_RAID) : owner;
+              const channel = channelOf(link, targetOwner);
+              const ping = pingOf(link.settings, targetOwner);
               const users =
                 ping === 'members'
                   ? (r.seats ? r.seats.members : this.people().map((p) => p.id)).map((id) => this.discordIdOf(id)).filter((u): u is string => Boolean(u))
                   : [];
               const mention = ping === 'none' ? { allowed_mentions: { parse: [] } } : pingFor(ping === 'members' ? '' : ping, users);
-              const sent = await discord.post(env, link.channel, { ...card, ...mention });
-              put(key, { channel: link.channel, message: sent.id, start: n.start, title: title(r, n) });
+              const sent = await discord.post(env, channel, { ...card, ...mention });
+              put(key, { channel, message: sent.id, start: n.start, title: title(r, n) });
               return;
             }
             if (n.off !== (record.gone === 'off') || (record.gone && !n.off) || record.start !== n.start || all || dirty.has(key)) {
-              const card = this.card(owner, n.night);
+              const card = this.card(owner, n.night, undefined, emojis);
               if (card) await discord.edit(env, record.channel, record.message, card);
               const t = title(r, n);
               if (n.off && record.gone !== 'off') {

@@ -215,18 +215,25 @@ export const api = {
       body: JSON.stringify({ absences }),
     });
   },
-  /** Where the bot posts, the guild's choices, the server's roles, and how to add the bot. */
+  /** Where the bot posts, the guild's choices, the server's roles & channels, and how to add the bot. */
   bot(id: string, admin: string) {
-    return call<{ link: BotLink | null; problem: string | null; roles: { id: string; name: string }[]; ready: boolean; invite: string }>(
-      `/api/polls/${id}/bot`,
-      { admin },
-    );
+    return call<{
+      link: BotLink | null;
+      problem: string | null;
+      roles: { id: string; name: string }[];
+      channels: { id: string; name: string }[];
+      ready: boolean;
+      invite: string;
+    }>(`/api/polls/${id}/bot`, { admin });
   },
   botCode(id: string, admin: string) {
     return call<{ code: string }>(`/api/polls/${id}/bot/code`, { method: 'POST', admin });
   },
   botSettings(id: string, admin: string, settings: Partial<BotSettings>) {
     return call<{ link: BotLink }>(`/api/polls/${id}/bot`, { method: 'PUT', admin, body: JSON.stringify(settings) });
+  },
+  botPostNow(id: string, admin: string) {
+    return call<{ ok: true }>(`/api/polls/${id}/bot/post`, { method: 'POST', admin });
   },
   botDisconnect(id: string, admin: string) {
     return call<{ ok: true }>(`/api/polls/${id}/bot`, { method: 'DELETE', admin });
