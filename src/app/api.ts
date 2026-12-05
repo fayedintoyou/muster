@@ -143,7 +143,7 @@ export const api = {
     event: { owner: string; night: string },
     personId: string,
     auth: { token?: string; admin?: string },
-    signup: { status: SignupStatus | null; late?: number; as?: string | null; specs?: string[] | null },
+    signup: { status: SignupStatus | null; late?: number; as?: string | null; specs?: string[] | null; note?: string | null },
   ) {
     return call<PollState>(`/api/polls/${id}/signups/${event.owner}/${event.night}/${personId}`, {
       method: 'PUT',

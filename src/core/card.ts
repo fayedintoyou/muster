@@ -1,6 +1,6 @@
 import type { Alt, Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
-import { type EventSignups, type Roster, type Seats, type Signup, LATE_STEPS, playing, roster } from './signup';
+import { type EventSignups, type Roster, type Seats, type Signup, LATE_STEPS, SIGNUP_NOTE_MAX, playing, roster } from './signup';
 import { classLabel, specsFor } from './classes';
 import { MINUTE } from './time';
 import { formatRange } from './format';
@@ -76,14 +76,15 @@ export type Press =
   | 'usual'
   | 'alt'
   | `alt${string}`
-  | 'main';
+  | 'main'
+  | 'note';
 
 export function customId(poll: string, owner: string, night: string, press: Press): string {
   return `m:${poll}:${owner}:${night}:${press}`;
 }
 
 export function parseCustomId(id: string): { poll: string; owner: string; night: string; press: Press } | null {
-  const m = id.match(/^m:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main)$/);
+  const m = id.match(/^m:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main|note)$/);
   if (!m) return null;
   const press = m[4] as Press;
   if (press.startsWith('late') && press !== 'late' && !LATE_STEPS.includes(Number(press.slice(4)))) return null;
@@ -216,7 +217,13 @@ export function raidCard(input: CardInput): DiscordMessage {
   const byId = new Map(people.map((p) => [p.id, p]));
   const r: Roster = roster(people, input.event, input.raid, team, poll);
   const signups = input.event?.people ?? {};
-  const lateNote = (id: string) => (signups[id]?.status === 'late' ? ` (${signups[id].late}m late)` : '');
+  const extraOf = (id: string, includeLate = true) => {
+    const s = signups[id];
+    const parts: string[] = [];
+    if (includeLate && s?.status === 'late') parts.push(`(${s.late}m late)`);
+    if (s?.note) parts.push(`— *${plain(s.note)}*`);
+    return parts.length ? ` ${parts.join(' ')}` : '';
+  };
   const fields: object[] = [];
   const roles = Object.keys(r.seating.want).length ? Object.keys(r.seating.want) : [...new Set(r.seating.seated.map((x) => x.role))];
   for (const role of roles) {
@@ -225,23 +232,28 @@ export function raidCard(input: CardInput): DiscordMessage {
     const rIcon = emojiTag(emojis, role, ROLE_FALLBACK[role] ?? '');
     fields.push({
       name: `${rIcon ? `${rIcon} ` : ''}${label(role || 'seated')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
-      value: list(seated.map((x) => who(byId.get(x.id), signups[x.id], poll.roles, emojis, lateNote(x.id)))),
+      value: list(seated.map((x) => who(byId.get(x.id), signups[x.id], poll.roles, emojis, extraOf(x.id)))),
       inline: true,
     });
   }
   if (r.standby.length) {
     fields.push({
       name: `🪑 Standby ${r.standby.length}`,
-      value: list(r.standby.map((id) => who(byId.get(id), signups[id], poll.roles, emojis, lateNote(id)))),
+      value: list(r.standby.map((id) => who(byId.get(id), signups[id], poll.roles, emojis, extraOf(id)))),
     });
   }
   if (r.tentative.length) {
     fields.push({
       name: `❓ Maybe ${r.tentative.length}`,
-      value: list(r.tentative.map((id) => who(byId.get(id), signups[id], poll.roles, emojis))),
+      value: list(r.tentative.map((id) => who(byId.get(id), signups[id], poll.roles, emojis, extraOf(id, false)))),
     });
   }
-  if (r.out.length) fields.push({ name: `❌ Out ${r.out.length}`, value: list(r.out.map((id) => plain(byId.get(id)?.name ?? '?'))) });
+  if (r.out.length) {
+    fields.push({
+      name: `❌ Out ${r.out.length}`,
+      value: list(r.out.map((id) => `${plain(byId.get(id)?.name ?? '?')}${extraOf(id, false)}`)),
+    });
+  }
 
   const size = team ? team.size : poll.size;
   const seatedCount = r.seating.seated.length;
@@ -277,6 +289,7 @@ export function raidCard(input: CardInput): DiscordMessage {
         components: [
           { type: BUTTON, style: STYLE.secondary, label: 'change spec', emoji: { name: '🔄' }, custom_id: id('spec') },
           { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
+          { type: BUTTON, style: STYLE.secondary, label: 'add note', emoji: { name: '💬' }, custom_id: id('note') },
         ],
       },
     ],
@@ -418,6 +431,31 @@ export function altAsk(poll: string, owner: string, night: string, main: string,
             custom_id: customId(poll, owner, night, `alt${a.id}`),
           })),
           { type: BUTTON, style: current ? STYLE.secondary : STYLE.success, label: `${main} (main)`.slice(0, 80), custom_id: customId(poll, owner, night, 'main') },
+        ],
+      },
+    ],
+  };
+}
+
+/** Discord modal (type 9) for an optional short note on a night's sign-up. */
+export function noteModal(poll: string, owner: string, night: string, current?: string): object {
+  return {
+    custom_id: customId(poll, owner, night, 'note'),
+    title: 'Sign-up note',
+    components: [
+      {
+        type: ROW,
+        components: [
+          {
+            type: 4,
+            custom_id: 'note',
+            label: 'Note for this raid (leave blank to clear)',
+            style: 1,
+            required: false,
+            max_length: SIGNUP_NOTE_MAX,
+            value: current ?? '',
+            placeholder: 'e.g. can flex heal, hard stop at 11pm, out of town',
+          },
         ],
       },
     ],

@@ -882,6 +882,10 @@ try {
   assert.match(await pug.locator('.team-size').innerText(), /10 players.*open to the guild/);
   await pug.locator('.event-me button:text-is("in")').click();
   await pug.locator('.event-roster :text("Faye")').waitFor();
+  await pug.locator('.signup-note-toggle').click();
+  await pug.locator('.signup-note-form input').fill('can flex heal');
+  await pug.locator('.signup-note-form button[type="submit"]').click();
+  await pug.locator('.event-roster .signup-note:text("can flex heal")').waitFor();
   assert.equal(await p1.locator('#panel-mine').isVisible(), false, 'the events tab shows only the events');
   await shot(p1, '06j-events-phone');
   // Returning with raids scheduled, Bo lands straight on the raids tab.

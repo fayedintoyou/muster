@@ -14,7 +14,7 @@ import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
 import { DEFAULT_SETTINGS, channelOf, validateBotSettings } from './bot';
 import { currentEvents, eventRaid, parseWhen, raidsOf, validateEvent } from './event';
-import { claimSelectId, joinClassId, joinSpecId, onboardAsk, parseOnboardId, raidCard } from './card';
+import { claimSelectId, joinClassId, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
 
 const NY = 'America/New_York';
@@ -604,19 +604,38 @@ describe('discord cards and bot settings', () => {
 
     const card = raidCard({
       poll: { id: 'abcdefgh', title: 'Barrow Deeps', tz: NY, realm: 'America/Chicago', size: 10, makeup: { tank: 2, healer: 3 }, slot: 30, roles: ['tank', 'healer', 'dps'], mode: 'weekly' },
-      people: [{ ...person('p1', {}, ['tank']), cls: 'warrior', specs: ['protection'] }],
+      people: [
+        { ...person('p1', {}, ['tank']), cls: 'warrior', specs: ['protection'] },
+        { ...person('p2', {}, ['dps']), cls: 'mage', specs: ['frost'] },
+      ],
       team: null,
       raid: { start: 'w4/1200', minutes: 180 },
       night: { night: '2026-12-10', start: NOW, end: NOW + 180 * 60_000, off: false },
-      event: { people: { p1: { status: 'in', at: 1 } }, moves: {} },
+      event: { people: { p1: { status: 'in', at: 1, note: 'can flex dps' }, p2: { status: 'out', at: 2, note: 'out of town' } }, moves: {} },
       url: 'https://muster.fayelore.com/e/abcdefgh',
       emojis: { tank: { id: '111', name: 'muster_tank' }, warrior: { id: '222', name: 'muster_warrior' } },
     });
     const json = JSON.stringify(card);
     expect(json).toContain('<:muster_tank:111> Tanks 1/2');
-    expect(json).toContain('<:muster_warrior:222> p1 · warrior');
+    expect(json).toContain('<:muster_warrior:222> p1 · warrior — *can flex dps*');
+    expect(json).toContain('p2 — *out of town*');
     const outBtn = (card.components as { components: { label?: string; style?: number }[] }[])[0].components.find((b) => b.label === 'out');
     expect(outBtn?.style).toBe(2);
+    const noteBtn = (card.components as { components: { label?: string; custom_id?: string }[] }[])[1].components.find((b) => b.label === 'add note');
+    expect(noteBtn?.custom_id && parseCustomId(noteBtn.custom_id)?.press).toBe('note');
+    const modal = noteModal('abcdefgh', 'raid', '2026-12-10', 'can flex dps') as { custom_id: string };
+    expect(parseCustomId(modal.custom_id)?.press).toBe('note');
+
+    const v1 = validateSignup({ status: 'in', note: '  hard stop at 11pm  ' });
+    expect(v1.ok && v1.value?.note).toBe('hard stop at 11pm');
+    if (v1.ok && v1.value) {
+      const s1 = nextSignup(undefined, v1.value, 100);
+      expect(s1.note).toBe('hard stop at 11pm');
+      const s2 = nextSignup(s1, { status: 'tentative' }, 200);
+      expect(s2.note).toBe('hard stop at 11pm');
+      const s3 = nextSignup(s2, { status: 'in', note: null }, 300);
+      expect(s3.note).toBeUndefined();
+    }
   });
 });
 

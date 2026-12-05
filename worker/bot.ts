@@ -10,9 +10,11 @@ import { parseCustomId, parseOnboardId } from '../src/core/card';
 const PING = 1;
 const COMMAND = 2;
 const COMPONENT = 3;
+const MODAL_SUBMIT = 5;
 const PONG = 1;
 const REPLY = 4;
 const UPDATE = 7;
+const MODAL = 9;
 const EPHEMERAL = 64;
 
 function hex(text: string): Uint8Array | null {
@@ -54,6 +56,7 @@ interface Interaction {
     custom_id?: string;
     values?: string[];
     options?: { name: string; value?: string; options?: { name: string; value?: string | number }[] }[];
+    components?: { components?: { custom_id?: string; value?: string }[] }[];
   };
 }
 
@@ -122,6 +125,7 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
     const onboard = parseOnboardId(i.data.custom_id);
     if (onboard) {
       const result = await env.POLLS.getByName(onboard.poll).onboard(actor, onboard, i.data.values?.[0]);
+      if ('modal' in result) return json({ type: MODAL, data: result.modal });
       if ('card' in result) return json({ type: UPDATE, data: result.card });
       if ('replace' in result) return json({ type: UPDATE, data: result.replace });
       return json({ type: REPLY, data: result.reply });
@@ -129,10 +133,20 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
     const parsed = parseCustomId(i.data.custom_id);
     if (!parsed) return say('That button is from an older muster. Open the poll instead.');
     const result = await env.POLLS.getByName(parsed.poll).press(actor, parsed.owner, parsed.night, parsed.press);
+    if ('modal' in result) return json({ type: MODAL, data: result.modal });
     if ('card' in result) return json({ type: UPDATE, data: result.card });
     // A press on someone's own "how late?", "which spec?" or "which character?" row replaces that row.
     if ('replace' in result) return json({ type: UPDATE, data: result.replace });
     return json({ type: REPLY, data: result.reply });
+  }
+
+  if (i.type === MODAL_SUBMIT && i.data?.custom_id) {
+    const parsed = parseCustomId(i.data.custom_id);
+    if (!parsed || parsed.press !== 'note') return say('That form is from an older muster. Try again.');
+    const note = i.data.components?.flatMap((row) => row.components ?? []).find((c) => c.custom_id === 'note')?.value ?? '';
+    const result = await env.POLLS.getByName(parsed.poll).saveSignupNote(actor, parsed.owner, parsed.night, note);
+    if ('reply' in result) return json({ type: REPLY, data: result.reply });
+    return say('Saved.');
   }
 
   return say('muster doesn’t know that one.');

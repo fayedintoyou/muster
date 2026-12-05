@@ -274,7 +274,7 @@ try {
   assert.equal(teamPost.body.content, `<@&${ROLE}>`, 'the new post pings the team’s role');
   assert.deepEqual(teamPost.body.allowed_mentions, { roles: [ROLE] }, 'and only that role');
   const teamButtons = buttonsOf(teamPost.body);
-  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'muster', 'change spec', 'on my alt']);
+  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'muster', 'change spec', 'on my alt', 'add note']);
   assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
   assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
   assert.match(embedText(teamPost), /<t:\d+:F>/, 'times as Discord timestamps');
@@ -457,6 +457,37 @@ try {
   assert.match(shadow.body.data.content, /in on your main, shadow priest/);
   const shadowCard = await waitFor('the card with Bo as shadow', (m) => m.method === 'PATCH' && embedText(m).includes('Barrow Deeps') && embedText(m).includes('shadow'), mark);
   assert.match(embedText(shadowCard), /DPS 1\/5[^}]*Bo · shadow priest/, 'Bo is seated as dps for the night');
+
+  // ---- Optional signup note via Discord modal ----
+  const noteModalRes = await press(BO, pollButton('add note'));
+  assert.equal(noteModalRes.body.type, 9, 'pressing add note opens a Discord modal');
+  mark = sent.length;
+  const noteSave = await interact({
+    type: 5,
+    guild_id: GUILD,
+    channel_id: CHANNEL,
+    member: { user: { id: BO, username: 'bo' } },
+    data: {
+      custom_id: noteModalRes.body.data.custom_id,
+      components: [{ type: 1, components: [{ type: 4, custom_id: 'note', value: 'can flex heal' }] }],
+    },
+  });
+  assert.equal(noteSave.status, 200);
+  assert.match(noteSave.body.data.content, /can flex heal/, 'ephemeral confirmation echoes note');
+  const noteCard = await waitFor('card edited with Bo’s note', (m) => m.method === 'PATCH' && embedText(m).includes('can flex heal'), mark);
+  assert.match(embedText(noteCard), /Bo · shadow priest — \*can flex heal\*/);
+  mark = sent.length;
+  await interact({
+    type: 5,
+    guild_id: GUILD,
+    channel_id: CHANNEL,
+    member: { user: { id: BO, username: 'bo' } },
+    data: {
+      custom_id: noteModalRes.body.data.custom_id,
+      components: [{ type: 1, components: [{ type: 4, custom_id: 'note', value: '' }] }],
+    },
+  });
+  await waitFor('card edited with note cleared', (m) => m.method === 'PATCH' && embedText(m).includes('Barrow Deeps') && !embedText(m).includes('can flex heal'), mark);
   state = await api('GET', `/api/polls/${pollId}`);
   assert.deepEqual(state.signups[`raid/${tomorrow}`].people[bo.person.id].specs, ['shadow'], 'the page sees the spec');
 

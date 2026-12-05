@@ -1144,6 +1144,9 @@ button.row-head:hover { color: var(--lamp); }
 .team-clash { margin-top: 0.8rem; }
 .team-only { color: var(--lamp); }
 .signup-playing { max-width: 100%; }
+.signup-note { color: var(--muted); font-style: italic; }
+.signup-note-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; flex: 1 1 16rem; }
+.signup-note-form input { flex: 1 1 12rem; max-width: 24rem; font-size: 0.9rem; padding: 0.35rem 0.6rem; }
 .team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-top: 1rem; }
 .team-best { margin-top: 1.25rem; }
 .team .raid-banner { margin-top: 1rem; }
