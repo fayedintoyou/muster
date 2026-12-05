@@ -648,26 +648,33 @@ export function PollPage({ id }: { id: string }) {
 
         {activeTab === 'availability' && (
           <div className="avail-section" id="panel-availability" role="tabpanel" aria-labelledby="tab-availability">
-            <div className="segmented avail-switch" role="tablist" aria-label="Availability chart views">
-              {(
-                [
-                  ['mine', 'your times'],
-                  ['group', `everyone (${answeredCount})`],
-                  ['best', 'best times'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  id={`tab-${key}`}
-                  aria-controls={`panel-${key}`}
-                  aria-selected={availView === key}
-                  onClick={() => setAvailView(key)}
-                >
-                  {label}
+            <div className="avail-bar">
+              <div className="segmented avail-switch" role="tablist" aria-label="Availability chart views">
+                {(
+                  [
+                    ['mine', 'your times'],
+                    ['group', `everyone (${answeredCount})`],
+                    ['best', 'best times'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    id={`tab-${key}`}
+                    aria-controls={`panel-${key}`}
+                    aria-selected={availView === key}
+                    onClick={() => setAvailView(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {availView !== 'mine' && me && (
+                <button type="button" className="button small" onClick={() => setAvailView('mine')}>
+                  edit your times
                 </button>
-              ))}
+              )}
             </div>
 
         {/* One view at a time, on every screen: your grid, everyone's, or the best times. */}

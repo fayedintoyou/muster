@@ -1287,8 +1287,8 @@ export class PollObject extends DurableObject<Env> {
       return { modal: noteModal(poll.id, owner, night, before.note) };
     }
     if (press === 'spec') {
-      if (!specsFor(now.cls).length) return say('Pick your class on muster first, then you can change spec here.', open);
-      return { reply: specAsk(poll.id, owner, night, now.cls, before?.specs) };
+      if (!specsFor(now.cls).length) return say('Pick your class on muster first, then you can pick a role or spec here.', open);
+      return { reply: specAsk(poll.id, owner, night, now.cls, before?.specs, emojis) };
     }
     if (press === 'alt') {
       if (!person.alts.length) return say('You haven’t added an alt yet. Add one on muster (under your class), then pick it here.', open);

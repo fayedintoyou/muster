@@ -5,9 +5,10 @@ import type { RaidNight } from '../core/raid';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
 import { LATE_STEPS, SIGNUP_NOTE_MAX, type Move, type Signup, type SignupStatus, type Usually, eventKey, playing, roster } from '../core/signup';
-import { ROLES, classLabel, specsFor } from '../core/classes';
+import { ROLES, classLabel, rolesFor, specsFor } from '../core/classes';
 import { api } from './api';
 import { classStyle } from './ClassPicker';
+import { RoleIcon } from './icons';
 import { AbsencesContext } from './Absences';
 import { Groups } from './Groups';
 
@@ -96,6 +97,42 @@ export function SignupButtons({
             </option>
           ))}
         </select>
+      )}
+      {!compact && (!current || current.status !== 'out') && !current?.as && me.cls && me.specs.length > 1 && (
+        <span className="signup-roles" role="group" aria-label="Sign up as role">
+          <span className="muted">as:</span>
+          {me.specs.map((spec) => {
+            const r = rolesFor(me.cls, [spec]);
+            const primary = r[0] ?? 'dps';
+            const active = Boolean(current) && current?.specs?.length === 1 && current.specs[0] === spec;
+            return (
+              <button
+                key={spec}
+                type="button"
+                className="chip small signup-role-btn"
+                aria-pressed={active}
+                disabled={busy}
+                onClick={() =>
+                  void send(current ? current.status : 'in', current?.late, { as: null, specs: [spec] })
+                }
+              >
+                <RoleIcon role={primary} />
+                {r.length ? `${r.join('/')} · ${spec}` : spec}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className="chip small signup-role-btn"
+            aria-pressed={Boolean(current && current.status !== 'out' && !current.specs?.length)}
+            disabled={busy}
+            onClick={() =>
+              void send(current ? current.status : 'in', current?.late, { as: null, specs: null })
+            }
+          >
+            either
+          </button>
+        </span>
       )}
       {!compact && current && current.status !== 'out' && (me.alts.length > 0 || specsFor(me.cls).length > 0) && (
         <select

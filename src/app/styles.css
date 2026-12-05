@@ -236,7 +236,8 @@ input[aria-invalid='true'] { border-color: var(--accent); }
 .segmented button:hover { color: var(--ink); }
 .segmented button[aria-checked='true'],
 .segmented button[aria-selected='true'] { background: var(--wall-3); color: var(--ink); }
-.avail-switch { margin-bottom: 1.25rem; }
+.avail-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem 1rem; margin-bottom: 1.25rem; }
+.avail-switch { margin-bottom: 0; }
 .segmented button:disabled { opacity: 0.4; cursor: default; }
 
 .chip {
@@ -1314,6 +1315,9 @@ button.row-head:hover { color: var(--lamp); }
 .team-clash { margin-top: 0.8rem; }
 .team-only { color: var(--lamp); }
 .signup-playing { max-width: 100%; }
+.signup-roles { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-family: var(--mono); font-size: 0.75rem; }
+.signup-role-btn { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.9rem; padding: 0.15rem 0.6rem; }
+.signup-role-btn .icon { width: 0.85rem; height: 0.85rem; flex: none; }
 .signup-note { color: var(--muted); font-style: italic; }
 .signup-note-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; flex: 1 1 16rem; }
 .signup-note-form input { flex: 1 1 12rem; max-width: 24rem; font-size: 0.9rem; padding: 0.35rem 0.6rem; }

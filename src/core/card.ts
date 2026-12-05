@@ -1,7 +1,7 @@
 import type { Alt, Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
 import { type EventSignups, type Roster, type Seats, type Signup, LATE_STEPS, SIGNUP_NOTE_MAX, playing, roster } from './signup';
-import { classLabel, specsFor } from './classes';
+import { classLabel, rolesFor, specsFor } from './classes';
 import { MINUTE } from './time';
 import { formatRange } from './format';
 
@@ -287,7 +287,7 @@ export function raidCard(input: CardInput): DiscordMessage {
       {
         type: ROW,
         components: [
-          { type: BUTTON, style: STYLE.secondary, label: 'change spec', emoji: { name: '🔄' }, custom_id: id('spec') },
+          { type: BUTTON, style: STYLE.secondary, label: 'role / spec', emoji: { name: '🔄' }, custom_id: id('spec') },
           { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
           { type: BUTTON, style: STYLE.secondary, label: 'add note', emoji: { name: '💬' }, custom_id: id('note') },
         ],
@@ -397,21 +397,34 @@ export function joinSpecAsk(opts: {
   };
 }
 
-/** "Which spec?", for one night: the character's class's specs, and back to their usual ones. */
-export function specAsk(poll: string, owner: string, night: string, cls: string, current: string[] | undefined): DiscordMessage {
+/** "Which role/spec?", for one night: the character's class's specs with their raid role, plus back to usual. */
+export function specAsk(
+  poll: string,
+  owner: string,
+  night: string,
+  cls: string,
+  current: string[] | undefined,
+  emojis?: EmojiMap,
+): DiscordMessage {
   return {
     flags: EPHEMERAL,
-    content: `Which spec this night, on your ${cls}?`,
+    content: `Which role / spec this night, on your ${cls}?`,
     components: [
       {
         type: ROW,
         components: [
-          ...specsFor(cls).map((spec, i) => ({
-            type: BUTTON,
-            style: current?.length === 1 && current[0] === spec ? STYLE.success : STYLE.primary,
-            label: spec,
-            custom_id: customId(poll, owner, night, `spec${i}`),
-          })),
+          ...specsFor(cls).map((spec, i) => {
+            const roles = rolesFor(cls, [spec]);
+            const primary = roles[0] ?? 'dps';
+            const emoji = componentEmoji(emojis, primary, ROLE_FALLBACK[primary] ?? '');
+            return {
+              type: BUTTON,
+              style: current?.length === 1 && current[0] === spec ? STYLE.success : STYLE.primary,
+              label: roles.length ? `${spec} (${roles.join('/')})` : spec,
+              ...(emoji ? { emoji } : {}),
+              custom_id: customId(poll, owner, night, `spec${i}`),
+            };
+          }),
           { type: BUTTON, style: current?.length ? STYLE.secondary : STYLE.success, label: 'my usual', custom_id: customId(poll, owner, night, 'usual') },
         ],
       },
