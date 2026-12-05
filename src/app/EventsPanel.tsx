@@ -1,12 +1,14 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { Poll, PollState } from '../core/types';
+import { attendanceForWindow, bestWindows } from '../core/best';
+import { buildGrid } from '../core/grid';
 import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../core/event';
 import { type RaidNight, raidCalendar } from '../core/raid';
 import { POLL_RAID, eventKey, roster } from '../core/signup';
 import { formatDate, formatDuration, formatMinute, formatRange, serverTime, weekdayName, zonePlace } from '../core/format';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } from '../core/time';
 import { seatsFor } from '../core/seating';
-import { discordTimestamps } from '../core/occurrence';
+import { discordTimestamps, nextOccurrence } from '../core/occurrence';
 import { api } from './api';
 import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
@@ -50,6 +52,8 @@ export function EventsPanel({
   meId,
   token,
   focusRaid,
+  initialDraft,
+  onDraftConsumed,
   onSignIn,
   onState,
 }: {
@@ -60,10 +64,19 @@ export function EventsPanel({
   meId?: string;
   token?: string;
   focusRaid?: { owner: string; night?: string } | null;
+  initialDraft?: { at: number; minutes: number } | null;
+  onDraftConsumed?: () => void;
   onSignIn?: () => void;
   onState: (state: PollState) => void;
 }) {
-  const [making, setMaking] = useState(false);
+  const [making, setMaking] = useState(Boolean(initialDraft));
+  const [seed, setSeed] = useState<{ at: number; minutes: number } | null>(initialDraft ?? null);
+  useEffect(() => {
+    if (!initialDraft) return;
+    setSeed(initialDraft);
+    setMaking(true);
+    onDraftConsumed?.();
+  }, [initialDraft, onDraftConsumed]);
   const all = raidsOf(state, state.people.map((p) => p.id));
   const now = Date.now();
   const me = state.people.find((p) => p.id === meId);
@@ -107,10 +120,13 @@ export function EventsPanel({
       {admin && making && (
         <section className="team">
           <EventForm
+            key={seed ? `${seed.at}-${seed.minutes}` : 'new'}
             initial={{
               name: '',
-              at: zonedInstant(addDays(today(makeZone), localTime(now, makeZone).minutes < 19 * 60 ? 0 : 1), 20 * 60, makeZone),
-              minutes: poll.length,
+              at:
+                seed?.at ??
+                zonedInstant(addDays(today(makeZone), localTime(now, makeZone).minutes < 19 * 60 ? 0 : 1), 20 * 60, makeZone),
+              minutes: seed?.minutes ?? poll.length,
               size: poll.size,
               makeup: poll.makeup,
               team: null,
@@ -123,11 +139,16 @@ export function EventsPanel({
             poll={poll}
             state={state}
             zone={makeZone}
+            viewerZone={zone}
             submitLabel="make the event"
-            onCancel={() => setMaking(false)}
+            onCancel={() => {
+              setMaking(false);
+              setSeed(null);
+            }}
             onSubmit={async (draft) => {
               onState(await api.saveEvent(poll.id, admin, draft));
               setMaking(false);
+              setSeed(null);
             }}
           />
         </section>
@@ -421,6 +442,7 @@ function EventCard({
           poll={poll}
           state={state}
           zone={makeZone}
+          viewerZone={zone}
           submitLabel="save the event"
           onCancel={() => setEditing(false)}
           onSubmit={async (next) => {
@@ -528,12 +550,22 @@ function EventCard({
   );
 }
 
+const ROLE_SHORT: Record<string, string> = { tank: 'T', healer: 'H', dps: 'D' };
+function roleSummary(roles: Record<string, number>): string {
+  const entries = Object.entries(roles);
+  if (entries.length === 0) return '';
+  return entries
+    .map(([r, n]) => (ROLE_SHORT[r] ? `${n}${ROLE_SHORT[r]}` : `${n} ${r}`))
+    .join(' · ');
+}
+
 /** An event's name, when (in `zone`, the server's), cadence, how long and big, who it's for, and a note. */
 function EventForm({
   initial,
   poll,
   state,
   zone,
+  viewerZone,
   submitLabel,
   onCancel,
   onSubmit,
@@ -542,6 +574,7 @@ function EventForm({
   poll: Poll;
   state: PollState;
   zone: string;
+  viewerZone: string;
   submitLabel: string;
   onCancel: () => void;
   onSubmit: (draft: Draft) => Promise<void>;
@@ -562,6 +595,60 @@ function EventForm({
   const day = parseDate(date);
   const toggleTeam = (teamId: string) =>
     setTeams((list) => (list.includes(teamId) ? list.filter((x) => x !== teamId) : [...list, teamId]));
+
+  const grid = useMemo(() => buildGrid(poll, zone), [poll, zone]);
+  const targetPeople = useMemo(() => {
+    if (teams.length === 0) return state.people;
+    const ids = new Set(teams.flatMap((tid) => state.teams.find((t) => t.id === tid)?.members ?? []));
+    const matched = state.people.filter((p) => ids.has(p.id));
+    return matched.length > 0 ? matched : state.people;
+  }, [teams, state.teams, state.people]);
+  const answeredCount = useMemo(
+    () => targetPeople.filter((p) => Object.keys(p.marks).length > 0).length,
+    [targetPeople],
+  );
+  const audienceLabel = useMemo(() => {
+    if (teams.length === 0) return 'whole guild';
+    const names = teams
+      .map((tid) => state.teams.find((t) => t.id === tid)?.name)
+      .filter((x): x is string => Boolean(x));
+    return names.length > 0 ? names.join(' + ') : 'whole guild';
+  }, [teams, state.teams]);
+
+  const suggestions = useMemo(() => {
+    if (answeredCount < 2) return [];
+    const res = bestWindows(grid, {
+      length: minutes,
+      people: targetPeople,
+      roles: poll.roles,
+      limit: 5,
+      raid: size ? { size, makeup } : undefined,
+    });
+    return res.candidates
+      .map((c) => {
+        const first = grid.columns[c.col].slots[c.first];
+        const at = nextOccurrence(poll, first.key);
+        if (at === null) return null;
+        const end = at + minutes * MINUTE;
+        const lt = localTime(at, zone);
+        return {
+          key: first.key,
+          at,
+          end,
+          date: dateKey(lt),
+          minute: lt.minutes - (lt.minutes % 15),
+          yes: c.yes.length,
+          maybe: c.attend.length - c.yes.length,
+          roles: c.roles,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [answeredCount, grid, minutes, targetPeople, poll, size, makeup, zone]);
+
+  const pickedAttendance = useMemo(() => {
+    if (!day || answeredCount === 0) return null;
+    return attendanceForWindow(poll, grid, targetPeople, zonedInstant(day, minute, zone), minutes);
+  }, [day, answeredCount, poll, grid, targetPeople, minute, zone, minutes]);
 
   return (
     <form
@@ -645,6 +732,57 @@ function EventForm({
             </select>
           </label>
         </div>
+        {pickedAttendance && (
+          <p className="hint event-picked-avail">
+            {pickedAttendance.inGrid ? (
+              <>
+                <strong>{pickedAttendance.yes.length} free</strong>
+                {pickedAttendance.maybe.length > 0 && ` (+${pickedAttendance.maybe.length} maybe)`}
+                {` of ${answeredCount}`}
+                {roleSummary(pickedAttendance.roles) && ` · ${roleSummary(pickedAttendance.roles)}`}
+              </>
+            ) : (
+              'Outside the availability chart’s days or hours.'
+            )}
+          </p>
+        )}
+        {suggestions.length > 0 && (
+          <div className="event-suggest" aria-label="Best times from availability">
+            <p className="event-suggest-head">
+              Best {formatDuration(minutes)} windows ({audienceLabel}) — tap to fill:
+            </p>
+            <div className="event-suggest-list">
+              {suggestions.map((s) => {
+                const lt = localTime(s.at, zone);
+                const active = date === s.date && minute === s.minute;
+                const local = serverTime(viewerZone, zone, s.at, s.end);
+                const roles = roleSummary(s.roles);
+                return (
+                  <button
+                    type="button"
+                    key={s.key}
+                    className="event-suggest-btn"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setDate(s.date);
+                      setMinute(s.minute);
+                    }}
+                  >
+                    <span className="event-suggest-when">
+                      {weekdayName(lt.weekday, 'short')} {formatDate(lt, 'short')} · {formatRange(s.at, s.end, zone)}
+                      {local && <span className="muted"> ({local} local)</span>}
+                    </span>
+                    <span className="event-suggest-stats">
+                      <strong>{s.yes} free</strong>
+                      {s.maybe > 0 && ` (+${s.maybe})`}
+                      {roles && ` · ${roles}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </fieldset>
       <fieldset className="field">
         <legend>How big?</legend>

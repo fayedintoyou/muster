@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bestWindows, sharedSlots, tallySlots } from './best';
+import { attendanceForWindow, bestWindows, sharedSlots, tallySlots } from './best';
 import { buildGrid } from './grid';
 import { nextOccurrence, discordTimestamps } from './occurrence';
 import { slotKeys } from './slots';
@@ -692,5 +692,29 @@ describe('recurring and multi-team events', () => {
     const ct = parseWhen('2026-12-11', '8pm', 'America/Chicago', NOW);
     expect(et.ok && ct.ok).toBe(true);
     if (et.ok && ct.ok) expect(et.value).toBe(ct.value);
+  });
+
+  it('evaluates live attendance and role counts for any proposed event window', () => {
+    const grid = buildGrid(weekly, NY, NOW);
+    const people: Person[] = [
+      person('a', { 'w4/1200': 2, 'w4/1230': 2 }, ['tank']),
+      person('b', { 'w4/1200': 2, 'w4/1230': 1 }, ['healer']),
+      person('c', { 'w4/1200': 2 }, ['dps']),
+    ];
+    // Thu Dec 10, 2026 at 8pm ET (1200 min) for 1 hour (2 slots)
+    const thu8pm = zonedInstant({ y: 2026, m: 12, d: 10 }, 20 * 60, NY);
+    const inside = attendanceForWindow(weekly, grid, people, thu8pm, 60);
+    expect(inside.inGrid).toBe(true);
+    expect(inside.yes.map((p) => p.id)).toEqual(['a']);
+    expect(inside.maybe.map((p) => p.id)).toEqual(['b']);
+    expect(inside.attend.map((p) => p.id)).toEqual(['a', 'b']);
+    expect(inside.yesRoles).toEqual({ tank: 1, healer: 0, dps: 0 });
+    expect(inside.roles).toEqual({ tank: 1, healer: 1, dps: 0 });
+
+    // Mon Dec 7 (not in weekly's Tue/Thu grid)
+    const mon8pm = zonedInstant({ y: 2026, m: 12, d: 7 }, 20 * 60, NY);
+    const outside = attendanceForWindow(weekly, grid, people, mon8pm, 60);
+    expect(outside.inGrid).toBe(false);
+    expect(outside.attend).toEqual([]);
   });
 });
