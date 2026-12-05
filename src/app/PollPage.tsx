@@ -33,7 +33,8 @@ import { useCopied } from './copy';
 import { GLOW_GRADIENT } from './glow';
 import { type Membership, detectedZone, store } from './store';
 
-type Tab = 'mine' | 'group' | 'best' | 'teams' | 'events' | 'organizer';
+type Tab = 'raids' | 'availability' | 'teams' | 'organizer';
+type AvailView = 'mine' | 'group' | 'best';
 type SaveState = 'idle' | 'waiting' | 'saving' | 'saved' | 'error';
 
 const REFRESH_MS = 15_000;
@@ -72,6 +73,7 @@ export function PollPage({ id }: { id: string }) {
     return made;
   });
   const [tab, setTab] = useState<Tab | null>(null);
+  const [availView, setAvailView] = useState<AvailView>('mine');
   // A class just switched to, waiting for its spec before it can save (a class needs one).
   const [classDraft, setClassDraft] = useState<{ cls: string; specs: string[] } | null>(null);
   const [tool, setTool] = useState<Mark>(2);
@@ -225,14 +227,34 @@ export function PollPage({ id }: { id: string }) {
     if (!state || tab) return;
     // Back from linking Discord, you land where you started it.
     const linking = fromDiscord?.outcome === 'linked' || fromDiscord?.outcome === 'taken';
-    setTab(me && Object.keys(me.marks).length > 0 && !linking ? 'group' : 'mine');
+    if (linking) {
+      setTab('availability');
+      setAvailView('mine');
+      return;
+    }
+    const now = Date.now();
+    const hasScheduled =
+      Boolean(state.raid) ||
+      state.teams.some((t) => Boolean(t.raid)) ||
+      state.events.some((e) => e.at + e.minutes * MINUTE >= now);
+    const hasMarks = Boolean(me && Object.keys(me.marks).length > 0);
+    if (me && hasScheduled) {
+      setTab('raids');
+      setAvailView(hasMarks ? 'group' : 'mine');
+    } else if (hasMarks) {
+      setTab('availability');
+      setAvailView('group');
+    } else {
+      setTab('availability');
+      setAvailView('mine');
+    }
   }, [state, me, tab, fromDiscord]);
 
   useEffect(() => {
-    if (!state || me || tab !== 'mine' || tourOffered.current) return;
+    if (!state || me || tab !== 'availability' || availView !== 'mine' || tourOffered.current) return;
     tourOffered.current = true;
     if (!tourSeen()) setTouring(true);
-  }, [state, me, tab]);
+  }, [state, me, tab, availView]);
 
   // Saving: answers save themselves half a second after the last change.
   const pending = useRef<Marks | null>(null);
@@ -316,15 +338,15 @@ export function PollPage({ id }: { id: string }) {
           <Wordmark />
         </header>
         <main className="page narrow">
-          <h1 className="title">{failure.status === 404 ? 'No poll here' : 'Couldn’t open the poll'}</h1>
+          <h1 className="title">{failure.status === 404 ? 'No availability chart here' : 'Couldn’t open the chart'}</h1>
           <p className="lede">
             {failure.status === 404
-              ? 'This poll doesn’t exist, or whoever made it deleted it. Check the link you were sent.'
+              ? 'This availability chart doesn’t exist, or whoever made it deleted it. Check the link you were sent.'
               : failure.message}
           </p>
           <p>
             <a className="button primary" href="/" onClick={(e) => (e.preventDefault(), navigate('/'))}>
-              make a new poll
+              start a new chart
             </a>
           </p>
         </main>
@@ -340,7 +362,7 @@ export function PollPage({ id }: { id: string }) {
         </header>
         <main className="page narrow">
           <p className="loading" role="status">
-            Opening the poll…
+            Opening the chart…
           </p>
         </main>
       </div>
@@ -352,6 +374,7 @@ export function PollPage({ id }: { id: string }) {
   const raids = raidsOf(state, state.people.map((p) => p.id));
   const nowMs = Date.now();
   const comingEvents = raids.filter((r) => r.kind === 'event' && r.event!.at + r.event!.minutes * MINUTE >= nowMs);
+  const scheduledCount = (state.raid ? 1 : 0) + state.teams.filter((t) => Boolean(t.raid)).length + comingEvents.length;
   // Events in the next week that are on, and open to you: a line each at the top, to answer in one tap.
   const soonEvents = comingEvents.filter(
     (r) => !r.event!.off && r.event!.at - nowMs < 7 * 24 * 60 * MINUTE && (!r.seats?.closed || (me && r.seats.members.includes(me.id))),
@@ -364,9 +387,9 @@ export function PollPage({ id }: { id: string }) {
   const onServerTime = Boolean(!allDay && poll.realm && firstSlot && !serverRange);
   const when =
     poll.mode === 'weekly'
-      ? `Every week, ${plural(poll.days.length, allDay ? 'day' : 'night')} to choose from`
-      : `${plural(poll.days.length, 'date')} to choose from`;
-  const activeTab = tab ?? 'mine';
+      ? `Every week, ${plural(poll.days.length, allDay ? 'day' : 'night')}`
+      : `${plural(poll.days.length, 'date')}`;
+  const activeTab = tab ?? 'availability';
   const focusKey = hovered ?? selected;
   const focusSlot = focusKey ? grid.byKey.get(focusKey) : undefined;
   const focusTally = focusKey ? tallies.get(focusKey) : undefined;
@@ -486,7 +509,7 @@ export function PollPage({ id }: { id: string }) {
             {when}, {nightRange} in {zonePlace(zone)} time
             {serverRange ? ` (${serverRange} server time)` : onServerTime ? ', the same as the server' : ''}.{' '}
             <span className="muted">
-              {answeredCount === 0 ? 'No answers yet.' : `${plural(answeredCount, 'person', 'people')} answered.`}
+              {answeredCount === 0 ? 'No one on the chart yet.' : `${plural(answeredCount, 'person', 'people')} on the chart.`}
             </span>
           </p>
           {poll.notes && <p className="poll-notes">{poll.notes}</p>}
@@ -498,21 +521,44 @@ export function PollPage({ id }: { id: string }) {
               </button>
             </p>
           )}
-          {state.teams
-            .filter((t) => t.raid && me && t.members.includes(me.id))
-            .map((t) => {
-              const next = nextRaid(poll, t.raid!);
+          {activeTab !== 'raids' &&
+            state.teams
+              .filter((t) => t.raid && me && t.members.includes(me.id))
+              .map((t) => {
+                const next = nextRaid(poll, t.raid!);
+                return (
+                  <RaidBanner key={t.id} poll={poll} raid={t.raid!} zone={zone} label={`your team, ${t.name}:`} compact>
+                    {next && me && (
+                      <>
+                        {' '}
+                        <SignupButtons
+                          pollId={id}
+                          owner={t.id}
+                          night={next.night}
+                          me={me}
+                          current={state.signups[eventKey(t.id, next.night)]?.people[me.id]}
+                          auth={{ token: membership.token }}
+                          onState={applyState}
+                        />
+                      </>
+                    )}
+                  </RaidBanner>
+                );
+              })}
+          {activeTab !== 'raids' &&
+            soonEvents.map((r) => {
+              const night = r.raid.start.slice(0, 10);
               return (
-                <RaidBanner key={t.id} poll={poll} raid={t.raid!} zone={zone} label={`your team, ${t.name}:`} compact>
-                  {next && me && (
+                <RaidBanner key={r.owner} poll={{ ...poll, mode: 'dates' }} raid={r.raid} zone={zone} label={`${r.name}:`} compact>
+                  {me && (
                     <>
                       {' '}
                       <SignupButtons
                         pollId={id}
-                        owner={t.id}
-                        night={next.night}
+                        owner={r.owner}
+                        night={night}
                         me={me}
-                        current={state.signups[eventKey(t.id, next.night)]?.people[me.id]}
+                        current={state.signups[eventKey(r.owner, night)]?.people[me.id]}
                         auth={{ token: membership.token }}
                         onState={applyState}
                       />
@@ -521,28 +567,7 @@ export function PollPage({ id }: { id: string }) {
                 </RaidBanner>
               );
             })}
-          {soonEvents.map((r) => {
-            const night = r.raid.start.slice(0, 10);
-            return (
-              <RaidBanner key={r.owner} poll={{ ...poll, mode: 'dates' }} raid={r.raid} zone={zone} label={`${r.name}:`} compact>
-                {me && (
-                  <>
-                    {' '}
-                    <SignupButtons
-                      pollId={id}
-                      owner={r.owner}
-                      night={night}
-                      me={me}
-                      current={state.signups[eventKey(r.owner, night)]?.people[me.id]}
-                      auth={{ token: membership.token }}
-                      onState={applyState}
-                    />
-                  </>
-                )}
-              </RaidBanner>
-            );
-          })}
-          {state.raid && (
+          {activeTab !== 'raids' && state.raid && (
             <RaidBanner
               poll={poll}
               raid={state.raid}
@@ -580,7 +605,7 @@ export function PollPage({ id }: { id: string }) {
                 </button>
               </div>
               <p className="hint">
-                To edit this poll from another device, copy the private link from the organizer tab.
+                To manage this schedule from another device, copy the private link from the organizer tab.
               </p>
             </div>
           ) : (
@@ -590,17 +615,15 @@ export function PollPage({ id }: { id: string }) {
           )}
         </section>
 
-        <div className="tabs" role="tablist" aria-label="Poll views">
+        <div className="tabs" role="tablist" aria-label="Schedule views">
           {(
             [
-              ['mine', me ? 'your times' : 'mark your times'],
-              ['group', `everyone (${answeredCount})`],
-              ['best', 'best times'],
+              ...(scheduledCount > 0 || membership.admin
+                ? ([['raids', scheduledCount ? `raids (${scheduledCount})` : 'raids']] as const)
+                : []),
+              ['availability', 'availability'],
               ...(state.teams.length > 0 || membership.admin
                 ? ([['teams', state.teams.length ? `teams (${state.teams.length})` : 'teams']] as const)
-                : []),
-              ...(comingEvents.length > 0 || membership.admin
-                ? ([['events', comingEvents.length ? `events (${comingEvents.length})` : 'events']] as const)
                 : []),
               ...(membership.admin ? ([['organizer', 'organizer']] as const) : []),
             ] as const
@@ -619,8 +642,32 @@ export function PollPage({ id }: { id: string }) {
           ))}
         </div>
 
+        {activeTab === 'availability' && (
+          <div className="avail-section" id="panel-availability" role="tabpanel" aria-labelledby="tab-availability">
+            <div className="segmented avail-switch" role="tablist" aria-label="Availability chart views">
+              {(
+                [
+                  ['mine', me ? 'your times' : 'mark your times'],
+                  ['group', `everyone (${answeredCount})`],
+                  ['best', 'best times'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  id={`tab-${key}`}
+                  aria-controls={`panel-${key}`}
+                  aria-selected={availView === key}
+                  onClick={() => setAvailView(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
         {/* One view at a time, on every screen: your grid, everyone's, or the best times. */}
-        <div className="panels" data-tab={activeTab}>
+        <div className="panels" data-tab={availView}>
           <section className="panel panel-mine" id="panel-mine" role="tabpanel" aria-labelledby="tab-mine">
             <h2 className="panel-heading">Your times</h2>
             {me ? (
@@ -775,7 +822,8 @@ export function PollPage({ id }: { id: string }) {
                       type="button"
                       className="button small"
                       onClick={() => {
-                        setTab('group');
+                        setTab('availability');
+                        setAvailView('group');
                         window.scrollTo(0, 0);
                       }}
                     >
@@ -804,7 +852,8 @@ export function PollPage({ id }: { id: string }) {
                     setState(next);
                     setUnsaved({});
                     setSaveState('saved');
-                    setTab('mine');
+                    setTab('availability');
+                    setAvailView('mine');
                     store.remember(next.poll, Boolean(membership.admin));
                   }}
                 />
@@ -971,6 +1020,22 @@ export function PollPage({ id }: { id: string }) {
             )}
           </section>
         </div>
+          </div>
+        )}
+
+        {activeTab === 'raids' && (
+          <section className="panel panel-raids" id="panel-raids" role="tabpanel" aria-labelledby="tab-raids">
+            <EventsPanel
+              poll={poll}
+              state={state}
+              zone={zone}
+              admin={membership.admin}
+              meId={me?.id}
+              token={membership.token}
+              onState={applyState}
+            />
+          </section>
+        )}
 
         {activeTab === 'teams' && (
           <section className="panel panel-teams" id="panel-teams" role="tabpanel" aria-labelledby="tab-teams">
@@ -983,20 +1048,6 @@ export function PollPage({ id }: { id: string }) {
               meId={me?.id}
               token={membership.token}
               nameOf={nameOf}
-              onState={applyState}
-            />
-          </section>
-        )}
-
-        {activeTab === 'events' && (
-          <section className="panel panel-events" id="panel-events" role="tabpanel" aria-labelledby="tab-events">
-            <EventsPanel
-              poll={poll}
-              state={state}
-              zone={zone}
-              admin={membership.admin}
-              meId={me?.id}
-              token={membership.token}
               onState={applyState}
             />
           </section>

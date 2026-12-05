@@ -172,8 +172,8 @@ export const ANSWER_TOUR: TourStep[] = [
     body: 'Add your character’s name, class and spec, and save. Your times save themselves from then on. Signing in with Discord lets you come back from any device.',
   },
   {
-    target: '.tabs',
+    target: '.avail-switch',
     title: 'See everyone',
-    body: 'Once you’ve answered, everyone shows when the guild is free, and best times finds the nights that fill a raid.',
+    body: 'Once you’ve added your hours, everyone shows the guild’s availability chart, and best times finds the nights that fill a raid.',
   },
 ];

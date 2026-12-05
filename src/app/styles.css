@@ -234,7 +234,9 @@ input[aria-invalid='true'] { border-color: var(--accent); }
   cursor: pointer;
 }
 .segmented button:hover { color: var(--ink); }
-.segmented button[aria-checked='true'] { background: var(--wall-3); color: var(--ink); }
+.segmented button[aria-checked='true'],
+.segmented button[aria-selected='true'] { background: var(--wall-3); color: var(--ink); }
+.avail-switch { margin-bottom: 1.25rem; }
 .segmented button:disabled { opacity: 0.4; cursor: default; }
 
 .chip {
@@ -1045,8 +1047,7 @@ button.row-head:hover { color: var(--lamp); }
   .next-step .button { display: none; }
 }
 
-/* The organizer tab: only for a browser holding the poll's private link. */
-.panels[data-tab='organizer'] { display: none; }
+/* The organizer tab: only for a browser holding the chart's private link. */
 .organizer { max-width: 40rem; }
 .org-section { margin-top: 1.75rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
 .org-title { margin: 0 0 0.6rem; font-size: 1.15rem; font-weight: 400; }
@@ -1125,9 +1126,7 @@ button.row-head:hover { color: var(--lamp); }
 .raid-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-top: 0.9rem; }
 .best-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 
-/* Raid teams, picked from everyone who answered. */
-.panels[data-tab='teams'] { display: none; }
-.panels[data-tab='events'] { display: none; }
+/* Raid teams, picked from everyone on the chart. */
 .teams { display: grid; gap: 2rem; max-width: 44rem; }
 .team { padding-top: 1.2rem; border-top: 1px solid var(--line); }
 .team-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1rem; }

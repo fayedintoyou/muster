@@ -303,7 +303,7 @@ export function onboardAsk(opts: {
         {
           type: SELECT,
           custom_id: claimSelectId(poll, owner, night, intent),
-          placeholder: 'Already on the poll? Claim your name…',
+          placeholder: 'Already on the chart? Claim your name…',
           options: claimable.slice(0, 25).map((p) => {
             const desc = p.cls ? classLabel(p.cls, p.specs) : '';
             const emoji = p.cls ? componentEmoji(emojis, p.cls, CLASS_FALLBACK[p.cls] ?? '') : undefined;
@@ -343,7 +343,7 @@ export function onboardAsk(opts: {
     components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }],
   });
   const intro = claimable.length
-    ? 'muster doesn’t know your Discord account yet. Claim your name from the poll below, or pick your class to join right here—after that, these buttons are one tap.'
+    ? 'muster doesn’t know your Discord account yet. Claim your name from the availability chart below, or pick your class to join right here—after that, these buttons are one tap.'
     : 'muster doesn’t know your Discord account yet. Pick your class below to sign up right here—after that, these buttons are one tap.';
   return {
     flags: EPHEMERAL,

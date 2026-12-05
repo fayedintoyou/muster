@@ -85,6 +85,15 @@ const watch = (page, who) => {
   page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
 };
 const shot = (page, name, fullPage = true) => page.screenshot({ path: `${SHOTS}${name}.png`, fullPage });
+async function goTab(page, tab) {
+  if (tab === 'mine' || tab === 'group' || tab === 'best') {
+    const av = page.locator('#tab-availability');
+    if ((await av.getAttribute('aria-selected')) !== 'true') await av.click();
+    await page.click(`#tab-${tab}`);
+  } else {
+    await page.click(`#tab-${tab}`);
+  }
+}
 
 async function touch(client, type, point) {
   await client.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
@@ -154,7 +163,7 @@ try {
   assert.equal(await p1.locator('.poll-form .class-chip').first().isVisible(), false);
   await p1.click('.poll-form .more summary');
   await p1.click('.poll-form .class-chip:text-is("druid")');
-  await p1.click('button:text("make the poll")');
+  await p1.click('button:text("start the chart")');
   await p1.waitForURL(/\/e\/[a-z0-9]{8}$/);
   const pollUrl = p1.url();
   const pollId = pollUrl.split('/').pop();
@@ -275,10 +284,10 @@ try {
   assert.equal(await p2.locator('.panel-group').isVisible(), false, 'everyone’s grid is its own view');
   assert.equal(await p2.locator('.panel-best').isVisible(), false, 'and best times too');
   await shot(p2, '04a-desk-before-answering', false);
-  await p2.click('.tabs button:text("everyone (1)")');
+  await goTab(p2, 'group');
   assert.ok(await p2.locator('.panel-group .heat .cell').first().isVisible(), 'you can look at everyone’s first');
   assert.equal(await p2.locator('.panel-mine').isVisible(), false, 'without your own grid beside it');
-  await p2.click('.tabs button:text("mark your times")');
+  await goTab(p2, 'mine');
   const rowLabel = await p2.locator('.paint .row-head').first().innerText();
   assert.match(rowLabel, /^02:00/, `Berlin sees the 8pm ET start as 02:00 (got ${rowLabel})`);
   assert.match(await p2.locator('.topbar .zone-current').innerText(), /^Berlin/, 'zones outside the US keep their city');
@@ -355,7 +364,7 @@ try {
     // Back from Discord first: until then the old page's "mark your times" tab matches too.
     await p7.waitForSelector('.notice:has-text("Signed in with Discord")');
     // Someone who has answered opens on everyone's times, as on any return.
-    await p7.click('.tabs button:text-is("your times")');
+    await goTab(p7, 'mine');
     await p7.waitForSelector('.me-line');
     assert.match(await p7.locator('.me-line').innerText(), /Answering as Bo/, 'Discord signs a new device in as Bo');
     assert.match(await p7.locator('.notice').innerText(), /Signed in with Discord/);
@@ -488,27 +497,27 @@ try {
   await p2.locator('.heat .cell[data-key="w4/1290"]').hover();
   await p2.waitForSelector('.slot-detail-head');
   await shot(p2, '04-desk-berlin');
-  await p2.click('.tabs button:text("best times")');
+  await goTab(p2, 'best');
   await shot(p2, '04b-desk-best');
-  await p2.click('.tabs button:text("everyone")');
+  await goTab(p2, 'group');
   // Level 60 or not: Faye ticked it on saving, Bo didn't, so Bo shows as levelling until they tick it.
   assert.equal(await p2.locator('.people-list li', { hasText: 'Faye' }).locator('.levelling').count(), 0, 'a 60 isn’t marked');
   assert.equal(await p2.locator('.people-list li', { hasText: 'Bo' }).locator('.levelling').innerText(), 'levelling', 'not 60 yet shows');
   await p2.locator('.people-list').screenshot({ path: `${SHOTS}04h-desk-levelling.png` });
-  await p2.click('#tab-mine');
+  await goTab(p2, 'mine');
   assert.equal(await p2.locator('.my-level input').isChecked(), false);
   await p2.check('.my-level input');
   await p2.waitForFunction(
     async (url) => (await (await fetch(url)).json()).people.some((p) => p.name === 'Bo' && p.level60 === true),
     `${BASE}/api/polls/${pollId}`,
   );
-  await p2.click('.tabs button:text("everyone")');
+  await goTab(p2, 'group');
   assert.equal(await p2.locator('.people-list li', { hasText: 'Bo' }).locator('.levelling').count(), 0, 'ticked on their own tab later');
 
   // ---- Back on the phone: everyone, then best times ----
   await p1.reload();
   await p1.waitForSelector('.tabs');
-  await p1.click('.tabs button:text("everyone")');
+  await goTab(p1, 'group');
   await tap(p1, cdp, '.heat .cell[data-key="w4/1290"]');
   const detail = await p1.locator('.slot-detail').innerText();
   assert.match(detail, /3 of 4 free/, `slot detail counts (got ${detail})`);
@@ -553,7 +562,7 @@ try {
   assert.equal(await p1.locator('.heat .cell[data-outline]').count(), 0, 'a second tap lets go');
   assert.equal(await p1.locator('.group-hint').innerText(), 'Tap a window to see who’s free.');
 
-  await p1.click('.tabs button:text("best times")');
+  await goTab(p1, 'best');
   await p1.waitForSelector('.best-item');
   const top = await p1.locator('.best-item').first().innerText();
   assert.match(top, /Thursday/, `best window is Thursday (got ${top})`);
@@ -567,9 +576,9 @@ try {
   assert.match(clip, /^\*\*Raid nights\*\* · <t:\d+:F> – <t:\d+:t> \(<t:\d+:R>\)$/, `discord text (got ${clip})`);
 
   // "Must come": only windows with Cy.
-  await p1.click('.tabs button:text("everyone")');
+  await goTab(p1, 'group');
   await p1.locator('.people-list li', { hasText: 'Cy' }).locator('button:text("must come")').click();
-  await p1.click('.tabs button:text("best times")');
+  await goTab(p1, 'best');
   const withCy = await p1.locator('.best-item').allInnerTexts();
   assert.ok(withCy.length > 0 && withCy.every((t) => !/Not free:[^.]*Cy/.test(t)), 'every window includes Cy');
 
@@ -730,7 +739,7 @@ try {
     const d = new Date(Date.now() + days * 86_400_000);
     return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d);
   };
-  await p2.click('.tabs button:text("your times")');
+  await goTab(p2, 'mine');
   await p2.click('.my-away button:text("add dates away")');
   await p2.fill('.my-away-form input[type="date"] >> nth=0', nyDate(0));
   assert.equal(await p2.locator('.my-away-form input[type="date"]').nth(1).inputValue(), nyDate(0), 'the last night follows the first');
@@ -811,17 +820,17 @@ try {
   await t10Maker.locator('.event-roster :text("Bo")').waitFor();
   assert.equal(await t10Maker.locator('.event-line:has-text("away")').count(), 0, 'the organizer sees him seated');
   // A phone's view of adding one.
-  await p1.click('.tabs button:text("your times")');
+  await goTab(p1, 'mine');
   await p1.click('.my-away button:text("add dates away")');
   await p1.locator('.my-away').screenshot({ path: `${SHOTS}06i-away-form-phone.png` });
   await p1.click('.my-away-form button:text("cancel")');
   // And taking it off.
-  await p2.click('.tabs button:text("your times")');
+  await goTab(p2, 'mine');
   await p2.click('.my-away-list li button:text("remove")');
   await p2.waitForSelector('.my-away-list', { state: 'detached' });
 
   // ---- Alts, and a spec for the night: Bo adds a paladin alt and brings it to Thursday 10 ----
-  await p2.click('.tabs button:text("your times")');
+  await goTab(p2, 'mine');
   await p2.click('.my-alts button:text("add an alt")');
   await p2.fill('.alt-form input', 'Bolt');
   await p2.click('.alt-form .class-chip:text-is("paladin")');
@@ -855,7 +864,7 @@ try {
 
   // ---- A one-off event: the maker makes a pug night in two days, 9pm server time ----
   const inTwoDays = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(Date.now() + 2 * 86_400_000);
-  await p1.click('.tabs button:text("events")');
+  await goTab(p1, 'raids');
   await p1.click('.events button:text("new event")');
   const eventForm = p1.locator('.events .team-form');
   await eventForm.locator('input[id^="event-name"]').fill('Pug night');
@@ -873,23 +882,25 @@ try {
   await pug.locator('.event-roster :text("Faye")').waitFor();
   assert.equal(await p1.locator('#panel-mine').isVisible(), false, 'the events tab shows only the events');
   await shot(p1, '06j-events-phone');
-  // Bo answers from the line at the top, as for a raid.
+  // Returning with raids scheduled, Bo lands straight on the raids tab.
   await p2.reload();
-  const pugLine = p2.locator('.raid-line', { hasText: 'Pug night:' });
-  await pugLine.locator('.signup button:text-is("in")').click();
-  await p2.click('.tabs button:text("events (1)")');
+  await p2.locator('.team[aria-label="Pug night"]').waitFor();
+  assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is the default once raids exist');
+  await p2.locator('.team[aria-label="Pug night"] .event-me button:text-is("in")').click();
   await p2.locator('.team[aria-label="Pug night"] .event-roster :text("Bo")').waitFor();
   assert.equal(await p2.locator('.events button:text("new event")').count(), 0, 'only organizers make events');
   assert.equal(await p2.locator('#panel-mine').isVisible(), false, 'on a desktop too');
   await shot(p2, '06k-events-desk');
-  await p2.click('.tabs button:text("everyone")');
+  // Switching to availability still shows the compact Pug night line at the top.
+  await goTab(p2, 'group');
+  await p2.locator('.raid-line', { hasText: 'Pug night:' }).waitFor();
 
   await shot(p2, '07-desk-full');
 
   // ---- The unfurl ----
   const html = await fetch(pollUrl).then((r) => r.text());
   assert.match(html, /<meta property="og:title" content="Raid nights"/);
-  assert.match(html, /4 people answered/);
+  assert.match(html, /4 people on the chart/);
 
   // ---- Home on a desktop ----
   const p3 = await desk.newPage();
@@ -938,7 +949,7 @@ try {
   });
   await p4.reload();
   await p4.waitForSelector('.tabs');
-  await p4.click('.tabs button:text("best times")');
+  await goTab(p4, 'best');
   await p4.waitForSelector('.best-item');
   const grouped = p4.locator('.best-item').first();
   assert.match(await grouped.locator('h3').innerText(), /^Mon, Tue, Wed, Thu and Fri, /, 'the five same nights are one entry');
@@ -965,7 +976,7 @@ try {
   await p4.waitForSelector('.tabs');
 
   // Scrolling down a grid taller than the phone keeps the nights in view, just under the tabs.
-  await p4.click('.tabs button:text("everyone")');
+  await goTab(p4, 'group');
   assert.equal(await p4.locator('.heat-wrap').getAttribute('data-wide'), null, 'seven nights fit the phone across');
   const tabsBottom = (await p4.locator('.tabs').boundingBox()).height;
   await p4.locator('.heat .row-head').last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
@@ -1006,7 +1017,7 @@ try {
     'back at the grid, the trace line isn’t under the tabs',
   );
   await p4.waitForSelector('.heat-glance:not([data-shown])', { state: 'attached' });
-  await p4.click('.tabs button:text("your times")');
+  await goTab(p4, 'mine');
 
   // ---- A raid of 10: everyone takes one seat, in a role they play ----
   const ten = await fetch(`${BASE}/api/polls`, {
@@ -1045,7 +1056,7 @@ try {
   const p9 = await phone.newPage();
   watch(p9, 'phone-wide');
   await p9.goto(`${BASE}/e/${wideRes.id}`);
-  await p9.click('.tabs button:text("everyone")');
+  await goTab(p9, 'group');
   const wideFrame = p9.locator('.heat-wrap');
   await p9.waitForSelector('.heat-wrap[data-wide]');
   assert.ok(await wideFrame.evaluate((e) => e.scrollWidth > e.clientWidth), 'the fortnight scrolls sideways in its frame');
@@ -1060,7 +1071,7 @@ try {
   watch(p6, 'phone-seats');
   await p6.goto(`${BASE}/e/${ten.id}`);
   await p6.waitForSelector('.tabs');
-  await p6.click('.tabs button:text("best times")');
+  await goTab(p6, 'best');
   await p6.waitForSelector('.best-item');
   const seated = p6.locator('.best-item').first();
   assert.match(await seated.locator('.best-count').innerText(), /4\s*\/10\s*seated, needs 2 healers, 4 dps/, 'a window says what the 10 still needs');
@@ -1121,15 +1132,15 @@ try {
   await halRow.locator('.org-do button:text("rename")').click();
   await p1.locator('.org-name', { hasText: 'Halric' }).waitFor();
   // Closed: no one new, but people who've answered still sign in.
-  await p1.click('.org-closed button:text("close to new answers")');
+  await p1.click('.org-closed button:text("close to new people")');
   await p1.locator('.org-status').waitFor();
   const ivy = await joinPoll({ name: 'Ivy', cls: 'rogue', specs: ['combat'] });
   assert.equal(ivy.status, 403, 'a closed poll takes no new answers');
   assert.equal((await ivy.json()).closed, true);
   assert.equal((await joinPoll({ name: 'Halric', claim: true })).status, 201, 'but someone who answered can still sign in');
   await shot(p1, '12-organizer-phone');
-  await p1.click('.org-closed button:text("open to new answers")');
-  await p1.locator('.org-closed button:text("close to new answers")').waitFor();
+  await p1.click('.org-closed button:text("open to new people")');
+  await p1.locator('.org-closed button:text("close to new people")').waitFor();
   assert.equal((await joinPoll({ name: 'Ivy', cls: 'rogue', specs: ['combat'] })).status, 201, 'opened again');
 
   // ---- Officers: picked by the maker from people linked to Discord ----
@@ -1146,11 +1157,11 @@ try {
     await p2.reload();
     await p2.locator('#tab-organizer').click();
     assert.match(await p2.locator('.organizer .hint').first().innerText(), /you’re an officer/);
-    assert.equal(await p2.locator('.organizer :text("delete this poll"), .organizer :text("copy private link"), #org-officers').count(), 0, 'officers can’t delete or pick officers');
-    await p2.click('.org-closed button:text("close to new answers")');
+    assert.equal(await p2.locator('.organizer :text("delete this chart"), .organizer :text("copy private link"), #org-officers').count(), 0, 'officers can’t delete or pick officers');
+    await p2.click('.org-closed button:text("close to new people")');
     await p2.locator('.org-status').waitFor();
-    await p2.click('.org-closed button:text("open to new answers")');
-    await p2.locator('.org-closed button:text("close to new answers")').waitFor();
+    await p2.click('.org-closed button:text("open to new people")');
+    await p2.locator('.org-closed button:text("close to new people")').waitFor();
     const officerToken = await p2.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
     const asOfficer = (method, path, body) =>
       fetch(`${BASE}/api/polls/${pollId}${path}`, {
@@ -1181,7 +1192,7 @@ try {
   await p5.click('.segmented[aria-label="Raid size"] button:text("10 players")');
   assert.equal(await p5.locator('.makeup-rest').innerText(), '5 dps', 'a 10 starts as 2 tanks, 3 healers and 5 dps');
   await shot(p5, '10-dates-form-desk');
-  await p5.click('button:text("make the poll")');
+  await p5.click('button:text("start the chart")');
   await p5.waitForURL(/\/e\/[a-z0-9]{8}$/);
   await p5.waitForSelector('.share-panel');
   const heads = await p5.locator('.paint-wrap .col-head, .join').count();

@@ -23,7 +23,7 @@ export function Home() {
           <div className="hero-text">
             <h1 className="display">Find the night everyone can raid.</h1>
             <p className="lede">
-              Share a poll in Discord. Everyone marks their hours in their own time zone.
+              One living availability chart for your guild. Everyone marks their hours in their own time zone, then signs up for raids in Discord.
             </p>
           </div>
         </section>
@@ -31,12 +31,12 @@ export function Home() {
         <div className="home-body">
         <section className="make" aria-labelledby="make-title">
           <h2 id="make-title" className="section-title">
-            Make a poll
+            Start an availability chart
           </h2>
           <PollForm
             initial={DEFAULT_SETTINGS}
-            submitLabel="make the poll"
-            busyLabel="making it…"
+            submitLabel="start the chart"
+            busyLabel="starting it…"
             onSubmit={async (settings) => {
               const { id, admin } = await api.create(settings);
               store.setMembership(id, { admin });
@@ -50,7 +50,7 @@ export function Home() {
         {recent.length > 0 && (
           <section className="recent" aria-labelledby="recent-title">
             <h2 id="recent-title" className="section-title">
-              Your polls
+              Your charts
             </h2>
             <ul className="recent-list">
               {recent.map((p) => (

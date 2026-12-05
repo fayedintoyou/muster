@@ -88,10 +88,10 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
     if (!i.guild_id || !i.channel_id) return say('Use this in the server channel where raid posts should go.');
     const option = (name: string) => sub?.options?.find((o) => o.name === name)?.value;
     if (sub?.name === 'event') return makeEvent(env, i.guild_id, i.channel_id, option);
-    if (sub?.name !== 'connect') return say('Try `/muster connect` with the code from your poll’s organizer tab.');
+    if (sub?.name !== 'connect') return say('Try `/muster connect` with the code from your guild chart’s organizer tab.');
     const code = String(option('code') ?? '').trim();
     const m = code.match(/^([a-z0-9]{8})-([\w-]{12})$/);
-    if (!m || !ID_PATTERN.test(m[1])) return say('That doesn’t look like a muster code. Copy it again from the poll’s organizer tab.');
+    if (!m || !ID_PATTERN.test(m[1])) return say('That doesn’t look like a muster code. Copy it again from the organizer tab.');
     // Names for the organizer tab. A channel the bot can't see means it can't post there either.
     let guildName = '';
     let channelName = '';
@@ -112,7 +112,7 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
     return json({
       type: REPLY,
       data: {
-        content: `Connected: raid posts for **${result.title.replace(/[*_~`|]/g, '')}** go here. Each night’s post goes up ahead of time with sign-up buttons; change when, reminders and who gets pinged on the poll’s organizer tab.`,
+        content: `Connected: raid posts for **${result.title.replace(/[*_~`|]/g, '')}** go here. Each night’s post goes up ahead of time with sign-up buttons; change timing, channels, reminders and pings on the organizer tab.`,
         allowed_mentions: { parse: [] },
       },
     });
@@ -141,7 +141,7 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
 /** `/muster event`: a one-off event for the poll this server's channel posts for. Its post follows in a moment. */
 async function makeEvent(env: Env, guild: string, channel: string, option: (name: string) => string | number | undefined): Promise<Response> {
   const pollId = await env.GUILDS.getByName(guild).pollFor(channel);
-  if (!pollId) return say('This server isn’t connected to a poll yet. Use `/muster connect` with the code from the poll’s organizer tab first.');
+  if (!pollId) return say('This server isn’t connected to a guild availability chart yet. Use `/muster connect` with the code from the organizer tab first.');
   const text = (name: string) => (option(name) === undefined ? undefined : String(option(name)));
   const number = (name: string) => (option(name) === undefined ? undefined : Number(option(name)));
   const result = await env.POLLS.getByName(pollId).botEvent(guild, {
@@ -158,7 +158,7 @@ async function makeEvent(env: Env, guild: string, channel: string, option: (name
   return json({
     type: REPLY,
     data: {
-      content: `Made **${result.title.replace(/[*_~`|]/g, '')}** for <t:${s}:F> (<t:${s}:R>). Its sign-up post goes up in the raid channel in a moment; change it on the poll’s events tab.`,
+      content: `Made **${result.title.replace(/[*_~`|]/g, '')}** for <t:${s}:F> (<t:${s}:R>). Its sign-up post goes up in the raid channel in a moment; change it on the raids tab.`,
       flags: EPHEMERAL,
       allowed_mentions: { parse: [] },
     },
