@@ -69,6 +69,22 @@ export function PollPage({ id }: { id: string }) {
   });
   const [tab, setTab] = useState<Tab | null>(null);
   const [availView, setAvailView] = useState<AvailView>('mine');
+  const [focusRaid, setFocusRaid] = useState<{ owner: string; night?: string } | null>(() => {
+    const params = new URLSearchParams(location.search);
+    const owner = params.get('raid');
+    const night = params.get('night') ?? undefined;
+    if (owner) return { owner, night };
+    try {
+      const saved = sessionStorage.getItem(`muster:target:${id}`);
+      if (saved) {
+        sessionStorage.removeItem(`muster:target:${id}`);
+        return JSON.parse(saved) as { owner: string; night?: string };
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    return null;
+  });
   // A class just switched to, waiting for its spec before it can save (a class needs one).
   const [classDraft, setClassDraft] = useState<{ cls: string; specs: string[] } | null>(null);
   const [tool, setTool] = useState<Mark>(2);
@@ -223,6 +239,12 @@ export function PollPage({ id }: { id: string }) {
 
   useEffect(() => {
     if (!state || tab) return;
+    // Deep link from a Discord raid card (?raid=...) opens Raids straight away, even when signed out.
+    if (focusRaid) {
+      setTab('raids');
+      setAvailView(me && Object.keys(me.marks).length > 0 ? 'group' : 'mine');
+      return;
+    }
     // Back from linking Discord, you land where you started it.
     const linking = fromDiscord?.outcome === 'linked' || fromDiscord?.outcome === 'taken';
     if (linking) {
@@ -246,7 +268,7 @@ export function PollPage({ id }: { id: string }) {
       setTab('availability');
       setAvailView('mine');
     }
-  }, [state, me, tab, fromDiscord]);
+  }, [state, me, tab, fromDiscord, focusRaid]);
 
   useEffect(() => {
     if (!state || me || tab !== 'availability' || availView !== 'mine' || tourOffered.current) return;
@@ -382,7 +404,7 @@ export function PollPage({ id }: { id: string }) {
     poll.mode === 'weekly'
       ? `Every week, ${plural(poll.days.length, allDay ? 'day' : 'night')}`
       : `${plural(poll.days.length, 'date')}`;
-  const activeTab = tab ?? 'availability';
+  const activeTab = tab ?? (focusRaid ? 'raids' : 'availability');
   const focusKey = hovered ?? selected;
   const focusSlot = focusKey ? grid.byKey.get(focusKey) : undefined;
   const focusTally = focusKey ? tallies.get(focusKey) : undefined;
@@ -549,7 +571,7 @@ export function PollPage({ id }: { id: string }) {
           )}
           {poll.mode === 'weekly' && allDay ? (
             <p className="poll-when">
-              {answeredCount === 0 ? 'No one on the chart yet' : plural(answeredCount, 'person', 'people')}
+              {people.length === 0 ? 'No one on the roster yet' : plural(people.length, 'person', 'people')}
               {state.teams.length > 0 && <> · {plural(state.teams.length, 'team')}</>}
               <span className="muted">
                 {' '}
@@ -629,7 +651,7 @@ export function PollPage({ id }: { id: string }) {
             <div className="segmented avail-switch" role="tablist" aria-label="Availability chart views">
               {(
                 [
-                  ['mine', me ? 'your times' : 'mark your times'],
+                  ['mine', 'your times'],
                   ['group', `everyone (${answeredCount})`],
                   ['best', 'best times'],
                 ] as const
@@ -1014,6 +1036,19 @@ export function PollPage({ id }: { id: string }) {
               admin={membership.admin}
               meId={me?.id}
               token={membership.token}
+              focusRaid={focusRaid}
+              onSignIn={() => {
+                if (focusRaid) {
+                  try {
+                    sessionStorage.setItem(`muster:target:${id}`, JSON.stringify(focusRaid));
+                  } catch {
+                    // Ignore storage errors.
+                  }
+                }
+                setTab('availability');
+                setAvailView('mine');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               onState={applyState}
             />
           </section>
@@ -1028,8 +1063,11 @@ export function PollPage({ id }: { id: string }) {
               zone={zone}
               admin={membership.admin}
               meId={me?.id}
-              token={membership.token}
               nameOf={nameOf}
+              onOpenRaid={(owner) => {
+                setFocusRaid({ owner });
+                setTab('raids');
+              }}
               onState={applyState}
             />
           </section>

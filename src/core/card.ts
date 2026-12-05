@@ -355,9 +355,13 @@ export function onboardAsk(opts: {
     type: ROW,
     components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }],
   });
-  const intro = claimable.length
-    ? 'muster doesn’t know your Discord account yet. Claim your name from the availability chart below, or pick your class to join right here—after that, these buttons are one tap.'
-    : 'muster doesn’t know your Discord account yet. Pick your class below to sign up right here—after that, these buttons are one tap.';
+  const more = claimable.length > 25 ? ' Don’t see your name? Tap **open muster** below to link Discord.' : '';
+  const intro =
+    claimable.length && classes.length
+      ? `muster doesn’t know your Discord account yet. Claim your name from the availability chart below, or pick your class to join right here—after that, these buttons are one tap.${more}`
+      : claimable.length
+        ? `muster doesn’t know your Discord account yet. Claim your name from the roster below to link Discord and sign up—after that, these buttons are one tap.${more}`
+        : 'muster doesn’t know your Discord account yet. Pick your class below to sign up right here—after that, these buttons are one tap.';
   return {
     flags: EPHEMERAL,
     content: intro,

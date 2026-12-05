@@ -9,8 +9,8 @@
   --wall-2: #1a1622;
   --wall-3: #262030;
   --ink: #e9e2d6;
-  --muted: #8f8698;
-  --dim: #5a5262;
+  --muted: #988fa3;
+  --dim: #7f768a;
   --line: rgba(233, 226, 214, 0.08);
   --line-strong: rgba(233, 226, 214, 0.17);
   --brass: rgba(236, 196, 150, 0.62);
@@ -462,7 +462,7 @@ option { background: var(--wall); color: var(--ink); }
   border-radius: 2px 2px 0 0;
   background: var(--night);
   font-family: var(--mono);
-  font-size: 0.5625rem;
+  font-size: 0.6875rem;
   line-height: var(--door-h);
   text-align: center;
   color: var(--muted);
@@ -615,6 +615,12 @@ option { background: var(--wall); color: var(--ink); }
 .panels[data-tab='group'] > :not(.panel-group),
 .panels[data-tab='best'] > :not(.panel-best) { display: none; }
 .panel-heading { display: none; }
+
+@media (max-width: 520px) {
+  .tabs { padding: 0.6rem 0.75rem; gap: 0.1rem; }
+  .tabs button { padding: 0.3rem 0.45rem; font-size: 0.6875rem; letter-spacing: 0.02em; }
+  .avail-switch button { padding: 0.3rem 0.6rem; font-size: 0.6875rem; }
+}
 
 @media (min-width: 960px) {
   .tabs { position: static; margin: 0 0 2rem; padding: 0; gap: 0.5rem; }
@@ -789,7 +795,7 @@ option { background: var(--wall); color: var(--ink); }
 /* Too small to outline: whoever's traced keeps their glow and the rest fades back. */
 .heat-glance-grid > span[data-outline='1'] { opacity: 0.7; }
 .heat-glance-grid > span[data-outline='0'] { opacity: 0.18; }
-.heat-glance-grid > .heat-glance-day { height: auto; font-family: var(--mono); font-size: 0.5625rem; color: var(--muted); text-align: center; line-height: 1.4; }
+.heat-glance-grid > .heat-glance-day { height: auto; font-family: var(--mono); font-size: 0.6875rem; color: var(--muted); text-align: center; line-height: 1.4; }
 @media (max-width: 420px) { .heat-glance { padding-left: 1rem; padding-right: 1rem; } }
 
 /* Back up from the glance: land below the tabs, the trace line in sight. */
@@ -867,7 +873,7 @@ button.row-head:hover { color: var(--lamp); }
   top: calc(-2px - 0.4rem);
   padding: 0 0.35rem;
   font-family: var(--mono);
-  font-size: 0.5625rem;
+  font-size: 0.6875rem;
   line-height: 0.8rem;
   letter-spacing: 0.03em;
   color: var(--moon);
@@ -1155,14 +1161,18 @@ button.row-head:hover { color: var(--lamp); }
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.2rem;
-  padding: 0.25rem 0.65rem;
+  padding: 0.3rem 0.7rem;
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   background: var(--night);
   font-family: var(--mono);
   font-size: 0.75rem;
+  cursor: pointer;
+  text-align: left;
 }
+.team-event-pill:hover { border-color: var(--brass); }
 .team-event-name { color: var(--lamp); }
+.team-role-summary { display: none; }
 .team-roles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1171,9 +1181,29 @@ button.row-head:hover { color: var(--lamp); }
   padding-top: 1rem;
   border-top: 1px solid var(--line);
 }
+.team-roles[data-wide-dps='true'] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.85fr); }
+.team-roles[data-wide-dps='true'] .team-role-col[data-role='dps'] .team-roster {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 1rem;
+}
 @media (max-width: 720px) {
   .team { padding: 1rem 1.05rem; }
-  .team-roles { grid-template-columns: 1fr; gap: 1rem; }
+  .team-role-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.85rem;
+    margin-top: 0.9rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .team-role-short { color: var(--lamp); }
+  .team-roles,
+  .team-roles[data-wide-dps='true'] { grid-template-columns: 1fr; gap: 0.85rem; border-top: 0; padding-top: 0.65rem; margin-top: 0; }
+  .team-roles[data-wide-dps='true'] .team-role-col[data-role='dps'] .team-roster { grid-template-columns: 1fr; }
+  .team-role-col[data-empty='true'] { display: none; }
 }
 .team-role-col { min-width: 0; }
 .team-role-head {
@@ -1188,7 +1218,7 @@ button.row-head:hover { color: var(--lamp); }
   text-transform: uppercase;
   color: var(--muted);
 }
-.team-role-head .icon { width: 0.95rem; height: 0.95rem; color: var(--lamp); flex: none; }
+.team-role-head .icon { width: 0.95rem; height: 0.95rem; color: var(--muted); flex: none; }
 .team-role-count { margin-left: auto; color: #d7cfc3; }
 .team-role-empty { margin: 0; color: var(--dim); font-family: var(--mono); font-size: 0.8125rem; }
 .team-roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
@@ -1196,7 +1226,71 @@ button.row-head:hover { color: var(--lamp); }
 .roster-icon { flex: none; margin-top: 0.2rem; display: inline-flex; }
 .roster-icon .icon { width: 0.95rem; height: 0.95rem; }
 .roster-entry { display: grid; gap: 0.05rem; min-width: 0; line-height: 1.3; }
+.roster-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; }
+.flex-tag {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  color: var(--moon);
+  background: var(--moon-soft);
+  padding: 0.02rem 0.38rem;
+  border-radius: 3px;
+}
 .roster-entry .class-name { font-family: var(--mono); font-size: 0.75rem; }
+.team-pick-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.6rem 0 0.25rem;
+}
+.team-pick-filter input { flex: 1 1 12rem; max-width: 18rem; font-size: 0.875rem; padding: 0.35rem 0.65rem; }
+.week-strip {
+  padding: 0.9rem 1.2rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--wall);
+}
+.week-strip-head {
+  margin: 0 0 0.65rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.week-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.55rem; }
+.week-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--line);
+}
+.week-row:first-child { padding-top: 0; border-top: 0; }
+.week-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.65rem; text-decoration: none; }
+.week-info:hover .week-name { color: var(--lamp); }
+.week-name { font-weight: 500; }
+.week-meta { font-family: var(--mono); font-size: 0.75rem; }
+.raid-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin-top: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.event-nights button[data-off='true'] { text-decoration: line-through; opacity: 0.65; }
+.event-groups-details { margin-top: 0.35rem; }
+.event-groups-details summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.event-groups-details summary:hover { color: var(--lamp); }
 .unassigned-pool {
   padding: 0.9rem 1.25rem;
   border: 1px dashed var(--line-strong);
