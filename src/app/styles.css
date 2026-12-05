@@ -1134,24 +1134,102 @@ button.row-head:hover { color: var(--lamp); }
 .best-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 
 /* Raid teams, picked from everyone on the chart. */
-.teams { display: grid; gap: 2rem; max-width: 44rem; }
-.team { padding-top: 1.2rem; border-top: 1px solid var(--line); }
-.team-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1rem; }
-.team-head h3 { margin: 0; font-size: 1.4rem; font-weight: 400; }
+.teams, .events { display: grid; gap: 1.4rem; max-width: 64rem; }
+.events > .button, .teams > .button { justify-self: start; }
+.teams-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.25rem; }
+.teams-summary { margin: 0; font-family: var(--mono); font-size: 0.8125rem; color: #d7cfc3; }
+.team {
+  padding: 1.25rem 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--floor);
+}
+.team-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.team-title-block { min-width: 0; flex: 1 1 20rem; }
+.team-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.9rem; }
+.team-head h3 { margin: 0; font-size: 1.45rem; font-weight: 400; }
 .team-size { margin: 0; color: var(--muted); font-family: var(--mono); font-size: 0.75rem; }
-.team-roster { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.3rem; }
-.team-roster li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.75rem; }
+.team-events { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.85rem; }
+.team-event-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--night);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+.team-event-name { color: var(--lamp); }
+.team-roles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.1rem 1.5rem;
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 720px) {
+  .team { padding: 1rem 1.05rem; }
+  .team-roles { grid-template-columns: 1fr; gap: 1rem; }
+}
+.team-role-col { min-width: 0; }
+.team-role-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.55rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.team-role-head .icon { width: 0.95rem; height: 0.95rem; color: var(--lamp); flex: none; }
+.team-role-count { margin-left: auto; color: #d7cfc3; }
+.team-role-empty { margin: 0; color: var(--dim); font-family: var(--mono); font-size: 0.8125rem; }
+.team-roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.team-roster li, .unassigned-list li { display: flex; align-items: flex-start; gap: 0.5rem; min-width: 0; }
+.roster-icon { flex: none; margin-top: 0.2rem; display: inline-flex; }
+.roster-icon .icon { width: 0.95rem; height: 0.95rem; }
+.roster-entry { display: grid; gap: 0.05rem; min-width: 0; line-height: 1.3; }
+.roster-entry .class-name { font-family: var(--mono); font-size: 0.75rem; }
+.unassigned-pool {
+  padding: 0.9rem 1.25rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+}
+.unassigned-pool summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.unassigned-pool summary:hover { color: var(--lamp); }
+.unassigned-list {
+  list-style: none;
+  margin: 0.9rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.65rem 1.25rem;
+}
 .team-clash { margin-top: 0.8rem; }
 .team-only { color: var(--lamp); }
 .signup-playing { max-width: 100%; }
 .signup-note { color: var(--muted); font-style: italic; }
 .signup-note-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; flex: 1 1 16rem; }
 .signup-note-form input { flex: 1 1 12rem; max-width: 24rem; font-size: 0.9rem; padding: 0.35rem 0.6rem; }
-.team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-top: 1rem; }
+.team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.85rem; }
+.team-top .team-actions { margin-top: 0.1rem; }
+.team > .team-actions, .team-form .team-actions { margin-top: 1rem; }
 .team-best { margin-top: 1.25rem; }
 .team .raid-banner { margin-top: 1rem; }
-.team-form { display: grid; gap: 0.25rem; }
-.team-pick { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.15rem; }
+.team-form { display: grid; gap: 0.25rem; max-width: 52rem; }
+.team-pick { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 0.15rem 1.5rem; }
 .team-pick li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.2rem 1rem; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
 .team-pick .person-meta { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; font-family: var(--mono); font-size: 0.75rem; }
 
