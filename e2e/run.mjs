@@ -893,8 +893,11 @@ try {
   await pug.waitFor();
   assert.match(await pug.locator('.raid-when').innerText(), /10pm–12am Eastern time \(9–11pm server\)/, 'New York sees it an hour later than server time');
   assert.match(await pug.locator('.team-size').innerText(), /10 players.*open to the guild/);
-  await pug.locator('.event-me button:text-is("in")').click();
-  await pug.locator('.event-roster :text("Faye")').waitFor();
+  // Dual-spec player (Faye: protection / retribution) can sign up directly as a specific role in one tap.
+  await pug.locator('.signup-role-btn', { hasText: 'dps · retribution' }).click();
+  await pug.locator('.event-roster li:has-text("dps") :text("Faye")').waitFor();
+  await pug.locator('.signup-role-btn', { hasText: 'tank · protection' }).click();
+  await pug.locator('.event-roster li:has-text("tank") :text("Faye")').waitFor();
   await pug.locator('.signup-note-toggle').click();
   await pug.locator('.signup-note-form input').fill('can flex heal');
   await pug.locator('.signup-note-form button[type="submit"]').click();

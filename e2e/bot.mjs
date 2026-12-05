@@ -274,7 +274,7 @@ try {
   assert.equal(teamPost.body.content, `<@&${ROLE}>`, 'the new post pings the team’s role');
   assert.deepEqual(teamPost.body.allowed_mentions, { roles: [ROLE] }, 'and only that role');
   const teamButtons = buttonsOf(teamPost.body);
-  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'muster', 'change spec', 'on my alt', 'add note']);
+  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'muster', 'role / spec', 'on my alt', 'add note']);
   assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
   assert.match(teamPost.body.embeds[0].url, new RegExp(`\\?raid=${team.id}&night=${tomorrow}$`), 'card links directly to the raid and night');
   assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
@@ -449,9 +449,13 @@ try {
 
   // ---- Change spec for a night: Bo, a holy priest, plays shadow ----
   const pollButton = (label) => buttonsOf(pollPost.body).find((b) => b.label === label).custom_id;
-  const specs = await press(BO, pollButton('change spec'));
+  const specs = await press(BO, pollButton('role / spec'));
   assert.equal(specs.body.data.flags, 64, 'which spec is asked privately');
-  assert.deepEqual(buttonsOf(specs.body.data).map((b) => b.label), ['discipline', 'holy', 'shadow', 'my usual'], 'the priest’s specs');
+  assert.deepEqual(
+    buttonsOf(specs.body.data).map((b) => b.label),
+    ['discipline (healer)', 'holy (healer)', 'shadow (dps)', 'my usual'],
+    'the priest’s specs with their raid roles',
+  );
   mark = sent.length;
   const shadow = await press(BO, buttonsOf(specs.body.data)[2].custom_id);
   assert.equal(shadow.body.type, 7, 'the private row is replaced');
@@ -517,8 +521,8 @@ try {
 
   // Ana removes the alt: what she says next is on her main, and "out" still works.
   await api('PUT', `/api/polls/${pollId}/people/${ana.person.id}`, { alts: [] }, { authorization: `Bearer ${ana.token}` });
-  const anaSpecs = await press(ANA, pollButton('change spec'));
-  const fury = buttonsOf(anaSpecs.body.data).find((b) => b.label === 'fury');
+  const anaSpecs = await press(ANA, pollButton('role / spec'));
+  const fury = buttonsOf(anaSpecs.body.data).find((b) => b.label === 'fury (dps)');
   assert.match((await press(ANA, fury.custom_id)).body.data.content, /on your main, fury warrior/, 'a spec, after the alt she was on is gone');
   assert.deepEqual((await api('GET', `/api/polls/${pollId}`)).signups[`raid/${tomorrow}`].people[ana.person.id].specs, ['fury']);
   assert.equal((await press(ANA, pollButton('out'))).body.type, 7, 'and out');
