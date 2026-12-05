@@ -12,6 +12,8 @@ import { raidsClash, teamClashes, validateTeam } from './team';
 import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
+import { DEFAULT_SETTINGS, channelOf, validateBotSettings } from './bot';
+import { claimSelectId, joinClassId, joinSpecId, onboardAsk, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
 
 const NY = 'America/New_York';
@@ -547,5 +549,70 @@ describe('groups', () => {
   it('hints at the group-only things a group has', () => {
     expect(groupHints(['priest', 'warrior', 'shaman'])).toEqual(['totems', 'priest']);
     expect(groupHints(['rogue', 'mage'])).toEqual([]);
+  });
+});
+
+describe('discord cards and bot settings', () => {
+  it('validates per-raid channel overrides and falls back to the default channel', () => {
+    const owners = new Set(['raid', 'team1']);
+    const r = validateBotSettings({ channels: { team1: '900000000000000099' } }, owners, DEFAULT_SETTINGS);
+    expect(r.ok && r.value.channels).toEqual({ team1: '900000000000000099' });
+    if (r.ok) {
+      expect(channelOf({ channel: '900000000000000002', settings: r.value }, 'team1')).toBe('900000000000000099');
+      expect(channelOf({ channel: '900000000000000002', settings: r.value }, 'raid')).toBe('900000000000000002');
+    }
+    expect(validateBotSettings({ channels: { team1: 'bad' } }, owners, DEFAULT_SETTINGS).ok).toBe(false);
+    const cleared = validateBotSettings({ channels: { team1: 'default' } }, owners, { ...DEFAULT_SETTINGS, channels: { team1: '900000000000000099' } });
+    expect(cleared.ok && cleared.value.channels).toEqual({});
+  });
+
+  it('round-trips walk-up onboarding custom ids and renders emojis on cards', () => {
+    expect(parseOnboardId(claimSelectId('abcdefgh', 'team1', '2026-12-09', 'in'))).toEqual({
+      kind: 'claim',
+      poll: 'abcdefgh',
+      owner: 'team1',
+      night: '2026-12-09',
+      intent: 'in',
+    });
+    expect(parseOnboardId(joinClassId('abcdefgh', 'raid', '2026-12-09', 'late'))).toEqual({
+      kind: 'joinClass',
+      poll: 'abcdefgh',
+      owner: 'raid',
+      night: '2026-12-09',
+      intent: 'late',
+    });
+    expect(parseOnboardId(joinSpecId('abcdefgh', 'raid', '2026-12-09', 'in', 'paladin', 2))).toEqual({
+      kind: 'joinSpec',
+      poll: 'abcdefgh',
+      owner: 'raid',
+      night: '2026-12-09',
+      intent: 'in',
+      cls: 'paladin',
+      specIndex: 2,
+    });
+    const ask = onboardAsk({
+      poll: 'abcdefgh',
+      owner: 'raid',
+      night: '2026-12-09',
+      intent: 'in',
+      url: 'https://muster.fayelore.com/e/abcdefgh',
+      claimable: [{ id: 'p1', name: 'Gwaka', cls: 'warrior', specs: ['protection'] }],
+      classes: ['warrior', 'paladin'],
+    });
+    expect(ask.components).toHaveLength(3);
+
+    const card = raidCard({
+      poll: { id: 'abcdefgh', title: 'Barrow Deeps', tz: NY, realm: 'America/Chicago', size: 10, makeup: { tank: 2, healer: 3 }, slot: 30, roles: ['tank', 'healer', 'dps'], mode: 'weekly' },
+      people: [{ ...person('p1', {}, ['tank']), cls: 'warrior', specs: ['protection'] }],
+      team: null,
+      raid: { start: 'w4/1200', minutes: 180 },
+      night: { night: '2026-12-10', start: NOW, end: NOW + 180 * 60_000, off: false },
+      event: { people: { p1: { status: 'in', at: 1 } }, moves: {} },
+      url: 'https://muster.fayelore.com/e/abcdefgh',
+      emojis: { tank: { id: '111', name: 'muster_tank' }, warrior: { id: '222', name: 'muster_warrior' } },
+    });
+    const json = JSON.stringify(card);
+    expect(json).toContain('<:muster_tank:111> Tanks 1/2');
+    expect(json).toContain('<:muster_warrior:222> p1 · warrior');
   });
 });

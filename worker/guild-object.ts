@@ -8,10 +8,11 @@ export class GuildObject extends DurableObject<Env> {
     return this.ctx.storage.kv;
   }
 
-  async link(channel: string, poll: string): Promise<void> {
-    // One channel per poll: connecting it elsewhere moves it.
+  async link(channels: string | string[], poll: string): Promise<void> {
+    const list = Array.isArray(channels) ? [...new Set(channels.filter(Boolean))] : [channels];
+    // Replace this poll's channel list: connecting elsewhere or changing team channels stays in sync.
     for (const [k, v] of this.kv.list<string>({ prefix: 'ch:' })) if (v === poll) this.kv.delete(k);
-    this.kv.put(`ch:${channel}`, poll);
+    for (const channel of list) this.kv.put(`ch:${channel}`, poll);
   }
 
   async unlink(poll: string): Promise<void> {

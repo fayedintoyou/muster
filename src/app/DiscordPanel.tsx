@@ -80,6 +80,11 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
               setInfo({ ...info, link: next });
             })
           }
+          onPostNow={() =>
+            run(async () => {
+              await api.botPostNow(poll.id, admin);
+            })
+          }
           onDisconnect={() =>
             run(async () => {
               await api.botDisconnect(poll.id, admin);
@@ -144,6 +149,7 @@ function Connected({
   state,
   busy,
   onChange,
+  onPostNow,
   onDisconnect,
 }: {
   link: BotLink;
@@ -151,15 +157,18 @@ function Connected({
   state: PollState;
   busy: boolean;
   onChange: (settings: Partial<BotLink['settings']>) => void;
+  onPostNow: () => Promise<void>;
   onDisconnect: () => void;
 }) {
   const [leaving, setLeaving] = useState(false);
+  const [posted, setPosted] = useState(false);
   const s = link.settings;
   const raids = [
     ...(state.raid ? [{ owner: POLL_RAID, name: state.poll.title }] : []),
     ...state.teams.map((t) => ({ owner: t.id, name: t.name })),
   ];
   const linkedCount = state.people.filter((p) => p.discord).length;
+  const unlinked = state.people.filter((p) => !p.discord);
 
   return (
     <>
@@ -169,8 +178,13 @@ function Connected({
       </p>
       <p className="hint">
         {plural(linkedCount, 'person', 'people')} here {linkedCount === 1 ? 'is' : 'are'} linked to Discord, so their
-        taps sign them up. Anyone else who taps is shown how to link.
+        taps sign them up in one click. Anyone else can claim their name or pick a class right from a raid post.
       </p>
+      {unlinked.length > 0 && (
+        <p className="hint">
+          Not linked yet ({unlinked.length}): {unlinked.map((p) => p.name).join(', ')}.
+        </p>
+      )}
       {info.problem && (
         <p className="error" role="alert">
           Discord said: {info.problem}
@@ -208,24 +222,62 @@ function Connected({
           </select>
         </label>
         {raids.map((r) => (
-          <label key={r.owner}>
-            <span>New posts for {r.name} ping</span>
-            <select
-              value={pingOf(s, r.owner)}
-              disabled={busy}
-              onChange={(e) => onChange({ pings: { [r.owner]: e.target.value } })}
-            >
-              <option value="members">{r.owner === POLL_RAID ? 'everyone here on Discord' : 'the team’s people on Discord'}</option>
-              {info.roles.map((role) => (
-                <option key={role.id} value={role.id}>
-                  @{role.name}
-                </option>
-              ))}
-              <option value="none">no one</option>
-            </select>
-          </label>
+          <div key={r.owner} className="org-bot-raid">
+            <label>
+              <span>New posts for {r.name} ping</span>
+              <select
+                value={pingOf(s, r.owner)}
+                disabled={busy}
+                onChange={(e) => onChange({ pings: { [r.owner]: e.target.value } })}
+              >
+                <option value="members">{r.owner === POLL_RAID ? 'everyone here on Discord' : 'the team’s people on Discord'}</option>
+                {info.roles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    @{role.name}
+                  </option>
+                ))}
+                <option value="none">no one</option>
+              </select>
+            </label>
+            {info.channels.length > 1 && (
+              <label>
+                <span>Channel for {r.name}</span>
+                <select
+                  value={s.channels?.[r.owner] ?? 'default'}
+                  disabled={busy}
+                  onChange={(e) => onChange({ channels: { [r.owner]: e.target.value } })}
+                >
+                  <option value="default">#{link.channelName || 'default'} (default)</option>
+                  {info.channels
+                    .filter((ch) => ch.id !== link.channel)
+                    .map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        #{ch.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </div>
         ))}
       </div>
+      {raids.length > 0 && (
+        <p className="org-actions">
+          <button
+            type="button"
+            className="button small"
+            disabled={busy}
+            onClick={() => {
+              void onPostNow().then(() => {
+                setPosted(true);
+                window.setTimeout(() => setPosted(false), 2500);
+              });
+            }}
+          >
+            {posted ? 'posted' : 'post next raid nights now'}
+          </button>
+        </p>
+      )}
       <p className="org-do">
         {leaving ? (
           <>

@@ -23,12 +23,43 @@ export interface DiscordMessage {
 export const EPHEMERAL = 64;
 
 const BUTTON = 2;
+const SELECT = 3;
 const ROW = 1;
 const STYLE = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const;
+
+/** Custom Discord Application Emojis keyed by class or role name ('paladin', 'tank', …). */
+export type EmojiMap = Record<string, { id: string; name: string }>;
+
+const ROLE_FALLBACK: Record<string, string> = { tank: '🛡️', healer: '💚', dps: '⚔️' };
+const CLASS_FALLBACK: Record<string, string> = {
+  warrior: '⚔️',
+  paladin: '🔨',
+  hunter: '🏹',
+  rogue: '🗡️',
+  priest: '✨',
+  shaman: '⚡',
+  mage: '❄️',
+  warlock: '🔥',
+  druid: '🌿',
+};
+
+function emojiTag(emojis: EmojiMap | undefined, key: string, fallback = ''): string {
+  const custom = emojis?.[key];
+  if (custom) return `<:${custom.name}:${custom.id}>`;
+  return fallback;
+}
+
+function componentEmoji(emojis: EmojiMap | undefined, key: string, fallback = ''): { id: string; name: string } | { name: string } | undefined {
+  const custom = emojis?.[key];
+  if (custom) return { id: custom.id, name: custom.name };
+  return fallback ? { name: fallback } : undefined;
+}
 
 /** The lamp colour from the page, for the card's edge; dim once a night is called off. */
 const LAMP = 0xf2c46d;
 const DIM = 0x5b6170;
+
+export type OnboardIntent = 'in' | 'late' | 'tentative' | 'out';
 
 /**
  * What a button does: sign up (in, late, tentative, out); late by so many minutes; ask which spec, then
@@ -59,6 +90,49 @@ export function parseCustomId(id: string): { poll: string; owner: string; night:
   return { poll: m[1], owner: m[2], night: m[3], press };
 }
 
+export function claimSelectId(poll: string, owner: string, night: string, intent: OnboardIntent): string {
+  return `c:${poll}:${owner}:${night}:${intent}`;
+}
+
+export function joinClassId(poll: string, owner: string, night: string, intent: OnboardIntent): string {
+  return `j:${poll}:${owner}:${night}:${intent}`;
+}
+
+export function joinSpecId(poll: string, owner: string, night: string, intent: OnboardIntent, cls: string, specIndex: number): string {
+  return `s:${poll}:${owner}:${night}:${intent}:${cls}:${specIndex}`;
+}
+
+export type OnboardAction =
+  | { kind: 'claim'; poll: string; owner: string; night: string; intent: OnboardIntent }
+  | { kind: 'joinClass'; poll: string; owner: string; night: string; intent: OnboardIntent }
+  | { kind: 'joinSpec'; poll: string; owner: string; night: string; intent: OnboardIntent; cls: string; specIndex: number };
+
+export function parseOnboardId(id: string): OnboardAction | null {
+  const cj = id.match(/^([cj]):([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out)$/);
+  if (cj) {
+    return {
+      kind: cj[1] === 'c' ? 'claim' : 'joinClass',
+      poll: cj[2],
+      owner: cj[3],
+      night: cj[4],
+      intent: cj[5] as OnboardIntent,
+    };
+  }
+  const s = id.match(/^s:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out):([a-z0-9 -]{1,16}):(\d)$/);
+  if (s) {
+    return {
+      kind: 'joinSpec',
+      poll: s[1],
+      owner: s[2],
+      night: s[3],
+      intent: s[4] as OnboardIntent,
+      cls: s[5],
+      specIndex: Number(s[6]),
+    };
+  }
+  return null;
+}
+
 /** Names that can't break out of Discord's markdown. */
 export function plain(text: string): string {
   return text.replace(/[\\*_~`|>#@[\]()<:]/g, '').trim() || '?';
@@ -67,13 +141,14 @@ export function plain(text: string): string {
 const ROLE_LABEL: Record<string, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS' };
 const label = (role: string) => ROLE_LABEL[role] ?? role.charAt(0).toUpperCase() + role.slice(1);
 
-/** "Faye · priest", "Alty (Faye) · holy paladin": an alt says whose it is, and a spec for the night shows. */
-function who(p: Person | undefined, signup: Signup | undefined, roles: string[], extra = ''): string {
+/** "🔨 Faye · paladin", "Alty (Faye) · holy paladin": class icon + name + class/spec. */
+function who(p: Person | undefined, signup: Signup | undefined, roles: string[], emojis?: EmojiMap, extra = ''): string {
   if (!p) return '?';
   const now = playing(p, signup, roles);
   const name = now.alt ? `${plain(now.name)} (${plain(p.name)})` : plain(p.name);
   const cls = now.changed ? classLabel(now.cls, now.specs) : now.cls;
-  return `${name}${cls ? ` · ${cls}` : ''}${extra}`;
+  const icon = now.cls ? emojiTag(emojis, now.cls, CLASS_FALLBACK[now.cls] ?? '') : '';
+  return `${icon ? `${icon} ` : ''}${name}${cls ? ` · ${cls}` : ''}${extra}`;
 }
 
 /** A list for one field, kept under Discord's 1024 characters. */
@@ -104,6 +179,8 @@ export interface CardInput {
   url: string;
   /** A night no longer on: called off, or the raid moved or unlocked. */
   gone?: 'off' | 'moved';
+  /** Optional custom Discord Application Emojis for roles and classes. */
+  emojis?: EmojiMap;
 }
 
 export function cardTitle(input: Pick<CardInput, 'poll' | 'team' | 'night'>): string {
@@ -114,7 +191,7 @@ export function cardTitle(input: Pick<CardInput, 'poll' | 'team' | 'night'>): st
 }
 
 export function raidCard(input: CardInput): DiscordMessage {
-  const { poll, people, team, night, url } = input;
+  const { poll, people, team, night, url, emojis } = input;
   const s = Math.floor(night.start / 1000);
   const e = Math.floor(night.end / 1000);
   const server = poll.realm ? ` · ${formatRange(night.start, night.end, poll.realm, true)} server time` : '';
@@ -145,19 +222,26 @@ export function raidCard(input: CardInput): DiscordMessage {
   for (const role of roles) {
     const seated = r.seating.seated.filter((x) => x.role === role);
     const want = r.seating.want[role];
+    const rIcon = emojiTag(emojis, role, ROLE_FALLBACK[role] ?? '');
     fields.push({
-      name: `${label(role || 'seated')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
-      value: list(seated.map((x) => who(byId.get(x.id), signups[x.id], poll.roles, lateNote(x.id)))),
+      name: `${rIcon ? `${rIcon} ` : ''}${label(role || 'seated')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
+      value: list(seated.map((x) => who(byId.get(x.id), signups[x.id], poll.roles, emojis, lateNote(x.id)))),
       inline: true,
     });
   }
   if (r.standby.length) {
-    fields.push({ name: `Standby ${r.standby.length}`, value: list(r.standby.map((id) => who(byId.get(id), signups[id], poll.roles, lateNote(id)))) });
+    fields.push({
+      name: `🪑 Standby ${r.standby.length}`,
+      value: list(r.standby.map((id) => who(byId.get(id), signups[id], poll.roles, emojis, lateNote(id)))),
+    });
   }
   if (r.tentative.length) {
-    fields.push({ name: `Maybe ${r.tentative.length}`, value: list(r.tentative.map((id) => who(byId.get(id), signups[id], poll.roles))) });
+    fields.push({
+      name: `❓ Maybe ${r.tentative.length}`,
+      value: list(r.tentative.map((id) => who(byId.get(id), signups[id], poll.roles, emojis))),
+    });
   }
-  if (r.out.length) fields.push({ name: `Out ${r.out.length}`, value: list(r.out.map((id) => plain(byId.get(id)?.name ?? '?'))) });
+  if (r.out.length) fields.push({ name: `❌ Out ${r.out.length}`, value: list(r.out.map((id) => plain(byId.get(id)?.name ?? '?'))) });
 
   const size = team ? team.size : poll.size;
   const seatedCount = r.seating.seated.length;
@@ -181,21 +265,118 @@ export function raidCard(input: CardInput): DiscordMessage {
       {
         type: ROW,
         components: [
-          { type: BUTTON, style: STYLE.success, label: 'in', custom_id: id('in') },
-          { type: BUTTON, style: STYLE.primary, label: 'late', custom_id: id('late') },
-          { type: BUTTON, style: STYLE.secondary, label: 'maybe', custom_id: id('tentative') },
-          { type: BUTTON, style: STYLE.danger, label: 'out', custom_id: id('out') },
+          { type: BUTTON, style: STYLE.success, label: 'in', emoji: { name: '✅' }, custom_id: id('in') },
+          { type: BUTTON, style: STYLE.primary, label: 'late', emoji: { name: '⏰' }, custom_id: id('late') },
+          { type: BUTTON, style: STYLE.secondary, label: 'maybe', emoji: { name: '❓' }, custom_id: id('tentative') },
+          { type: BUTTON, style: STYLE.danger, label: 'out', emoji: { name: '❌' }, custom_id: id('out') },
           { type: BUTTON, style: STYLE.link, label: 'muster', url },
         ],
       },
       {
         type: ROW,
         components: [
-          { type: BUTTON, style: STYLE.secondary, label: 'change spec', custom_id: id('spec') },
-          { type: BUTTON, style: STYLE.secondary, label: 'on my alt', custom_id: id('alt') },
+          { type: BUTTON, style: STYLE.secondary, label: 'change spec', emoji: { name: '🔄' }, custom_id: id('spec') },
+          { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
         ],
       },
     ],
+  };
+}
+
+/** First tap from someone Discord hasn't linked yet: claim an unlinked name on the poll, or pick class to join here. */
+export function onboardAsk(opts: {
+  poll: string;
+  owner: string;
+  night: string;
+  intent: OnboardIntent;
+  url: string;
+  claimable: Pick<Person, 'id' | 'name' | 'cls' | 'specs'>[];
+  classes: string[];
+  emojis?: EmojiMap;
+}): DiscordMessage {
+  const { poll, owner, night, intent, url, claimable, classes, emojis } = opts;
+  const components: object[] = [];
+  if (claimable.length > 0) {
+    components.push({
+      type: ROW,
+      components: [
+        {
+          type: SELECT,
+          custom_id: claimSelectId(poll, owner, night, intent),
+          placeholder: 'Already on the poll? Claim your name…',
+          options: claimable.slice(0, 25).map((p) => {
+            const desc = p.cls ? classLabel(p.cls, p.specs) : '';
+            const emoji = p.cls ? componentEmoji(emojis, p.cls, CLASS_FALLBACK[p.cls] ?? '') : undefined;
+            return {
+              label: plain(p.name).slice(0, 100),
+              value: p.id,
+              ...(desc ? { description: desc.slice(0, 100) } : {}),
+              ...(emoji ? { emoji } : {}),
+            };
+          }),
+        },
+      ],
+    });
+  }
+  if (classes.length > 0) {
+    components.push({
+      type: ROW,
+      components: [
+        {
+          type: SELECT,
+          custom_id: joinClassId(poll, owner, night, intent),
+          placeholder: claimable.length ? 'New here? Pick your class to sign up…' : 'Pick your class to sign up…',
+          options: classes.slice(0, 25).map((cls) => {
+            const emoji = componentEmoji(emojis, cls, CLASS_FALLBACK[cls] ?? '');
+            return {
+              label: cls.slice(0, 100),
+              value: cls,
+              ...(emoji ? { emoji } : {}),
+            };
+          }),
+        },
+      ],
+    });
+  }
+  components.push({
+    type: ROW,
+    components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }],
+  });
+  const intro = claimable.length
+    ? 'muster doesn’t know your Discord account yet. Claim your name from the poll below, or pick your class to join right here—after that, these buttons are one tap.'
+    : 'muster doesn’t know your Discord account yet. Pick your class below to sign up right here—after that, these buttons are one tap.';
+  return {
+    flags: EPHEMERAL,
+    content: intro,
+    components,
+    allowed_mentions: { parse: [] },
+  };
+}
+
+/** Second step when someone new joins from Discord: pick their spec. */
+export function joinSpecAsk(opts: {
+  poll: string;
+  owner: string;
+  night: string;
+  intent: OnboardIntent;
+  cls: string;
+}): DiscordMessage {
+  const { poll, owner, night, intent, cls } = opts;
+  return {
+    flags: EPHEMERAL,
+    content: `Which spec on your ${cls}?`,
+    components: [
+      {
+        type: ROW,
+        components: specsFor(cls).map((spec, i) => ({
+          type: BUTTON,
+          style: STYLE.primary,
+          label: spec,
+          custom_id: joinSpecId(poll, owner, night, intent, cls, i),
+        })),
+      },
+    ],
+    allowed_mentions: { parse: [] },
   };
 }
 

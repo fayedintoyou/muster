@@ -1,7 +1,7 @@
 import { ID_PATTERN } from './crypto';
 import { auth, error, fromFailure, json } from './http';
 import { botReady, discord } from './discord-api';
-import { parseCustomId } from '../src/core/card';
+import { parseCustomId, parseOnboardId } from '../src/core/card';
 
 // Discord sends slash commands and button presses here as web requests (POST /discord/interactions), so no
 // bot program has to keep running. Each request is signed with the app's Ed25519 key, checked against the
@@ -37,17 +37,31 @@ async function verified(env: Env, request: Request, body: string): Promise<boole
 
 const say = (content: string) => json({ type: REPLY, data: { content, flags: EPHEMERAL, allowed_mentions: { parse: [] } } });
 
+interface InteractionUser {
+  id: string;
+  username?: string;
+  global_name?: string | null;
+}
+
 interface Interaction {
   type: number;
   guild_id?: string;
   channel_id?: string;
-  member?: { user?: { id: string } };
-  user?: { id: string };
+  member?: { nick?: string | null; user?: InteractionUser };
+  user?: InteractionUser;
   data?: {
     name?: string;
     custom_id?: string;
+    values?: string[];
     options?: { name: string; value?: string; options?: { name: string; value?: string | number }[] }[];
   };
+}
+
+function actorOf(i: Interaction): { id: string; name: string } | null {
+  const u = i.member?.user ?? i.user;
+  if (!u?.id) return null;
+  const name = (i.member?.nick || u.global_name || u.username || 'Raider').trim();
+  return { id: u.id, name };
 }
 
 function origin(env: Env, url: URL): string {
@@ -65,8 +79,9 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
     return error(400, 'Expected JSON.');
   }
   if (i.type === PING) return json({ type: PONG });
-  const user = i.member?.user?.id ?? i.user?.id;
-  if (!user) return say('Something went wrong. Try again.');
+  const actor = actorOf(i);
+  if (!actor) return say('Something went wrong. Try again.');
+  const user = actor.id;
 
   if (i.type === COMMAND && i.data?.name === 'muster') {
     const sub = i.data.options?.[0];
@@ -104,9 +119,16 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
   }
 
   if (i.type === COMPONENT && i.data?.custom_id) {
+    const onboard = parseOnboardId(i.data.custom_id);
+    if (onboard) {
+      const result = await env.POLLS.getByName(onboard.poll).onboard(actor, onboard, i.data.values?.[0]);
+      if ('card' in result) return json({ type: UPDATE, data: result.card });
+      if ('replace' in result) return json({ type: UPDATE, data: result.replace });
+      return json({ type: REPLY, data: result.reply });
+    }
     const parsed = parseCustomId(i.data.custom_id);
     if (!parsed) return say('That button is from an older muster. Open the poll instead.');
-    const result = await env.POLLS.getByName(parsed.poll).press(user, parsed.owner, parsed.night, parsed.press);
+    const result = await env.POLLS.getByName(parsed.poll).press(actor, parsed.owner, parsed.night, parsed.press);
     if ('card' in result) return json({ type: UPDATE, data: result.card });
     // A press on someone's own "how late?", "which spec?" or "which character?" row replaces that row.
     if ('replace' in result) return json({ type: UPDATE, data: result.replace });
@@ -153,23 +175,35 @@ export async function botApi(request: Request, env: Env, id: string, rest: strin
       const info = await poll.botInfo(admin);
       if (!info.ok) return fromFailure(info);
       let roles: { id: string; name: string }[] = [];
+      let channels: { id: string; name: string }[] = [];
       if (info.link && botReady(env)) {
-        try {
-          roles = (await discord.roles(env, info.link.guild))
+        const [rList, cList] = await Promise.all([
+          discord.roles(env, info.link.guild).catch(() => null),
+          discord.channels(env, info.link.guild).catch(() => null),
+        ]);
+        if (rList) {
+          roles = rList
             .filter((r) => !r.managed && r.id !== info.link!.guild)
             .sort((a, b) => b.position - a.position)
             .map((r) => ({ id: r.id, name: r.name }));
-        } catch {
-          // The roles are a convenience: without them, pings still go to the raid's people.
+        }
+        if (cList) {
+          channels = cList
+            .filter((c) => c.type === 0 || c.type === 5)
+            .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+            .map((c) => ({ id: c.id, name: c.name ?? c.id }));
         }
       }
-      return json({ link: info.link, problem: info.problem, roles, ready: botReady(env), invite: invite(env) });
+      return json({ link: info.link, problem: info.problem, roles, channels, ready: botReady(env), invite: invite(env) });
     }
     if (method === 'PUT') {
       const input = await body();
       if (input instanceof Response) return input;
       const result = await poll.botSettings(admin, input);
-      return result.ok ? json({ link: result.link }) : fromFailure(result);
+      if (!result.ok) return fromFailure(result);
+      const allChannels = [result.link.channel, ...Object.values(result.link.settings.channels ?? {})];
+      await env.GUILDS.getByName(result.link.guild).link(allChannels, id);
+      return json({ link: result.link });
     }
     if (method === 'DELETE') {
       const result = await poll.botDisconnect(admin);
@@ -182,6 +216,10 @@ export async function botApi(request: Request, env: Env, id: string, rest: strin
   if (rest.length === 1 && rest[0] === 'code' && method === 'POST') {
     const result = await poll.botCode(admin);
     return result.ok ? json({ code: result.code }) : fromFailure(result);
+  }
+  if (rest.length === 1 && rest[0] === 'post' && method === 'POST') {
+    const result = await poll.botPostNow(admin);
+    return result.ok ? json({ ok: true }) : fromFailure(result);
   }
   return error(404, 'Not found.');
 }
