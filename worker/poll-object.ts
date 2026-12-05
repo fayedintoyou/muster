@@ -4,7 +4,7 @@ import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
 import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
-import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, nightsOf, parseWhen, raidsOf, validateEvent } from '../src/core/event';
+import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseWhen, raidsOf, validateEvent } from '../src/core/event';
 import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
 import { addDays, dateKey, today } from '../src/core/time';
@@ -753,9 +753,21 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put('teams', teams.filter((t) => t.id !== teamId));
     const { [teamId]: _gone, ...layouts } = this.kv.get<Record<string, Groups>>('layouts') ?? {};
     this.kv.put('layouts', layouts);
-    // Its events stay on, for the guild.
+    // Its events stay on, for any remaining teams or the guild.
     const events = this.events();
-    if (events.some((o) => o.team === teamId)) this.kv.put('events', events.map((o) => (o.team === teamId ? { ...o, team: null } : o)));
+    if (events.some((o) => eventTeamIds(o).includes(teamId))) {
+      this.kv.put(
+        'events',
+        events.map((o) => {
+          const ids = eventTeamIds(o).filter((x) => x !== teamId);
+          if (ids.length === eventTeamIds(o).length) return o;
+          const next: OneOff = { ...o, team: ids[0] ?? null };
+          if (ids.length > 1) next.teams = ids;
+          else delete next.teams;
+          return next;
+        }),
+      );
+    }
     this.bump();
     this.touch();
     return { ok: true, state: this.state()! };
@@ -953,10 +965,12 @@ export class PollObject extends DurableObject<Env> {
   }
 
   private putEvent(eventId: string | undefined, input: unknown): Outcome<{ id: string; event: OneOff }> {
-    if (!this.poll()) return fail(404, 'This poll doesn’t exist.');
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This poll doesn’t exist.');
     const teams = this.teams();
     const events = currentEvents(this.events());
-    const checked = validateEvent(input, new Set(teams.map((t) => t.id)), Date.now(), events.find((o) => o.id === eventId)?.at);
+    const existing = eventId !== undefined ? events.find((o) => o.id === eventId) : undefined;
+    const checked = validateEvent(input, new Set(teams.map((t) => t.id)), Date.now(), existing?.at);
     if (!checked.ok) return fail(400, checked.error);
     let id = eventId;
     if (id === undefined) {
@@ -965,10 +979,34 @@ export class PollObject extends DurableObject<Env> {
       id = randomId(6);
       while (used.has(id)) id = randomId(6);
       events.push({ id, ...checked.value, version: 1 });
+      if (checked.value.repeat === 'weekly' && this.bot()) {
+        const postOwners = new Set(this.kv.get<string[]>('bot-post-owners') ?? []);
+        postOwners.add(id);
+        this.kv.put('bot-post-owners', [...postOwners]);
+      }
     } else {
       const i = events.findIndex((o) => o.id === eventId);
       if (i < 0) return fail(404, 'That event doesn’t exist any more.');
-      events[i] = { ...events[i], ...checked.value, version: events[i].version + 1 };
+      const prev = events[i];
+      const next: OneOff = { id: prev.id, ...checked.value, version: prev.version + 1 };
+      // Moving a one-off event to a new date carries its sign-ups and groups over to the new night.
+      if (!prev.repeat && !next.repeat) {
+        const oldNight = eventRaid(prev, poll.tz).start.slice(0, 10);
+        const newNight = eventRaid(next, poll.tz).start.slice(0, 10);
+        if (oldNight !== newNight) {
+          const oldSignups = this.kv.get<EventSignups>(`s:${id}/${oldNight}`);
+          if (oldSignups && !this.kv.get(`s:${id}/${newNight}`)) {
+            this.kv.put(`s:${id}/${newNight}`, oldSignups);
+            this.kv.delete(`s:${id}/${oldNight}`);
+          }
+          const oldGroups = this.kv.get<Groups>(`g:${id}/${oldNight}`);
+          if (oldGroups && !this.kv.get(`g:${id}/${newNight}`)) {
+            this.kv.put(`g:${id}/${newNight}`, oldGroups);
+            this.kv.delete(`g:${id}/${oldNight}`);
+          }
+        }
+      }
+      events[i] = next;
     }
     this.kv.put('events', events);
     this.bump();
@@ -978,23 +1016,26 @@ export class PollObject extends DurableObject<Env> {
 
   /**
    * `/muster event` in the server's connected channel. Discord's own command permissions said who may; the
-   * event is the guild's unless a team is named. Its post goes up straight away.
+   * event is the guild's unless one or more teams are named. Its post goes up straight away.
    */
   async botEvent(
     guild: string,
-    input: { name: string; date: string; time: string; minutes?: number; size?: number; team?: string; note?: string },
+    input: { name: string; date: string; time: string; minutes?: number; size?: number; team?: string; repeat?: 'weekly'; note?: string },
   ): Promise<Outcome<{ event: OneOff; title: string }>> {
     const poll = this.poll();
     const link = this.bot();
-    if (!poll || !link || link.guild !== guild) return fail(404, 'This server isn’t connected to a poll. Connect one with `/muster connect` first.');
+    if (!poll || !link || link.guild !== guild) return fail(404, 'This server isn’t connected to a guild availability chart. Connect one with `/muster connect` first.');
     const zone = poll.realm || poll.tz;
     const at = parseWhen(input.date, input.time, zone);
     if (!at.ok) return fail(400, at.error);
-    let team: string | null = null;
+    const linkedTeams: string[] = [];
     if (input.team) {
-      const named = this.teams().find((t) => t.name.toLowerCase() === input.team!.trim().toLowerCase());
-      if (!named) return fail(400, `There’s no team called “${input.team.trim()}”. Teams: ${this.teams().map((t) => t.name).join(', ') || 'none yet'}.`);
-      team = named.id;
+      const allTeams = this.teams();
+      for (const rawName of input.team.split(',').map((s) => s.trim()).filter(Boolean)) {
+        const named = allTeams.find((t) => t.name.toLowerCase() === rawName.toLowerCase());
+        if (!named) return fail(400, `There’s no team called “${rawName}”. Teams: ${allTeams.map((t) => t.name).join(', ') || 'none yet'}.`);
+        if (!linkedTeams.includes(named.id)) linkedTeams.push(named.id);
+      }
     }
     const size = input.size ?? poll.size;
     const result = this.putEvent(undefined, {
@@ -1003,7 +1044,9 @@ export class PollObject extends DurableObject<Env> {
       minutes: input.minutes ?? poll.length,
       size,
       makeup: size === poll.size ? poll.makeup : usualMakeup(size),
-      team,
+      team: linkedTeams[0] ?? null,
+      teams: linkedTeams,
+      repeat: input.repeat,
       note: input.note ?? '',
     });
     if (!result.ok) return result;
@@ -1041,7 +1084,12 @@ export class PollObject extends DurableObject<Env> {
   /** The lines a card shows under its time: who an event is for, and its note. */
   private detail(r: RaidOf, poll: Poll): string[] | undefined {
     if (r.kind !== 'event' || !r.event) return r.kind === 'team' && poll.title !== r.name ? [poll.title] : undefined;
-    const lines = [r.team ? `For ${r.team.name}${r.team.closed ? ' only' : ', then the guild'}` : 'Open to the guild'];
+    const teams = r.teams && r.teams.length > 0 ? r.teams : r.team ? [r.team] : [];
+    const who =
+      teams.length > 0
+        ? `For ${teams.length === 1 ? teams[0].name : `${teams.slice(0, -1).map((t) => t.name).join(', ')} & ${teams[teams.length - 1].name}`}${r.seats?.closed ? ' only' : ', then the guild'}`
+        : 'Open to the guild';
+    const lines = [r.mode === 'weekly' ? `Every week · ${who}` : who];
     if (r.event.note) lines.push(r.event.note);
     return lines;
   }
@@ -1414,6 +1462,8 @@ export class PollObject extends DurableObject<Env> {
     this.kv.delete('bot-dirty');
     const postNow = (this.kv.get<number>('bot-post-now') ?? 0) > now;
     this.kv.delete('bot-post-now');
+    const postOwners = new Set(this.kv.get<string[]>('bot-post-owners') ?? []);
+    this.kv.delete('bot-post-owners');
     const all = dirty.has('*');
     let next = Infinity;
     const due = (at: number) => {
@@ -1421,6 +1471,7 @@ export class PollObject extends DurableObject<Env> {
       return at <= now;
     };
     const seen = new Set<string>();
+    const activeOwners = new Set<string>();
     const title = (r: RaidOf, night: RaidNight) => cardTitle({ poll, team: r.seats, night });
     // Each wait on Discord lets other changes in. If Discord was disconnected or moved to another channel
     // meanwhile, this run stops without writing: the new link has its own alarm.
@@ -1447,6 +1498,7 @@ export class PollObject extends DurableObject<Env> {
     try {
       for (const r of this.raids()) {
         const { owner } = r;
+        activeOwners.add(owner);
         let postedFirst = false;
         for (const n of nightsOf(poll, r, now, 4)) {
           const key = eventKey(owner, n.night);
@@ -1457,8 +1509,9 @@ export class PollObject extends DurableObject<Env> {
           if (!n.off) postedFirst = true;
           await attempt(key, record, async () => {
             if (!record) {
-              // A raid's weekly nights go up the guild's lead time ahead; an event's (or "post now") right away.
-              if (n.off || (r.kind !== 'event' && !(postNow && isFirstActive) && !due(n.start - link.settings.lead * DAY))) return;
+              // Weekly nights go up the guild's lead time ahead; one-off events (and newly created/post-now nights) right away.
+              const immediate = (r.kind === 'event' && r.mode === 'dates') || ((postNow || postOwners.has(owner)) && isFirstActive);
+              if (n.off || (!immediate && !due(n.start - link.settings.lead * DAY))) return;
               const card = this.card(owner, n.night, undefined, emojis);
               if (!card) return;
               // An event pings and routes to its team's channel/ping, or the guild's default.
@@ -1523,8 +1576,9 @@ export class PollObject extends DurableObject<Env> {
         }
       }
 
-      // Cards for nights no longer any raid's: unlocked, a team removed, or moved to another night. A night
-      // that has started has simply come and gone, and drops out of the raid's coming nights on its own.
+      // Cards for nights no longer any raid's: unlocked, deleted, or moved to another night. Delete the old
+      // Discord post cleanly so the channel doesn't collect stale tombstones; only notify if the raid was taken
+      // down (a moved raid already posted its updated card above).
       const from = dateKey(addDays(today(poll.tz), -1));
       for (const [k, record] of this.kv.list<CardRecord>({ prefix: 'c:' })) {
         const key = k.slice(2);
@@ -1532,13 +1586,20 @@ export class PollObject extends DurableObject<Env> {
         if (seen.has(key) || record.gone || record.lost || night < from || record.start <= now) continue;
         const owner = key.slice(0, key.indexOf('/'));
         await attempt(key, record, async () => {
-          await discord.edit(env, record.channel, record.message, this.goneCard(owner, night, record));
-          const t =
-            record.title ??
-            cardTitle({ poll, team: this.teams().find((x) => x.id === owner) ?? null, night: { night, start: record.start, end: record.start, off: true } });
-          const msg = notice(`**${t}** is no longer on: the raid has a new time, or was taken down. See muster for what’s next.`, this.comingUsers(owner, night));
-          if (msg) await discord.post(env, record.channel, msg);
-          put(key, { ...record, gone: 'moved' });
+          try {
+            await discord.remove(env, record.channel, record.message);
+          } catch (e) {
+            if (!(e instanceof DiscordError && e.status === 404)) throw e;
+          }
+          if (!activeOwners.has(owner)) {
+            const t =
+              record.title ??
+              cardTitle({ poll, team: this.teams().find((x) => x.id === owner) ?? null, night: { night, start: record.start, end: record.start, off: true } });
+            const msg = notice(`**${t}** is no longer on: the raid was taken down. See muster for what’s next.`, this.comingUsers(owner, night));
+            if (msg) await discord.post(env, record.channel, msg);
+          }
+          if (!live()) throw new Unlinked();
+          this.kv.delete(k);
         });
       }
 
@@ -1558,23 +1619,6 @@ export class PollObject extends DurableObject<Env> {
     if (this.kv.get('bot-dirty') || this.kv.get('bot-outbox')) next = Math.min(next, Date.now() + 1500);
     if (failed.size) this.kv.put('bot-dirty', [...new Set([...(this.kv.get<string[]>('bot-dirty') ?? []), ...failed])]);
     await this.ctx.storage.setAlarm(next);
-  }
-
-  /** A card for a night that's gone, built from what's left: the raid may not exist any more. */
-  private goneCard(owner: string, night: string, record: CardRecord): DiscordMessage {
-    const poll = this.poll()!;
-    const team = this.raids().find((r) => r.owner === owner)?.seats ?? null;
-    return raidCard({
-      poll,
-      people: [],
-      team,
-      title: record.title,
-      raid: { start: '', minutes: 0 },
-      night: { night, start: record.start, end: record.start, off: true },
-      event: undefined,
-      url: this.url(),
-      gone: 'moved',
-    });
   }
 
   /** An organizer's seat or bench, told privately to whoever it moved. */

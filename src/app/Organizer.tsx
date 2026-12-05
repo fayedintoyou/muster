@@ -36,6 +36,8 @@ export function Organizer({
   const { poll, people } = state;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [title, setTitle] = useState(poll.title);
+  const [savedTitle, setSavedTitle] = useState(false);
   const [copied, copy] = useCopied();
   const quiet = people.filter((p) => Object.keys(p.marks).length === 0);
   const pollLink = `${location.origin}/e/${poll.id}`;
@@ -61,6 +63,41 @@ export function Organizer({
           ? 'Only organizers see this tab: you, because this browser holds the chart’s private link, and any officers you pick.'
           : 'You see this tab because you’re an officer for this guild.'}
       </p>
+
+      <section className="org-section" aria-labelledby="org-name">
+        <h3 className="org-title" id="org-name">
+          Guild / schedule name
+        </h3>
+        <form
+          className="org-rename"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = title.trim();
+            if (!next || next === poll.title) return;
+            void run(async () => {
+              onState(await api.update(poll.id, admin, { title: next }));
+              setSavedTitle(true);
+              window.setTimeout(() => setSavedTitle(false), 2000);
+            });
+          }}
+        >
+          <label className="visually-hidden" htmlFor="org-title-input">
+            Guild or schedule name
+          </label>
+          <input
+            id="org-title-input"
+            value={title}
+            maxLength={LIMITS.title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setSavedTitle(false);
+            }}
+          />
+          <button type="submit" className="button small" disabled={busy || !title.trim() || title.trim() === poll.title}>
+            {savedTitle ? 'saved' : 'rename'}
+          </button>
+        </form>
+      </section>
 
       <section className="org-section" aria-labelledby="org-answers">
         <h3 className="org-title" id="org-answers">
@@ -145,7 +182,7 @@ export function Organizer({
       </section>
 
       <details className="org-section org-edit">
-        <summary>Change days, times and more</summary>
+        <summary>Change days, hours, server time and more</summary>
         <ChangePoll state={state} admin={admin} onState={onState} />
       </details>
 

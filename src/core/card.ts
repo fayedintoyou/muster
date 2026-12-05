@@ -268,7 +268,7 @@ export function raidCard(input: CardInput): DiscordMessage {
           { type: BUTTON, style: STYLE.success, label: 'in', emoji: { name: '✅' }, custom_id: id('in') },
           { type: BUTTON, style: STYLE.primary, label: 'late', emoji: { name: '⏰' }, custom_id: id('late') },
           { type: BUTTON, style: STYLE.secondary, label: 'maybe', emoji: { name: '❓' }, custom_id: id('tentative') },
-          { type: BUTTON, style: STYLE.danger, label: 'out', emoji: { name: '❌' }, custom_id: id('out') },
+          { type: BUTTON, style: STYLE.secondary, label: 'out', emoji: { name: '❌' }, custom_id: id('out') },
           { type: BUTTON, style: STYLE.link, label: 'muster', url },
         ],
       },

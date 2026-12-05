@@ -88,6 +88,12 @@ const fake = createServer((req, res) => {
     }
     if (path === 'users/@me/channels') return reply(200, { id: `dm-${body.recipient_id}` });
     if (req.method === 'POST' && /^channels\/[\w-]+\/messages$/.test(path)) return reply(200, { id: `m${nextMessage++}` });
+    if (req.method === 'DELETE' && /^channels\/[\w-]+\/messages\/[\w-]+$/.test(path)) {
+      const id = path.split('/').pop();
+      if (deleted.has(id)) return reply(404, { message: 'Unknown Message', code: 10008 });
+      deleted.add(id);
+      return res.writeHead(204).end();
+    }
     if (req.method === 'PATCH' && deleted.has(path.split('/').pop())) return reply(404, { message: 'Unknown Message', code: 10008 });
     if (req.method === 'PATCH') return reply(200, { id: path.split('/').pop() });
     reply(404, { message: 'Unknown' });
@@ -380,8 +386,65 @@ try {
 
   mark = sent.length;
   await api('DELETE', `/api/polls/${pollId}/teams/${alt.id}/raid`, undefined, adminHeaders);
-  await waitFor('the unlocked card', (m) => m.method === 'PATCH' && /Moved: Alt run/.test(embedText(m)), mark);
+  await waitFor('the unlocked card deleted', (m) => m.method === 'DELETE' && m.path.startsWith(`channels/${ALT_CHANNEL}/messages/`), mark);
   await waitFor('the unlocked notice', (m) => m.method === 'POST' && /Alt run.*no longer on/.test(m.body?.content ?? ''), mark);
+
+  // Moving an event to another date deletes the old Discord post cleanly, carries signups over, and skips the "no longer on" notice.
+  mark = sent.length;
+  const moveStart = new Date(Date.now() + 2 * 86_400_000);
+  moveStart.setUTCSeconds(0, 0);
+  const movedEventRes = await api(
+    'POST',
+    `/api/polls/${pollId}/events`,
+    { name: 'Flex Run', at: moveStart.getTime(), minutes: 120, size: 10, makeup: { tank: 2, healer: 3 }, team: team.id, note: '' },
+    adminHeaders,
+  );
+  const flexId = movedEventRes.events.find((e) => e.name === 'Flex Run').id;
+  const flexPost1 = await waitFor('initial Flex Run post', (m) => m.method === 'POST' && embedText(m).includes('Flex Run'), mark);
+  const flexMsg1 = `m${nextMessage - 1}`;
+  await press(BO, buttonsOf(flexPost1.body).find((b) => b.label === 'in').custom_id);
+  mark = sent.length;
+  await api(
+    'PUT',
+    `/api/polls/${pollId}/events/${flexId}`,
+    { name: 'Flex Run', at: moveStart.getTime() + 2 * 86_400_000, minutes: 120, size: 10, makeup: { tank: 2, healer: 3 }, team: team.id, note: '' },
+    adminHeaders,
+  );
+  const flexPost2 = await waitFor('moved Flex Run post', (m) => m.method === 'POST' && embedText(m).includes('Flex Run'), mark);
+  await waitFor('old Flex Run post deleted', (m) => m.method === 'DELETE' && m.path.endsWith(`/${flexMsg1}`), mark);
+  assert.match(embedText(flexPost2), /Bo/, 'Bo’s signup carried over to the new date');
+  assert.equal(sent.slice(mark).filter((m) => /Flex Run.*no longer on/.test(m.body?.content ?? '')).length, 0, 'no redundant taken-down notice when moved');
+  await api('DELETE', `/api/polls/${pollId}/events/${flexId}`, undefined, adminHeaders);
+
+  // Weekly recurring multi-team event via /muster event.
+  mark = sent.length;
+  const weeklySlash = await interact({
+    type: 2,
+    guild_id: GUILD,
+    channel_id: CHANNEL,
+    member: { user: { id: ANA, username: 'ana' } },
+    data: {
+      name: 'muster',
+      options: [
+        {
+          type: 1,
+          name: 'event',
+          options: [
+            { name: 'name', value: 'Joint Hyjal' },
+            { name: 'date', value: 'sun' },
+            { name: 'time', value: '9pm ET' },
+            { name: 'size', value: 20 },
+            { name: 'repeat', value: 'weekly' },
+            { name: 'team', value: 'Thursday 10, Alt run' },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(weeklySlash.status, 200);
+  assert.match(weeklySlash.body.data.content, /Joint Hyjal.*every week/, 'confirms weekly cadence');
+  const jointPost = await waitFor('Joint Hyjal weekly card', (m) => m.method === 'POST' && embedText(m).includes('Joint Hyjal'), mark);
+  assert.match(embedText(jointPost), /Every week · For Thursday 10 & Alt run/, 'shows weekly cadence and both teams');
 
   // ---- Change spec for a night: Bo, a holy priest, plays shadow ----
   const pollButton = (label) => buttonsOf(pollPost.body).find((b) => b.label === label).custom_id;

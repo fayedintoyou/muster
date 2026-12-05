@@ -151,14 +151,16 @@ async function makeEvent(env: Env, guild: string, channel: string, option: (name
     minutes: number('length'),
     size: number('size'),
     team: text('team'),
+    repeat: text('repeat') === 'weekly' ? 'weekly' : undefined,
     note: text('note'),
   });
   if (!result.ok) return say(result.error);
   const s = Math.floor(result.event.at / 1000);
+  const cadence = result.event.repeat === 'weekly' ? ' (every week)' : '';
   return json({
     type: REPLY,
     data: {
-      content: `Made **${result.title.replace(/[*_~`|]/g, '')}** for <t:${s}:F> (<t:${s}:R>). Its sign-up post goes up in the raid channel in a moment; change it on the raids tab.`,
+      content: `Made **${result.title.replace(/[*_~`|]/g, '')}**${cadence} for <t:${s}:F> (<t:${s}:R>). Its sign-up post goes up in the raid channel in a moment; change it on the raids tab.`,
       flags: EPHEMERAL,
       allowed_mentions: { parse: [] },
     },
