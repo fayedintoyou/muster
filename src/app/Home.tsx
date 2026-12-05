@@ -21,9 +21,9 @@ export function Home() {
         <section className="hero">
           <Panes />
           <div className="hero-text">
-            <h1 className="display">Find the night everyone can raid.</h1>
+            <h1 className="display">Raids, rosters, and availability.</h1>
             <p className="lede">
-              One living availability chart for your guild. Everyone marks their hours in their own time zone, then signs up for raids in Discord.
+              One living raid hub for your guild. Track everyone’s hours in their own time zone, organize teams, and run raid sign-ups in Discord.
             </p>
           </div>
         </section>
