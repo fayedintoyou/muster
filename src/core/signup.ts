@@ -2,7 +2,7 @@ import type { Alt, Person, PollSettings } from './types';
 import type { Raid } from './raid';
 import { parseSlotKey } from './slots';
 import { type Seating, seat } from './seating';
-import { LIMITS, type Result } from './validate';
+import { LIMITS, type Result, cleanLine } from './validate';
 import { type Absence, awayOn } from './absence';
 import { rolesFor, specsFor } from './classes';
 import { parseDate, weekdayOf } from './time';
@@ -27,15 +27,20 @@ export interface Signup {
   as?: string;
   /** Another spec this night than the character's usual ones. */
   specs?: string[];
+  /** Optional short note for this night, e.g. "can flex heal" or "hard stop at 11pm". */
+  note?: string;
 }
 
-/** What someone says for a night. For `as` and `specs`, undefined keeps what they said before; null goes back to usual. */
+/** What someone says for a night. For `as`, `specs` and `note`, undefined keeps what they said before; null clears. */
 export interface SignupChange {
   status: SignupStatus;
   late?: number;
   as?: string | null;
   specs?: string[] | null;
+  note?: string | null;
 }
+
+export const SIGNUP_NOTE_MAX = 100;
 
 /** An organizer's call on one person for one night. */
 export type Move = 'seat' | 'bench';
@@ -81,6 +86,11 @@ export function validateSignup(input: unknown): Result<SignupChange | null> {
     }
     value.specs = raw.specs === null || (raw.specs as string[]).length === 0 ? null : (raw.specs as string[]);
   }
+  if (raw.note !== undefined) {
+    if (raw.note !== null && typeof raw.note !== 'string') return { ok: false, error: 'Bad note.' };
+    const cleaned = raw.note === null ? '' : cleanLine(raw.note, SIGNUP_NOTE_MAX);
+    value.note = cleaned || null;
+  }
   return { ok: true, value };
 }
 
@@ -93,8 +103,10 @@ export function nextSignup(before: Signup | undefined, change: SignupChange, now
   const as = change.as === undefined ? before?.as : change.as;
   // Another character's specs don't carry over to this one.
   const specs = change.specs === undefined && change.as === undefined ? before?.specs : change.specs;
+  const note = change.note === undefined ? before?.note : change.note;
   if (as) out.as = as;
   if (specs) out.specs = specs;
+  if (note) out.note = note;
   return out;
 }
 

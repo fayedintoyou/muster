@@ -39,6 +39,7 @@ import {
   cardTitle,
   joinSpecAsk,
   lateAsk,
+  noteModal,
   notice,
   onboardAsk,
   pingFor,
@@ -109,8 +110,8 @@ interface CardRecord {
   nudged?: boolean;
 }
 
-/** What to answer a button press with: the card itself, a private reply, or a change to the presser's own reply. */
-export type PressReply = { card: DiscordMessage } | { reply: DiscordMessage } | { replace: DiscordMessage };
+/** What to answer a button press with: the card itself, a private reply, a change to the presser's own reply, or a modal. */
+export type PressReply = { card: DiscordMessage } | { reply: DiscordMessage } | { replace: DiscordMessage } | { modal: object };
 
 const CODE_MS = 30 * 60_000;
 
@@ -1272,8 +1273,9 @@ export class PollObject extends DurableObject<Env> {
     const before = this.kv.get<EventSignups>(`s:${key}`)?.people[person.id];
     const now = playing(person, before, poll.roles);
 
-    // Questions first: how late, which spec, which character. Each is answered on the presser's own row.
+    // Questions first: how late, which spec, which character, or a short note.
     if (press === 'late') return { reply: lateAsk(poll.id, owner, night) };
+    if (press === 'note') return { modal: noteModal(poll.id, owner, night, before?.note) };
     if (press === 'spec') {
       if (!specsFor(now.cls).length) return say('Pick your class on muster first, then you can change spec here.', open);
       return { reply: specAsk(poll.id, owner, night, now.cls, before?.specs) };
@@ -1317,6 +1319,36 @@ export class PollObject extends DurableObject<Env> {
       ? `Got it: ${next.late} minutes late. See you there.`
       : `Got it: you’re ${next.status === 'tentative' ? 'a maybe' : next.status === 'late' ? `in, ${next.late} minutes late,` : 'in'} on ${who}.`;
     return { replace: { content: text, components: [] } };
+  }
+
+  /** Saves or clears a short optional note submitted from the Discord modal for one night's sign-up. */
+  async saveSignupNote(actor: { id: string; name: string }, owner: string, night: string, noteText: string): Promise<PressReply> {
+    const say = (content: string): PressReply => ({
+      reply: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } },
+    });
+    const poll = this.poll();
+    if (!poll) return say('This guild chart is gone.');
+    const stored = this.people().find((p) => p.discord?.id === actor.id);
+    if (!stored) return say('Tap a sign-up button first to link your Discord account.');
+    const person = publicPerson(stored);
+    const raid = this.eventRaid(poll, owner, night);
+    if ('ok' in raid) return say(raid.error);
+    const shut = this.shutOut(raid, person.id, person.name);
+    if (shut) return say(shut.error);
+    const key = eventKey(owner, night);
+    const before = this.kv.get<EventSignups>(`s:${key}`)?.people[person.id];
+    const status = before ? { status: before.status, late: before.late } : { status: 'in' as const };
+    const valid = validateSignup({ ...status, note: noteText });
+    if (!valid.ok || !valid.value) return say('That note didn’t save. Try again.');
+    const checked = checkPlaying(person, valid.value, before);
+    if (!checked.ok) return say(checked.error);
+    const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
+    const next = nextSignup(event.people[person.id], checked.value, Date.now());
+    event.people[person.id] = next;
+    this.kv.put(`s:${key}`, event);
+    this.bump();
+    this.touch([key]);
+    return say(next.note ? `Saved your note: “${plain(next.note)}”.` : 'Cleared your note.');
   }
 
   /** Completes a walk-up claim or class+spec sign-up directly inside Discord, then applies the original tap. */

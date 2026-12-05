@@ -3,7 +3,7 @@ import type { Person, Poll, PollState } from '../core/types';
 import { type RaidOf, nightsOf } from '../core/event';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
-import { LATE_STEPS, type Move, type Signup, type SignupStatus, type Usually, eventKey, playing, roster } from '../core/signup';
+import { LATE_STEPS, SIGNUP_NOTE_MAX, type Move, type Signup, type SignupStatus, type Usually, eventKey, playing, roster } from '../core/signup';
 import { ROLES, classLabel, specsFor } from '../core/classes';
 import { api } from './api';
 import { classStyle } from './ClassPicker';
@@ -45,11 +45,18 @@ export function SignupButtons({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const send = async (status: SignupStatus | null, late?: number, play?: { as: string | null; specs: string[] | null }) => {
+  const [noting, setNoting] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const send = async (
+    status: SignupStatus | null,
+    late?: number,
+    extra?: { as?: string | null; specs?: string[] | null; note?: string | null },
+  ) => {
     setBusy(true);
     setError('');
     try {
-      onState(await api.signUp(pollId, { owner, night }, me.id, auth, { status, late, ...play }));
+      onState(await api.signUp(pollId, { owner, night }, me.id, auth, { status, late, ...extra }));
+      if (extra && 'note' in extra) setNoting(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -114,6 +121,44 @@ export function SignupButtons({
           ))}
         </select>
       )}
+      {current &&
+        (noting ? (
+          <form
+            className="signup-note-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send(current.status, current.late, { note: noteDraft.trim() || null });
+            }}
+          >
+            <input
+              aria-label="Sign-up note"
+              value={noteDraft}
+              maxLength={SIGNUP_NOTE_MAX}
+              placeholder="Optional note (e.g. can flex heal, hard stop at 11)"
+              disabled={busy}
+              autoFocus
+              onChange={(e) => setNoteDraft(e.target.value)}
+            />
+            <button type="submit" className="button small" disabled={busy}>
+              save
+            </button>
+            <button type="button" className="text-button" onClick={() => setNoting(false)}>
+              cancel
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="text-button signup-note-toggle"
+            disabled={busy}
+            onClick={() => {
+              setNoteDraft(current.note ?? '');
+              setNoting(true);
+            }}
+          >
+            {current.note ? 'edit note' : '+ note'}
+          </button>
+        ))}
       {error && (
         <span className="error" role="alert">
           {' '}
@@ -182,6 +227,7 @@ export function EventPanel({
         {p?.level60 === false && <span className="muted"> levelling</span>}
         {s?.status === 'late' && <span className="muted"> {s.late} min late</span>}
         {team && !members.has(id) && <span className="muted"> guild</span>}
+        {s?.note && <span className="signup-note"> — {s.note}</span>}
       </span>
     );
   };
@@ -228,7 +274,7 @@ export function EventPanel({
       {me && team?.closed && !members.has(me.id) ? (
         <p className="event-me muted">Team only: for the people on {of.team?.name ?? 'the team'}.</p>
       ) : me && (
-        <p className="event-me">
+        <div className="event-me">
           <span className="muted">You, {nightLabel(night.start, zone)}:</span>{' '}
           {meAway && <span className="event-away">away{meAway.note && ` (${meAway.note})`}, unless you sign up</span>}
           <SignupButtons
@@ -240,7 +286,7 @@ export function EventPanel({
             auth={auth}
             onState={onState}
           />
-        </p>
+        </div>
       )}
       <p className="event-count">
         <span className="count">
