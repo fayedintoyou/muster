@@ -272,7 +272,10 @@ async function pollPage(request: Request, env: Env, url: URL): Promise<Response>
   if (!summary) {
     return new Response(shell.body, { status: 404, headers });
   }
-  const { title, description } = describePoll(summary.poll, summary.count);
+  const focus = { raid: url.searchParams.get('raid'), night: url.searchParams.get('night') };
+  const { title, description } = describePoll(summary, Date.now(), focus);
+  const canonical = focus.raid ? `https://${url.host}/e/${id}${url.search}` : `https://${url.host}/e/${id}`;
+  const ogImage = `https://${url.host}/og.png?v=2`;
   const setContent = (value: string) => ({
     element(el: Element) {
       el.setAttribute('content', escapeAttr(value));
@@ -283,9 +286,11 @@ async function pollPage(request: Request, env: Env, url: URL): Promise<Response>
     .on('meta[name="description"]', setContent(description))
     .on('meta[property="og:title"]', setContent(title))
     .on('meta[property="og:description"]', setContent(description))
-    .on('meta[property="og:url"]', setContent(`https://${url.host}/e/${id}`))
+    .on('meta[property="og:url"]', setContent(canonical))
+    .on('meta[property="og:image"]', setContent(ogImage))
     .on('meta[name="twitter:title"]', setContent(title))
     .on('meta[name="twitter:description"]', setContent(description))
+    .on('meta[name="twitter:image"]', setContent(ogImage))
     .transform(new Response(shell.body, { status: 200, headers }));
   return rewritten;
 }

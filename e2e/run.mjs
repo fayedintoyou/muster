@@ -932,7 +932,8 @@ try {
   // ---- The unfurl ----
   const html = await fetch(pollUrl).then((r) => r.text());
   assert.match(html, /<meta property="og:title" content="Raid nights"/);
-  assert.match(html, /4 people on the chart/);
+  assert.match(html, /4 people · 2 teams · Next raid:/);
+  assert.match(html, /\/og\.png\?v=2/);
 
   // ---- Home on a desktop ----
   const p3 = await desk.newPage();
