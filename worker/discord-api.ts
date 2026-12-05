@@ -50,6 +50,9 @@ export const discord = {
   edit(env: Env, channel: string, message: string, body: DiscordMessage) {
     return call<{ id: string }>(env, 'PATCH', `channels/${channel}/messages/${message}`, body);
   },
+  remove(env: Env, channel: string, message: string) {
+    return call<void>(env, 'DELETE', `channels/${channel}/messages/${message}`);
+  },
   async dm(env: Env, user: string, message: DiscordMessage) {
     const channel = await call<{ id: string }>(env, 'POST', 'users/@me/channels', { recipient_id: user });
     return call<{ id: string }>(env, 'POST', `channels/${channel.id}/messages`, message);

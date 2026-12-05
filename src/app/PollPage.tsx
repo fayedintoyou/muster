@@ -8,16 +8,11 @@ import { LIMITS } from '../core/validate';
 import { ApiError, api } from './api';
 import { Wordmark, navigate } from './App';
 import { BestTimes } from './BestTimes';
-import { RaidBanner } from './RaidBanner';
 import { TeamsPanel } from './TeamsPanel';
 import { EventsPanel } from './EventsPanel';
-import { raidsOf } from '../core/event';
 import { MySignIn, discordMessage, discordReturn } from './SignIn';
-import { EventPanel, SignupButtons } from './Signups';
 import { AbsencesContext, MyAbsences, useAbsences } from './Absences';
 import { ANSWER_TOUR, Tour, tourSeen } from './Tour';
-import { nextRaid } from '../core/raid';
-import { POLL_RAID, eventKey } from '../core/signup';
 import { slotLabel } from './GridFrame';
 import { HeatGlance, HeatGrid } from './HeatGrid';
 import { JoinForm } from './JoinForm';
@@ -112,6 +107,9 @@ export function PollPage({ id }: { id: string }) {
   const [withMe, setWithMe] = useState(false);
   const heatRef = useRef<HTMLDivElement>(null);
   const [copied, copy] = useCopied();
+  const [renaming, setRenaming] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [titleBusy, setTitleBusy] = useState(false);
   // The guided tour, offered once to someone who hasn't answered yet.
   const [touring, setTouring] = useState(false);
   const tourOffered = useRef(false);
@@ -236,7 +234,7 @@ export function PollPage({ id }: { id: string }) {
     const hasScheduled =
       Boolean(state.raid) ||
       state.teams.some((t) => Boolean(t.raid)) ||
-      state.events.some((e) => e.at + e.minutes * MINUTE >= now);
+      state.events.some((e) => e.repeat === 'weekly' || e.at + e.minutes * MINUTE >= now);
     const hasMarks = Boolean(me && Object.keys(me.marks).length > 0);
     if (me && hasScheduled) {
       setTab('raids');
@@ -371,14 +369,9 @@ export function PollPage({ id }: { id: string }) {
 
   const link = `${location.origin}/e/${id}`;
   const nameOf = (pid: string) => state.people.find((p) => p.id === pid)?.name ?? 'someone';
-  const raids = raidsOf(state, state.people.map((p) => p.id));
   const nowMs = Date.now();
-  const comingEvents = raids.filter((r) => r.kind === 'event' && r.event!.at + r.event!.minutes * MINUTE >= nowMs);
-  const scheduledCount = (state.raid ? 1 : 0) + state.teams.filter((t) => Boolean(t.raid)).length + comingEvents.length;
-  // Events in the next week that are on, and open to you: a line each at the top, to answer in one tap.
-  const soonEvents = comingEvents.filter(
-    (r) => !r.event!.off && r.event!.at - nowMs < 7 * 24 * 60 * MINUTE && (!r.seats?.closed || (me && r.seats.members.includes(me.id))),
-  );
+  const comingEventCount = state.events.filter((e) => e.repeat === 'weekly' || e.at + e.minutes * MINUTE >= nowMs).length;
+  const scheduledCount = (state.raid ? 1 : 0) + state.teams.filter((t) => Boolean(t.raid)).length + comingEventCount;
   const firstSlot = grid.columns[0]?.slots[0];
   const allDay = windowLength(poll.start, poll.end) === DAY_MINUTES;
   const nightEnd = firstSlot ? firstSlot.instant + grid.columns[0].slots.length * poll.slot * MINUTE : 0;
@@ -504,14 +497,75 @@ export function PollPage({ id }: { id: string }) {
 
       <main className="page wide">
         <section className="poll-head">
-          <h1 className="title">{poll.title}</h1>
-          <p className="poll-when">
-            {when}, {nightRange} in {zonePlace(zone)} time
-            {serverRange ? ` (${serverRange} server time)` : onServerTime ? ', the same as the server' : ''}.{' '}
-            <span className="muted">
-              {answeredCount === 0 ? 'No one on the chart yet.' : `${plural(answeredCount, 'person', 'people')} on the chart.`}
-            </span>
-          </p>
+          {renaming && membership.admin ? (
+            <form
+              className="title-edit"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const next = titleDraft.trim();
+                if (!next || next === poll.title) {
+                  setRenaming(false);
+                  return;
+                }
+                setTitleBusy(true);
+                try {
+                  applyState(await api.update(id, membership.admin!, { title: next }));
+                  setRenaming(false);
+                } finally {
+                  setTitleBusy(false);
+                }
+              }}
+            >
+              <input
+                aria-label="Guild or schedule name"
+                value={titleDraft}
+                maxLength={LIMITS.title}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="button small primary" disabled={titleBusy || !titleDraft.trim()}>
+                save
+              </button>
+              <button type="button" className="text-button" onClick={() => setRenaming(false)}>
+                cancel
+              </button>
+            </form>
+          ) : (
+            <div className="title-row">
+              <h1 className="title">{poll.title}</h1>
+              {membership.admin && (
+                <button
+                  type="button"
+                  className="text-button title-rename"
+                  onClick={() => {
+                    setTitleDraft(poll.title);
+                    setRenaming(true);
+                  }}
+                >
+                  rename
+                </button>
+              )}
+            </div>
+          )}
+          {poll.mode === 'weekly' && allDay ? (
+            <p className="poll-when">
+              {answeredCount === 0 ? 'No one on the chart yet' : plural(answeredCount, 'person', 'people')}
+              {state.teams.length > 0 && <> · {plural(state.teams.length, 'team')}</>}
+              <span className="muted">
+                {' '}
+                · {zonePlace(zone)} time
+                {poll.realm && zonePlace(poll.realm) !== zonePlace(zone) ? ` (${zonePlace(poll.realm)} server)` : ''}
+              </span>
+            </p>
+          ) : (
+            <p className="poll-when">
+              {when}, {nightRange} in {zonePlace(zone)} time
+              {serverRange ? ` (${serverRange} server time)` : onServerTime ? ', the same as the server' : ''}.{' '}
+              <span className="muted">
+                {answeredCount === 0 ? 'No one on the chart yet.' : `${plural(answeredCount, 'person', 'people')} on the chart.`}
+              </span>
+            </p>
+          )}
           {poll.notes && <p className="poll-notes">{poll.notes}</p>}
           {discordNote && (
             <p className="notice" role="status">
@@ -520,78 +574,6 @@ export function PollPage({ id }: { id: string }) {
                 ok
               </button>
             </p>
-          )}
-          {activeTab !== 'raids' &&
-            state.teams
-              .filter((t) => t.raid && me && t.members.includes(me.id))
-              .map((t) => {
-                const next = nextRaid(poll, t.raid!);
-                return (
-                  <RaidBanner key={t.id} poll={poll} raid={t.raid!} zone={zone} label={`your team, ${t.name}:`} compact>
-                    {next && me && (
-                      <>
-                        {' '}
-                        <SignupButtons
-                          pollId={id}
-                          owner={t.id}
-                          night={next.night}
-                          me={me}
-                          current={state.signups[eventKey(t.id, next.night)]?.people[me.id]}
-                          auth={{ token: membership.token }}
-                          onState={applyState}
-                        />
-                      </>
-                    )}
-                  </RaidBanner>
-                );
-              })}
-          {activeTab !== 'raids' &&
-            soonEvents.map((r) => {
-              const night = r.raid.start.slice(0, 10);
-              return (
-                <RaidBanner key={r.owner} poll={{ ...poll, mode: 'dates' }} raid={r.raid} zone={zone} label={`${r.name}:`} compact>
-                  {me && (
-                    <>
-                      {' '}
-                      <SignupButtons
-                        pollId={id}
-                        owner={r.owner}
-                        night={night}
-                        me={me}
-                        current={state.signups[eventKey(r.owner, night)]?.people[me.id]}
-                        auth={{ token: membership.token }}
-                        onState={applyState}
-                      />
-                    </>
-                  )}
-                </RaidBanner>
-              );
-            })}
-          {activeTab !== 'raids' && state.raid && (
-            <RaidBanner
-              poll={poll}
-              raid={state.raid}
-              zone={zone}
-              onChange={
-                membership.admin
-                  ? async (raid) =>
-                      applyState(raid ? await api.lockRaid(id, membership.admin!, raid) : await api.unlockRaid(id, membership.admin!))
-                  : undefined
-              }
-            >
-              <details className="event-details">
-                <summary>sign-ups</summary>
-                <EventPanel
-                  poll={poll}
-                  state={state}
-                  of={raids.find((r) => r.owner === POLL_RAID)!}
-                  zone={zone}
-                  me={me}
-                  auth={{ token: membership.token, admin: membership.admin }}
-                  onState={applyState}
-                />
-              </details>
-            </RaidBanner>
           )}
           {justMade ? (
             <div className="share-panel" role="status">

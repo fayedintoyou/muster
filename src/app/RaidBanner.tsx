@@ -27,6 +27,7 @@ export function RaidBanner({
   zone,
   label = 'the raid',
   onChange,
+  allowUnlock = true,
   compact = false,
   children,
 }: {
@@ -37,6 +38,8 @@ export function RaidBanner({
   label?: string;
   /** For the poll's maker: change the raid (nights called off), or with null unlock it. */
   onChange?: (raid: Pick<Raid, 'start' | 'minutes' | 'skips'> | null) => Promise<void>;
+  /** Whether to show the "unlock" action beside calendar/copy buttons. */
+  allowUnlock?: boolean;
   /** One line: when, and the next night. */
   compact?: boolean;
   /** Shown after it: sign-ups for the next night, say. */
@@ -154,7 +157,7 @@ export function RaidBanner({
                 {copied === 'raid' ? 'copied: paste it in discord' : 'copy for discord'}
               </button>
             )}
-            {onChange && (
+            {onChange && allowUnlock && (
               <button type="button" className="text-button" onClick={() => void change(null)}>
                 unlock
               </button>

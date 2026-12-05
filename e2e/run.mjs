@@ -584,12 +584,13 @@ try {
 
   // ---- Lock it in: the maker picks the top time, and it becomes the raid ----
   await p1.locator('.best-item').first().locator('button:text("lock in this time")').click();
+  await p1.locator('.best-item').first().locator('button:text("locked in")').waitFor();
+  await goTab(p1, 'raids');
   await p1.waitForSelector('.raid-banner');
   assert.match(await p1.locator('.raid-when').innerText(), /^Thursdays, /, 'the raid repeats on its night');
   assert.match(await p1.locator('.raid-server').innerText(), /server time$/);
   assert.match(await p1.locator('.raid-next').innerText(), /^Next: Thu .+, (in \d+ (days?|hours?|minutes?)|on now)\.$/, 'with the next night and how long until it');
   assert.equal(await p1.locator('.raid-nights li').count(), 4, 'and the nights coming up');
-  assert.equal(await p1.locator('.best-item').first().locator('button:text("locked in")').count(), 1, 'best times marks the time locked in');
   await p1.locator('.raid-nights li').first().locator('button:text("call off")').click();
   await p1.waitForSelector('.raid-nights li[data-off]');
   assert.match(await p1.locator('.raid-next').innerText(), /^Next: Thu /, 'calling a night off moves next to the one after');
@@ -633,16 +634,17 @@ try {
   assert.match(await alt.locator('.team-clash').innerText(), /Bo and Cy are also on Thursday 10, which raids at the same time\./, 'a clash is flagged');
   await shot(p1, '06c-teams-phone');
   await p2.reload();
-  await p2.waitForSelector('.raid-line .raid-label:text("your team, Thursday 10:")');
+  await p2.locator('.team[aria-label="Thursday 10"]').waitFor();
+  assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is default once a team raid is locked');
   await p2.click('.tabs button:text("teams")');
   assert.equal(await p2.locator('.team button:text("change team")').count(), 0, 'only the maker changes teams');
   await shot(p2, '06d-teams-desk');
 
-  // ---- Sign-ups: Bo says in from the line at the top; Faye, not on the team, signs up from its card ----
-  const boLine = p2.locator('.raid-line', { hasText: 'your team, Thursday 10:' });
-  await boLine.locator('.signup button:text-is("in")').click();
-  await p2.waitForSelector('.raid-line:has-text("Thursday 10") .signup button[aria-pressed="true"]:text-is("in")');
+  // ---- Sign-ups: Bo says in from the raids tab; Faye, not on the team, signs up from its card ----
+  await goTab(p2, 'raids');
   const t10 = p2.locator('.team[aria-label="Thursday 10"]');
+  await t10.locator('.event-me button:text-is("in")').click();
+  await t10.locator('.event-me button[aria-pressed="true"]:text-is("in")').waitFor();
   assert.match(await t10.locator('.event-roster').innerText(), /Bo \(you\)/, 'Bo is seated');
   assert.match(await t10.locator('.event-quiet').innerText(), /Cy.*Dee|Dee.*Cy/, 'and Cy and Dee haven’t answered');
   assert.equal(await t10.locator('.event button:text("bench")').count(), 0, 'only the maker moves people');
@@ -653,10 +655,10 @@ try {
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
   assert.match(await t10Maker.locator('.event-roster').innerText(), /Faye \(you\) guild/, 'anyone in the guild can sign up, marked as such');
   // Late, by how much.
-  await boLine.locator('.signup button:text-is("late")').click();
-  await p2.waitForSelector('.raid-line:has-text("Thursday 10") select[aria-label="How late"]');
-  await p2.selectOption('.raid-line:has-text("Thursday 10") select[aria-label="How late"]', '30');
-  await p2.waitForSelector('.team[aria-label="Thursday 10"] .event-roster :text("30 min late")');
+  await t10.locator('.event-me button:text-is("late")').click();
+  await t10.locator('select[aria-label="How late"]').waitFor();
+  await t10.locator('select[aria-label="How late"]').selectOption('30');
+  await t10.locator('.event-roster :text("30 min late")').waitFor();
   // The maker benches Faye for the night, and puts her back.
   await p1.reload();
   await p1.click('.tabs button:text("teams")');
@@ -838,15 +840,15 @@ try {
   await p2.click('.alt-form button:text("add the alt")');
   await p2.locator('.alt-list li', { hasText: 'Bolt' }).waitFor();
   await p2.locator('.my-class').screenshot({ path: `${SHOTS}06g-alts-desk.png` });
-  const playing = p2.locator('.raid-line:has-text("Thursday 10") select[aria-label="Playing"]');
-  await playing.selectOption({ label: 'Bolt, holy paladin' });
   await p2.click('.tabs button:text("teams")');
+  const playing = t10.locator('select[aria-label="Playing"]');
+  await playing.selectOption({ label: 'Bolt, holy paladin' });
   await t10.locator('.event-roster :text("Bolt")').waitFor();
   assert.match(await t10.locator('.event-roster').innerText(), /healer[\s\S]*Bolt \(Bo’s alt\)/, 'the roster seats the alt as a healer, and says whose');
   await playing.selectOption({ label: 'Bo, shadow priest this night' });
   await t10.locator('.event-roster :text("shadow priest")').waitFor();
   assert.match(await t10.locator('.event-roster').innerText(), /dps[\s\S]*Bo shadow priest/, 'Bo plays shadow this night, as dps');
-  await p2.locator('.raid-line', { hasText: 'Thursday 10' }).screenshot({ path: `${SHOTS}06h-playing-desk.png` });
+  await t10.locator('.event-me').screenshot({ path: `${SHOTS}06h-playing-desk.png` });
 
   // ---- Team only: the maker closes Thursday 10, and Faye, not on it, comes off ----
   await p1.click('.tabs button:text("teams")');
@@ -891,9 +893,19 @@ try {
   assert.equal(await p2.locator('.events button:text("new event")').count(), 0, 'only organizers make events');
   assert.equal(await p2.locator('#panel-mine').isVisible(), false, 'on a desktop too');
   await shot(p2, '06k-events-desk');
-  // Switching to availability still shows the compact Pug night line at the top.
+  // Switching to availability keeps the header calm without repeating raid RSVP lines above the tabs.
   await goTab(p2, 'group');
-  await p2.locator('.raid-line', { hasText: 'Pug night:' }).waitFor();
+  assert.equal(await p2.locator('.poll-head .raid-line').count(), 0, 'header stays clean without stacked raid bars');
+
+  // Inline organizer title rename works right from the header.
+  await p1.click('.title-rename');
+  await p1.fill('.title-edit input', 'Molten Core Hub');
+  await p1.click('.title-edit button[type="submit"]');
+  await p1.waitForSelector('h1.title:text("Molten Core Hub")');
+  await p1.click('.title-rename');
+  await p1.fill('.title-edit input', 'Raid nights');
+  await p1.click('.title-edit button[type="submit"]');
+  await p1.waitForSelector('h1.title:text("Raid nights")');
 
   await shot(p2, '07-desk-full');
 
@@ -1239,7 +1251,7 @@ try {
   watch(fullPhone, 'full-phone');
   await fullPhone.goto(`${BASE}/e/${fullRes.id}`);
   await fullPhone.waitForSelector('#tab-group');
-  assert.match(await fullPhone.locator('.poll-when').innerText(), /all 24 hours/, '24-hour poll says all 24 hours');
+  assert.match(await fullPhone.locator('.poll-when').innerText(), /3 people · Eastern time/, '24-hour guild hub shows clean people + timezone summary');
   await fullPhone.click('#tab-group');
   await fullPhone.waitForSelector('.heat .empty-band');
   const foldedRows = await fullPhone.locator('.heat .row-head').count();

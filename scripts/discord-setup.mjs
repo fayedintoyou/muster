@@ -48,15 +48,15 @@ await discord('PUT', `applications/${app.id}/commands`, [
       {
         type: 1,
         name: 'event',
-        description: 'Make a one-off raid event, such as a pug night, with its own sign-up post',
+        description: 'Make a raid event (one-off or weekly) with its own sign-up post',
         options: [
-          { type: 3, name: 'name', description: 'Such as “Pug night” or “Onyxia attunement”', required: true, max_length: 40 },
-          { type: 3, name: 'date', description: 'Server time: “sat”, “tomorrow”, “Dec 12” or “2026-12-12”', required: true },
-          { type: 3, name: 'time', description: 'Server time: “8pm” or “20:00”', required: true },
+          { type: 3, name: 'name', description: 'Such as “Murky — Barrow Deeps” or “Guild — Hyjal Summit”', required: true, max_length: 40 },
+          { type: 3, name: 'date', description: 'Server time: “fri”, “tomorrow”, “Dec 12” or “2026-12-12”', required: true },
+          { type: 3, name: 'time', description: 'Server time: “8pm” or “20:00” (or add a zone like “9pm ET”)', required: true },
           {
             type: 4,
             name: 'length',
-            description: 'How long it runs (the poll’s raid length if left out)',
+            description: 'How long it runs (the chart’s raid length if left out)',
             choices: [
               ['1 hour', 60],
               ['1½ hours', 90],
@@ -69,7 +69,7 @@ await discord('PUT', `applications/${app.id}/commands`, [
           {
             type: 4,
             name: 'size',
-            description: 'How many it holds (the poll’s raid size if left out)',
+            description: 'How many it holds (the chart’s raid size if left out)',
             choices: [
               { name: '10', value: 10 },
               { name: '20', value: 20 },
@@ -77,7 +77,16 @@ await discord('PUT', `applications/${app.id}/commands`, [
               { name: 'any number', value: 0 },
             ],
           },
-          { type: 3, name: 'team', description: 'A team’s name, to seat its people first (or only them, if team only)' },
+          {
+            type: 3,
+            name: 'repeat',
+            description: 'One-off or every week (defaults to once)',
+            choices: [
+              { name: 'once', value: 'once' },
+              { name: 'every week', value: 'weekly' },
+            ],
+          },
+          { type: 3, name: 'team', description: 'Team name(s), e.g. “Murky” or “Murky, Terky”' },
           { type: 3, name: 'note', description: 'Anything to bring or know', max_length: 200 },
         ],
       },

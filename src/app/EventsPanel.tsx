@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import type { Poll, PollState } from '../core/types';
-import { type OneOff, type RaidOf, nightsOf, raidsOf } from '../core/event';
+import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../core/event';
 import { POLL_RAID } from '../core/signup';
 import { formatDate, formatDuration, formatMinute, formatRange, serverTime, weekdayName, zonePlace } from '../core/format';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } from '../core/time';
@@ -53,7 +53,7 @@ export function EventsPanel({
   const me = state.people.find((p) => p.id === meId);
   const coming = all
     .map((r) => {
-      if (r.kind === 'event') {
+      if (r.kind === 'event' && r.mode === 'dates') {
         const active = r.event!.at + r.event!.minutes * MINUTE >= now;
         return active ? { raid: r, at: r.event!.at } : null;
       }
@@ -71,8 +71,8 @@ export function EventsPanel({
       {coming.length === 0 &&
         (admin ? (
           <p className="hint">
-            No raids scheduled yet. Lock in a team’s weekly time on the teams tab, or add a one-off event below
-            (like a pug night or Onyxia run)—each gets its own Discord sign-up post.
+            No raids scheduled yet. Add a weekly raid or one-off event below (or lock a team’s time on the teams tab)—each
+            gets its own Discord sign-up post.
           </p>
         ) : (
           <p className="empty">No raids scheduled yet.</p>
@@ -94,6 +94,9 @@ export function EventsPanel({
               size: poll.size,
               makeup: poll.makeup,
               team: null,
+              teams: [],
+              repeat: undefined,
+              skips: [],
               note: '',
               off: false,
             }}
@@ -186,8 +189,26 @@ function EventCard({
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
+  const weekly = o.repeat === 'weekly';
   const server = serverTime(poll.realm, zone, o.at, o.at + o.minutes * MINUTE);
-  const draft = (): Draft => ({ name: o.name, at: o.at, minutes: o.minutes, size: o.size, makeup: o.makeup, team: o.team, note: o.note, off: o.off });
+  const teams = of.teams && of.teams.length > 0 ? of.teams : of.team ? [of.team] : [];
+  const teamLabel =
+    teams.length === 0
+      ? 'open to the guild'
+      : `for ${teams.length === 1 ? teams[0].name : `${teams.slice(0, -1).map((t) => t.name).join(', ')} & ${teams[teams.length - 1].name}`}`;
+  const draft = (): Draft => ({
+    name: o.name,
+    at: o.at,
+    minutes: o.minutes,
+    size: o.size,
+    makeup: o.makeup,
+    team: o.team,
+    teams: eventTeamIds(o),
+    repeat: o.repeat,
+    skips: o.skips ?? [],
+    note: o.note,
+    off: o.off,
+  });
   const run = async (work: () => Promise<void>) => {
     setError('');
     try {
@@ -222,17 +243,36 @@ function EventCard({
         <h3>{o.name}</h3>
         <p className="team-size">
           {sizeLine(o)}
-          {of.team ? ` · for ${of.team.name}` : ' · open to the guild'}
-          {of.team?.closed && <span className="team-only"> · team only</span>}
+          {weekly && ' · weekly'}
+          {` · ${teamLabel}`}
+          {of.seats?.closed && <span className="team-only"> · team only</span>}
         </p>
       </div>
-      <p className="raid-when">
-        {whenLine(o, zone)} <span className="muted">{zonePlace(zone)} time</span>
-        {server && <span className="muted"> ({server} server)</span>}
-        {o.off && <span className="raid-off"> called off</span>}
-      </p>
+      {weekly ? (
+        <RaidBanner
+          poll={{ ...poll, mode: 'weekly' }}
+          raid={of.raid}
+          zone={zone}
+          label="weekly:"
+          allowUnlock={false}
+          onChange={
+            admin
+              ? async (next) => {
+                  if (!next) return;
+                  onState(await api.saveEvent(poll.id, admin, { ...draft(), skips: next.skips }, o.id));
+                }
+              : undefined
+          }
+        />
+      ) : (
+        <p className="raid-when">
+          {whenLine(o, zone)} <span className="muted">{zonePlace(zone)} time</span>
+          {server && <span className="muted"> ({server} server)</span>}
+          {o.off && <span className="raid-off"> called off</span>}
+        </p>
+      )}
       {o.note && <p className="poll-notes">{o.note}</p>}
-      {!o.off && (
+      {(weekly || !o.off) && (
         <EventPanel poll={poll} state={state} of={of} zone={zone} me={state.people.find((p) => p.id === meId)} auth={{ token, admin }} onState={onState} />
       )}
       {admin && (
@@ -240,13 +280,15 @@ function EventCard({
           <button type="button" className="button small" onClick={() => setEditing(true)}>
             change event
           </button>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => void run(async () => onState(await api.saveEvent(poll.id, admin, { ...draft(), off: !o.off }, o.id)))}
-          >
-            {o.off ? 'back on' : 'call off'}
-          </button>
+          {!weekly && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => void run(async () => onState(await api.saveEvent(poll.id, admin, { ...draft(), off: !o.off }, o.id)))}
+            >
+              {o.off ? 'back on' : 'call off'}
+            </button>
+          )}
           {deleting ? (
             <span className="confirm">
               Delete {o.name} and its sign-ups?{' '}
@@ -277,7 +319,7 @@ function EventCard({
   );
 }
 
-/** An event's name, when (in `zone`, the server's), how long and big, who it's for, and a note. */
+/** An event's name, when (in `zone`, the server's), cadence, how long and big, who it's for, and a note. */
 function EventForm({
   initial,
   poll,
@@ -300,14 +342,17 @@ function EventForm({
   const [date, setDate] = useState(dateKey(start));
   const [minute, setMinute] = useState(start.minutes - (start.minutes % 15));
   const [minutes, setMinutes] = useState(initial.minutes);
+  const [repeat, setRepeat] = useState<'weekly' | undefined>(initial.repeat);
   const [size, setSize] = useState(initial.size);
   const [makeup, setMakeup] = useState(initial.makeup);
-  const [team, setTeam] = useState(initial.team ?? '');
+  const [teams, setTeams] = useState<string[]>(() => eventTeamIds(initial));
   const [note, setNote] = useState(initial.note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const day = parseDate(date);
+  const toggleTeam = (teamId: string) =>
+    setTeams((list) => (list.includes(teamId) ? list.filter((x) => x !== teamId) : [...list, teamId]));
 
   return (
     <form
@@ -323,9 +368,12 @@ function EventForm({
             name,
             at: zonedInstant(day, minute, zone),
             minutes,
+            repeat,
+            skips: repeat === 'weekly' ? initial.skips : undefined,
             size,
             makeup: size ? makeup : {},
-            team: team || null,
+            team: teams[0] ?? null,
+            teams,
             note,
           });
         } catch (err) {
@@ -336,22 +384,36 @@ function EventForm({
       }}
     >
       <div className="field">
-        <label htmlFor={`event-name-${id}`}>Event name</label>
+        <label htmlFor={`event-name-${id}`}>Raid or event name</label>
         <input
           id={`event-name-${id}`}
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={40}
-          placeholder="Pug night, attunement run…"
+          placeholder="Murky — Barrow Deeps, Guild — Hyjal Summit…"
           autoComplete="off"
         />
       </div>
       <fieldset className="field">
-        <legend>When? <span className="muted">{poll.realm ? 'server time' : `${zonePlace(zone)} time`}</span></legend>
+        <legend>How often?</legend>
+        <div className="segmented" role="radiogroup" aria-label="Event repeat">
+          <button type="button" role="radio" aria-checked={!repeat} onClick={() => setRepeat(undefined)}>
+            one time
+          </button>
+          <button type="button" role="radio" aria-checked={repeat === 'weekly'} onClick={() => setRepeat('weekly')}>
+            every week
+          </button>
+        </div>
+      </fieldset>
+      <fieldset className="field">
+        <legend>
+          {repeat === 'weekly' ? 'First night & time' : 'When?'}{' '}
+          <span className="muted">{poll.realm ? 'server time' : `${zonePlace(zone)} time`}</span>
+        </legend>
         <div className="time-row">
           <label className="select">
             <span className="visually-hidden">Date</span>
-            <input type="date" value={date} min={dateKey(today(zone))} onChange={(e) => setDate(e.target.value)} required />
+            <input type="date" value={date} min={repeat === 'weekly' ? undefined : dateKey(today(zone))} onChange={(e) => setDate(e.target.value)} required />
           </label>
           <label className="select">
             <span className="visually-hidden">Starts</span>
@@ -387,18 +449,35 @@ function EventForm({
         />
       </fieldset>
       {state.teams.length > 0 && (
-        <div className="field">
-          <label htmlFor={`event-team-${id}`}>Who’s it for?</label>
-          <select id={`event-team-${id}`} value={team} onChange={(e) => setTeam(e.target.value)}>
-            <option value="">the guild: anyone, first come</option>
+        <fieldset className="field">
+          <legend>Who’s it for?</legend>
+          <div className="day-chips team-chips">
+            <button type="button" className="chip small" aria-pressed={teams.length === 0} onClick={() => setTeams([])}>
+              the guild (anyone)
+            </button>
             {state.teams.map((t) => (
-              <option key={t.id} value={t.id}>
+              <button
+                key={t.id}
+                type="button"
+                className="chip small"
+                aria-pressed={teams.includes(t.id)}
+                onClick={() => toggleTeam(t.id)}
+              >
                 {t.name}
-                {t.closed ? ' only' : ' first, then the guild'}
-              </option>
+                {t.closed ? ' (team only)' : ''}
+              </button>
             ))}
-          </select>
-        </div>
+          </div>
+          {teams.length > 0 && (
+            <p className="hint">
+              {teams.length > 1
+                ? 'Members of these teams are seated first; pick as many teams as you like.'
+                : state.teams.find((t) => t.id === teams[0])?.closed
+                  ? 'Only members of this team can sign up.'
+                  : 'Team members are seated first, then the rest of the guild.'}
+            </p>
+          )}
+        </fieldset>
       )}
       <div className="field">
         <label htmlFor={`event-note-${id}`}>

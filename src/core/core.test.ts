@@ -13,6 +13,7 @@ import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
 import { DEFAULT_SETTINGS, channelOf, validateBotSettings } from './bot';
+import { currentEvents, eventRaid, parseWhen, raidsOf, validateEvent } from './event';
 import { claimSelectId, joinClassId, joinSpecId, onboardAsk, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
 
@@ -614,5 +615,63 @@ describe('discord cards and bot settings', () => {
     const json = JSON.stringify(card);
     expect(json).toContain('<:muster_tank:111> Tanks 1/2');
     expect(json).toContain('<:muster_warrior:222> p1 · warrior');
+    const outBtn = (card.components as { components: { label?: string; style?: number }[] }[])[0].components.find((b) => b.label === 'out');
+    expect(outBtn?.style).toBe(2);
+  });
+});
+
+describe('recurring and multi-team events', () => {
+  it('validates weekly repeat, skips, and multi-team lists', () => {
+    const teamIds = new Set(['t1', 't2']);
+    const res = validateEvent(
+      {
+        name: 'Guild — Hyjal Summit',
+        at: zonedInstant({ y: 2026, m: 12, d: 13 }, 20 * 60, NY),
+        minutes: 180,
+        size: 20,
+        makeup: { tank: 2, healer: 5 },
+        teams: ['t1', 't2'],
+        repeat: 'weekly',
+        skips: ['2026-12-27'],
+        note: 'Joint 20-man',
+      },
+      teamIds,
+      NOW,
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.repeat).toBe('weekly');
+    expect(res.value.team).toBe('t1');
+    expect(res.value.teams).toEqual(['t1', 't2']);
+    expect(res.value.skips).toEqual(['2026-12-27']);
+
+    const ev = { id: 'ev1111', ...res.value, version: 1 };
+    expect(currentEvents([ev], ev.at + 30 * 86_400_000)).toHaveLength(1);
+    const raid = eventRaid(ev, NY);
+    expect(raid.start).toBe('w0/1200');
+    expect(raid.skips).toEqual(['2026-12-27']);
+
+    const list = raidsOf(
+      {
+        poll: weekly,
+        raid: null,
+        teams: [
+          { id: 't1', name: 'Murky', members: ['a', 'b'], size: 10, makeup: {}, closed: false, raid: null },
+          { id: 't2', name: 'Terky', members: ['b', 'c'], size: 10, makeup: {}, closed: false, raid: null },
+        ],
+        events: [ev],
+      },
+      ['a', 'b', 'c', 'd'],
+    );
+    expect(list[0].mode).toBe('weekly');
+    expect(list[0].seats?.members).toEqual(['a', 'b', 'c']);
+    expect(list[0].teams?.map((t) => t.name)).toEqual(['Murky', 'Terky']);
+  });
+
+  it('parses optional timezone suffixes in parseWhen', () => {
+    const et = parseWhen('2026-12-11', '9pm ET', 'America/Chicago', NOW);
+    const ct = parseWhen('2026-12-11', '8pm', 'America/Chicago', NOW);
+    expect(et.ok && ct.ok).toBe(true);
+    if (et.ok && ct.ok) expect(et.value).toBe(ct.value);
   });
 });
