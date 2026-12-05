@@ -58,17 +58,17 @@ export function Organizer({
       <h2 className="panel-heading">Organizer</h2>
       <p className="hint">
         {maker
-          ? 'Only organizers see this tab: you, because this browser holds the poll’s private link, and any officers you pick.'
-          : 'You see this tab because you’re an officer of this poll.'}
+          ? 'Only organizers see this tab: you, because this browser holds the chart’s private link, and any officers you pick.'
+          : 'You see this tab because you’re an officer for this guild.'}
       </p>
 
       <section className="org-section" aria-labelledby="org-answers">
         <h3 className="org-title" id="org-answers">
-          Answers
+          Availability chart
         </h3>
         <p className="org-count">
           {people.length === 0
-            ? 'No one has answered yet.'
+            ? 'No one on the chart yet.'
             : `${plural(people.length - quiet.length, 'person', 'people')} with times${quiet.length ? `, ${quiet.length} still to mark any` : ''}.`}
         </p>
         {quiet.length > 0 && (
@@ -79,8 +79,8 @@ export function Organizer({
         <div className="org-closed">
           <p className={poll.closed ? 'org-status' : 'muted'}>
             {poll.closed
-              ? 'Closed to new answers. People who’ve answered can still change theirs.'
-              : 'Open: anyone with the link can answer.'}
+              ? 'Closed to new people. People already on the chart can still update their hours.'
+              : 'Open: anyone with the link can add themselves.'}
           </p>
           <button
             type="button"
@@ -88,7 +88,7 @@ export function Organizer({
             disabled={busy}
             onClick={() => void run(async () => onState(await api.update(poll.id, admin, { closed: !poll.closed })))}
           >
-            {poll.closed ? 'open to new answers' : 'close to new answers'}
+            {poll.closed ? 'open to new people' : 'close to new people'}
           </button>
         </div>
       </section>
@@ -139,7 +139,7 @@ export function Organizer({
         {maker && (
           <p className="hint">
             The private link is yours: whoever opens it can do everything you can, on any device, including delete the
-            poll. To share the organizing, pick officers instead.
+            chart. To share the organizing, pick officers instead.
           </p>
         )}
       </section>
@@ -395,7 +395,7 @@ function DeletePoll({ state, admin }: { state: PollState; admin: string }) {
     <div className="danger-zone">
       {deleting ? (
         <p>
-          Delete “{state.poll.title}” and everyone’s answers?{' '}
+          Delete “{state.poll.title}” and everyone’s schedules?{' '}
           <button
             type="button"
             className="button small danger"
@@ -417,7 +417,7 @@ function DeletePoll({ state, admin }: { state: PollState; admin: string }) {
         </p>
       ) : (
         <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
-          delete this poll
+          delete this chart
         </button>
       )}
       {error && (

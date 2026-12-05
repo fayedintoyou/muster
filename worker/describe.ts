@@ -21,9 +21,9 @@ export function describePoll(poll: Poll, count: number, now = Date.now()): { tit
         ? dates.map((_, i) => label(i)).join(', ')
         : `${label(0)} – ${label(dates.length - 1)} (${dates.length} dates)`;
   }
-  const answered = count === 0 ? 'No answers yet' : `${plural(count, 'person', 'people')} answered`;
+  const answered = count === 0 ? 'No one on the chart yet' : `${plural(count, 'person', 'people')} on the chart`;
   return {
     title: poll.title,
-    description: `${when} · ${window} · ${answered}. Mark when you’re free; times show in your own time zone.`,
+    description: `${when} · ${window} · ${answered}. Keep your availability updated; times show in your own time zone.`,
   };
 }

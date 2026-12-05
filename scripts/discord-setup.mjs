@@ -42,13 +42,13 @@ await discord('PUT', `applications/${app.id}/commands`, [
       {
         type: 1,
         name: 'connect',
-        description: 'Post a poll’s raids in this channel',
-        options: [{ type: 3, name: 'code', description: 'The code from the poll’s organizer tab', required: true }],
+        description: 'Connect your guild’s availability chart to this channel',
+        options: [{ type: 3, name: 'code', description: 'The code from your chart’s organizer tab', required: true }],
       },
       {
         type: 1,
         name: 'event',
-        description: 'Make a one-off event, such as a pug night, with its own sign-up post',
+        description: 'Make a one-off raid event, such as a pug night, with its own sign-up post',
         options: [
           { type: 3, name: 'name', description: 'Such as “Pug night” or “Onyxia attunement”', required: true, max_length: 40 },
           { type: 3, name: 'date', description: 'Server time: “sat”, “tomorrow”, “Dec 12” or “2026-12-12”', required: true },

@@ -1,15 +1,17 @@
 import { useId, useState } from 'react';
 import type { Poll, PollState } from '../core/types';
-import { type OneOff, type RaidOf, raidsOf } from '../core/event';
+import { type OneOff, type RaidOf, nightsOf, raidsOf } from '../core/event';
+import { POLL_RAID } from '../core/signup';
 import { formatDate, formatDuration, formatMinute, formatRange, serverTime, weekdayName, zonePlace } from '../core/format';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } from '../core/time';
 import { seatsFor } from '../core/seating';
 import { api } from './api';
+import { RaidBanner } from './RaidBanner';
 import { RaidSize } from './RaidSize';
 import { EventPanel } from './Signups';
 
-// One-off events: a pug night, an attunement run, a raid outside the usual week. Each is one night with its
-// own name, size and sign-ups, for the guild or for a team, and gets its own Discord post like a raid night.
+// The guild's upcoming raids: recurring weekly raids (for teams or the whole guild) and one-off events
+// (pug nights, attunement runs), sorted by what's coming next, each with sign-ups and groups.
 
 type Draft = Omit<OneOff, 'id' | 'version'>;
 
@@ -46,27 +48,42 @@ export function EventsPanel({
   onState: (state: PollState) => void;
 }) {
   const [making, setMaking] = useState(false);
-  const events = raidsOf(state, state.people.map((p) => p.id)).filter((r) => r.kind === 'event');
+  const all = raidsOf(state, state.people.map((p) => p.id));
   const now = Date.now();
-  const coming = events.filter((r) => r.event!.at + r.event!.minutes * MINUTE >= now);
+  const me = state.people.find((p) => p.id === meId);
+  const coming = all
+    .map((r) => {
+      if (r.kind === 'event') {
+        const active = r.event!.at + r.event!.minutes * MINUTE >= now;
+        return active ? { raid: r, at: r.event!.at } : null;
+      }
+      const next = nightsOf(poll, r, now, 4).find((n) => !n.off) ?? nightsOf(poll, r, now, 1)[0];
+      return next ? { raid: r, at: next.start } : { raid: r, at: Infinity };
+    })
+    .filter((x): x is { raid: RaidOf; at: number } => x !== null)
+    .sort((a, b) => a.at - b.at);
   // The zone events are made in: the server's, which is how a guild says "8pm".
   const makeZone = poll.realm || zone;
 
   return (
     <div className="events">
-      <h2 className="panel-heading">Events</h2>
+      <h2 className="panel-heading">Raids</h2>
       {coming.length === 0 &&
         (admin ? (
           <p className="hint">
-            One-off nights outside the usual raids, such as a pug night or an attunement run. Each has its own
-            sign-ups{state.teams.length ? ', for the guild or for one team' : ''}, and its own Discord post.
+            No raids scheduled yet. Lock in a team’s weekly time on the teams tab, or add a one-off event below
+            (like a pug night or Onyxia run)—each gets its own Discord sign-up post.
           </p>
         ) : (
-          <p className="empty">No events coming up.</p>
+          <p className="empty">No raids scheduled yet.</p>
         ))}
-      {coming.map((r) => (
-        <EventCard key={r.owner} of={r} poll={poll} state={state} zone={zone} makeZone={makeZone} admin={admin} meId={meId} token={token} onState={onState} />
-      ))}
+      {coming.map(({ raid: r }) =>
+        r.kind === 'event' ? (
+          <EventCard key={r.owner} of={r} poll={poll} state={state} zone={zone} makeZone={makeZone} admin={admin} meId={meId} token={token} onState={onState} />
+        ) : (
+          <ScheduledRaidCard key={r.owner} of={r} poll={poll} state={state} zone={zone} admin={admin} me={me} token={token} onState={onState} />
+        ),
+      )}
       {admin &&
         (making ? (
           <EventForm
@@ -96,6 +113,51 @@ export function EventsPanel({
           </button>
         ))}
     </div>
+  );
+}
+
+function ScheduledRaidCard({
+  of,
+  poll,
+  state,
+  zone,
+  admin,
+  me,
+  token,
+  onState,
+}: {
+  of: RaidOf;
+  poll: Poll;
+  state: PollState;
+  zone: string;
+  admin?: string;
+  me?: PollState['people'][number];
+  token?: string;
+  onState: (state: PollState) => void;
+}) {
+  const team = of.team;
+  const onChange = admin
+    ? async (next: Parameters<typeof api.lockRaid>[2] | null) => {
+        if (of.owner === POLL_RAID) {
+          onState(next ? await api.lockRaid(poll.id, admin, next) : await api.unlockRaid(poll.id, admin));
+        } else if (team) {
+          onState(await api.lockTeamRaid(poll.id, admin, team.id, next));
+        }
+      }
+    : undefined;
+
+  return (
+    <section className="team" aria-label={of.name}>
+      <div className="team-head">
+        <h3>{of.name}</h3>
+        <p className="team-size">
+          {sizeLine({ size: team ? team.size : poll.size, makeup: team ? team.makeup : poll.makeup })}
+          {team ? (team.closed ? <span className="team-only"> · team only</span> : ' · weekly team raid') : ' · weekly guild raid'}
+        </p>
+      </div>
+      <RaidBanner poll={poll} raid={of.raid} zone={zone} label={poll.mode === 'weekly' ? 'weekly:' : 'raid:'} onChange={onChange} />
+      <EventPanel poll={poll} state={state} of={of} zone={zone} me={me} auth={{ token, admin }} onState={onState} />
+    </section>
   );
 }
 
