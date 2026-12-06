@@ -131,7 +131,7 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
       return json({ type: REPLY, data: result.reply });
     }
     const parsed = parseCustomId(i.data.custom_id);
-    if (!parsed) return say('That button is from an older muster. Open the poll instead.');
+    if (!parsed) return say('That button is from an older muster. Open the guild hub instead.');
     const result = await env.POLLS.getByName(parsed.poll).press(actor, parsed.owner, parsed.night, parsed.press);
     if ('modal' in result) return json({ type: MODAL, data: result.modal });
     if ('card' in result) return json({ type: UPDATE, data: result.card });

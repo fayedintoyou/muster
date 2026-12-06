@@ -30,10 +30,10 @@ export function App() {
     <main className="page narrow">
       <Wordmark />
       <h1 className="title">Nothing here</h1>
-      <p className="lede">This address isn’t a poll. Check the link, or make a new poll.</p>
+      <p className="lede">This address isn’t a guild hub. Check the link, or start a new hub.</p>
       <p>
         <a className="button primary" href="/" onClick={(e) => (e.preventDefault(), navigate('/'))}>
-          make a poll
+          start a guild hub
         </a>
       </p>
     </main>

@@ -107,7 +107,7 @@ export function JoinForm({
       <div className="join">
         <h3 className="panel-title">Then, who’s this?</h3>
         <p className="lede-small">
-          This poll asks everyone to sign in with Discord, so no one can take someone else’s name.
+          This hub asks everyone to sign in with Discord, so no one can take someone else’s name.
           {marked > 0 && ' The times you’ve marked are kept.'}
         </p>
         <DiscordButton pollId={poll.id} label="sign in with discord" />
@@ -173,7 +173,7 @@ export function JoinForm({
       <h3 className="panel-title">Then, who’s this?</h3>
       {poll.closed && (
         <p className="my-lock-ask">
-          This poll is closed to new answers. Answered already? Use the same character name to change yours.
+          This hub is closed to new answers. Answered already? Use the same character name to change yours.
         </p>
       )}
       {discord && (

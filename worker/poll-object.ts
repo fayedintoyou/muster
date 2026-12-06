@@ -335,7 +335,7 @@ export class PollObject extends DurableObject<Env> {
     // No await from here on.
     const person = this.people().find((p) => p.tokens.some((t) => sameHash(t, tokenHash)));
     if (!person) return fail(403, 'Sign in first.');
-    if (!this.officers().includes(person.id)) return fail(403, 'You’re not an officer of this poll.');
+    if (!this.officers().includes(person.id)) return fail(403, 'You’re not an officer of this hub.');
     if (!person.discord) return fail(403, 'Officers sign in with Discord. Link it first.');
     const tokens = this.kv.get<Record<string, string>>('officer-tokens') ?? {};
     // A few devices each; the oldest goes first.
@@ -348,11 +348,11 @@ export class PollObject extends DurableObject<Env> {
 
   /** The maker picks officers from people linked to Discord, or stands one down. */
   async setOfficer(admin: string | undefined, personId: string, officer: boolean): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.makerOk(admin))) return fail(403, 'Only whoever made the poll can pick officers.');
+    if (!(await this.makerOk(admin))) return fail(403, 'Only whoever made this hub can pick officers.');
     const person = this.kv.get<StoredPerson>(`p:${personId}`);
     const officers = this.officers().filter((id) => id !== personId);
     if (officer) {
-      if (!person) return fail(404, 'That person isn’t in this poll any more.');
+      if (!person) return fail(404, 'That person isn’t in this hub any more.');
       if (!person.discord) return fail(400, `${person.name} needs to link Discord before they can be an officer.`);
       officers.push(personId);
     } else {
@@ -408,7 +408,7 @@ export class PollObject extends DurableObject<Env> {
         return fail(409, `${existingBefore.name} has already answered.`, { exists: true, ...lock });
       }
       if (this.poll()?.discordOnly && !discord) {
-        return fail(401, `This poll asks everyone to sign in with Discord.`, { ...lock, discordOnly: true });
+        return fail(401, `This hub asks everyone to sign in with Discord.`, { ...lock, discordOnly: true });
       }
       const sameDiscord = Boolean(discord && existingBefore.discord?.id === discord.id);
       if (existingBefore.discord && discord && !sameDiscord) {
@@ -472,14 +472,14 @@ export class PollObject extends DurableObject<Env> {
 
     const secret = password.value ? await hashPassword(password.value) : undefined;
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const people = this.people();
     if (people.some((p) => p.key === key)) return fail(409, `${name.value} has already answered.`, { exists: true });
-    if (people.length >= LIMITS.people) return fail(400, `This poll is full (${LIMITS.people} people).`);
+    if (people.length >= LIMITS.people) return fail(400, `This hub is full (${LIMITS.people} people).`);
     if (poll.closed) {
-      return fail(403, 'This poll is closed to new answers. Answered already? Use the same character name.', { closed: true });
+      return fail(403, 'This hub is closed to new answers. Answered already? Use the same character name.', { closed: true });
     }
-    if (poll.discordOnly && !discord) return fail(403, 'This poll asks everyone to sign in with Discord.', { discordOnly: true });
+    if (poll.discordOnly && !discord) return fail(403, 'This hub asks everyone to sign in with Discord.', { discordOnly: true });
     const linkedTo = discord && people.find((p) => p.discord?.id === discord.id);
     if (linkedTo) return fail(409, `That Discord account is already linked to ${linkedTo.name}.`);
     const marks = input.marks === undefined ? undefined : cleanMarks(input.marks, new Set(slotKeys(poll)));
@@ -527,9 +527,9 @@ export class PollObject extends DurableObject<Env> {
 
     // No await from here on.
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const person = this.kv.get<StoredPerson>(`p:${personId}`);
-    if (!person) return fail(404, 'That person isn’t in this poll any more.');
+    if (!person) return fail(404, 'That person isn’t in this hub any more.');
     const mine = tokenHash !== undefined && person.tokens.some((t) => sameHash(t, tokenHash));
     if (!mine && !isAdmin) return fail(403, 'Sign in as this person to change their answers.');
 
@@ -608,7 +608,7 @@ export class PollObject extends DurableObject<Env> {
     keep?: string,
   ): Promise<Outcome<{ name: string }>> {
     const person = this.kv.get<StoredPerson>(`p:${personId}`);
-    if (!person) return fail(404, 'That person isn’t in this poll any more.');
+    if (!person) return fail(404, 'That person isn’t in this hub any more.');
     const other = this.people().find((p) => p.discord?.id === discord.id && p.id !== personId);
     if (other) return fail(409, `That Discord account is already linked to ${other.name}.`);
     person.discord = discord;
@@ -625,7 +625,7 @@ export class PollObject extends DurableObject<Env> {
     const tokenHash = await sha256(token);
     // No await from here.
     const person = this.people().find((p) => p.discord?.id === discordId);
-    if (!person) return fail(404, 'No one in this poll is linked to that Discord account yet.');
+    if (!person) return fail(404, 'No one in this hub is linked to that Discord account yet.');
     person.tokens = [...person.tokens, tokenHash].slice(-MAX_TOKENS);
     this.kv.put(`p:${person.id}`, person);
     return { ok: true, personId: person.id, token };
@@ -635,9 +635,9 @@ export class PollObject extends DurableObject<Env> {
     const tokenHash = auth.token ? await sha256(auth.token) : undefined;
     const isAdmin = await this.adminOk(auth.admin);
     const person = this.kv.get<StoredPerson>(`p:${personId}`);
-    if (!person) return fail(404, 'That person isn’t in this poll any more.');
+    if (!person) return fail(404, 'That person isn’t in this hub any more.');
     const mine = tokenHash !== undefined && person.tokens.some((t) => sameHash(t, tokenHash));
-    if (!mine && !isAdmin) return fail(403, 'Only they, or whoever made the poll, can remove them.');
+    if (!mine && !isAdmin) return fail(403, 'Only they, or an organizer, can remove them.');
     this.kv.delete(`p:${personId}`);
     if (this.officers().includes(personId)) {
       this.kv.put('officers', this.officers().filter((id) => id !== personId));
@@ -654,9 +654,9 @@ export class PollObject extends DurableObject<Env> {
 
   /** For someone locked out: takes off their password and Discord link and signs them out everywhere. */
   async resetLock(admin: string | undefined, personId: string): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can unlock someone.');
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can unlock someone.');
     const person = this.kv.get<StoredPerson>(`p:${personId}`);
-    if (!person) return fail(404, 'That person isn’t in this poll any more.');
+    if (!person) return fail(404, 'That person isn’t in this hub any more.');
     delete person.salt;
     delete person.pass;
     delete person.tries;
@@ -671,7 +671,7 @@ export class PollObject extends DurableObject<Env> {
   async update(admin: string | undefined, patch: Partial<PollSettings>): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can change it.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const merged = { ...poll, ...patch };
     const checked = validateSettings(merged);
     if (!checked.ok) return fail(400, checked.error);
@@ -705,7 +705,7 @@ export class PollObject extends DurableObject<Env> {
   async lockRaid(admin: string | undefined, input: unknown): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can lock in the raid.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const checked = validateRaid(input, poll);
     if (!checked.ok) return fail(400, checked.error);
     const version = (this.kv.get<Raid>('raid')?.version ?? 0) + 1;
@@ -778,7 +778,7 @@ export class PollObject extends DurableObject<Env> {
   async lockTeamRaid(admin: string | undefined, teamId: string, input: unknown): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can lock in a team’s raid.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const teams = this.teams();
     const i = teams.findIndex((t) => t.id === teamId);
     if (i < 0) return fail(404, 'That team doesn’t exist any more.');
@@ -807,9 +807,9 @@ export class PollObject extends DurableObject<Env> {
     const isAdmin = await this.adminOk(auth.admin);
     // No await from here.
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const person = this.kv.get<StoredPerson>(`p:${personId}`);
-    if (!person) return fail(404, 'That person isn’t in this poll any more.');
+    if (!person) return fail(404, 'That person isn’t in this hub any more.');
     const mine = tokenHash !== undefined && person.tokens.some((t) => sameHash(t, tokenHash));
     if (!mine && !isAdmin) return fail(403, 'Sign in as this person to sign them up.');
     const raid = this.eventRaid(poll, owner, night);
@@ -841,7 +841,7 @@ export class PollObject extends DurableObject<Env> {
   ): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can move people.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const raid = this.eventRaid(poll, owner, night);
     if ('ok' in raid) return raid;
     if (move !== null && move !== 'seat' && move !== 'bench') return fail(400, 'Seat or bench them.');
@@ -865,7 +865,7 @@ export class PollObject extends DurableObject<Env> {
     const tokenHash = auth.token ? await sha256(auth.token) : undefined;
     const isAdmin = await this.adminOk(auth.admin);
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const from = addDays(today(poll.tz), -1);
     const absences: Record<string, Absence[]> = {};
     for (const p of this.people()) {
@@ -882,9 +882,9 @@ export class PollObject extends DurableObject<Env> {
     const isAdmin = await this.adminOk(auth.admin);
     // No await from here.
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const person = this.kv.get<StoredPerson>(`p:${personId}`);
-    if (!person) return fail(404, 'That person isn’t in this poll any more.');
+    if (!person) return fail(404, 'That person isn’t in this hub any more.');
     const mine = tokenHash !== undefined && person.tokens.some((t) => sameHash(t, tokenHash));
     if (!mine && !isAdmin) return fail(403, 'Sign in as this person to change their absences.');
     // Yesterday, in the poll's zone, so a night that started there yesterday can still be marked.
@@ -904,9 +904,9 @@ export class PollObject extends DurableObject<Env> {
     personId: string,
     input: unknown,
   ): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can arrange groups.');
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can arrange groups.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const raid = this.eventRaid(poll, owner, night);
     if ('ok' in raid) return raid;
     const now = this.nightGroups(poll, owner, night, raid);
@@ -924,9 +924,9 @@ export class PollObject extends DurableObject<Env> {
 
   /** Lays the raid's saved template over one night (`template: true`), or with null clears its groups. */
   async setGroups(admin: string | undefined, owner: string, night: string, input: unknown): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can arrange groups.');
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can arrange groups.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const raid = this.eventRaid(poll, owner, night);
     if ('ok' in raid) return raid;
     const key = `g:${eventKey(owner, night)}`;
@@ -945,9 +945,9 @@ export class PollObject extends DurableObject<Env> {
 
   /** Saves one night's groups as the raid's template, for laying over its other nights. */
   async saveLayout(admin: string | undefined, owner: string, night: unknown): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can arrange groups.');
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can arrange groups.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     if (typeof night !== 'string') return fail(400, 'Pick a night.');
     const raid = this.eventRaid(poll, owner, night);
     if ('ok' in raid) return raid;
@@ -967,7 +967,7 @@ export class PollObject extends DurableObject<Env> {
 
   private putEvent(eventId: string | undefined, input: unknown): Outcome<{ id: string; event: OneOff }> {
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const teams = this.teams();
     const events = currentEvents(this.events());
     const existing = eventId !== undefined ? events.find((o) => o.id === eventId) : undefined;
@@ -975,7 +975,7 @@ export class PollObject extends DurableObject<Env> {
     if (!checked.ok) return fail(400, checked.error);
     let id = eventId;
     if (id === undefined) {
-      if (events.length >= EVENT_LIMITS.events) return fail(400, `A poll can have at most ${EVENT_LIMITS.events} events coming up.`);
+      if (events.length >= EVENT_LIMITS.events) return fail(400, `A hub can have at most ${EVENT_LIMITS.events} events coming up.`);
       const used = new Set([...teams.map((t) => t.id), ...events.map((o) => o.id), POLL_RAID]);
       id = randomId(6);
       while (used.has(id)) id = randomId(6);
@@ -1123,7 +1123,7 @@ export class PollObject extends DurableObject<Env> {
   async botCode(admin: string | undefined): Promise<Outcome<{ code: string }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can connect Discord.');
     const poll = this.poll();
-    if (!poll) return fail(404, 'This poll doesn’t exist.');
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const secret = randomToken().slice(0, 12);
     const hash = await sha256(secret);
     this.kv.put('bot-code', { hash, exp: Date.now() + CODE_MS });
@@ -1142,7 +1142,7 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return fail(404, 'That poll doesn’t exist any more.');
     const code = this.kv.get<{ hash: string; exp: number }>('bot-code');
     if (!code || code.exp < Date.now() || !sameHash(code.hash, hash)) {
-      return fail(403, 'That code has expired or was already used. Get a new one from the poll’s organizer tab.');
+      return fail(403, 'That code has expired or was already used. Get a new one from the organizer tab.');
     }
     this.kv.delete('bot-code');
     const before = this.bot();
@@ -1408,7 +1408,7 @@ export class PollObject extends DurableObject<Env> {
     if (action.kind === 'claim') {
       if (!value) return done('Pick your name from the list to link.');
       const target = this.kv.get<StoredPerson>(`p:${value}`);
-      if (!target) return done('That person is no longer on the poll.');
+      if (!target) return done('That person is no longer on the roster.');
       if (target.discord || target.pass) return done(`${plain(target.name)} is already locked. Open muster to sign in.`);
       target.discord = { id: actor.id, name: actor.name };
       target.tokens = [];
@@ -1418,9 +1418,9 @@ export class PollObject extends DurableObject<Env> {
     }
 
     const createNew = (cls: string, specs: string[]): PressReply => {
-      if (poll.closed) return done('This poll is closed to new people. Claim your existing name instead, or ask an organizer.');
+      if (poll.closed) return done('This hub is closed to new people. Claim your existing name instead, or ask an organizer.');
       const people = this.people();
-      if (people.length >= LIMITS.people) return done(`This poll is full (${LIMITS.people} people).`);
+      if (people.length >= LIMITS.people) return done(`This hub is full (${LIMITS.people} people).`);
       const base = cleanLine(actor.name, LIMITS.name) || 'Raider';
       let chosen = base;
       let suffix = 2;
@@ -1456,7 +1456,7 @@ export class PollObject extends DurableObject<Env> {
     if (action.kind === 'joinClass') {
       const cls = value ?? '';
       if (!poll.classes.includes(cls)) return done('Pick a class from the list.');
-      if (poll.closed) return done('This poll is closed to new people. Claim your existing name instead, or ask an organizer.');
+      if (poll.closed) return done('This hub is closed to new people. Claim your existing name instead, or ask an organizer.');
       const specs = specsFor(cls);
       if (specs.length > 0) {
         return { replace: joinSpecAsk({ poll: poll.id, owner: action.owner, night: action.night, intent: action.intent, cls }) };
@@ -1679,7 +1679,7 @@ export class PollObject extends DurableObject<Env> {
   }
 
   async destroy(admin: string | undefined): Promise<Outcome<object>> {
-    if (!(await this.makerOk(admin))) return fail(403, 'Only whoever made the poll can delete it.');
+    if (!(await this.makerOk(admin))) return fail(403, 'Only whoever made this hub can delete it.');
     await this.ctx.storage.deleteAll();
     return { ok: true };
   }

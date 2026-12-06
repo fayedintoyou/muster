@@ -60,13 +60,13 @@ export function Organizer({
       <h2 className="panel-heading">Organizer</h2>
       <p className="hint">
         {maker
-          ? 'Only organizers see this tab: you, because this browser holds the chart’s private link, and any officers you pick.'
+          ? 'Only organizers see this tab: you, because this browser holds this hub’s private link, and any officers you pick.'
           : 'You see this tab because you’re an officer for this guild.'}
       </p>
 
       <section className="org-section" aria-labelledby="org-name">
         <h3 className="org-title" id="org-name">
-          Guild / schedule name
+          Guild hub name
         </h3>
         <form
           className="org-rename"
@@ -175,8 +175,8 @@ export function Organizer({
         </p>
         {maker && (
           <p className="hint">
-            The private link is yours: whoever opens it can do everything you can, on any device, including delete the
-            chart. To share the organizing, pick officers instead.
+            The private link is yours: whoever opens it can do everything you can, on any device, including delete this
+            hub. To share the organizing, pick officers instead.
           </p>
         )}
       </section>
@@ -354,7 +354,7 @@ function Officers({ state, admin, onState }: { state: PollState; admin: string; 
         Officers
       </h3>
       <p className="hint">
-        Officers can do everything here except pick officers or delete this schedule. They sign in with Discord, so it works on
+        Officers can do everything here except pick officers or delete this hub. They sign in with Discord, so it works on
         any device and you can take it back.
       </p>
       {officers.length > 0 && (
@@ -454,7 +454,7 @@ function DeletePoll({ state, admin }: { state: PollState; admin: string }) {
         </p>
       ) : (
         <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
-          delete this chart
+          delete this hub
         </button>
       )}
       {error && (

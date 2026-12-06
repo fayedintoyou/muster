@@ -70,11 +70,11 @@ export function Home() {
         <div className="home-body">
         <section className="make" aria-labelledby="make-title">
           <h2 id="make-title" className="section-title">
-            Start an availability chart
+            Start a guild hub
           </h2>
           <PollForm
             initial={DEFAULT_SETTINGS}
-            submitLabel="start the chart"
+            submitLabel="start the hub"
             busyLabel="starting it…"
             onSubmit={async (settings) => {
               const { id, admin } = await api.create(settings);
@@ -89,7 +89,7 @@ export function Home() {
         {recent.length > 0 && (
           <section className="recent" aria-labelledby="recent-title">
             <h2 id="recent-title" className="section-title">
-              Your charts
+              Your guild hubs
             </h2>
             <ul className="recent-list">
               {recent.map((p) => (
