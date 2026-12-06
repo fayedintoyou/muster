@@ -40,7 +40,7 @@ export function People({
   const [error, setError] = useState('');
 
   if (people.length === 0) {
-    return <p className="empty">Share the poll link to invite your guild.</p>;
+    return <p className="empty">Share the link to invite your guild.</p>;
   }
 
   return (

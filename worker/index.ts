@@ -71,11 +71,11 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
         return json({ id, admin }, 201);
       }
     }
-    return error(503, 'Couldn’t find a free address for the poll. Try again.');
+    return error(503, 'Couldn’t find a free address for this hub. Try again.');
   }
 
   const id = parts[2];
-  if (!ID_PATTERN.test(id)) return error(404, 'This poll doesn’t exist.');
+  if (!ID_PATTERN.test(id)) return error(404, 'This hub doesn’t exist.');
   const poll = env.POLLS.getByName(id);
 
   if (parts.length === 3) {
@@ -83,7 +83,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : undefined;
       const state = await poll.read(Number.isFinite(since) ? since : undefined);
       if (state === 'unchanged') return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
-      return state ? json(state) : error(404, 'This poll doesn’t exist.');
+      return state ? json(state) : error(404, 'This hub doesn’t exist.');
     }
     if (method === 'PATCH') {
       const body = await readJson(request);

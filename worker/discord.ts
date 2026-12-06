@@ -140,7 +140,7 @@ export async function discordStart(
       return error(403, 'Sign in as this person to link their Discord account.');
     }
   } else if (!(await poll.summary())) {
-    return error(404, 'This poll doesn’t exist.');
+    return error(404, 'This hub doesn’t exist.');
   }
   const token = auth(request).token;
   const keep = person && token ? await sha256(token) : undefined;

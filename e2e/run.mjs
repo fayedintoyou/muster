@@ -163,7 +163,7 @@ try {
   assert.equal(await p1.locator('.poll-form .class-chip').first().isVisible(), false);
   await p1.click('.poll-form .more summary');
   await p1.click('.poll-form .class-chip:text-is("druid")');
-  await p1.click('button:text("start the chart")');
+  await p1.click('button:text("start the hub")');
   await p1.waitForURL(/\/e\/[a-z0-9]{8}$/);
   const pollUrl = p1.url();
   const pollId = pollUrl.split('/').pop();
@@ -1218,7 +1218,7 @@ try {
     await p2.reload();
     await p2.locator('#tab-organizer').click();
     assert.match(await p2.locator('.organizer .hint').first().innerText(), /you’re an officer/);
-    assert.equal(await p2.locator('.organizer :text("delete this chart"), .organizer :text("copy private link"), #org-officers').count(), 0, 'officers can’t delete or pick officers');
+    assert.equal(await p2.locator('.organizer :text("delete this hub"), .organizer :text("copy private link"), #org-officers').count(), 0, 'officers can’t delete or pick officers');
     await p2.click('.org-closed button:text("close to new people")');
     await p2.locator('.org-status').waitFor();
     await p2.click('.org-closed button:text("open to new people")');
@@ -1253,7 +1253,7 @@ try {
   await p5.click('.segmented[aria-label="Raid size"] button:text("10 players")');
   assert.equal(await p5.locator('.makeup-rest').innerText(), '5 dps', 'a 10 starts as 2 tanks, 3 healers and 5 dps');
   await shot(p5, '10-dates-form-desk');
-  await p5.click('button:text("start the chart")');
+  await p5.click('button:text("start the hub")');
   await p5.waitForURL(/\/e\/[a-z0-9]{8}$/);
   await p5.waitForSelector('.share-panel');
   const heads = await p5.locator('.paint-wrap .col-head, .join').count();
