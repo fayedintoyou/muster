@@ -1,6 +1,14 @@
 import { PollObject } from './poll-object';
 import { ID_PATTERN, TEAM_ID, randomId, randomToken, sha256 } from './crypto';
-import { discordCallback, discordStart, discordTicket } from './discord';
+import {
+  clearDiscordSessionCookie,
+  discordAuthStart,
+  discordCallback,
+  discordSession,
+  discordStart,
+  discordSync,
+  discordTicket,
+} from './discord';
 import { auth, error, fromFailure, json } from './http';
 import { validateSettings } from '../src/core/validate';
 import { POLL_RAID } from '../src/core/signup';
@@ -26,9 +34,28 @@ async function readJson(request: Request): Promise<Record<string, unknown> | Res
 }
 
 async function api(request: Request, env: Env, url: URL): Promise<Response> {
-  const parts = url.pathname.split('/').filter(Boolean); // ['api', 'polls', id?, 'people'?, personId?]
-  if (parts[1] !== 'polls') return error(404, 'Not found.');
+  const parts = url.pathname.split('/').filter(Boolean); // ['api', 'polls' | 'auth', ...]
   const method = request.method;
+
+  if (parts[1] === 'auth') {
+    if (parts.length === 3 && parts[2] === 'me') {
+      if (method !== 'GET') return error(405, 'Method not allowed.');
+      return json({ user: await discordSession(request, env), ready: Boolean(env.DISCORD_CLIENT_SECRET) });
+    }
+    if (parts.length === 3 && parts[2] === 'discord') {
+      if (method !== 'POST') return error(405, 'Method not allowed.');
+      const body = await readJson(request);
+      if (body instanceof Response) return body;
+      return discordAuthStart(request, env, url, body);
+    }
+    if (parts.length === 3 && parts[2] === 'logout') {
+      if (method !== 'POST') return error(405, 'Method not allowed.');
+      return json({ ok: true }, 200, { 'set-cookie': clearDiscordSessionCookie(env, url) });
+    }
+    return error(404, 'Not found.');
+  }
+
+  if (parts[1] !== 'polls') return error(404, 'Not found.');
 
   if (parts.length === 2) {
     if (method !== 'POST') return error(405, 'Method not allowed.');
@@ -78,6 +105,13 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const body = await readJson(request);
     if (body instanceof Response) return body;
     return discordStart(request, env, url, id, body);
+  }
+
+  if (parts[3] === 'discord' && parts[4] === 'sync' && parts.length === 5) {
+    if (method !== 'POST') return error(405, 'Method not allowed.');
+    const body = await readJson(request);
+    if (body instanceof Response) return body;
+    return discordSync(request, env, id, body);
   }
 
   // /signups/<raid or team>/<night>/<person>: someone's answer for one night; /moves/…: an organizer's call.
@@ -215,12 +249,15 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     if (method !== 'POST') return error(405, 'Method not allowed.');
     const body = await readJson(request);
     if (body instanceof Response) return body;
-    // Signed in with Discord first: the Worker checks the ticket it signed, and the person is linked.
+    // Signed in with Discord (via ticket or app-wide session): automatically links their Discord account.
     let discord: { id: string; name: string } | undefined;
     if (typeof body.discordTicket === 'string') {
       const ticket = await discordTicket(env, body.discordTicket, id);
       if (!ticket) return error(400, 'Your Discord sign-in has expired. Sign in with Discord again.');
       discord = ticket;
+    } else if (body.skipDiscord !== true) {
+      const session = await discordSession(request, env);
+      if (session) discord = session;
     }
     const result = await poll.join(body, discord);
     return result.ok ? json({ person: result.person, token: result.token, state: result.state }, 201) : fromFailure(result);

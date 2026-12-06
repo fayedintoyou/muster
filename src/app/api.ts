@@ -183,6 +183,42 @@ export const api = {
       body: JSON.stringify({ night: event.night }),
     });
   },
+  /** App-wide Discord session status for this browser. */
+  authMe() {
+    return call<{ user: { id: string; name: string } | null; ready: boolean }>('/api/auth/me');
+  },
+  /** Start an app-wide Discord sign-in, returning to `returnTo` (default `/`). */
+  authDiscord(returnTo?: string, link?: { person: string; token?: string }) {
+    return call<{ url: string }>('/api/auth/discord', {
+      method: 'POST',
+      token: link?.token,
+      body: JSON.stringify({ returnTo, person: link?.person }),
+    });
+  },
+  /** Clear the app-wide Discord session cookie on this browser. */
+  authLogout() {
+    return call<{ ok: true }>('/api/auth/logout', { method: 'POST' });
+  },
+  /** Apply the browser's app-wide Discord session to a poll: sign in, auto-link, or issue a join ticket. */
+  discordSync(id: string, opts?: { person?: string; token?: string; alreadyLinked?: boolean; autoLink?: boolean }) {
+    return call<{
+      ready: boolean;
+      user: { id: string; name: string } | null;
+      outcome: 'signedout' | 'signedin' | 'linked' | 'taken' | 'none';
+      person?: string;
+      token?: string;
+      as?: string;
+      ticket?: string;
+    }>(`/api/polls/${id}/discord/sync`, {
+      method: 'POST',
+      token: opts?.token,
+      body: JSON.stringify({
+        person: opts?.person,
+        alreadyLinked: opts?.alreadyLinked,
+        autoLink: opts?.autoLink,
+      }),
+    });
+  },
   /** Where to send the browser to sign in with Discord, or with a person and their token, to link it. */
   discord(id: string, link?: { person: string; token?: string }) {
     return call<{ url: string }>(`/api/polls/${id}/discord`, {

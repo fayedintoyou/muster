@@ -433,7 +433,7 @@ export class PollObject extends DurableObject<Env> {
           }
           return fail(403, 'That password doesn’t match.', lock);
         }
-      } else if (existingBefore.discord) {
+      } else if (existingBefore.discord && existingBefore.discord.id !== discord?.id) {
         return fail(401, `${existingBefore.name} is linked to Discord. Sign in with Discord to carry on.`, lock);
       }
       // No await from here: re-read and write in one step.

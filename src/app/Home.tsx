@@ -1,23 +1,62 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './api';
 import { Wordmark, navigate } from './App';
 import { Panes } from './Panes';
 import { DEFAULT_SETTINGS, PollForm } from './PollForm';
+import { DiscordAccountBar, discordMessage, discordReturn } from './SignIn';
 import { store } from './store';
 
 export function Home() {
   const [recent, setRecent] = useState(() => store.recent());
+  const [fromDiscord] = useState(discordReturn);
+  const [discordNote, setDiscordNote] = useState(() => (fromDiscord ? discordMessage(fromDiscord) : ''));
+  const [appDiscord, setAppDiscord] = useState<{ id: string; name: string } | null>(null);
+  const [discordReady, setDiscordReady] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    api
+      .authMe()
+      .then((res) => {
+        if (!live) return;
+        setAppDiscord(res.user);
+        setDiscordReady(res.ready);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
 
   return (
     <div className="home">
       <header className="topbar">
         <Wordmark />
-        <a className="corner-link" href="https://fayelore.com">
-          fayelore.com
-        </a>
+        <div className="topbar-right">
+          <DiscordAccountBar
+            user={appDiscord}
+            ready={discordReady}
+            returnTo="/"
+            onSignedOut={() => {
+              setAppDiscord(null);
+              setDiscordNote('');
+            }}
+          />
+          <a className="corner-link" href="https://fayelore.com">
+            fayelore.com
+          </a>
+        </div>
       </header>
 
       <main className="page">
+        {discordNote && (
+          <p className="notice" role="status">
+            {discordNote}{' '}
+            <button type="button" className="text-button" onClick={() => setDiscordNote('')}>
+              ok
+            </button>
+          </p>
+        )}
         <section className="hero">
           <Panes />
           <div className="hero-text">
