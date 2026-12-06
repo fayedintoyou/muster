@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import type { Grid } from '../core/grid';
 import type { Person, Poll, PollState } from '../core/types';
-import { type Team, teamClashes } from '../core/team';
+import { type Team, childTeams, memberSubTeams, orderedTeams, teamClashes, teamDescendants, teamMembers } from '../core/team';
 import { ROLES, rolesFor } from '../core/classes';
 import { seatsFor } from '../core/seating';
 import { formatDate, formatDuration, formatRange, plural, weekdayName } from '../core/format';
@@ -19,7 +19,7 @@ import { eventTeamIds, nightsOf, raidsOf } from '../core/event';
 // linked scheduled raids (linking straight to the Raids tab to sign up), and lets organizers find the
 // best time from that roster's hours.
 
-type Draft = Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed'>;
+type Draft = Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'>;
 
 const ROLE_TITLES: Record<string, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS', other: 'Unassigned role' };
 
@@ -82,7 +82,10 @@ export function TeamsPanel({
     const bHas = Object.keys(b.marks).length > 0 ? 0 : 1;
     return aHas - bHas || a.name.localeCompare(b.name);
   });
-  const assignedIds = new Set(state.teams.flatMap((t) => t.members));
+  const byId = new Map(state.teams.map((t) => [t.id, t]));
+  const roots = state.teams.filter((t) => !t.parent || !byId.has(t.parent) || t.parent === t.id);
+  const subCount = state.teams.length - roots.length;
+  const assignedIds = new Set(state.teams.flatMap((t) => teamMembers(t, state.teams)));
   const unassigned = state.people.filter((p) => !assignedIds.has(p.id));
 
   return (
@@ -90,13 +93,15 @@ export function TeamsPanel({
       <div className="teams-bar">
         {state.teams.length > 0 ? (
           <p className="teams-summary">
-            {plural(state.teams.length, 'team')} · {plural(assignedIds.size, 'person', 'people')} assigned
+            {plural(state.teams.length, 'team')}
+            {subCount > 0 && <span className="muted"> ({plural(subCount, 'sub-group')})</span>} ·{' '}
+            {plural(assignedIds.size, 'person', 'people')} assigned
             {unassigned.length > 0 && <span className="muted"> · {unassigned.length} unassigned</span>}
           </p>
         ) : admin ? (
           <p className="hint">
-            Split your guild into raid teams. Each team shows its Tanks / Healers / DPS roster and can find its own best
-            time from its members’ hours.
+            Split your guild into raid teams—and nest sub-groups (like two 10-mans inside a 20-man, or two 20-mans
+            inside a 40-man) so larger rosters roll up automatically.
           </p>
         ) : (
           <p className="empty">No raid teams yet. The organizer makes them from the guild roster.</p>
@@ -126,10 +131,11 @@ export function TeamsPanel({
         </section>
       )}
 
-      {state.teams.map((t) => (
+      {roots.map((t) => (
         <TeamCard
           key={t.id}
           team={t}
+          depth={0}
           poll={poll}
           state={state}
           grid={grid}
@@ -138,7 +144,7 @@ export function TeamsPanel({
           meId={meId}
           allPeople={allPeople}
           nameOf={nameOf}
-          clashes={clashes.get(t.id) ?? []}
+          clashes={clashes}
           onState={onState}
           onOpenRaid={onOpenRaid}
         />
@@ -171,6 +177,7 @@ export function TeamsPanel({
 
 function TeamCard({
   team,
+  depth = 0,
   poll,
   state,
   grid,
@@ -184,6 +191,7 @@ function TeamCard({
   onOpenRaid,
 }: {
   team: Team;
+  depth?: number;
   poll: Poll;
   state: PollState;
   grid: Grid;
@@ -192,26 +200,34 @@ function TeamCard({
   meId?: string;
   allPeople: Person[];
   nameOf: (id: string) => string;
-  clashes: { person: string; team: Team }[];
+  clashes: Map<string, { person: string; team: Team }[]>;
   onState: (state: PollState) => void;
   onOpenRaid?: (owner: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [addingSub, setAddingSub] = useState(false);
   const [finding, setFinding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [length, setLength] = useState(poll.length);
   const [error, setError] = useState('');
-  const members = team.members
+  const children = childTeams(team.id, state.teams);
+  const hasChildren = children.length > 0;
+  const effectiveIds = teamMembers(team, state.teams);
+  const inheritedIds = new Set(children.flatMap((c) => teamMembers(c, state.teams)));
+  const members = effectiveIds
     .map((id) => state.people.find((p) => p.id === id))
     .filter((p): p is Person => Boolean(p));
+  const teamClashList = clashes.get(team.id) ?? [];
 
   if (editing && admin) {
     return (
-      <section className="team" aria-label={team.name}>
+      <section className="team" data-sub={depth > 0 || undefined} aria-label={team.name}>
         <TeamForm
           initial={team}
+          editingId={team.id}
+          inheritedIds={inheritedIds}
           people={allPeople}
-          teams={state.teams.filter((t) => t.id !== team.id)}
+          teams={state.teams}
           slot={poll.slot}
           classes={poll.classes}
           submitLabel="save the team"
@@ -262,14 +278,17 @@ function TeamCard({
   const roleCols = [...ROLES, ...(grouped.has('other') ? ['other'] : [])];
   const wideDps = (grouped.get('dps')?.length ?? 0) > 5;
 
+  const defaultSubSize = team.size === 40 ? 20 : team.size === 20 ? 10 : 0;
+
   return (
-    <section className="team" aria-label={team.name}>
+    <section className="team" data-sub={depth > 0 || undefined} aria-label={team.name}>
       <div className="team-top">
         <div className="team-title-block">
           <div className="team-head">
             <h3>{team.name}</h3>
             <p className="team-size">
               {sizeLine(team, members.length)}
+              {hasChildren && ` · ${plural(children.length, 'sub-group')}`}
               {team.closed && <span className="team-only"> · team only</span>}
             </p>
           </div>
@@ -280,6 +299,9 @@ function TeamCard({
             <button type="button" className="button small" onClick={() => setEditing(true)}>
               change team
             </button>
+            <button type="button" className="button small" onClick={() => setAddingSub((a) => !a)}>
+              {addingSub ? 'cancel sub-group' : '+ sub-group'}
+            </button>
             {members.length > 0 && (
               <button type="button" className="button small" aria-expanded={finding} onClick={() => setFinding((f) => !f)}>
                 {finding ? 'hide best times' : team.raid ? 'find another time' : 'find a time'}
@@ -287,7 +309,7 @@ function TeamCard({
             )}
             {deleting ? (
               <span>
-                Delete {team.name}?{' '}
+                Delete {team.name}?{hasChildren ? ' Its sub-groups will stay as separate teams.' : ''}{' '}
                 <button
                   type="button"
                   className="button small danger"
@@ -370,6 +392,7 @@ function TeamCard({
                     <ul className="team-roster">
                       {list.map((p) => {
                         const flex = flexRoles(p, role);
+                        const subs = hasChildren ? memberSubTeams(p.id, team.id, state.teams) : [];
                         return (
                           <li key={p.id}>
                             <span className="roster-icon" style={classStyle(p.cls)}>
@@ -381,6 +404,11 @@ function TeamCard({
                                   {p.name}
                                   {p.id === meId && <span className="muted"> (you)</span>}
                                 </span>
+                                {subs.map((s) => (
+                                  <span key={s.id} className="subgroup-tag">
+                                    {s.name}
+                                  </span>
+                                ))}
                                 {flex.length > 0 && <span className="flex-tag">flex {flex.join('/')}</span>}
                               </span>
                               <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
@@ -397,11 +425,11 @@ function TeamCard({
         </>
       )}
 
-      {clashes.length > 0 && (
+      {teamClashList.length > 0 && (
         <p className="error team-clash">
-          {[...new Set(clashes.map((c) => c.team))]
+          {[...new Set(teamClashList.map((c) => c.team))]
             .map((other) => {
-              const who = clashes.filter((c) => c.team === other).map((c) => nameOf(c.person));
+              const who = teamClashList.filter((c) => c.team === other).map((c) => nameOf(c.person));
               const names = who.length === 1 ? who[0] : `${who.slice(0, -1).join(', ')} and ${who[who.length - 1]}`;
               return `${names} ${who.length === 1 ? 'is' : 'are'} also on ${other.name}, which raids at the same time.`;
             })
@@ -434,13 +462,64 @@ function TeamCard({
           />
         </div>
       )}
+      {(hasChildren || (admin && addingSub)) && (
+        <div className="team-subgroups">
+          <div className="team-subgroups-head">
+            <span>Sub-groups of {team.name} ({children.length})</span>
+          </div>
+          {admin && addingSub && (
+            <div className="team" data-sub="true">
+              <TeamForm
+                initial={{
+                  name: `${team.name} — Group ${children.length + 1}`,
+                  parent: team.id,
+                  members: [],
+                  size: defaultSubSize,
+                  makeup: {},
+                  closed: team.closed,
+                }}
+                people={allPeople}
+                teams={state.teams}
+                slot={poll.slot}
+                classes={poll.classes}
+                submitLabel="add sub-group"
+                onCancel={() => setAddingSub(false)}
+                onSubmit={async (draft) => {
+                  onState(await api.saveTeam(poll.id, admin, draft));
+                  setAddingSub(false);
+                }}
+              />
+            </div>
+          )}
+          {children.map((child) => (
+            <TeamCard
+              key={child.id}
+              team={child}
+              depth={depth + 1}
+              poll={poll}
+              state={state}
+              grid={grid}
+              zone={zone}
+              admin={admin}
+              meId={meId}
+              allPeople={allPeople}
+              nameOf={nameOf}
+              clashes={clashes}
+              onState={onState}
+              onOpenRaid={onOpenRaid}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
 
-/** A team's name, size and the people on it, picked from everyone who answered. */
+/** A team's name, optional parent team, size and the people on it, picked from the guild roster. */
 function TeamForm({
   initial,
+  editingId,
+  inheritedIds,
   people,
   teams,
   slot,
@@ -450,9 +529,11 @@ function TeamForm({
   onSubmit,
 }: {
   initial: Draft;
+  editingId?: string;
+  inheritedIds?: ReadonlySet<string>;
   classes: string[];
   people: Person[];
-  /** The other teams, to show who's already on one. */
+  /** All teams in the hub, for parent selection and showing who's already on another team. */
   teams: Team[];
   slot: number;
   submitLabel: string;
@@ -460,6 +541,7 @@ function TeamForm({
   onSubmit: (draft: Draft) => Promise<void>;
 }) {
   const [name, setName] = useState(initial.name);
+  const [parent, setParent] = useState<string>(initial.parent ?? '');
   const [size, setSize] = useState(initial.size);
   const [makeup, setMakeup] = useState(initial.makeup);
   const [members, setMembers] = useState<string[]>(initial.members);
@@ -468,7 +550,12 @@ function TeamForm({
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const picked = people.filter((p) => members.includes(p.id));
+  const forbiddenParents = editingId ? new Set([editingId, ...teamDescendants(editingId, teams)]) : new Set<string>();
+  const parentOptions = orderedTeams(teams).filter((o) => !forbiddenParents.has(o.team.id));
+  const otherTeams = teams.filter((t) => t.id !== editingId);
+  const inherited = inheritedIds ?? new Set<string>();
+  const combinedCount = new Set([...inherited, ...members]).size;
+  const picked = people.filter((p) => inherited.has(p.id) || members.includes(p.id));
   const needle = query.trim().toLowerCase();
   const visible = people.filter((p) => {
     if (roleFilter !== 'all') {
@@ -478,7 +565,9 @@ function TeamForm({
     if (!needle) return true;
     return `${p.name} ${p.cls} ${p.specs.join(' ')} ${p.spec}`.toLowerCase().includes(needle);
   });
-  const nameId = `team-name-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const baseId = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const nameId = `team-name-${baseId}`;
+  const parentId = `team-parent-${baseId}`;
 
   return (
     <form
@@ -488,7 +577,7 @@ function TeamForm({
         setBusy(true);
         setError('');
         try {
-          await onSubmit({ name, members, size, makeup: size ? makeup : {}, closed });
+          await onSubmit({ name, parent: parent || null, members, size, makeup: size ? makeup : {}, closed });
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err));
         } finally {
@@ -500,6 +589,25 @@ function TeamForm({
         <label htmlFor={nameId}>Team name</label>
         <input id={nameId} value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoComplete="off" />
       </div>
+      {parentOptions.length > 0 && (
+        <div className="field">
+          <label htmlFor={parentId}>
+            Part of a larger team? <span className="muted">optional</span>
+          </label>
+          <select id={parentId} value={parent} onChange={(e) => setParent(e.target.value)}>
+            <option value="">None (top-level team)</option>
+            {parentOptions.map(({ team: opt, depth: d }) => (
+              <option key={opt.id} value={opt.id}>
+                {`${'— '.repeat(d)}${opt.name}${opt.size ? ` (${opt.size}-man)` : ''}`}
+              </option>
+            ))}
+          </select>
+          <p className="hint">
+            Nest sub-groups (e.g. two 10-mans inside a 20-man, or two 20-mans inside a 40-man) so the larger team rolls
+            up their rosters automatically.
+          </p>
+        </div>
+      )}
       <fieldset className="field">
         <legend>How big?</legend>
         <RaidSize
@@ -513,8 +621,18 @@ function TeamForm({
       </fieldset>
       <fieldset className="field">
         <legend>
-          Who’s on it? <span className="muted">{size ? `${picked.length} of ${size}` : `${picked.length} picked`}</span>
+          Who’s on it?{' '}
+          <span className="muted">
+            {size ? `${combinedCount} of ${size}` : `${combinedCount} picked`}
+            {inherited.size > 0 && ` (${inherited.size} via sub-groups)`}
+          </span>
         </legend>
+        {inherited.size > 0 && (
+          <p className="hint">
+            Members of this team’s sub-groups are included automatically; check anyone else below to add extra or flex
+            players directly to this roster.
+          </p>
+        )}
         {picked.length > 0 && <Composition people={picked} classes={classes} />}
         {people.length >= 6 && (
           <div className="team-pick-filter">
@@ -542,7 +660,10 @@ function TeamForm({
         )}
         <ul className="team-pick">
           {visible.map((p) => {
-            const elsewhere = teams.filter((t) => t.members.includes(p.id)).map((t) => t.name);
+            const viaSub = editingId ? memberSubTeams(p.id, editingId, teams).map((s) => s.name) : [];
+            const elsewhere = otherTeams
+              .filter((t) => t.members.includes(p.id) && !viaSub.includes(t.name))
+              .map((t) => t.name);
             return (
               <li key={p.id}>
                 <label className="person-count">
@@ -558,6 +679,7 @@ function TeamForm({
                 <span className="person-meta">
                   <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                   <span className="muted">{freeHours(p, slot)}</span>
+                  {viaSub.length > 0 && <span className="subgroup-tag">via {viaSub.join(', ')}</span>}
                   {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
                 </span>
               </li>

@@ -8,7 +8,7 @@ import { formatMinute, formatRange, serverTime } from './format';
 import { cleanMarks, validateSettings } from './validate';
 import { seat } from './seating';
 import { raidCalendar, raidNights, validateRaid } from './raid';
-import { raidsClash, teamClashes, validateTeam } from './team';
+import { memberSubTeams, orderedTeams, raidsClash, teamClashes, teamMembers, validateTeam } from './team';
 import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
@@ -716,5 +716,46 @@ describe('recurring and multi-team events', () => {
     const outside = attendanceForWindow(weekly, grid, people, mon8pm, 60);
     expect(outside.inGrid).toBe(false);
     expect(outside.attend).toEqual([]);
+  });
+
+  it('rolls up nested sub-group rosters across arbitrary hierarchy depths and rejects cycles', () => {
+    const t40 = { id: 'squad4', name: 'Onyxia 40', members: ['z'], size: 40, makeup: {}, closed: false, raid: null };
+    const t20 = { id: 'hyjal1', name: 'Hyjal 20', parent: 'squad4', members: ['e'], size: 20, makeup: {}, closed: false, raid: null };
+    const murky = { id: 'murky1', name: 'Murky', parent: 'hyjal1', members: ['a', 'b'], size: 10, makeup: {}, closed: false, raid: null };
+    const terky = { id: 'terky1', name: 'Terky', parent: 'hyjal1', members: ['b', 'c'], size: 10, makeup: {}, closed: false, raid: null };
+    const all = [t40, t20, murky, terky];
+
+    expect(teamMembers(t20, all)).toEqual(['a', 'b', 'c', 'e']);
+    expect(teamMembers(t40, all)).toEqual(['a', 'b', 'c', 'e', 'z']);
+    expect(memberSubTeams('a', 'hyjal1', all).map((t) => t.name)).toEqual(['Murky']);
+    expect(memberSubTeams('b', 'hyjal1', all).map((t) => t.name)).toEqual(['Murky', 'Terky']);
+    expect(orderedTeams(all).map((o) => `${o.depth}:${o.team.name}`)).toEqual([
+      '0:Onyxia 40',
+      '1:Hyjal 20',
+      '2:Murky',
+      '2:Terky',
+    ]);
+
+    // Cycle & self-parent rejection
+    const ids = new Set(['a', 'b', 'c', 'e', 'z']);
+    expect(validateTeam({ name: 'Hyjal 20', parent: 'hyjal1', members: [], size: 20, makeup: {} }, ids, all, 'hyjal1').ok).toBe(false);
+    expect(validateTeam({ name: 'Hyjal 20', parent: 'murky1', members: [], size: 20, makeup: {} }, ids, all, 'hyjal1').ok).toBe(false);
+    expect(validateTeam({ name: 'Hyjal 20', parent: 'squad4', members: ['e'], size: 20, makeup: {} }, ids, all, 'hyjal1').ok).toBe(true);
+
+    // Event linked to parent 20-man team automatically seats all sub-group + direct members
+    const ev = {
+      id: 'ev2020',
+      name: 'Hyjal Summit',
+      at: Date.UTC(2026, 11, 15, 2, 0),
+      minutes: 120,
+      size: 20,
+      makeup: {},
+      team: 'hyjal1',
+      note: '',
+      off: false,
+      version: 1,
+    };
+    const raids = raidsOf({ poll: weekly, raid: null, teams: all, events: [ev] }, ['a', 'b', 'c', 'e', 'z']);
+    expect(raids[0].seats?.members).toEqual(['a', 'b', 'c', 'e']);
   });
 });

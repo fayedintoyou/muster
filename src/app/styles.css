@@ -1271,6 +1271,32 @@ button.row-head:hover { color: var(--lamp); }
   padding: 0.02rem 0.38rem;
   border-radius: 3px;
 }
+.subgroup-tag {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  color: var(--lamp-hot);
+  background: var(--lamp-soft);
+  padding: 0.02rem 0.38rem;
+  border-radius: 3px;
+}
+.team-subgroups {
+  display: grid;
+  gap: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--line);
+}
+.team-subgroups-head {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.team[data-sub='true'] {
+  background: var(--floor);
+  border-left: 2px solid var(--brass);
+  padding: 0.9rem 1rem;
+}
 .roster-entry .class-name { font-family: var(--mono); font-size: 0.75rem; }
 .team-pick-filter {
   display: flex;

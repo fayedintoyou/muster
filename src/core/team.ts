@@ -2,13 +2,16 @@ import type { Raid } from './raid';
 import { parseSlotKey } from './slots';
 import { type Result, validateRaidSize } from './validate';
 
-// A raid team: people the organizer picked from everyone who answered the poll, with the raid's size and
-// make-up. Best times for a team reads only its members' answers, and a team locks in its own raid.
+// A raid team: people the organizer picked from the guild roster, with an optional size, role make-up,
+// and optional parent team (so e.g. two 10-man sub-groups roll up into an intended 20-man team, or two
+// 20-man teams into a 40-man squad, with zero duplicated roster upkeep).
 
 export interface Team {
   id: string;
   name: string;
-  /** Person ids, in the order they were added. */
+  /** Optional parent team id when this team is a sub-group of a larger team. */
+  parent?: string | null;
+  /** Direct person ids on this team, in the order they were added. */
   members: string[];
   size: number;
   makeup: Record<string, number>;
@@ -18,13 +21,90 @@ export interface Team {
   raid: Raid | null;
 }
 
-export const TEAM_LIMITS = { name: 40, teams: 12 } as const;
+export const TEAM_LIMITS = { name: 40, teams: 24 } as const;
 
-/** Name, members (only people in the poll), size, make-up and team only; the raid is set on its own. */
+/** Direct child sub-groups of `parentId`, preserving guild team order. */
+export function childTeams(parentId: string, teams: Team[]): Team[] {
+  return teams.filter((t) => t.parent === parentId);
+}
+
+/** Cycle-safe set of ancestor team ids above `teamId`. */
+export function teamAncestors(teamId: string, teams: Team[]): Set<string> {
+  const byId = new Map(teams.map((t) => [t.id, t]));
+  const out = new Set<string>();
+  let cur = byId.get(teamId)?.parent ?? null;
+  while (cur && !out.has(cur) && cur !== teamId) {
+    out.add(cur);
+    cur = byId.get(cur)?.parent ?? null;
+  }
+  return out;
+}
+
+/** Cycle-safe set of all descendant team ids beneath `teamId`. */
+export function teamDescendants(teamId: string, teams: Team[]): Set<string> {
+  const out = new Set<string>();
+  const stack = childTeams(teamId, teams).map((c) => c.id);
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (id === teamId || out.has(id)) continue;
+    out.add(id);
+    for (const c of childTeams(id, teams)) stack.push(c.id);
+  }
+  return out;
+}
+
+/**
+ * Effective member ids of `team`: all members of its descendant sub-groups (in sub-group order)
+ * plus any direct members added on `team` itself, deduplicated.
+ */
+export function teamMembers(team: Pick<Team, 'id' | 'members'>, teams: Team[]): string[] {
+  const seen = new Set<string>();
+  const visited = new Set<string>();
+  const out: string[] = [];
+  const visit = (t: Pick<Team, 'id' | 'members'>) => {
+    if (visited.has(t.id)) return;
+    visited.add(t.id);
+    for (const child of childTeams(t.id, teams)) visit(child);
+    for (const m of t.members) {
+      if (!seen.has(m)) {
+        seen.add(m);
+        out.push(m);
+      }
+    }
+  };
+  visit(team);
+  return out;
+}
+
+/** Direct sub-group(s) under `parentId` that include `personId` (recursively). */
+export function memberSubTeams(personId: string, parentId: string, teams: Team[]): Team[] {
+  return childTeams(parentId, teams).filter((child) => teamMembers(child, teams).includes(personId));
+}
+
+/** Top-level teams first, each immediately followed by its nested sub-groups with depth (cycle-safe). */
+export function orderedTeams(teams: Team[]): { team: Team; depth: number; parent: Team | null }[] {
+  const byId = new Map(teams.map((t) => [t.id, t]));
+  const roots = teams.filter((t) => !t.parent || !byId.has(t.parent) || t.parent === t.id);
+  const out: { team: Team; depth: number; parent: Team | null }[] = [];
+  const seen = new Set<string>();
+  const walk = (team: Team, depth: number, parent: Team | null) => {
+    if (seen.has(team.id)) return;
+    seen.add(team.id);
+    out.push({ team, depth, parent });
+    for (const child of childTeams(team.id, teams)) walk(child, depth + 1, team);
+  };
+  for (const r of roots) walk(r, 0, null);
+  for (const t of teams) if (!seen.has(t.id)) walk(t, 0, null);
+  return out;
+}
+
+/** Name, members (only people in the hub), optional parent team, size, make-up and team only; the raid is set on its own. */
 export function validateTeam(
   input: unknown,
   personIds: ReadonlySet<string>,
-): Result<Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed'>> {
+  existingTeams?: Team[],
+  editingTeamId?: string,
+): Result<Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'>> {
   if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the team’s details.' };
   const raw = input as Record<string, unknown>;
   const name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, TEAM_LIMITS.name) : '';
@@ -33,7 +113,26 @@ export function validateTeam(
   const members = [...new Set(given.filter((id): id is string => typeof id === 'string' && personIds.has(id)))];
   const raid = validateRaidSize(raw.size, raw.makeup);
   if (!raid.ok) return raid;
-  return { ok: true, value: { name, members, ...raid.value, closed: raw.closed === true } };
+  let parent: string | undefined;
+  if (raw.parent !== undefined && raw.parent !== null && raw.parent !== '') {
+    if (typeof raw.parent !== 'string') return { ok: false, error: 'Unknown parent team.' };
+    if (editingTeamId && raw.parent === editingTeamId) return { ok: false, error: 'A team can’t be a sub-group of itself.' };
+    if (existingTeams) {
+      if (!existingTeams.some((t) => t.id === raw.parent)) return { ok: false, error: 'That parent team doesn’t exist any more.' };
+      if (editingTeamId && teamDescendants(editingTeamId, existingTeams).has(raw.parent)) {
+        return { ok: false, error: 'A team can’t be nested inside one of its own sub-groups.' };
+      }
+    }
+    parent = raw.parent;
+  }
+  const value: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'> = {
+    name,
+    members,
+    ...raid.value,
+    closed: raw.closed === true,
+  };
+  if (parent) value.parent = parent;
+  return { ok: true, value };
 }
 
 /** Two raids that overlap: on the same night (or date) at overlapping times. */
@@ -47,11 +146,14 @@ export function raidsClash(a: Pick<Raid, 'start' | 'minutes'>, b: Pick<Raid, 'st
 /** For each team, the members also on another team whose raid clashes with this one's. */
 export function teamClashes(teams: Team[]): Map<string, { person: string; team: Team }[]> {
   const out = new Map<string, { person: string; team: Team }[]>();
+  const effective = new Map(teams.map((t) => [t.id, teamMembers(t, teams)]));
   for (const t of teams) {
     const list: { person: string; team: Team }[] = [];
+    const mine = effective.get(t.id) ?? [];
     for (const other of teams) {
       if (other.id === t.id || !t.raid || !other.raid || !raidsClash(t.raid, other.raid)) continue;
-      for (const person of t.members) if (other.members.includes(person)) list.push({ person, team: other });
+      const theirs = effective.get(other.id) ?? [];
+      for (const person of mine) if (theirs.includes(person)) list.push({ person, team: other });
     }
     out.set(t.id, list);
   }
