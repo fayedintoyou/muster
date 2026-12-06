@@ -33,6 +33,8 @@ export function discordMessage(back: { outcome: string; as?: string }): string {
   switch (back.outcome) {
     case 'signedin':
       return 'Signed in with Discord.';
+    case 'app':
+      return `Signed in with Discord as ${back.as ?? 'you'}.`;
     case 'linked':
       return `Linked to Discord as ${back.as ?? 'you'}. On another device, sign in with Discord.`;
     case 'taken':
@@ -92,20 +94,87 @@ export function DiscordButton({
   );
 }
 
+/** Compact top-bar Discord account status (site-wide session). */
+export function DiscordAccountBar({
+  user,
+  ready,
+  returnTo,
+  link,
+  onSignedOut,
+}: {
+  user: { id: string; name: string } | null;
+  ready: boolean;
+  returnTo: string;
+  link?: { person: string; token?: string };
+  onSignedOut: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  if (!ready && !user) return null;
+  if (user) {
+    return (
+      <span className="topbar-discord" title={`Signed in to muster with Discord as ${user.name}`}>
+        <DiscordIcon />
+        <span className="topbar-discord-name">{user.name}</span>
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await api.authLogout();
+              onSignedOut();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          sign out
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="topbar-discord-btn"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          const { url } = await api.authDiscord(returnTo, link);
+          location.assign(url);
+        } catch {
+          setBusy(false);
+        }
+      }}
+    >
+      <DiscordIcon />
+      <span>{busy ? '…' : 'sign in'}</span>
+    </button>
+  );
+}
+
 /** Under your times: how your answers are kept yours, and changing that. */
 export function MySignIn({
   pollId,
   me,
   token,
   discordOnly = false,
+  appDiscord,
   onPerson,
+  onLinked,
+  onUnlinked,
 }: {
   pollId: string;
   me: Person;
   /** The poll asks everyone to sign in with Discord. */
   discordOnly?: boolean;
   token?: string;
+  appDiscord?: { id: string; name: string } | null;
   onPerson: (person: Person) => void;
+  onLinked?: () => void;
+  onUnlinked?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [password, setPassword] = useState('');
@@ -169,8 +238,45 @@ export function MySignIn({
       ) : (
         <div className="my-lock-actions">
           {me.discord ? (
-            <button type="button" className="text-button" disabled={busy} onClick={() => void save({ discord: null })}>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() =>
+                void save({ discord: null }).then(() => {
+                  onUnlinked?.();
+                })
+              }
+            >
               unlink discord
+            </button>
+          ) : appDiscord ? (
+            <button
+              type="button"
+              className="button discord small"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError('');
+                try {
+                  const res = await api.discordSync(pollId, { person: me.id, token, autoLink: true });
+                  if (res.outcome === 'linked') {
+                    onLinked?.();
+                  } else if (res.outcome === 'taken') {
+                    setError('That Discord account is already linked to someone else in this poll.');
+                  } else {
+                    const { url } = await api.discord(pollId, { person: me.id, token });
+                    location.assign(url);
+                  }
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <DiscordIcon />
+              {busy ? 'linking…' : `link discord (${appDiscord.name})`}
             </button>
           ) : (
             <DiscordButton pollId={pollId} link={{ person: me.id, token }} label="link discord" small />

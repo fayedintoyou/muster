@@ -455,6 +455,26 @@ try {
     await p8.click('button:text("save my times")');
     await p8.waitForSelector('.me-line');
     assert.match(await p8.locator('.my-lock').innerText(), /linked to Discord/);
+    assert.match(await p8.locator('.topbar-discord-name').innerText(), /Zed/, 'topbar shows app-wide Discord session');
+
+    // App-wide Discord session: visiting another hub where Zed already has an unlinked row auto-links them without OAuth.
+    const zedUnlinked = await fetch(`${BASE}/api/polls/${pollId}/people`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Zed', cls: 'mage', specs: ['frost'] }),
+    }).then((r) => r.json());
+    await p8.evaluate(
+      ({ id, personId, token }) => localStorage.setItem(`muster:poll:${id}`, JSON.stringify({ personId, token })),
+      { id: pollId, personId: zedUnlinked.person.id, token: zedUnlinked.token },
+    );
+    await p8.goto(pollUrl);
+    await p8.waitForSelector('.notice:has-text("Linked to Discord as Zed")');
+    const afterSync = await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json());
+    assert.equal(afterSync.people.find((p) => p.id === zedUnlinked.person.id)?.discord, true, 'auto-linked on second hub');
+    await fetch(`${BASE}/api/polls/${pollId}/people/${zedUnlinked.person.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${zedUnlinked.token}` },
+    });
     await only.close();
   }
 

@@ -11,7 +11,7 @@ import { Wordmark, navigate } from './App';
 import { BestTimes } from './BestTimes';
 import { TeamsPanel } from './TeamsPanel';
 import { EventsPanel } from './EventsPanel';
-import { MySignIn, discordMessage, discordReturn } from './SignIn';
+import { DiscordAccountBar, MySignIn, discordMessage, discordReturn } from './SignIn';
 import { AbsencesContext, MyAbsences, useAbsences } from './Absences';
 import { ANSWER_TOUR, Tour, tourSeen } from './Tour';
 import { slotLabel } from './GridFrame';
@@ -44,9 +44,12 @@ export function PollPage({ id }: { id: string }) {
   const [fromDiscord] = useState(discordReturn);
   const [discordNote, setDiscordNote] = useState(() => (fromDiscord ? discordMessage(fromDiscord) : ''));
   // Signed in with Discord, but not in this poll yet: answering links them.
-  const [discordJoin] = useState(() =>
+  const [discordJoin, setDiscordJoin] = useState<{ name: string; ticket: string } | undefined>(() =>
     fromDiscord?.outcome === 'none' && fromDiscord.ticket ? { name: fromDiscord.as ?? '', ticket: fromDiscord.ticket } : undefined,
   );
+  const [appDiscord, setAppDiscord] = useState<{ id: string; name: string } | null>(null);
+  const [discordReady, setDiscordReady] = useState(false);
+  const discordSynced = useRef(false);
   const [membership, setMembershipState] = useState<Membership>(() => {
     // The maker's private link, /e/<id>#admin=<token>, makes this browser able to change the poll too.
     const fromLink = /^#admin=([\w-]{16,})$/.exec(location.hash)?.[1];
@@ -210,6 +213,53 @@ export function PollPage({ id }: { id: string }) {
   const poll = state?.poll;
   const me = state?.people.find((p) => p.id === membership.personId);
   const [absences, setOwnAbsences] = useAbsences(id, membership, state?.version);
+
+  // Apply the browser's app-wide Discord session to this hub: sign in automatically, auto-link an existing
+  // unlinked row on this hub, or pre-attach Discord for joining without a second OAuth redirect.
+  useEffect(() => {
+    if (!state || discordSynced.current) return;
+    discordSynced.current = true;
+    let alive = true;
+    let unlinkedHere = false;
+    try {
+      if (fromDiscord?.outcome === 'linked') localStorage.removeItem(`muster:unlinked:${id}`);
+      unlinkedHere = localStorage.getItem(`muster:unlinked:${id}`) === '1';
+    } catch {
+      // Ignore storage errors.
+    }
+    api
+      .discordSync(id, {
+        person: membership.personId,
+        token: membership.token,
+        alreadyLinked: Boolean(me?.discord),
+        autoLink: !unlinkedHere,
+      })
+      .then(async (res) => {
+        if (!alive) return;
+        setDiscordReady(res.ready);
+        setAppDiscord(res.user);
+        if (!res.user || fromDiscord) return;
+        if (res.outcome === 'signedin' && res.person && res.token && res.person !== membership.personId) {
+          try {
+            localStorage.removeItem(`muster:unlinked:${id}`);
+          } catch {
+            // Ignore storage errors.
+          }
+          setMembership({ ...membership, personId: res.person, token: res.token });
+          setDiscordNote('Signed in with Discord.');
+        } else if (res.outcome === 'linked' && !me?.discord) {
+          const fresh = await api.read(id);
+          if (alive && fresh) applyState(fresh);
+          setDiscordNote(`Linked to Discord as ${res.user.name}.`);
+        } else if (res.outcome === 'none' && !membership.personId && res.as && res.ticket) {
+          setDiscordJoin({ name: res.as, ticket: res.ticket });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [state, id, fromDiscord, membership, me?.discord, setMembership, applyState]);
 
   // An officer organizes from their own Discord sign-in, and stops when they're stood down.
   const officer = Boolean(me && me.discord && state?.officers.includes(me.id));
@@ -516,7 +566,19 @@ export function PollPage({ id }: { id: string }) {
     <div className="poll-page">
       <header className="topbar">
         <Wordmark />
-        <ZonePicker value={zone} onChange={setZone} detected={detectedZone()} label="Show times in" align="end" />
+        <div className="topbar-right">
+          <DiscordAccountBar
+            user={appDiscord}
+            ready={discordReady}
+            returnTo={`/e/${id}`}
+            link={me && !me.discord ? { person: me.id, token: membership.token } : undefined}
+            onSignedOut={() => {
+              setAppDiscord(null);
+              setDiscordJoin(undefined);
+            }}
+          />
+          <ZonePicker value={zone} onChange={setZone} detected={detectedZone()} label="Show times in" align="end" />
+        </div>
       </header>
 
       <main className="page wide">
@@ -693,6 +755,9 @@ export function PollPage({ id }: { id: string }) {
                     type="button"
                     className="text-button"
                     onClick={() => {
+                      void api.authLogout().catch(() => undefined);
+                      setAppDiscord(null);
+                      setDiscordJoin(undefined);
                       setMembership(signedOut(membership));
                       setDraft(null);
                     }}
@@ -820,12 +885,30 @@ export function PollPage({ id }: { id: string }) {
                   me={me}
                   token={membership.token}
                   discordOnly={poll.discordOnly}
+                  appDiscord={appDiscord}
                   onPerson={(person) => {
                     mine.current = { id: person.id, updated: person.updated };
                     setState(
                       (prev) =>
                         prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) },
                     );
+                  }}
+                  onLinked={async () => {
+                    try {
+                      localStorage.removeItem(`muster:unlinked:${id}`);
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                    const fresh = await api.read(id);
+                    if (fresh) applyState(fresh);
+                    if (appDiscord) setDiscordNote(`Linked to Discord as ${appDiscord.name}.`);
+                  }}
+                  onUnlinked={() => {
+                    try {
+                      localStorage.setItem(`muster:unlinked:${id}`, '1');
+                    } catch {
+                      // Ignore storage errors.
+                    }
                   }}
                 />
                 {!nothingMarked && (
