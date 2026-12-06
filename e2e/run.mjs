@@ -653,6 +653,35 @@ try {
   await alt.locator('.best-item').first().locator('.best-lock button:text-is("Thu")').click();
   await alt.locator('.team-event-pill', { hasText: 'Alt run' }).waitFor();
   assert.match(await alt.locator('.team-clash').innerText(), /Bo and Cy are also on Thursday 10, which raids at the same time\./, 'a clash is flagged');
+
+  // Flexible team hierarchy: create a 20-man parent team, add a 10-man sub-group inside it, verify roll-up, then clean up.
+  await p1.click('.teams button:text("new team")');
+  await p1.fill('.team-form input[id^="team-name"]', 'Hyjal 20');
+  await p1.click('.team-form .segmented[aria-label="Raid size"] button:text("20 players")');
+  await p1.locator('.team-pick li', { hasText: 'Faye' }).locator('input').check();
+  await p1.click('.team-form button:text("make the team")');
+  const hyjal = p1.locator('.team[aria-label="Hyjal 20"]');
+  await hyjal.waitFor();
+  await hyjal.locator('button:text("+ sub-group")').click();
+  await hyjal.locator('.team-form input[id^="team-name"]').fill('Murky 10');
+  for (const name of ['Bo', 'Cy']) await hyjal.locator('.team-form .team-pick li', { hasText: name }).locator('input').check();
+  await hyjal.locator('.team-form button:text("add sub-group")').click();
+  await hyjal.locator('.team-subgroups .team[aria-label="Murky 10"]').waitFor();
+  assert.match(await hyjal.locator('> .team-top .team-size').innerText(), /3 of 20 on team.*1 sub-group/, 'parent rolls up sub-group + direct members');
+  assert.equal(await hyjal.locator('> .team-roles .subgroup-tag', { hasText: 'Murky 10' }).count(), 2, 'parent roster tags sub-group members');
+  await p2.reload();
+  await goTab(p2, 'teams');
+  await p2.locator('.team[aria-label="Hyjal 20"] .team-subgroups .team[aria-label="Murky 10"]').waitFor();
+  await shot(p2, '06d-teams-hierarchy-desk');
+  // Deleting the parent team leaves its sub-group intact as a standalone team, then clean up the sub-group too.
+  await hyjal.locator('> .team-top button:text("delete team")').click();
+  await hyjal.locator('> .team-top button:text("delete it")').click();
+  await p1.locator('.team[aria-label="Hyjal 20"]').waitFor({ state: 'detached' });
+  const promoted = p1.locator('.team[aria-label="Murky 10"]');
+  await promoted.waitFor();
+  await promoted.locator('button:text("delete team")').click();
+  await promoted.locator('button:text("delete it")').click();
+  await promoted.waitFor({ state: 'detached' });
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06c-teams-phone');
   await p2.reload();

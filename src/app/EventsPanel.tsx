@@ -3,6 +3,7 @@ import type { Poll, PollState } from '../core/types';
 import { attendanceForWindow, bestWindows } from '../core/best';
 import { buildGrid } from '../core/grid';
 import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../core/event';
+import { orderedTeams, teamMembers } from '../core/team';
 import { type RaidNight, raidCalendar } from '../core/raid';
 import { POLL_RAID, eventKey, roster } from '../core/signup';
 import { formatDate, formatDuration, formatMinute, formatRange, serverTime, weekdayName, zonePlace } from '../core/format';
@@ -599,7 +600,12 @@ function EventForm({
   const grid = useMemo(() => buildGrid(poll, zone), [poll, zone]);
   const targetPeople = useMemo(() => {
     if (teams.length === 0) return state.people;
-    const ids = new Set(teams.flatMap((tid) => state.teams.find((t) => t.id === tid)?.members ?? []));
+    const ids = new Set(
+      teams.flatMap((tid) => {
+        const found = state.teams.find((t) => t.id === tid);
+        return found ? teamMembers(found, state.teams) : [];
+      }),
+    );
     const matched = state.people.filter((p) => ids.has(p.id));
     return matched.length > 0 ? matched : state.people;
   }, [teams, state.teams, state.people]);
@@ -802,7 +808,7 @@ function EventForm({
             <button type="button" className="chip small" aria-pressed={teams.length === 0} onClick={() => setTeams([])}>
               the guild (anyone)
             </button>
-            {state.teams.map((t) => (
+            {orderedTeams(state.teams).map(({ team: t, depth }) => (
               <button
                 key={t.id}
                 type="button"
@@ -810,7 +816,7 @@ function EventForm({
                 aria-pressed={teams.includes(t.id)}
                 onClick={() => toggleTeam(t.id)}
               >
-                {t.name}
+                {depth > 0 ? `${'↳ '.repeat(depth)}${t.name}` : t.name}
                 {t.closed ? ' (team only)' : ''}
               </button>
             ))}

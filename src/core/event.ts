@@ -1,7 +1,7 @@
 import type { Mode, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
 import { raidNights } from './raid';
-import type { Team } from './team';
+import { type Team, teamMembers } from './team';
 import { POLL_RAID, type Seats } from './signup';
 import { DAY_MINUTES, MINUTE, type YMD, addDays, compareDates, dateKey, localTime, parseDate, today, weekdayOf, zonedInstant } from './time';
 import { LIMITS, type Result, cleanLine, validateRaidSize } from './validate';
@@ -143,14 +143,15 @@ export function raidsOf(
   if (state.raid) out.push({ owner: POLL_RAID, kind: 'raid', name: poll.title, raid: state.raid, mode: poll.mode, seats: null, team: null, event: null });
   for (const t of state.teams) {
     if (!t.raid) continue;
-    out.push({ owner: t.id, kind: 'team', name: t.name, raid: t.raid, mode: poll.mode, seats: t, team: t, teams: [t], event: null });
+    const seats = { ...t, members: teamMembers(t, state.teams) };
+    out.push({ owner: t.id, kind: 'team', name: t.name, raid: t.raid, mode: poll.mode, seats, team: t, teams: [t], event: null });
   }
   for (const o of [...state.events].sort((a, b) => a.at - b.at)) {
     const linked = eventTeamIds(o)
       .map((id) => state.teams.find((t) => t.id === id))
       .filter((t): t is Team => Boolean(t));
     const team = linked[0] ?? null;
-    const members = linked.length > 0 ? [...new Set(linked.flatMap((t) => t.members))] : personIds;
+    const members = linked.length > 0 ? [...new Set(linked.flatMap((t) => teamMembers(t, state.teams)))] : personIds;
     const closed = linked.length > 0 && linked.every((t) => t.closed);
     out.push({
       owner: o.id,

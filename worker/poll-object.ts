@@ -716,30 +716,32 @@ export class PollObject extends DurableObject<Env> {
   }
 
   async unlockRaid(admin: string | undefined): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can unlock the raid.');
-    if (!this.poll()) return fail(404, 'This poll doesn’t exist.');
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can unlock the raid.');
+    if (!this.poll()) return fail(404, 'This hub doesn’t exist.');
     this.kv.delete('raid');
     this.bump();
     this.touch();
     return { ok: true, state: this.state()! };
   }
 
-  /** Makes a team (no `teamId`) or changes one: its name, members, size and make-up. */
+  /** Makes a team (no `teamId`) or changes one: its name, optional parent, members, size and make-up. */
   async saveTeam(admin: string | undefined, teamId: string | undefined, input: unknown): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can change its teams.');
-    if (!this.poll()) return fail(404, 'This poll doesn’t exist.');
-    const checked = validateTeam(input, new Set(this.people().map((p) => p.id)));
-    if (!checked.ok) return fail(400, checked.error);
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
+    if (!this.poll()) return fail(404, 'This hub doesn’t exist.');
     const teams = this.teams();
+    const checked = validateTeam(input, new Set(this.people().map((p) => p.id)), teams, teamId);
+    if (!checked.ok) return fail(400, checked.error);
     if (teamId === undefined) {
-      if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A poll can have at most ${TEAM_LIMITS.teams} teams.`);
+      if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A hub can have at most ${TEAM_LIMITS.teams} teams.`);
       let id = randomId(6);
       while (teams.some((t) => t.id === id)) id = randomId(6);
       teams.push({ id, ...checked.value, raid: null });
     } else {
       const i = teams.findIndex((t) => t.id === teamId);
       if (i < 0) return fail(404, 'That team doesn’t exist any more.');
-      teams[i] = { ...teams[i], ...checked.value };
+      const next: Team = { ...teams[i], ...checked.value };
+      if (!checked.value.parent) delete next.parent;
+      teams[i] = next;
     }
     this.kv.put('teams', teams);
     this.bump();
@@ -748,10 +750,21 @@ export class PollObject extends DurableObject<Env> {
   }
 
   async deleteTeam(admin: string | undefined, teamId: string): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can change its teams.');
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
     const teams = this.teams();
-    if (!teams.some((t) => t.id === teamId)) return fail(404, 'That team doesn’t exist any more.');
-    this.kv.put('teams', teams.filter((t) => t.id !== teamId));
+    const doomed = teams.find((t) => t.id === teamId);
+    if (!doomed) return fail(404, 'That team doesn’t exist any more.');
+    // Re-parent any direct sub-groups upward so deleting a parent team never orphans or deletes its sub-groups.
+    const remaining = teams
+      .filter((t) => t.id !== teamId)
+      .map((t) => {
+        if (t.parent !== teamId) return t;
+        const next = { ...t };
+        if (doomed.parent) next.parent = doomed.parent;
+        else delete next.parent;
+        return next;
+      });
+    this.kv.put('teams', remaining);
     const { [teamId]: _gone, ...layouts } = this.kv.get<Record<string, Groups>>('layouts') ?? {};
     this.kv.put('layouts', layouts);
     // Its events stay on, for any remaining teams or the guild.
