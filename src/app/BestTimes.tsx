@@ -12,6 +12,8 @@ import { useCopied } from './copy';
 import { Composition } from './Composition';
 
 const LENGTHS = Array.from({ length: 16 }, (_, i) => (i + 1) * 30);
+/** Half hours up to 8, and any other length already in use. */
+export const lengthChoices = (...also: number[]) => [...new Set([...LENGTHS, ...also])].sort((a, b) => a - b);
 /** How many entries show before "more nights". */
 const SHOWN = 3;
 
@@ -71,7 +73,7 @@ export function BestTimes({
       }),
     [grid, length, people, required, poll.roles, size, makeup],
   );
-  const lengths = LENGTHS.includes(length) ? LENGTHS : [...LENGTHS, length].sort((a, b) => a - b);
+  const lengths = lengthChoices(length);
   const total = people.length;
 
   // Nights with the same hours and the same people read as one entry: "Mon, Tue and Wed, 8–11pm".

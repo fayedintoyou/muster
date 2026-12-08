@@ -43,6 +43,7 @@ export function ClassPicker({
   onChange,
   idPrefix,
   missing,
+  theirs = false,
 }: {
   classes: string[];
   cls: string;
@@ -50,6 +51,8 @@ export function ClassPicker({
   onChange: (cls: string, specs: string[]) => void;
   idPrefix: string;
   missing?: 'class' | 'spec' | null;
+  /** Picking for someone else, as an organizer adding them does. */
+  theirs?: boolean;
 }) {
   const known = specsFor(cls);
   const full = specs.length >= LIMITS.specs;
@@ -75,14 +78,14 @@ export function ClassPicker({
         </div>
         {missing === 'class' && (
           <p className="error" role="alert" id={`${idPrefix}-class-missing`}>
-            Pick your class.
+            Pick {theirs ? 'their' : 'your'} class.
           </p>
         )}
       </fieldset>
       {cls && known.length > 0 && (
         <fieldset className="field" aria-invalid={missing === 'spec' || undefined}>
           <legend>
-            Spec <span className="muted">(one, or two if you play both)</span>
+            Spec <span className="muted">(one, or two if {theirs ? 'they' : 'you'} play both)</span>
           </legend>
           <div className="day-chips">
             {known.map((sp) => {
@@ -104,7 +107,7 @@ export function ClassPicker({
           </div>
           {missing === 'spec' && (
             <p className="error" role="alert" id={`${idPrefix}-spec-missing`}>
-              Pick your spec.
+              Pick {theirs ? 'their' : 'your'} spec.
             </p>
           )}
         </fieldset>
@@ -122,7 +125,7 @@ export function ClassPicker({
           />
           {missing === 'spec' && (
             <p className="error" role="alert" id={`${idPrefix}-spec-missing`}>
-              Pick your spec.
+              Pick {theirs ? 'their' : 'your'} spec.
             </p>
           )}
         </div>
