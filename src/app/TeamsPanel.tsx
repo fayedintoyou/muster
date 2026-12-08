@@ -809,7 +809,7 @@ function TeamForm({
                   <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                   <NotJoined person={p} />
                   {!(p.added && Object.keys(p.marks).length === 0) && <span className="muted">{freeHours(p, poll.slot)}</span>}
-                  {schedule && Object.keys(p.marks).length > 0 && <FitChips fit={scheduleFit(p, schedule, poll, now)} zone={zone} />}
+                  {schedule && schedule.length > 0 && Object.keys(p.marks).length > 0 && <FitChips fit={scheduleFit(p, schedule, poll, now)} zone={zone} />}
                   {viaSub.length > 0 && <span className="subgroup-tag">via {viaSub.join(', ')}</span>}
                   {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
                 </span>

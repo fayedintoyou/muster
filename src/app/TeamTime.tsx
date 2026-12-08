@@ -45,6 +45,8 @@ export function TeamTime({
     grid.mode === 'dates' ? `${weekdayName(c.weekday)} ${formatDate(c.date)}` : weekdayName(c.weekday, 'long');
   const end = slot.instant + minutes * MINUTE;
   const server = serverTime(poll.realm, zone, slot.instant, end);
+  // The day it falls on for the reader, as the card will say it: past midnight that isn't the night's.
+  const on = localTime(slot.instant, zone);
 
   return (
     <form
@@ -106,7 +108,8 @@ export function TeamTime({
         </label>
       </div>
       <p className="team-time-when">
-        {grid.mode === 'weekly' ? `${dayName(column)}s` : dayName(column)}, {formatRange(slot.instant, end, zone)}
+        {grid.mode === 'weekly' ? `${weekdayName(on.weekday, 'long')}s` : `${weekdayName(on.weekday)} ${formatDate(on)}`},{' '}
+        {formatRange(slot.instant, end, zone)}
       </p>
       {server && <p className="best-server">{server} server time</p>}
       {error && (
