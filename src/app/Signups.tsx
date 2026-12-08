@@ -298,11 +298,15 @@ export function EventPanel({
     .map(([role, n]) => [role, n - (r.seating.filled[role] ?? 0)] as const)
     .filter(([, n]) => n > 0);
   const roles = [...ROLES, ...new Set(r.seating.seated.map((s) => s.role).filter((x) => !ROLES.includes(x)))];
-  const groups: Record<Usually, string> = {
+  const groups: Record<Usually | 'unknown', string> = {
     free: 'usually free',
     'if needed': 'free if needed',
     busy: 'not usually free',
+    unknown: 'no hours yet',
   };
+  // Someone who has marked no hours at all isn't known to be busy.
+  const usually = (x: { id: string; usually: Usually }) =>
+    Object.keys(byId.get(x.id)?.marks ?? {}).length ? x.usually : 'unknown';
 
   return (
     <div className="event">
@@ -431,8 +435,8 @@ export function EventPanel({
           {r.unanswered.length > 0 && (
             <p className="event-line event-quiet">
               <span className="event-role">not answered</span>
-              {(['free', 'if needed', 'busy'] as const)
-                .map((u) => [u, r.unanswered.filter((x) => x.usually === u)] as const)
+              {(['free', 'if needed', 'busy', 'unknown'] as const)
+                .map((u) => [u, r.unanswered.filter((x) => usually(x) === u)] as const)
                 .filter(([, list]) => list.length > 0)
                 .map(([u, list]) => (
                   <span key={u} className="event-person">

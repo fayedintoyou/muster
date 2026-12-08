@@ -37,7 +37,7 @@ export function JoinForm({
   const nameField = useRef<HTMLInputElement>(null);
   const [locking, setLocking] = useState(false);
   const [password, setPassword] = useState('');
-  const [claim, setClaim] = useState<{ name: string; hasPassword: boolean; discord: boolean } | null>(null);
+  const [claim, setClaim] = useState<{ name: string; hasPassword: boolean; discord: boolean; added: boolean } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -71,7 +71,12 @@ export function JoinForm({
       onJoined(result.person, result.token, result.state);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.extra.exists) {
-        setClaim({ name: name.trim(), hasPassword: Boolean(err.extra.hasPassword), discord: Boolean(err.extra.discord) });
+        setClaim({
+          name: name.trim(),
+          hasPassword: Boolean(err.extra.hasPassword),
+          discord: Boolean(err.extra.discord),
+          added: Boolean(err.extra.added),
+        });
       } else {
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -118,12 +123,16 @@ export function JoinForm({
   if (claim) {
     return (
       <form className="join" onSubmit={submit} noValidate>
-        <h3 className="panel-title">{claim.name} has already answered</h3>
+        <h3 className="panel-title">
+          {claim.name} {claim.added ? 'was added by an organizer' : 'has already answered'}
+        </h3>
         <p className="lede-small">
-          {claim.discord && !claim.hasPassword
-            ? `${claim.name} is linked to Discord. If that’s you, sign in with Discord to carry on where you left off. Otherwise pick a different name.`
-            : 'If that’s you on another device, carry on where you left off. Otherwise pick a different name.'}
-          {marked > 0 && ' If you’d already marked times there, those are kept rather than the ones above.'}
+          {claim.added
+            ? 'If that’s you, claim it: you keep any team places, and what you picked above replaces what the organizer put. Otherwise pick a different name.'
+            : claim.discord && !claim.hasPassword
+              ? `${claim.name} is linked to Discord. If that’s you, sign in with Discord to carry on where you left off. Otherwise pick a different name.`
+              : 'If that’s you on another device, carry on where you left off. Otherwise pick a different name.'}
+          {!claim.added && marked > 0 && ' If you’d already marked times there, those are kept rather than the ones above.'}
         </p>
         {claim.hasPassword && (
           <div className="field">

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Person } from '../core/types';
 import { formatDuration } from '../core/format';
 import { ClassName } from './ClassPicker';
+import { NotJoined } from './AddPerson';
 
 // Who's answered. Untick someone to leave them out of the glow and the best times (a bench, an alt);
 // mark someone "must come" (the raid leader, the only tank) and best times only offers windows with them.
@@ -69,7 +70,8 @@ export function People({
                 {p.roles.length > 0 && <span className="person-roles">{p.roles.join(', ')}</span>}
                 <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                 {p.level60 === false && <span className="levelling">levelling</span>}
-                {marked === 0 && <span className="muted">no times yet</span>}
+                <NotJoined person={p} />
+                {marked === 0 && !p.added && <span className="muted">no times yet</span>}
                 {shared !== undefined && (
                   <span className="with-you" data-none={shared === 0 || undefined}>
                     {shared === 0 ? 'never free when you are' : `${formatDuration(shared)} with you`}

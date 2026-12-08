@@ -5,6 +5,7 @@ import { plural } from '../core/format';
 import { api } from './api';
 import { navigate } from './App';
 import { ClassName } from './ClassPicker';
+import { AddSomeone, NotJoined } from './AddPerson';
 import { DiscordPanel } from './DiscordPanel';
 import { PollForm } from './PollForm';
 import { useCopied } from './copy';
@@ -39,6 +40,7 @@ export function Organizer({
   const [title, setTitle] = useState(poll.title);
   const [savedTitle, setSavedTitle] = useState(false);
   const [copied, copy] = useCopied();
+  const [adding, setAdding] = useState(false);
   const quiet = people.filter((p) => Object.keys(p.marks).length === 0);
   const pollLink = `${location.origin}/e/${poll.id}`;
   const adminLink = `${pollLink}#admin=${admin}`;
@@ -153,6 +155,19 @@ export function Organizer({
             ))}
           </ul>
         )}
+        {adding ? (
+          <AddSomeone
+            poll={poll}
+            admin={admin}
+            onState={onState}
+            onAdded={() => setAdding(false)}
+            onCancel={() => setAdding(false)}
+          />
+        ) : (
+          <button type="button" className="button small org-add" onClick={() => setAdding(true)}>
+            add someone
+          </button>
+        )}
       </section>
 
       {maker && <Officers state={state} admin={admin} onState={onState} />}
@@ -246,7 +261,8 @@ function OrgPerson({
         <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
         {officer && <span className="org-officer">officer</span>}
         {p.level60 === false && <span className="levelling">levelling</span>}
-        {Object.keys(p.marks).length === 0 && <span>no times yet</span>}
+        <NotJoined person={p} />
+        {Object.keys(p.marks).length === 0 && !p.added && <span>no times yet</span>}
         {p.discord && <span>discord</span>}
         {p.hasPassword && <span>password</span>}
       </span>

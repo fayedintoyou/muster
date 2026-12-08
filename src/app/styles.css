@@ -1388,7 +1388,7 @@ button.row-head:hover { color: var(--lamp); }
 .team-best { margin-top: 1.25rem; }
 .team .raid-banner { margin-top: 1rem; }
 .team-form { display: grid; gap: 0.25rem; max-width: 52rem; }
-.team-pick { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 0.15rem 1.5rem; }
+.team-pick { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 0.15rem 1.5rem; }
 .team-pick li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.2rem 1rem; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
 .team-pick .person-meta { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; font-family: var(--mono); font-size: 0.75rem; }
 
@@ -1572,3 +1572,116 @@ button.group-person:disabled { cursor: progress; }
 @media (max-width: 560px) {
   .group-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------- People an organizer adds, and who fits a team's raid times ---------- */
+
+.added-tag {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  color: var(--muted);
+  border: 1px dashed var(--line-strong);
+  border-radius: 3px;
+  padding: 0 0.38rem;
+  white-space: nowrap;
+}
+.teams-bar-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.teams-added { margin: 0; }
+.add-person {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  max-width: 40rem;
+  padding: 1rem 1.1rem 1.1rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  background: var(--floor);
+}
+.add-person-title { margin: 0; font-size: 1.15rem; font-weight: 400; }
+.add-person .hint { margin: 0.2rem 0 0; }
+.add-person input { font-size: 1rem; padding: 0.45rem 0.65rem; }
+.add-person .class-picker { gap: 0.9rem; }
+.add-person .day-chips .chip { min-height: 2.1rem; padding: 0.2rem 0.7rem; }
+.add-person-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.85rem; }
+.org-add { margin-top: 0.8rem; }
+.organizer .add-person { margin-top: 0.8rem; }
+.team-add-someone { justify-self: start; }
+
+.team-time {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+.team-time-fields { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.team-time-fields label { display: grid; gap: 0.25rem; flex: 1 1 8rem; max-width: 13rem; min-width: 0; }
+.team-time-fields label > span { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
+.team-time-fields select { font-size: 0.9375rem; padding-top: 0.45rem; padding-bottom: 0.45rem; }
+.team-time-when { margin: 0.35rem 0 0; }
+.team-time .best-server { margin: -0.2rem 0 0; }
+.team-time .team-actions { margin-top: 0.5rem; }
+
+.cant-tag { font-family: var(--mono); font-size: 0.6875rem; color: var(--muted); }
+.fit-chips { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; }
+.fit-chip {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+  padding: 0 0.38rem;
+  border: 1px solid transparent;
+  border-radius: 3px;
+}
+.fit-chip[data-fit='free'] { color: var(--lamp-hot); background: var(--lamp-soft); }
+.fit-chip[data-fit='if needed'] { color: var(--moon); background: var(--moon-soft); }
+.fit-chip[data-fit='busy'] { color: var(--muted); border-color: var(--line-strong); }
+.fit-chip[data-fit='off chart'] { color: var(--dim); border-color: var(--line-strong); border-style: dashed; }
+
+.who-fits { margin-top: 1.1rem; padding-top: 0.85rem; border-top: 1px solid var(--line); }
+.who-fits-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 1rem;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.who-fits-needs { text-transform: none; color: var(--lamp); }
+summary.who-fits-head { cursor: pointer; }
+summary.who-fits-head:hover > span:first-child { color: var(--lamp); }
+.who-fits-roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 0.85rem 1.5rem; margin-top: 0.85rem; }
+.who-fits-role { min-width: 0; }
+.who-fits-role .team-role-head { margin-bottom: 0.15rem; }
+.who-fits-list { list-style: none; margin: 0; padding: 0; }
+.who-fits-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.3rem 0.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.3;
+}
+.who-fits-list .class-name, .who-fits-list .person-spec { font-family: var(--mono); font-size: 0.75rem; }
+.who-fits-list .levelling { font-family: var(--mono); font-size: 0.6875rem; }
+.who-fits-list .roster-icon { grid-area: 1 / 1; }
+.who-fits-when { grid-area: 2 / 2; align-items: center; }
+.fit-add { grid-area: 1 / 3 / span 2; align-self: center; }
+.who-fits-folded { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); column-gap: 1.5rem; }
+.fit-elsewhere { font-family: var(--mono); font-size: 0.6875rem; color: var(--muted); }
+.who-fits-cannot { margin-top: 0.85rem; }
+.who-fits-cannot summary { cursor: pointer; font-family: var(--mono); font-size: 0.75rem; color: var(--muted); padding: 0.25rem 0; }
+.who-fits-cannot summary:hover { color: var(--lamp); }
+@media (max-width: 720px) {
+  .who-fits-roles { grid-template-columns: 1fr; }
+  .who-fits-role[data-empty='true'] { display: none; }
+}
+summary.who-fits-head { list-style: none; }
+summary.who-fits-head::-webkit-details-marker { display: none; }
+summary.who-fits-head > span:first-child::before { content: '▸ '; }
+details.who-fits[open] > summary.who-fits-head > span:first-child::before { content: '▾ '; }

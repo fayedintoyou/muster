@@ -231,7 +231,10 @@ try {
   const ana = await joinLinked(pollId, ANA, { name: 'Ana', cls: 'warrior', specs: ['protection'] });
   const bo = await joinLinked(pollId, BO, { name: 'Bo', cls: 'priest', specs: ['holy'] });
   const cy = await joinLinked(pollId, CY, { name: 'Cy', cls: 'mage', specs: ['frost'] });
-  const dee = await api('POST', `/api/polls/${pollId}/people`, { name: 'Dee', cls: 'rogue', specs: ['combat'] });
+  // Dee hasn't joined: an organizer added them. Their claim in Discord, below, makes it theirs.
+  const withDee = await api('POST', `/api/polls/${pollId}/people/added`, { name: 'Dee', cls: 'rogue', specs: ['combat'] }, adminHeaders);
+  const dee = { person: withDee.people.find((p) => p.name === 'Dee') };
+  assert.equal(dee.person.added, true);
   const fay = await api('POST', `/api/polls/${pollId}/people`, { name: 'Fay', cls: 'rogue', specs: ['combat'] });
 
   // ---- Discord's checks: a bad signature is turned away, a PING answered ----
@@ -323,6 +326,8 @@ try {
   assert.equal(claimed.body.type, 7, 'claiming replaces the private prompt');
   assert.match(claimed.body.data.content, /Linked as \*\*Dee\*\* and signed you in/);
   await waitFor('the card edited for claimed Dee', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Dee · rogue'), mark);
+  const claimedDee = (await api('GET', `/api/polls/${pollId}`)).people.find((p) => p.id === dee.person.id);
+  assert.deepEqual([claimedDee.added, claimedDee.discord], [false, true], 'claiming through Discord makes an added person their own');
   // Walk-up newcomer: someone not on the poll at all picks class + spec right in Discord.
   const newcomer = await press(NEWCOMER, button('in'), { nick: 'Erin' });
   const newcomerJoin = buttonsOf(newcomer.body.data).find((c) => c.type === 3 && c.custom_id.startsWith('j:'));

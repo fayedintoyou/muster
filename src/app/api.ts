@@ -11,7 +11,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly extra: { exists?: boolean; hasPassword?: boolean; discord?: boolean; discordOnly?: boolean; closed?: boolean } = {},
+    readonly extra: { exists?: boolean; hasPassword?: boolean; discord?: boolean; discordOnly?: boolean; closed?: boolean; added?: boolean } = {},
   ) {
     super(message);
   }
@@ -70,6 +70,10 @@ export const api = {
   deleteTeam(id: string, admin: string, teamId: string) {
     return call<PollState>(`/api/polls/${id}/teams/${teamId}`, { method: 'DELETE', admin });
   },
+  /** One more person on a team, without sending the rest of its roster. */
+  addTeamMember(id: string, admin: string, teamId: string, personId: string) {
+    return call<PollState>(`/api/polls/${id}/teams/${teamId}/members/${personId}`, { method: 'PUT', admin });
+  },
   lockTeamRaid(id: string, admin: string, teamId: string, raid: Pick<Raid, 'start' | 'minutes' | 'skips'> | null) {
     return call<PollState>(`/api/polls/${id}/teams/${teamId}/raid`, {
       method: raid ? 'PUT' : 'DELETE',
@@ -110,6 +114,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     });
+  },
+  /** An organizer adds someone who hasn't joined yet. */
+  addPerson(id: string, admin: string, person: { name: string; roles?: string[]; cls?: string; specs?: string[]; note?: string }) {
+    return call<PollState>(`/api/polls/${id}/people/added`, { method: 'POST', admin, body: JSON.stringify(person) });
   },
   save(
     id: string,
