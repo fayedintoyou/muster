@@ -11,7 +11,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly extra: { exists?: boolean; hasPassword?: boolean; discord?: boolean; discordOnly?: boolean; closed?: boolean } = {},
+    readonly extra: { exists?: boolean; hasPassword?: boolean; discord?: boolean; discordOnly?: boolean; closed?: boolean; added?: boolean } = {},
   ) {
     super(message);
   }
@@ -110,6 +110,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     });
+  },
+  /** An organizer adds someone who hasn't joined yet. */
+  addPerson(id: string, admin: string, person: { name: string; roles?: string[]; cls?: string; specs?: string[]; note?: string }) {
+    return call<PollState>(`/api/polls/${id}/people/added`, { method: 'POST', admin, body: JSON.stringify(person) });
   },
   save(
     id: string,

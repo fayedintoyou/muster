@@ -65,6 +65,8 @@ export interface Person {
   hasPassword: boolean;
   /** Linked to a Discord account, so they sign in with Discord. */
   discord: boolean;
+  /** Added by an organizer and not claimed yet: they haven't joined themselves. */
+  added: boolean;
   /** Their other characters, which share their times. */
   alts: Alt[];
   updated: number;

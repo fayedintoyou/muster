@@ -83,6 +83,8 @@ interface StoredPerson {
   discord?: { id: string; name: string };
   /** Missing on people who haven't added any. */
   alts?: Alt[];
+  /** An organizer added them by hand. Taken off once they claim it or link Discord. */
+  added?: boolean;
   /** Hashes of this person's sign-in tokens, newest last: one per device. */
   tokens: string[];
   /** Dated absences, for every raid in their span. Never in the poll's state: see `absences()`. */
@@ -124,6 +126,8 @@ export type Failure = {
   discord?: boolean;
   discordOnly?: boolean;
   closed?: boolean;
+  /** The name that's taken was added by an organizer and not claimed yet. */
+  added?: boolean;
 };
 export type Outcome<T> = ({ ok: true } & T) | Failure;
 
@@ -147,6 +151,14 @@ export interface JoinInput {
   marks?: unknown;
   /** Sign in as an existing person of that name. */
   claim?: unknown;
+}
+
+export interface AddInput {
+  name?: unknown;
+  roles?: unknown;
+  cls?: unknown;
+  specs?: unknown;
+  note?: unknown;
 }
 
 export interface SaveInput {
@@ -186,6 +198,7 @@ function publicPerson(p: StoredPerson): Person {
     marks: p.marks,
     hasPassword: Boolean(p.pass),
     discord: Boolean(p.discord),
+    added: Boolean(p.added),
     alts: p.alts ?? [],
     updated: p.updated,
   };
@@ -405,7 +418,11 @@ export class PollObject extends DurableObject<Env> {
     if (existingBefore) {
       const lock = { hasPassword: Boolean(existingBefore.pass), discord: Boolean(existingBefore.discord) };
       if (input.claim !== true) {
-        return fail(409, `${existingBefore.name} has already answered.`, { exists: true, ...lock });
+        return fail(409, `${existingBefore.name} has already answered.`, {
+          exists: true,
+          ...lock,
+          ...(existingBefore.added ? { added: true } : {}),
+        });
       }
       if (this.poll()?.discordOnly && !discord) {
         return fail(401, `This hub asks everyone to sign in with Discord.`, { ...lock, discordOnly: true });
@@ -453,6 +470,12 @@ export class PollObject extends DurableObject<Env> {
       // device mustn't wipe what they marked on the first.
       const claimPoll = this.poll();
       let changed = false;
+      // Someone an organizer added is here now. It counts as a change, so open pages drop the tag.
+      if (current.added) {
+        delete current.added;
+        current.updated = Date.now();
+        changed = true;
+      }
       if (claimPoll && input.marks !== undefined && Object.keys(current.marks).length === 0) {
         const marks = cleanMarks(input.marks, new Set(slotKeys(claimPoll)));
         if (!marks.ok) return fail(400, marks.error);
@@ -516,6 +539,52 @@ export class PollObject extends DurableObject<Env> {
     this.bump();
     this.touch();
     return { ok: true, person: publicPerson(person), token, state: this.state()! };
+  }
+
+  /**
+   * An organizer adds someone who hasn't joined: a name, what they play and a note, with no hours, sign-in
+   * or Discord. Closed and Discord-only don't apply, since an organizer is doing it. The real person claims
+   * it by name like anyone unlocked, keeping their id and team places.
+   */
+  async addPerson(admin: string | undefined, input: AddInput): Promise<Outcome<{ state: PollState }>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can add people.');
+    // No await from here on.
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
+    const name = validateName(input.name);
+    if (!name.ok) return fail(400, name.error);
+    const key = nameKey(name.value);
+    const people = this.people();
+    const taken = people.find((p) => p.key === key);
+    if (taken) return fail(409, `${taken.name} is already in this hub.`);
+    if (people.length >= LIMITS.people) return fail(400, `This hub is full (${LIMITS.people} people).`);
+    let who = { cls: '', specs: [] as string[], roles: cleanPersonRoles(input.roles, poll.roles) };
+    if (poll.classes.length) {
+      const picked = validateClass(input.cls, input.specs, poll.classes);
+      if (!picked.ok) return fail(400, picked.error);
+      who = { ...picked.value, roles: rolesFor(picked.value.cls, picked.value.specs).filter((r) => poll.roles.includes(r)) };
+    }
+    let id = randomId();
+    while (this.kv.get(`p:${id}`)) id = randomId();
+    const now = Date.now();
+    const person: StoredPerson = {
+      id,
+      name: name.value,
+      key,
+      roles: who.roles,
+      cls: who.cls,
+      specs: who.specs,
+      note: cleanNote(input.note),
+      marks: {},
+      tokens: [],
+      added: true,
+      created: now,
+      updated: now,
+    };
+    this.kv.put(`p:${id}`, person);
+    this.bump();
+    this.touch();
+    return { ok: true, state: this.state()! };
   }
 
   async save(personId: string, auth: Auth, input: SaveInput): Promise<Outcome<{ person: Person; version: number }>> {
@@ -612,6 +681,7 @@ export class PollObject extends DurableObject<Env> {
     const other = this.people().find((p) => p.discord?.id === discord.id && p.id !== personId);
     if (other) return fail(409, `That Discord account is already linked to ${other.name}.`);
     person.discord = discord;
+    delete person.added;
     person.updated = Date.now();
     if (keep && person.tokens.includes(keep)) person.tokens = [keep];
     this.kv.put(`p:${personId}`, person);
@@ -1424,6 +1494,7 @@ export class PollObject extends DurableObject<Env> {
       if (!target) return done('That person is no longer on the roster.');
       if (target.discord || target.pass) return done(`${plain(target.name)} is already locked. Open muster to sign in.`);
       target.discord = { id: actor.id, name: actor.name };
+      delete target.added;
       target.tokens = [];
       target.updated = Date.now();
       this.kv.put(`p:${target.id}`, target);

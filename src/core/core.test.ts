@@ -13,9 +13,11 @@ import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
 import { DEFAULT_SETTINGS, channelOf, validateBotSettings } from './bot';
-import { currentEvents, eventRaid, parseWhen, raidsOf, validateEvent } from './event';
+import { type OneOff, currentEvents, eventRaid, parseWhen, raidsOf, validateEvent } from './event';
+import { scheduleFit, teamSchedule, windowKeys } from './fit';
 import { claimSelectId, joinClassId, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
-import type { Person, PollSettings } from './types';
+import type { Team } from './team';
+import type { Person, Poll, PollSettings } from './types';
 
 const NY = 'America/New_York';
 const weekly: PollSettings = {
@@ -40,7 +42,7 @@ const weekly: PollSettings = {
 const NOW = Date.UTC(2026, 10, 25, 5, 37);
 
 function person(id: string, marks: Record<string, 1 | 2>, roles: string[] = []): Person {
-  return { id, name: id, roles, cls: '', specs: [], spec: '', note: '', level60: null, marks, hasPassword: false, discord: false, alts: [], updated: 0 };
+  return { id, name: id, roles, cls: '', specs: [], spec: '', note: '', level60: null, marks, hasPassword: false, discord: false, added: false, alts: [], updated: 0 };
 }
 
 describe('time', () => {
@@ -757,5 +759,105 @@ describe('recurring and multi-team events', () => {
     };
     const raids = raidsOf({ poll: weekly, raid: null, teams: all, events: [ev] }, ['a', 'b', 'c', 'e', 'z']);
     expect(raids[0].seats?.members).toEqual(['a', 'b', 'c', 'e']);
+  });
+});
+
+describe('who fits a team’s raid times', () => {
+  const week = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'];
+  const allDay: PollSettings = { ...weekly, days: week, start: 0, end: 0 };
+  const overnight: PollSettings = { ...weekly, days: week, start: 18 * 60, end: 2 * 60 };
+  // NOW is early on Wednesday 25 November 2026, so these are this week's.
+  const thu = (minute: number) => zonedInstant({ y: 2026, m: 11, d: 26 }, minute, NY);
+
+  it('reads a window that crosses midnight on a 24-hour chart from both days', () => {
+    expect(windowKeys(allDay, thu(22 * 60), 180)).toEqual(['w4/1320', 'w4/1350', 'w4/1380', 'w4/1410', 'w5/0', 'w5/30']);
+  });
+
+  it('finds the small hours of an overnight chart under the night before', () => {
+    // Friday 12:30am is part of Thursday night.
+    expect(windowKeys(overnight, thu(24 * 60 + 30), 60)).toEqual(['w4/1470', 'w4/1500']);
+    const dated: PollSettings = { ...overnight, mode: 'dates', days: ['2026-11-26'] };
+    expect(windowKeys(dated, thu(24 * 60 + 30), 30)).toEqual(['2026-11-26/1470']);
+  });
+
+  it('counts the slot a start off the grid falls inside, and every slot it runs into', () => {
+    expect(windowKeys(allDay, thu(20 * 60 + 15), 60)).toEqual(['w4/1200', 'w4/1230', 'w4/1260']);
+    expect(windowKeys({ ...allDay, slot: 60 }, thu(20 * 60 + 15), 60)).toEqual(['w4/1200', 'w4/1260']);
+  });
+
+  it('says a time the chart doesn’t cover is off it', () => {
+    // `weekly` asks about Tuesday and Thursday, 8pm to 1am.
+    expect(windowKeys(weekly, thu(20 * 60), 180)).toHaveLength(6);
+    expect(windowKeys(weekly, zonedInstant({ y: 2026, m: 11, d: 30 }, 20 * 60, NY), 60), 'a day it doesn’t ask about').toBeNull();
+    expect(windowKeys(weekly, thu(18 * 60), 60), 'before its hours').toBeNull();
+    expect(windowKeys(weekly, thu(24 * 60), 120), 'running past its hours').toBeNull();
+    const dates: PollSettings = { ...weekly, mode: 'dates', days: ['2026-12-10'] };
+    expect(windowKeys(dates, thu(20 * 60), 60), 'a date it doesn’t ask about').toBeNull();
+  });
+
+  const team = (id: string, raid: Team['raid'] = null): Team => ({ id, name: id, members: [], size: 0, makeup: {}, closed: false, raid });
+  const raidAt = (start: string, minutes = 180, skips: string[] = []) => ({ start, minutes, skips, version: 1 });
+  const event = (id: string, at: number, extra: Partial<OneOff> = {}): OneOff => ({
+    id, name: id, at, minutes: 60, size: 0, makeup: {}, team: 'ours', note: '', off: false, version: 1, ...extra,
+  });
+  const stateWith = (settings: PollSettings, teams: Team[], events: OneOff[] = []) => ({
+    poll: { ...settings, id: 'hub', created: 0, updated: 0 } satisfies Poll,
+    raid: raidAt('w2/1200'),
+    teams,
+    events,
+    people: [] as Person[],
+  });
+
+  it('gathers a team’s own raid and its events still to come', () => {
+    const nov = (d: number) => zonedInstant({ y: 2026, m: 11, d }, 20 * 60, NY);
+    const ours = team('ours', raidAt('w4/1200'));
+    const state = stateWith(weekly, [ours, team('them', raidAt('w2/1200'))], [
+      event('weekly', nov(3), { repeat: 'weekly' }),
+      event('soon', nov(27)),
+      event('joint', nov(28), { team: 'them', teams: ['them', 'ours'] }),
+      event('past', nov(20)),
+      event('called-off', nov(27), { off: true }),
+      event('weekly-off', nov(3), { repeat: 'weekly', off: true }),
+      event('theirs', nov(27), { team: 'them' }),
+      event('guild', nov(27), { team: null }),
+    ]);
+    expect(teamSchedule(state, ours, NOW).map((r) => r.owner)).toEqual(['ours', 'weekly', 'soon', 'joint']);
+  });
+
+  it('says who’s free, who’d push it, who can’t and when the chart can’t say', () => {
+    const ours = team('ours', raidAt('w4/1320'));
+    const state = stateWith(allDay, [ours]);
+    const raids = teamSchedule(state, ours, NOW);
+    const keys = ['w4/1320', 'w4/1350', 'w4/1380', 'w4/1410', 'w5/0', 'w5/30'];
+    const marks = Object.fromEntries(keys.map((k) => [k, 2 as const]));
+    const fit = (m: Record<string, 1 | 2>) => scheduleFit(person('p', m), raids, state.poll, NOW);
+
+    expect(fit(marks)).toMatchObject({ rank: 'all free', nights: [{ fit: 'free', start: thu(22 * 60) }] });
+    expect(fit({ ...marks, 'w5/0': 1 })).toMatchObject({ rank: 'all possible', nights: [{ fit: 'if needed' }] });
+    // Free until midnight, but not after it.
+    const { 'w5/30': _late, ...short } = marks;
+    expect(fit(short)).toMatchObject({ rank: 'none', nights: [{ fit: 'busy' }] });
+    expect(fit({})).toMatchObject({ rank: 'no hours' });
+
+    const events = [event('mon', zonedInstant({ y: 2026, m: 11, d: 30 }, 20 * 60, NY), { repeat: 'weekly' })];
+    const offChart = stateWith(weekly, [team('ours')], events);
+    const only = scheduleFit(person('p', { 'w4/1200': 2 }), teamSchedule(offChart, ours, NOW), offChart.poll, NOW);
+    expect(only).toMatchObject({ rank: 'unknown', nights: [{ fit: 'off chart' }] });
+
+    // A weekly event on a chart of dates, whose next night isn't one of them.
+    const dated = stateWith({ ...weekly, mode: 'dates', days: ['2026-12-10'] }, [team('ours', raidAt('2026-12-10/1200', 60))], events);
+    const both = scheduleFit(person('p', { '2026-12-10/1200': 2, '2026-12-10/1230': 2 }), teamSchedule(dated, ours, NOW), dated.poll, NOW);
+    expect(both.nights.map((n) => [n.owner, n.fit])).toEqual([['mon', 'off chart'], ['ours', 'free']]);
+    expect(both.rank, 'an off-chart night doesn’t count against anyone').toBe('all free');
+  });
+
+  it('ranks by the next night that’s on, across several raids', () => {
+    const ours = team('ours', raidAt('w4/1200', 60, ['2026-11-26']));
+    const state = stateWith(weekly, [ours], [event('tue', zonedInstant({ y: 2026, m: 11, d: 3 }, 20 * 60, NY), { repeat: 'weekly' })]);
+    const raids = teamSchedule(state, ours, NOW);
+    const some = scheduleFit(person('p', { 'w2/1200': 2, 'w2/1230': 2 }), raids, state.poll, NOW);
+    expect(some.rank).toBe('some');
+    // Tuesday the 1st, then Thursday the 3rd: the Thursday that's called off is passed over.
+    expect(some.nights.map((n) => [n.owner, n.fit, localTime(n.start, NY).d])).toEqual([['tue', 'free', 1], ['ours', 'busy', 3]]);
   });
 });

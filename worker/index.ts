@@ -263,6 +263,15 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     return result.ok ? json({ person: result.person, token: result.token, state: result.state }, 201) : fromFailure(result);
   }
 
+  // /people/added: an organizer adding someone who hasn't joined.
+  if (parts[4] === 'added' && parts.length === 5) {
+    if (method !== 'POST') return error(405, 'Method not allowed.');
+    const body = await readJson(request);
+    if (body instanceof Response) return body;
+    const result = await poll.addPerson(auth(request).admin, body);
+    return result.ok ? json(result.state, 201) : fromFailure(result);
+  }
+
   const personId = parts[4];
   if (!ID_PATTERN.test(personId)) return error(404, 'Not found.');
   // /people/<id>/unlock: the organizer helping someone locked out.
