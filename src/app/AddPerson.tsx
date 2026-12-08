@@ -134,7 +134,7 @@ export function AddSomeone({
       )}
       <div className="field">
         <label htmlFor={`${id}-note`}>
-          A note <span className="muted">(optional, everyone here can read it)</span>
+          A note <span className="muted">(optional, everyone sees it)</span>
         </label>
         <input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={LIMITS.note} autoComplete="off" />
       </div>

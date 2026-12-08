@@ -84,7 +84,7 @@ export function WhoFits({
     .sort((a, b) => FIT_ORDER.indexOf(a.fit.rank) - FIT_ORDER.indexOf(b.fit.rank) || a.p.name.localeCompare(b.p.name));
   const can = candidates.filter((c) => c.fit.rank !== 'none');
   const cannot = candidates.filter((c) => c.fit.rank === 'none');
-  const columns = [...ROLES, 'other'].filter((role) => can.some((c) => c.role === role));
+  const columns = [...ROLES, ...(can.some((c) => c.role === 'other') ? ['other'] : [])];
   const needs = poll.roles.length || poll.classes.length ? shortOf(team, members) : '';
 
   // The whole team is saved with one more on it, so only one add runs at a time.
@@ -109,18 +109,10 @@ export function WhoFits({
         <span className="roster-icon" style={classStyle(p.cls)}>
           <ClassIcon cls={p.cls} />
         </span>
-        <span className="roster-entry">
-          <span className="roster-line">
-            <span className="person-name">{p.name}</span>
-            <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
-            {flex.length > 0 && <span className="flex-tag">flex {flex.join('/')}</span>}
-          </span>
-          <span className="roster-line">
-            <FitChips fit={fit} zone={zone} />
-            {p.level60 === false && <span className="levelling">levelling</span>}
-            {elsewhere.length > 0 && <span className="fit-elsewhere">on {elsewhere.join(', ')}</span>}
-            <NotJoined person={p} />
-          </span>
+        <span className="roster-line">
+          <span className="person-name">{p.name}</span>
+          <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
+          {flex.length > 0 && <span className="flex-tag">flex {flex.join('/')}</span>}
         </span>
         <button
           type="button"
@@ -131,6 +123,12 @@ export function WhoFits({
         >
           {adding === p.id ? 'adding…' : 'add'}
         </button>
+        <span className="roster-line who-fits-when">
+          <FitChips fit={fit} zone={zone} />
+          {p.level60 === false && <span className="levelling">levelling</span>}
+          {elsewhere.length > 0 && <span className="fit-elsewhere">on {elsewhere.join(', ')}</span>}
+          <NotJoined person={p} />
+        </span>
       </li>
     );
   };
@@ -145,21 +143,28 @@ export function WhoFits({
         <p className="hint">No one else here has marked hours.</p>
       ) : (
         <>
-          {columns.map((role) => (
-            <div key={role} className="who-fits-role" data-role={role}>
-              <h5 className="team-role-head">
-                <RoleIcon role={role} />
-                <span>{ROLE_TITLES[role]}</span>
-              </h5>
-              <ul className="who-fits-list">{can.filter((c) => c.role === role).map(row)}</ul>
+          {can.length > 0 && (
+            <div className="who-fits-roles">
+              {columns.map((role) => {
+                const list = can.filter((c) => c.role === role);
+                return (
+                  <div key={role} className="who-fits-role" data-role={role} data-empty={list.length === 0 || undefined}>
+                    <h5 className="team-role-head">
+                      <RoleIcon role={role} />
+                      <span>{ROLE_TITLES[role]}</span>
+                    </h5>
+                    {list.length === 0 ? <p className="team-role-empty">—</p> : <ul className="who-fits-list">{list.map(row)}</ul>}
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          )}
           {cannot.length > 0 && (
             <details className="who-fits-cannot">
               <summary>
                 {plural(cannot.length, 'person', 'people')} can’t make any of it
               </summary>
-              <ul className="who-fits-list">{cannot.map(row)}</ul>
+              <ul className="who-fits-list who-fits-folded">{cannot.map(row)}</ul>
             </details>
           )}
         </>
