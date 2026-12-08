@@ -1636,7 +1636,8 @@ try {
     await arriving.click('button:text("yes, I’m Vex")');
     await arriving.waitForSelector('.me-line');
     const claimedVex = (await hubState()).people.find((p) => p.name === 'Vex');
-    assert.deepEqual([claimedVex.id, claimedVex.added, claimedVex.cls, claimedVex.marks], [vex.id, false, 'priest', {}], 'the same person, now their own');
+    assert.deepEqual([claimedVex.id, claimedVex.added, claimedVex.cls, claimedVex.marks], [vex.id, false, 'mage', {}], 'the same person, now their own, with the class they picked');
+    assert.deepEqual([claimedVex.specs, claimedVex.roles], [['frost'], ['dps']]);
     assert.ok((await teamNamed('Karazhan')).members.includes(vex.id), 'still on the team');
     // It polls every 15 seconds.
     await onCard(other, 'Vex').locator('.added-tag').waitFor({ state: 'detached', timeout: 45_000 });
@@ -1667,6 +1668,17 @@ try {
     await card.locator('button:text("set a time")').waitFor();
     assert.equal((await teamNamed('Karazhan')).raid, null);
     assert.deepEqual(await chips('Bartholomew'), ['tue can’t']);
+
+    // With more than two teams the panel starts folded, and opens on a tap.
+    await fetch(`${hub}/teams`, { method: 'POST', headers: asMaker, body: JSON.stringify({ name: 'Third', size: 0, makeup: {}, closed: false, members: [] }) });
+    await org.reload();
+    await org.click('#tab-teams');
+    const folded = org.locator('.team[aria-label="Karazhan"] details.who-fits');
+    await folded.waitFor();
+    assert.equal(await folded.getAttribute('open'), null, 'folded with three teams');
+    assert.equal(await folded.locator('.who-fits-cannot > summary').isVisible(), false);
+    await folded.locator('summary.who-fits-head').click();
+    await folded.locator('.who-fits-cannot > summary').waitFor({ state: 'visible' });
 
     for (const page of [org, big, other, arriving]) await page.context().close();
   }

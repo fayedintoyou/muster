@@ -453,6 +453,8 @@ export class PollObject extends DurableObject<Env> {
       } else if (existingBefore.discord && existingBefore.discord.id !== discord?.id) {
         return fail(401, `${existingBefore.name} is linked to Discord. Sign in with Discord to carry on.`, lock);
       }
+      // Someone an organizer added may lock the name as they take it; hashed before the re-read.
+      const claimSecret = existingBefore.added && password.value ? await hashPassword(password.value) : undefined;
       // No await from here: re-read and write in one step.
       const current = this.kv.get<StoredPerson>(`p:${existingBefore.id}`);
       if (!current) return fail(409, 'That person was just removed. Try again.');
@@ -471,7 +473,25 @@ export class PollObject extends DurableObject<Env> {
       const claimPoll = this.poll();
       let changed = false;
       // Someone an organizer added is here now. It counts as a change, so open pages drop the tag.
+      // What they say about themselves replaces the organizer's guess: class, specs, note, level and password.
       if (current.added) {
+        if (claimPoll?.classes.length && input.cls !== undefined) {
+          const picked = validateClass(input.cls, input.specs, claimPoll.classes);
+          if (!picked.ok) return fail(400, picked.error);
+          current.cls = picked.value.cls;
+          current.specs = picked.value.specs;
+          current.roles = rolesFor(picked.value.cls, picked.value.specs).filter((r) => claimPoll.roles.includes(r));
+        } else if (claimPoll && !claimPoll.classes.length && input.roles !== undefined) {
+          current.roles = cleanPersonRoles(input.roles, claimPoll.roles);
+        }
+        if (input.spec !== undefined) current.spec = cleanSpec(input.spec);
+        if (cleanNote(input.note)) current.note = cleanNote(input.note);
+        if (typeof input.level60 === 'boolean') current.level60 = input.level60;
+        if (claimSecret) {
+          current.salt = claimSecret.salt;
+          current.pass = claimSecret.hash;
+          current.tokens = [tokenHash];
+        }
         delete current.added;
         current.updated = Date.now();
         changed = true;

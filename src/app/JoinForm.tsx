@@ -128,7 +128,7 @@ export function JoinForm({
         </h3>
         <p className="lede-small">
           {claim.added
-            ? 'If that’s you, claim it: you keep any team places, and you can change your class under your times. Otherwise pick a different name.'
+            ? 'If that’s you, claim it: you keep any team places, and what you picked above replaces what the organizer put. Otherwise pick a different name.'
             : claim.discord && !claim.hasPassword
               ? `${claim.name} is linked to Discord. If that’s you, sign in with Discord to carry on where you left off. Otherwise pick a different name.`
               : 'If that’s you on another device, carry on where you left off. Otherwise pick a different name.'}

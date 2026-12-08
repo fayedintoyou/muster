@@ -75,6 +75,8 @@ export function WhoFits({
 }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // With a few teams the lists make a long page on a phone, so each starts folded.
+  const [open, setOpen] = useState(state.teams.length <= 2);
   const on = new Set(teamMembers(team, state.teams));
   const members = state.people.filter((p) => on.has(p.id));
   const now = Date.now();
@@ -135,11 +137,11 @@ export function WhoFits({
   };
 
   return (
-    <div className="who-fits" role="group" aria-label={`Who fits ${team.name}`}>
-      <h4 className="who-fits-head">
-        <span>Who fits</span>
+    <details className="who-fits" aria-label={`Who fits ${team.name}`} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="who-fits-head">
+        <span>Who fits{can.length > 0 ? ` (${can.length})` : ''}</span>
         {needs && <span className="who-fits-needs">{needs}</span>}
-      </h4>
+      </summary>
       {candidates.length === 0 ? (
         <p className="hint">No one else here has marked hours.</p>
       ) : (
@@ -175,6 +177,6 @@ export function WhoFits({
           {error}
         </p>
       )}
-    </div>
+    </details>
   );
 }
