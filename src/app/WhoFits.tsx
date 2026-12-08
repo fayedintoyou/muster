@@ -87,13 +87,14 @@ export function WhoFits({
   const columns = [...ROLES, ...(can.some((c) => c.role === 'other') ? ['other'] : [])];
   const needs = poll.roles.length || poll.classes.length ? shortOf(team, members) : '';
 
-  // The whole team is saved with one more on it, so only one add runs at a time.
+  // The Worker adds this one person to whoever is on the team by then, so a roster another organizer
+  // just changed is never overwritten from this page's older copy.
   const add = async (personId: string) => {
+    if (adding !== null) return;
     setAdding(personId);
     setError('');
     try {
-      const { name, members: direct, size, makeup, closed, parent } = team;
-      onState(await api.saveTeam(poll.id, admin, { name, members: [...direct, personId], size, makeup, closed, parent }, team.id));
+      onState(await api.addTeamMember(poll.id, admin, team.id, personId));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

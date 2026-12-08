@@ -1595,6 +1595,21 @@ try {
     await fitsAcross(card, 'the team card on a small phone');
     await org.setViewportSize(onPhone.viewport);
 
+    // Adding one person never sends the roster: someone another organizer put on meanwhile stays on.
+    {
+      const scratch = await fetch(`${hub}/teams`, { method: 'POST', headers: asMaker, body: JSON.stringify({ name: 'Scratch', size: 0, makeup: {}, closed: false, members: [await idOf('Dee')] }) }).then((r) => r.json());
+      const scratchId = scratch.teams.find((t) => t.name === 'Scratch').id;
+      const put = (who) => fetch(`${hub}/teams/${scratchId}/members/${who}`, { method: 'PUT', headers: asMaker });
+      const [a, b] = await Promise.all([put(await idOf('Ada')), put(await idOf('Cas'))]);
+      assert.equal(a.status, 200);
+      assert.equal(b.status, 200);
+      assert.equal((await put(await idOf('Ada'))).status, 200, 'adding twice is harmless');
+      assert.deepEqual((await teamNamed('Scratch')).members.sort(), [await idOf('Ada'), await idOf('Cas'), await idOf('Dee')].sort());
+      assert.equal((await fetch(`${hub}/teams/${scratchId}/members/${await idOf('Ada')}`, { method: 'PUT', headers: { 'content-type': 'application/json' } })).status, 403, 'only organizers add to a team');
+      assert.equal((await put('zzzzzzzz')).status, 404, 'no such person');
+      await fetch(`${hub}/teams/${scratchId}`, { method: 'DELETE', headers: asMaker });
+    }
+
     const big = await openAs(onDesk, 'organizer-desk');
     await big.click('#tab-teams');
     const bigCard = big.locator('.team[aria-label="Karazhan"]');

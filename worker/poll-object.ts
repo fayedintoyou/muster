@@ -819,6 +819,23 @@ export class PollObject extends DurableObject<Env> {
     return { ok: true, state: this.state()! };
   }
 
+  /** Puts one more person on a team, leaving whoever else is on it: safe when two organizers add at once. */
+  async addTeamMember(admin: string | undefined, teamId: string, personId: string): Promise<Outcome<{ state: PollState }>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
+    // No await from here.
+    const teams = this.teams();
+    const i = teams.findIndex((t) => t.id === teamId);
+    if (i < 0) return fail(404, 'That team doesn’t exist any more.');
+    if (!this.kv.get(`p:${personId}`)) return fail(404, 'That person isn’t in this hub any more.');
+    if (!teams[i].members.includes(personId)) {
+      teams[i] = { ...teams[i], members: [...teams[i].members, personId] };
+      this.kv.put('teams', teams);
+      this.bump();
+      this.touch();
+    }
+    return { ok: true, state: this.state()! };
+  }
+
   async deleteTeam(admin: string | undefined, teamId: string): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
     const teams = this.teams();

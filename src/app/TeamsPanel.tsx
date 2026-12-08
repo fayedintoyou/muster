@@ -540,6 +540,7 @@ function TeamCard({
             onLock={async (start, minutes) => {
               onState(await api.lockTeamRaid(poll.id, admin, team.id, { start, minutes, skips: [] }));
               setFinding(false);
+              setTiming(false);
             }}
           />
         </div>

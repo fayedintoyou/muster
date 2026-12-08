@@ -70,6 +70,10 @@ export const api = {
   deleteTeam(id: string, admin: string, teamId: string) {
     return call<PollState>(`/api/polls/${id}/teams/${teamId}`, { method: 'DELETE', admin });
   },
+  /** One more person on a team, without sending the rest of its roster. */
+  addTeamMember(id: string, admin: string, teamId: string, personId: string) {
+    return call<PollState>(`/api/polls/${id}/teams/${teamId}/members/${personId}`, { method: 'PUT', admin });
+  },
   lockTeamRaid(id: string, admin: string, teamId: string, raid: Pick<Raid, 'start' | 'minutes' | 'skips'> | null) {
     return call<PollState>(`/api/polls/${id}/teams/${teamId}/raid`, {
       method: raid ? 'PUT' : 'DELETE',

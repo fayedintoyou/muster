@@ -210,6 +210,12 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       }
       return error(405, 'Method not allowed.');
     }
+    // /teams/<team>/members/<person>: one more person on the team, whoever else is on it by now.
+    if (parts.length === 7 && parts[5] === 'members' && TEAM_ID.test(teamId) && ID_PATTERN.test(parts[6])) {
+      if (method !== 'PUT') return error(405, 'Method not allowed.');
+      const result = await poll.addTeamMember(admin, teamId, parts[6]);
+      return result.ok ? json(result.state) : fromFailure(result);
+    }
     if (parts.length === 6 && parts[5] === 'raid' && TEAM_ID.test(teamId)) {
       if (method === 'PUT' || method === 'DELETE') {
         const body = method === 'PUT' ? await readJson(request) : null;
