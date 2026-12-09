@@ -1429,8 +1429,8 @@ button.row-head:hover { color: var(--lamp); }
 .event-role {
   flex: 0 0 6.5rem;
   font-size: var(--text-m);
-  color: var(--ink);
-  font-weight: 500;
+  /* The row's label steps back; the names beside it are what is read. */
+  color: var(--muted);
 }
 .event-person { display: inline-flex; align-items: baseline; gap: 0.4rem; }
 .roster-name { color: var(--class, var(--ink)); }
@@ -1451,10 +1451,11 @@ button.row-head:hover { color: var(--lamp); }
 /* ---------- Facts in ink ---------- */
 
 /* `.muted` marks hints. Where it also sits on something to check (a time, a count, a status, a field's
-   label), that is ink like the rest. */
-.poll-when .muted, .raid-when .muted, .raid-line .muted, .team-event-pill .muted, .teams-summary .muted,
+   label), that is ink like the rest. A name's qualifiers ("(you)", "guild", "usually free") and the
+   server-time aside stay muted, so the name and the time lead. */
+.poll-when .muted, .raid-line .muted, .team-event-pill .muted, .teams-summary .muted,
 .slot-detail .muted:not(.slot-detail-idle), .event-me > .muted:first-child, p.event-me.muted,
-.event-person > .muted, .roster-name .muted, .person-meta .muted, .my-roles > .muted, .my-spec > .muted,
+.my-roles > .muted, .my-spec > .muted,
 .my-note > .muted, .my-alts > .muted, .my-away-form span.muted, .my-lock > .muted, .composition .muted,
 .best-lock > .muted, .makeup-rest, .recent-list .muted { color: var(--ink); }
 
