@@ -99,6 +99,13 @@ async function goTab(page, tab) {
   }
 }
 
+// Raid cards other than the soonest start closed.
+const openCard = async (card) => {
+  const toggle = card.locator('.raid-toggle');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await card.locator('.raid-body').waitFor();
+};
+
 async function touch(client, type, point) {
   await client.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
 }
@@ -613,6 +620,7 @@ try {
   await goTab(p1, 'raids');
   const guildCard = p1.locator('.team[aria-label="Raid nights"]');
   await guildCard.waitFor();
+  await openCard(guildCard);
   assert.match(await guildCard.locator('.raid-when').innerText(), /^Thursdays, /, 'the raid repeats on its night');
   assert.match(await guildCard.locator('.raid-when').innerText(), /server\)$/);
   assert.equal(await guildCard.locator('.event-nights button').count(), 4, 'and the nights coming up');
@@ -627,6 +635,7 @@ try {
   await p2.reload();
   const guildCardDesk = p2.locator('.team[aria-label="Raid nights"]');
   await guildCardDesk.waitFor();
+  await openCard(guildCardDesk);
   assert.match(await guildCardDesk.locator('.raid-when').innerText(), /^[A-Z][a-z]+days, \d{2}:\d{2}/, 'Berlin sees the raid on its own night and 24-hour clock');
   assert.equal(await guildCardDesk.locator('.raid-foot button:text("call off"), .raid-foot button:text("remove weekly raid")').count(), 0, 'only the maker can change the raid');
 
@@ -699,28 +708,34 @@ try {
   // Clicking a linked raid pill on Teams jumps straight to Raids.
   await p2.locator('.team[aria-label="Thursday 10"] .team-event-pill').click();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'linked raid pill opens raids tab');
+  await p2.click('.tabs button:text("teams")');
+  await p2.locator('.team[aria-label="Alt run"] .team-event-pill').click();
+  await p2.locator('.team[aria-label="Alt run"] .raid-toggle[aria-expanded="true"]').waitFor();
 
   // ---- Sign-ups: Bo says in from the raids tab; Faye, not on the team, signs up from its card ----
   const t10 = p2.locator('.team[aria-label="Thursday 10"]');
-  await t10.locator('.event-me button:text-is("in")').click();
-  await t10.locator('.event-me button[aria-pressed="true"]:text-is("in")').waitFor();
+  await openCard(t10);
+  await t10.locator('.raid-answer button:text-is("in")').click();
+  await t10.locator('.raid-answer button[aria-pressed="true"]:text-is("in")').waitFor();
   assert.match(await t10.locator('.event-roster').innerText(), /Bo \(you\)/, 'Bo is seated');
   assert.match(await t10.locator('.event-quiet').innerText(), /Cy.*Dee|Dee.*Cy/, 'and Cy and Dee haven’t answered');
   assert.equal(await t10.locator('.event button:text("bench")').count(), 0, 'only the maker moves people');
   await p1.reload();
   await goTab(p1, 'raids');
   const t10Maker = p1.locator('.team[aria-label="Thursday 10"]');
-  await t10Maker.locator('.event-me button:text-is("in")').click();
+  await openCard(t10Maker);
+  await t10Maker.locator('.raid-answer button:text-is("in")').click();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
   assert.match(await t10Maker.locator('.event-roster').innerText(), /Faye \(you\) guild/, 'anyone in the guild can sign up, marked as such');
   // Late, by how much.
-  await t10.locator('.event-me button:text-is("late")').click();
+  await t10.locator('.raid-answer button:text-is("late")').click();
   await t10.locator('select[aria-label="How late"]').waitFor();
   await t10.locator('select[aria-label="How late"]').selectOption('30');
   await t10.locator('.event-roster :text("30 min late")').waitFor();
   // The maker benches Faye for the night, and puts her back.
   await p1.reload();
   await goTab(p1, 'raids');
+  await openCard(t10Maker);
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("bench")').click();
   await t10Maker.locator('.event-line:has-text("standby") :text("Faye")').waitFor();
   await p1.evaluate(() => window.scrollTo(0, 0));
@@ -767,6 +782,7 @@ try {
   // Bo, on a desktop, sees the groups and can't change them.
   await p2.reload();
   await goTab(p2, 'raids');
+  await openCard(p2.locator('.team[aria-label="Thursday 10"]'));
   const boGroups = p2.locator('.team[aria-label="Thursday 10"] .groups');
   await boGroups.waitFor();
   assert.match(await boGroups.locator('.group[data-group="1"]').innerText(), /Faye/, 'another browser sees the groups');
@@ -787,8 +803,9 @@ try {
   assert.equal(cyIn.status, 200, 'the organizer signs Cy up for the next night');
   await p1.reload();
   await goTab(p1, 'raids');
+  await openCard(t10Maker);
   await t10Maker.locator('.event-nights button').nth(1).tap();
-  await t10Maker.locator('.event-me button:text-is("in")').tap();
+  await t10Maker.locator('.raid-answer button:text-is("in")').tap();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
   await t10Maker.locator('.event-groups-details summary').tap();
   assert.match(await groups.locator('.groups-unplaced').innerText(), /Faye[\s\S]*Cy|Cy[\s\S]*Faye/, 'a new night starts unplaced');
@@ -844,8 +861,11 @@ try {
   // The organizer sees him away on a night he hasn't answered, with the note, and not as unanswered.
   await p1.reload();
   await goTab(p1, 'raids');
+  await openCard(t10Maker);
+  const firstNightHead = await t10Maker.locator('.raid-summary').innerText();
   await t10Maker.locator('.event-nights button').nth(1).click();
   await t10Maker.locator('.event-line:has-text("away")').waitFor();
+  assert.notEqual(await t10Maker.locator('.raid-summary').innerText(), firstNightHead, 'the head shows the night picked');
   assert.match(await t10Maker.locator('.event-line:has-text("away")').innerText(), /Bo\s[\s\S]*holidays/, 'Bo is away, with his note');
   assert.doesNotMatch(await t10Maker.locator('.event-quiet').innerText(), /Bo/, 'and not among those who haven’t answered');
   await shot(p1, '06h-away-phone');
@@ -875,13 +895,15 @@ try {
   // Bo comes back early: signing up for a night inside the absence counts.
   await goTab(p2, 'raids');
   const t10Bo = p2.locator('.team[aria-label="Thursday 10"]');
+  await openCard(t10Bo);
   await t10Bo.locator('.event-nights button').nth(1).click();
   assert.match(await t10Bo.locator('.event-me').innerText(), /away \(holidays\), unless you sign up/, 'Bo is told he counts as away');
-  await t10Bo.locator('.event-me button:text-is("in")').click();
+  await t10Bo.locator('.raid-answer button:text-is("in")').click();
   await t10Bo.locator('.event-roster :text("Bo")').waitFor();
   assert.equal(await t10Bo.locator('.event-line:has-text("away")').count(), 0, 'and is no longer away that night');
   await p1.reload();
   await goTab(p1, 'raids');
+  await openCard(t10Maker);
   await t10Maker.locator('.event-nights button').nth(1).click();
   await t10Maker.locator('.event-roster :text("Bo")').waitFor();
   assert.equal(await t10Maker.locator('.event-line:has-text("away")').count(), 0, 'the organizer sees him seated');
@@ -905,6 +927,7 @@ try {
   await p2.locator('.alt-list li', { hasText: 'Bolt' }).waitFor();
   await p2.locator('.my-class').screenshot({ path: `${SHOTS}06g-alts-desk.png` });
   await goTab(p2, 'raids');
+  await openCard(t10);
   const playing = t10.locator('select[aria-label="Playing"]');
   await playing.selectOption({ label: 'Bolt, holy paladin' });
   await t10.locator('.event-roster :text("Bolt")').waitFor();
@@ -921,6 +944,8 @@ try {
   await p1.click('.team-form button:text("save the team")');
   await t10Maker.locator('.team-only').waitFor();
   await goTab(p1, 'raids');
+  await openCard(t10Maker);
+  assert.equal(await t10Maker.locator('.raid-answer').count(), 0, 'nothing to answer with in the head');
   assert.match(await t10Maker.locator('.event-me').innerText(), /Team only: for the people on Thursday 10/, 'Faye can’t sign up');
   assert.doesNotMatch(await t10Maker.locator('.event-roster').innerText(), /Faye/, 'and isn’t seated');
   await p1.evaluate(() => window.scrollTo(0, 0));
@@ -930,6 +955,7 @@ try {
   await p1.locator('.team-form label.check', { hasText: 'Team only' }).locator('input').uncheck();
   await p1.click('.team-form button:text("save the team")');
   await goTab(p1, 'raids');
+  await openCard(t10Maker);
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
 
   // ---- A one-off event: the maker makes a pug night in two days, 9pm server time ----
@@ -954,6 +980,7 @@ try {
   await p1.click('.events button:text("make the event")');
   const pug = p1.locator('.team[aria-label="Pug night"]');
   await pug.waitFor();
+  await openCard(pug);
   assert.match(await pug.locator('.raid-when').innerText(), /10pm–12am Eastern time \(9–11pm server\)/, 'New York sees it an hour later than server time');
   assert.match(await pug.locator('.team-size').innerText(), /10 players.*open to the guild/);
   // Dual-spec player (Faye: protection / retribution) can sign up directly as a specific role in one tap.
@@ -971,11 +998,271 @@ try {
   await p2.reload();
   await p2.locator('.team[aria-label="Pug night"]').waitFor();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is the default once raids exist');
-  await p2.locator('.team[aria-label="Pug night"] .event-me button:text-is("in")').click();
+  await p2.locator('.team[aria-label="Pug night"] .raid-answer button:text-is("in")').click();
+  // Bo has an alt to choose between, so answering opens the card if it was closed.
   await p2.locator('.team[aria-label="Pug night"] .event-roster :text("Bo")').waitFor();
   assert.equal(await p2.locator('.events button:text("new event")').count(), 0, 'only organizers make events');
   assert.equal(await p2.locator('#panel-mine').isVisible(), false, 'on a desktop too');
   await shot(p2, '06k-events-desk');
+  // ---- The raids tab: one card per raid, the soonest open ----
+  const stateNow = () => fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json());
+  const cardNames = (page) => page.$$eval('.raid-card', (els) => els.map((e) => e.getAttribute('aria-label')));
+  const openNames = (page) =>
+    page.$$eval('.raid-card:has(.raid-toggle[aria-expanded="true"])', (els) => els.map((e) => e.getAttribute('aria-label')).sort());
+  for (const [page, name, width] of [[p1, '06l-raids-phone', 390], [p2, '06l-raids-desk', 1366]]) {
+    await page.reload();
+    await goTab(page, 'raids');
+    await page.locator('.team[aria-label="Pug night"]').waitFor();
+    assert.deepEqual(await openNames(page), [(await cardNames(page))[0]], 'only the soonest raid starts open');
+    await page.evaluate(() => document.fonts.ready);
+    console.log(`raids tab: ${await page.evaluate(() => document.documentElement.scrollHeight)}px tall at ${width}`);
+    await shot(page, name);
+  }
+
+  // Answers from a closed card's head: what's sent, what's saved, and when the card opens for a choice.
+  const alt1 = p1.locator('.team[aria-label="Alt run"]');
+  const altOwner = (await alt1.getAttribute('id')).slice('raid-'.length);
+  const altOpen = () => alt1.locator('.raid-toggle').getAttribute('aria-expanded');
+  const signingUp = () => p1.waitForRequest((r) => r.method() === 'PUT' && r.url().includes('/signups/'));
+  // Does `act`, waits for the page to show it saved, and returns what was sent and what the Worker kept.
+  let altNight;
+  const answers = async (act, saved) => {
+    const [req] = await Promise.all([signingUp(), act()]);
+    await saved.waitFor();
+    const [, owner, night, who] = new URL(req.url()).pathname.match(/signups\/([^/]+)\/([^/]+)\/([^/]+)$/);
+    assert.equal(owner, altOwner);
+    assert.equal(who, idOf('Faye'));
+    altNight = night;
+    return { sent: req.postDataJSON(), kept: (await stateNow()).signups[`${owner}/${night}`].people[who] };
+  };
+  const head = (label) => alt1.locator(`.raid-answer button:text-is("${label}")`);
+  const pressed = (label) => alt1.locator(`.raid-answer button[aria-pressed="true"]:text-is("${label}")`);
+  assert.equal(await altOpen(), 'false');
+  let got = await answers(() => head('out').click(), pressed('out'));
+  assert.deepEqual(got.sent, { status: 'out' });
+  assert.equal(got.kept.status, 'out');
+  assert.equal(await altOpen(), 'false', 'out leaves nothing to choose, so the card stays closed');
+  got = await answers(() => head('maybe').click(), pressed('maybe'));
+  assert.deepEqual(got.sent, { status: 'tentative' });
+  assert.equal(got.kept.status, 'tentative');
+  await alt1.locator('.raid-toggle[aria-expanded="true"]').waitFor();
+  assert.equal(await p1.evaluate(() => document.activeElement.textContent), 'maybe', 'the keyboard stays on the button');
+
+  // In the open card: the role, then a note.
+  const retribution = alt1.locator('.signup-role-btn', { hasText: 'dps · retribution' });
+  got = await answers(() => retribution.click(), alt1.locator('.signup-role-btn[aria-pressed="true"]', { hasText: 'retribution' }));
+  assert.deepEqual(got.sent, { status: 'tentative', as: null, specs: ['retribution'] });
+  assert.deepEqual(got.kept.specs, ['retribution']);
+  await alt1.locator('.signup-note-toggle').click();
+  await alt1.locator('.signup-note-form input').fill('on my healer if needed');
+  got = await answers(() => alt1.locator('.signup-note-form button[type="submit"]').click(), alt1.locator('.signup-note-toggle:text("edit note")'));
+  assert.deepEqual(got.sent, { status: 'tentative', note: 'on my healer if needed' });
+  assert.equal(got.kept.note, 'on my healer if needed');
+  assert.equal(await alt1.locator('.raid-body .segmented').count(), 0, 'in · late · maybe · out is only in the head');
+
+  // Late, and how late, from the head again. The choice is made, so a closed card stays closed.
+  await alt1.locator('.raid-toggle').click();
+  got = await answers(() => head('late').click(), pressed('late'));
+  assert.deepEqual(got.sent, { status: 'late', late: 15 });
+  const howLate = alt1.locator('.raid-answer select[aria-label="How late"]');
+  got = await answers(() => howLate.selectOption('30'), alt1.locator('.raid-answer select:not([aria-disabled="true"])'));
+  await p1.waitForFunction((id) => document.querySelector(`#raid-${id} .raid-answer select`).value === '30', altOwner);
+  assert.deepEqual(got.sent, { status: 'late', late: 30 });
+  assert.equal((await stateNow()).signups[`${altOwner}/${altNight}`].people[idOf('Faye')].late, 30);
+  assert.equal(await altOpen(), 'false');
+
+  // The keyboard: toggle, then each answer. Enter and Space open and close, and neither moves focus.
+  const guild1 = p1.locator('.team[aria-label="Raid nights"]');
+  const toggle = guild1.locator('.raid-toggle');
+  assert.equal(await guild1.getByRole('button', { name: 'details for Guild raid' }).count(), 1);
+  const controls = await toggle.getAttribute('aria-controls');
+  assert.equal(await guild1.locator(`.raid-body[id="${controls}"]`).count(), 1, 'the toggle names the body it opens');
+  const onToggle = () => toggle.evaluate((e) => e === document.activeElement);
+  await toggle.focus();
+  for (const [key, expanded] of [['Enter', 'true'], ['Enter', 'false'], ['Space', 'true'], ['Space', 'false']]) {
+    await p1.keyboard.press(key);
+    assert.equal(await toggle.getAttribute('aria-expanded'), expanded, `${key} toggles`);
+    assert.ok(await onToggle(), `${key} leaves focus on the toggle`);
+  }
+  const tabbed = [];
+  for (let i = 0; i < 4; i++) {
+    await p1.keyboard.press('Tab');
+    tabbed.push(await p1.evaluate(() => document.activeElement.textContent));
+  }
+  assert.deepEqual(tabbed, ['in', 'late', 'maybe', 'out']);
+  await p1.keyboard.press('Enter');
+  await guild1.locator('.raid-answer button[aria-pressed="true"]:text-is("out")').waitFor();
+  await guild1.locator('.raid-answer button:not([aria-disabled="true"])').first().waitFor();
+  assert.equal(await p1.evaluate(() => document.activeElement.textContent), 'out', 'saving keeps the keyboard where it was');
+  await guild1.locator('h3').click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'the name opens it too');
+
+  // What's open belongs to the raid and survives a refresh from the Worker, and so does focus.
+  await p1.locator('.raid-card').first().locator('.raid-toggle').click();
+  await toggle.focus();
+  const openBefore = await openNames(p1);
+  assert.deepEqual(openBefore, ['Raid nights']);
+  const summaryBefore = await alt1.locator('.raid-summary').textContent();
+  const cyToo = await fetch(`${BASE}/api/polls/${pollId}/signups/${altOwner}/${altNight}/${idOf('Cy')}`, {
+    method: 'PUT',
+    headers: asAdmin,
+    body: JSON.stringify({ status: 'in' }),
+  });
+  assert.equal(cyToo.status, 200);
+  await p1.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await p1.waitForFunction(([id, was]) => document.querySelector(`#raid-${id} .raid-summary`).textContent !== was, [altOwner, summaryBefore]);
+  assert.deepEqual(await openNames(p1), openBefore);
+  assert.ok(await onToggle(), 'focus stays through a refresh');
+
+  // Calling a night off moves the raid down the list; it stays open, and the head says so for that night.
+  await openCard(alt1);
+  const place = (await cardNames(p1)).indexOf('Alt run');
+  await alt1.locator('.raid-foot button:text("call off night")').click();
+  await alt1.locator('.event-nights button[data-off]').waitFor();
+  assert.ok((await cardNames(p1)).indexOf('Alt run') > place, 'it now comes later');
+  assert.equal(await p1.evaluate(() => document.activeElement.textContent), 'call off night', 'the keyboard moves with it');
+  assert.equal(await altOpen(), 'true');
+  await alt1.locator('.event-nights button[data-off]').click();
+  assert.equal(await alt1.locator('.raid-head .raid-answer').innerText(), 'called off');
+  assert.equal(await alt1.locator('.raid-head .segmented').count(), 0);
+  assert.equal((await stateNow()).teams.find((t) => t.name === 'Alt run').raid.skips.length, 1);
+  await alt1.locator('.raid-foot button:text("back on")').click();
+  await head('in').waitFor();
+  assert.equal((await stateNow()).teams.find((t) => t.name === 'Alt run').raid.skips.length, 0);
+
+  // The rest of the card's actions are all still there.
+  await alt1.locator('.raid-foot button:text("copy for discord")').click();
+  await alt1.locator('.raid-foot button:text("copied for discord")').waitFor();
+  assert.match(await p1.evaluate(() => navigator.clipboard.readText()), /Alt run/);
+  const [altIcs] = await Promise.all([p1.waitForEvent('download'), alt1.locator('.raid-foot button:text("add to calendar")').click()]);
+  assert.match(readFileSync(await altIcs.path(), 'utf8'), /BEGIN:VCALENDAR/);
+  await alt1.locator('.raid-foot button:text("remove weekly raid")').click();
+  await alt1.locator('.confirm button:text("keep it")').click();
+  await alt1.locator('.raid-foot button:text("remove weekly raid")').waitFor();
+  const pug1 = p1.locator('.team[aria-label="Pug night"]');
+  await openCard(pug1);
+  await pug1.locator('.raid-foot button:text("change event")').click();
+  await pug1.locator('.team-form button:text("save the event")').click();
+  await pug1.locator('.raid-toggle[aria-expanded="true"]').waitFor();
+  await pug1.locator('.raid-foot button:text-is("call off")').click();
+  await pug1.locator('.raid-head .raid-answer:text("called off")').waitFor();
+  await pug1.locator('.raid-foot button:text("back on")').click();
+  await pug1.locator('.raid-head .segmented').waitFor();
+
+  // A raid of two with a long name: more answer than fit, so the organizer can seat one from standby.
+  const longName = 'Blackwing attunement run';
+  const made = await fetch(`${BASE}/api/polls/${pollId}/events`, {
+    method: 'POST',
+    headers: asAdmin,
+    body: JSON.stringify({ name: longName, at: (Math.floor(Date.now() / 3_600_000) + 80) * 3_600_000, minutes: 120, size: 2, makeup: { tank: 0, healer: 0 }, teams: [], note: '' }),
+  }).then((r) => r.json());
+  const longId = made.events.find((e) => e.name === longName).id;
+  await p1.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const long = p1.locator(`#raid-${longId}`);
+  await long.waitFor();
+  await long.locator('.raid-answer button:text-is("late")').click();
+  await long.locator('.raid-answer select').waitFor();
+  await openCard(long);
+  await long.locator('.raid-answer button[aria-pressed="true"]:text-is("late")').waitFor();
+  const longNight = Object.keys((await stateNow()).signups).find((k) => k.startsWith(`${longId}/`)).split('/')[1];
+  // Faye answered first, so with Cy the two seats go and Dee, who can also deal damage, stands by.
+  for (const who of ['Cy', 'Dee']) {
+    const res = await fetch(`${BASE}/api/polls/${pollId}/signups/${longId}/${longNight}/${idOf(who)}`, {
+      method: 'PUT',
+      headers: asAdmin,
+      body: JSON.stringify({ status: 'in' }),
+    });
+    assert.equal(res.status, 200);
+  }
+  await p1.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const standby = long.locator('.event-line:has-text("standby") .event-person').first();
+  await standby.waitFor();
+  const waiting = (await standby.locator('.roster-name').innerText()).split(' ')[0];
+  await standby.locator('button:text-is("seat")').click();
+  const seatedNow = long.locator('.event-roster .event-person', { hasText: waiting });
+  await seatedNow.locator('button:text("undo seat")').click();
+  await long.locator('.event-line:has-text("standby") .event-person', { hasText: waiting }).locator('button:text-is("seat")').waitFor();
+
+  // Heads at every width: nothing past the card, thumb-sized on a phone, name, line and answers each on one line.
+  await long.locator('.raid-toggle').click();
+  await shot(p1, '06m-raids-long-name-phone');
+  const size = p1.viewportSize();
+  for (const width of [320, 360, 390, 768, 1366]) {
+    await p1.setViewportSize({ width, height: size.height });
+    const heads = await p1.$$eval('.raid-card', (cards) =>
+      cards.map((card) => {
+        const box = card.getBoundingClientRect();
+        const lines = (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
+        const controls = [...card.querySelectorAll('.raid-head button, .raid-head select')].map((e) => ({
+          rect: e.getBoundingClientRect(),
+          answer: !e.matches('.raid-toggle'),
+        }));
+        return {
+          name: card.querySelector('h3').textContent,
+          height: Math.round(card.querySelector('.raid-head').getBoundingClientRect().height),
+          nameLines: lines(card.querySelector('h3')),
+          summaryLines: lines(card.querySelector('.raid-summary')),
+          answerRows: new Set(controls.filter((c) => c.answer).map((c) => Math.round(c.rect.top + c.rect.height / 2))).size,
+          shortest: Math.min(...controls.map((c) => c.rect.height)),
+          outside: controls.filter((c) => c.rect.left < box.left || c.rect.right > box.right).length,
+          sideways: document.documentElement.scrollWidth - innerWidth,
+          // How far the chosen "n min late" is cut off: its text against the room inside the select.
+          cut: [...card.querySelectorAll('.raid-head select')].map((e) => {
+            const s = getComputedStyle(e);
+            const ruler = document.createElement('canvas').getContext('2d');
+            ruler.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+            const room = e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+            return Math.max(0, Math.ceil(ruler.measureText(e.selectedOptions[0].text).width - room));
+          })[0] ?? 0,
+        };
+      }),
+    );
+    console.log(`raid heads at ${width}: ${heads.map((h) => `${h.name} ${h.height}px (${h.nameLines}+${h.summaryLines}, ${h.answerRows} rows)`).join('; ')}`);
+    if (width === 320) {
+      await p1.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await long.screenshot({ path: `${SHOTS}06m-raids-head-320.png` });
+    }
+    for (const h of heads) {
+      const at = `${h.name} at ${width}`;
+      assert.equal(h.cut, 0, `how late is read whole (${h.cut}px short): ${at}`);
+      assert.equal(h.outside, 0, `controls inside the card: ${at}`);
+      assert.ok(h.sideways <= 0, `no sideways scroll: ${at}`);
+      assert.ok(h.answerRows <= 1, `answers on one row: ${at}`);
+      if (width <= 390) assert.ok(h.shortest >= 44, `${h.shortest}px to tap: ${at}`);
+      if (h.name.length <= longName.length) assert.equal(h.nameLines, 1, `name on one line: ${at}`);
+      assert.equal(h.summaryLines, 1, `night and count on one line: ${at}`);
+    }
+  }
+  // An answer the Worker refuses is said under the buttons, inside the card, at the narrowest width.
+  const logged = errors.length;
+  await p1.setViewportSize({ width: 320, height: size.height });
+  await p1.route('**/signups/**', (route) =>
+    route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'That night has just been called off by the organizer.' }) }),
+  );
+  await long.locator('.raid-answer button:text-is("maybe")').click();
+  const refused = long.locator('.raid-answer [role="alert"]');
+  await refused.waitFor();
+  const [cardBox, alertBox, buttonsBox] = await Promise.all([long, refused, long.locator('.raid-answer .segmented')].map((l) => l.boundingBox()));
+  assert.ok(alertBox.x >= cardBox.x && alertBox.x + alertBox.width <= cardBox.x + cardBox.width, 'the error stays in the card');
+  assert.ok(alertBox.y >= buttonsBox.y + buttonsBox.height, 'and under the buttons');
+  await p1.unroute('**/signups/**');
+  errors.splice(logged); // Chrome logs the refused request; that one is meant.
+  await p1.setViewportSize(size);
+  await openCard(long);
+  await long.locator('.raid-foot button:text("delete event")').click();
+  await long.locator('.confirm button:text("delete it")').click();
+  await long.waitFor({ state: 'detached' });
+
+  // A link to a raid that would be closed (the last in the list) finds it open and on screen.
+  await p1.goto(`${pollUrl}?raid=raid`);
+  await guild1.locator('.raid-toggle[aria-expanded="true"]').waitFor();
+  await p1.waitForFunction(() => {
+    const r = document.getElementById('raid-raid').getBoundingClientRect();
+    return r.top >= -1 && r.top < innerHeight - 100 && scrollY > 0;
+  });
+  assert.equal((await openNames(p1)).length, 2, 'as well as the soonest');
+  await p1.goto(pollUrl);
+  await p1.waitForSelector('h1.title');
   // Switching to availability keeps the header calm without repeating raid RSVP lines above the tabs.
   await goTab(p2, 'group');
   assert.equal(await p2.locator('.poll-head .raid-line').count(), 0, 'header stays clean without stacked raid bars');
