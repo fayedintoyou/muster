@@ -545,6 +545,26 @@ try {
   );
   await goTab(p2, 'group');
   assert.equal(await p2.locator('.people-list li', { hasText: 'Bo' }).locator('.levelling').count(), 0, 'ticked on their own tab later');
+  // On a desktop, pointing at a person or a window moves neither the grid nor the People heading.
+  const places = () =>
+    p2.evaluate(() => {
+      const top = (s) => document.querySelector(s).getBoundingClientRect().top;
+      return {
+        hint: document.querySelector('.group-hint').offsetHeight,
+        grid: Math.round(top('.group-main .heat') - top('.group-main')),
+        people: Math.round(top('.group-side .sub-heading') - top('.group-side') + document.querySelector('.group-side').scrollTop),
+      };
+    });
+  await p2.mouse.move(0, 0);
+  const still = await places();
+  assert.ok(still.hint > 15, `the empty hint still holds its line (${still.hint}px)`);
+  await p2.locator('.people-list li', { hasText: 'Cy' }).hover();
+  assert.match(await p2.locator('.group-hint').innerText(), /^Outlined: when Cy is free/);
+  assert.deepEqual(await places(), still, 'tracing someone moves nothing');
+  await p2.locator('.group-main .heat .cell').first().hover();
+  await p2.locator('.slot-detail-head').waitFor();
+  assert.deepEqual(await places(), still, 'and neither does pointing at a window');
+  await p2.mouse.move(0, 0);
 
   // ---- Back on the phone: everyone, then best times ----
   await p1.reload();
@@ -699,6 +719,29 @@ try {
   await promoted.waitFor({ state: 'detached' });
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06c-teams-phone');
+  // The arrow after a linked raid never wraps onto a line of its own, at any phone width.
+  const phoneSize = p1.viewportSize();
+  for (const width of [320, 360, 390, 420]) {
+    await p1.setViewportSize({ width, height: phoneSize.height });
+    const alone = await p1.locator('.team-event-pill .muted').evaluateAll((spans) =>
+      spans
+        .filter((span) => {
+          const text = span.firstChild;
+          const arrow = text.data.indexOf('→');
+          const line = (i) => {
+            const range = document.createRange();
+            range.setStart(text, i);
+            range.setEnd(text, i + 1);
+            return Math.round(range.getClientRects()[0].top);
+          };
+          // Two back is the last letter of “up”.
+          return arrow < 0 || line(arrow) !== line(arrow - 2);
+        })
+        .map((span) => span.textContent),
+    );
+    assert.deepEqual(alone, [], `the arrow stays with its words at ${width}px`);
+  }
+  await p1.setViewportSize(phoneSize);
   await p2.reload();
   await p2.locator('.team[aria-label="Thursday 10"]').waitFor();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is default once a team raid is locked');
@@ -1541,7 +1584,9 @@ try {
     // Bo, signed in on their own browser, organizes too: everything but picking officers and deleting.
     await p2.reload();
     await p2.locator('#tab-organizer').click();
-    assert.match(await p2.locator('.organizer .hint').first().innerText(), /you’re an officer/);
+    await p2.locator('.organizer').waitFor();
+    assert.equal(await p2.locator('.organizer :text("The private link is yours")').count(), 0, 'the private link’s warning is for its holder');
+    assert.equal(await p1.locator('.organizer :text("The private link is yours")').count(), 1, 'and the maker still reads it');
     assert.equal(await p2.locator('.organizer :text("delete this hub"), .organizer :text("copy private link"), #org-officers').count(), 0, 'officers can’t delete or pick officers');
     await p2.click('.org-closed button:text("close to new people")');
     await p2.locator('.org-status').waitFor();

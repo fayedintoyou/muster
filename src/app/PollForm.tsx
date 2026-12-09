@@ -264,11 +264,11 @@ export function PollForm({
             setMakeup(m);
           }}
         />
-        <p className="hint">
-          {size
-            ? `Best times seats each person once, in a role they play, and shows what a ${size} still needs.`
-            : 'Pick a size to see which nights fill a raid.'}
-        </p>
+        {size > 0 && (
+          <p className="hint">
+            Best times seats each person once, in a role they play, and shows what a {size} still needs.
+          </p>
+        )}
       </fieldset>
 
       <fieldset className="field">

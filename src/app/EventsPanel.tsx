@@ -168,10 +168,7 @@ export function EventsPanel({
 
       {coming.length === 0 &&
         (admin ? (
-          <p className="hint">
-            No raids scheduled yet. Click <strong>new event</strong> above to add a weekly raid or one-off run (or lock
-            a team’s time on the teams tab)—each gets its own Discord sign-up post.
-          </p>
+          <p className="hint">No raids scheduled yet. Add an event above, or lock a team’s time on the teams tab.</p>
         ) : (
           <p className="empty">No raids scheduled yet.</p>
         ))}

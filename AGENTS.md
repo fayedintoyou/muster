@@ -18,4 +18,8 @@
   `--head*` properties at the top of `styles.css`. `e2e/type.mjs` checks this on every screen the e2e
   runs screenshot. The glow ramp lives in `src/app/glow.ts`; `scripts/art.mjs` copies it for the link
   preview image.
+- Controls come in three families, so an action never looks like a choice: buttons are filled blocks with
+  corners (`.button`; `primary` is lamp-filled); choices are pills (`.chip`, `.toggle`) or pills in a
+  recessed track (`.segmented`); links and quiet actions (`a`, `.text-button`) are underlined words with
+  no frame. No cards inside cards: nest with a rule or an open column.
 - Dependencies earn their way in; add one only when a change needs it.

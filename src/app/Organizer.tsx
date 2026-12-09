@@ -58,12 +58,6 @@ export function Organizer({
   return (
     <div className="organizer">
       <h2 className="panel-heading">Organizer</h2>
-      <p className="hint">
-        {maker
-          ? 'Only organizers see this tab: you, because this browser holds this hub’s private link, and any officers you pick.'
-          : 'You see this tab because you’re an officer for this guild.'}
-      </p>
-
       <section className="org-section" aria-labelledby="org-name">
         <h3 className="org-title" id="org-name">
           Guild hub name

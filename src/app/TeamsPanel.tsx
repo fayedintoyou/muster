@@ -99,10 +99,7 @@ export function TeamsPanel({
             {unassigned.length > 0 && <span className="muted"> · {unassigned.length} unassigned</span>}
           </p>
         ) : admin ? (
-          <p className="hint">
-            Split your guild into raid teams—and nest sub-groups (like two 10-mans inside a 20-man, or two 20-mans
-            inside a 40-man) so larger rosters roll up automatically.
-          </p>
+          <p className="hint">No raid teams yet.</p>
         ) : (
           <p className="empty">No raid teams yet. The organizer makes them from the guild roster.</p>
         )}
@@ -346,9 +343,9 @@ function TeamCard({
               onClick={() => onOpenRaid?.(lr.owner)}
             >
               <span className="team-event-name">{lr.name}</span>
+              {/* No-break spaces keep a dot off the start of a line, and “signed up →” together. */}
               <span className="muted">
-                {' '}
-                · {lr.when} · {lr.size ? `${lr.seated}/${lr.size}` : lr.seated} signed up →
+                {`\u00a0· ${lr.when}\u00a0· ${lr.size ? `${lr.seated}/${lr.size}` : lr.seated} signed\u00a0up\u00a0→`}
               </span>
             </button>
           ))}

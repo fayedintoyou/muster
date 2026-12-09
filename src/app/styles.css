@@ -1,6 +1,9 @@
 /* muster: a room of fayelore.com. The same night, lamp and moon as the room, the same Fraunces. The
-   one loud thing is the lit windows; controls are plain frames, and a control that's on is lit like a
-   window.
+   one loud thing is the lit windows, and a control that's on is lit like a window.
+
+   Controls come in three families, told apart by shape. A button does something: a filled block with
+   corners. A choice is picked or switched: a pill, alone or in a recessed track. A link or quiet action
+   is underlined words with no frame. No card sits inside a card.
 
    Type: everything read or tapped is Fraunces. Plex Mono is only for the day and time labels of the grids
    and for the share link, where figures should line up or be copied exactly. Nothing is smaller than
@@ -51,8 +54,8 @@ body {
   min-height: 100dvh;
   overflow-x: hidden;
 }
-a { color: inherit; text-decoration-color: var(--lamp); text-underline-offset: 3px; }
-a:hover { color: var(--lamp); }
+a { color: inherit; text-decoration-color: var(--brass); text-underline-offset: 3px; }
+a:hover { color: var(--lamp); text-decoration-color: var(--lamp); }
 ::selection { background: var(--lamp); color: var(--night); }
 :focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 button { font: inherit; color: inherit; }
@@ -93,7 +96,7 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
 .wordmark .pane.dim { fill: var(--wall-3); }
 .wordmark .pane.half { fill: #8a5a2b; }
 .wordmark .pane.lit { fill: var(--lamp); }
-.corner-link { font-size: var(--text-m); color: var(--ink); text-decoration: none; }
+.corner-link { font-size: var(--text-m); color: var(--ink); }
 .topbar-right { display: inline-flex; align-items: center; gap: 0.75rem; min-width: 0; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .topbar-discord {
   display: inline-flex;
@@ -114,13 +117,13 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
-  background: none;
+  background: var(--wall-2);
   color: var(--ink);
   font-size: var(--text-m);
   white-space: nowrap;
   cursor: pointer;
 }
-.topbar-discord-btn:hover { color: var(--ink); border-color: var(--brass); }
+.topbar-discord-btn:hover { background: var(--wall-3); border-color: var(--lamp); color: var(--lamp); }
 @media (max-width: 480px) {
   .topbar { gap: 0.5rem; }
   .topbar-right { gap: 0.5rem; }
@@ -192,20 +195,22 @@ input[aria-invalid='true'] { border-color: var(--accent); }
   gap: 0.5rem;
   min-height: 2.75rem;
   padding: 0.55rem 1.2rem;
-  border-radius: 3px;
-  border: 1px solid var(--brass);
-  background: transparent;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--wall-2);
+  color: var(--ink);
   font-size: var(--text-m);
   text-decoration: none;
   cursor: pointer;
   transition: background-color 120ms, color 120ms, border-color 120ms;
 }
-.button:hover { border-color: var(--lamp); color: var(--lamp); }
+.button:hover { background: var(--wall-3); border-color: var(--lamp); color: var(--lamp); }
 .button.primary { background: var(--lamp); border-color: var(--lamp); color: var(--night); font-weight: 500; }
 .button.primary:hover { background: var(--lamp-hot); border-color: var(--lamp-hot); color: var(--night); }
 .button.small { min-height: 2.25rem; padding: 0.35rem 0.95rem; }
 .button.wide { width: 100%; margin-top: 0.5rem; }
-.button.danger { border-color: var(--accent); color: var(--accent); }
+.button.danger { background: rgba(224, 112, 122, 0.1); border-color: var(--accent); color: var(--accent); }
+.button.danger:hover { background: rgba(224, 112, 122, 0.2); border-color: var(--accent); color: var(--accent); }
 .button:disabled { opacity: 0.55; cursor: default; }
 /* Discord's own blurple and logo, so signing in with it reads at a glance. */
 .button.discord { background: #5865f2; border-color: #5865f2; color: #fff; font-weight: 500; }
@@ -234,7 +239,7 @@ input[aria-invalid='true'] { border-color: var(--accent); }
   font-size: var(--text-m);
   color: var(--ink);
   text-decoration: underline;
-  text-decoration-color: var(--muted);
+  text-decoration-color: var(--brass);
   text-underline-offset: 3px;
   cursor: pointer;
 }
@@ -244,21 +249,22 @@ input[aria-invalid='true'] { border-color: var(--accent); }
 .icon-button {
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: 3px;
+  border-radius: var(--radius);
   border: 1px solid var(--line-strong);
-  background: transparent;
+  background: var(--wall-2);
   font-size: var(--text-l);
   line-height: 1;
   cursor: pointer;
 }
-.icon-button:hover { border-color: var(--lamp); color: var(--lamp); }
+.icon-button:hover { background: var(--wall-3); border-color: var(--lamp); color: var(--lamp); }
 
+/* A choice of one: pills in a track sunk into the page. The track's corners also hold two lines. */
 .segmented {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
-  border-radius: 4px;
+  border-radius: 1.5rem;
   border: 1px solid var(--line-strong);
   background: var(--floor);
 }
@@ -269,7 +275,7 @@ input[aria-invalid='true'] { border-color: var(--accent); }
   min-height: 2.35rem;
   padding: 0.3rem 0.95rem;
   border: 0;
-  border-radius: 2px;
+  border-radius: 999px;
   background: transparent;
   color: var(--ink);
   font-size: var(--text-m);
@@ -286,7 +292,7 @@ input[aria-invalid='true'] { border-color: var(--accent); }
   min-height: 2.5rem;
   min-width: 3.1rem;
   padding: 0.3rem 0.85rem;
-  border-radius: 3px;
+  border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: transparent;
   color: var(--ink);
@@ -303,9 +309,9 @@ input[aria-invalid='true'] { border-color: var(--accent); }
 
 .toggle {
   min-height: 2rem;
-  padding: 0.15rem 0.7rem;
-  border-radius: 3px;
-  border: 1px dashed var(--line-strong);
+  padding: 0.15rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
   background: transparent;
   color: var(--ink);
   font-size: var(--text-m);
@@ -313,7 +319,8 @@ input[aria-invalid='true'] { border-color: var(--accent); }
   white-space: nowrap;
 }
 .toggle:hover { color: var(--ink); border-color: var(--brass); }
-.toggle[aria-pressed='true'] { border-style: solid; border-color: var(--moon); color: var(--moon); background: var(--moon-soft); }
+/* Moon, like the outline it draws on the grid. */
+.toggle[aria-pressed='true'] { border-color: var(--moon); color: var(--moon); background: var(--moon-soft); }
 .toggle:disabled { opacity: 0.5; cursor: default; }
 
 input, textarea, select {
@@ -680,11 +687,11 @@ option { background: var(--wall); color: var(--ink); }
   .best-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 2.5rem; max-width: 60rem; }
   .best-item { padding-inline: 0; }
 }
-/* One line, always: wrapping when someone's traced would push the grid down under your finger. */
-.group-hint { margin: -0.4rem 0 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* One line, always, even when empty: growing or wrapping when someone's traced would push the grid down
+   under your finger or pointer. */
+.group-hint { min-height: 1.45em; margin: -0.4rem 0 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-hint[data-tracing] { color: var(--moon); }
-.hint-mouse { display: none; }
-@media (min-width: 960px) { .hint-touch { display: none; } .hint-mouse { display: inline; } }
+@media (min-width: 960px) { .hint-touch { display: none; } }
 
 .me-line { display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
@@ -1008,8 +1015,6 @@ button.row-head:hover { color: var(--lamp); }
 .legend .toggle { margin-left: auto; }
 
 .slot-detail { margin-top: 0.9rem; }
-.slot-detail-idle { display: none; }
-@media (min-width: 960px) { .slot-detail-idle { display: block; } }
 .slot-detail:not(:empty) {
   padding: 0.75rem 0 0;
   border-top: 1px solid var(--line);
@@ -1070,15 +1075,13 @@ button.row-head:hover { color: var(--lamp); }
 .best-server { color: var(--ink); font-size: var(--text-m); margin: 0.2rem 0 0; }
 .best-count { display: flex; align-items: baseline; gap: 0.6rem; margin: 0; }
 .count {
-  font-size: 2rem;
-  font-weight: 300;
-  font-variation-settings: 'SOFT' 100, 'opsz' 72;
-  line-height: 1;
+  font-size: var(--text-l);
+  font-weight: 500;
   color: var(--lamp);
   font-variant-numeric: lining-nums tabular-nums;
 }
 .best-item:not([data-top]) .count { color: var(--ink); }
-.count .of { font-size: var(--text); color: var(--ink); margin-left: 0.1rem; }
+.count .of { color: var(--ink); }
 .count-words { color: var(--ink); font-size: var(--text-m); }
 .roles-count { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0; padding: 0; }
 .roles-count li {
@@ -1103,12 +1106,14 @@ button.row-head:hover { color: var(--lamp); }
   font-size: var(--text-m);
 }
 @media (min-width: 960px) {
-  .next-step .button { display: none; }
+  .next-step { display: none; }
 }
 
 /* The organizer tab: only for a browser holding the chart's private link. */
 .organizer { max-width: 40rem; }
 .org-section { margin-top: 1.75rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
+/* The first one starts under the tabs' own rule. */
+.organizer .panel-heading + .org-section { margin-top: 0; padding-top: 0; border-top: 0; }
 .org-title { margin: 0 0 0.6rem; font-size: var(--text-l); font-weight: 400; }
 .org-count { margin: 0 0 0.4rem; }
 .org-closed { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 0.8rem; }
@@ -1210,24 +1215,27 @@ button.row-head:hover { color: var(--lamp); }
 .team-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.9rem; }
 .team-head h3 { margin: 0; font-size: var(--head); font-weight: 400; }
 .team-size { margin: 0; color: var(--ink); font-size: var(--text-m); }
-.team-events { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.85rem; }
+/* The team's raids: a link row each, on to the raids tab. */
+.team-events { display: grid; justify-items: start; gap: 0.25rem; margin-top: 0.85rem; }
 .team-event-pill {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.2rem;
-  padding: 0.3rem 0.7rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  background: var(--night);
+  display: block;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
   font-size: var(--text-m);
   cursor: pointer;
   text-align: left;
 }
-.team-event-pill:hover { border-color: var(--brass); }
-/* On a phone the pill runs to two or three lines; keep it as easy to hit when the words take less room. */
-@media (max-width: 420px) { .team-event-pill { min-height: 4.5rem; align-content: center; } }
-.team-event-name { color: var(--lamp); }
+/* On a phone, never less than a finger's height. */
+@media (max-width: 420px) { .team-event-pill { min-height: 2.75rem; } }
+.team-event-name {
+  color: var(--lamp);
+  text-decoration: underline;
+  text-decoration-color: var(--brass);
+  text-underline-offset: 3px;
+}
+.team-event-pill:hover .team-event-name { text-decoration-color: var(--lamp); }
+.team-event-pill:hover .muted { color: var(--ink); }
 .team-role-summary { display: none; }
 .team-roles {
   display: grid;
@@ -1304,10 +1312,13 @@ button.row-head:hover { color: var(--lamp); }
   color: var(--ink);
   font-weight: 500;
 }
+/* A sub-group is part of its team's card, set in behind a rule. */
 .team[data-sub='true'] {
-  background: var(--floor);
+  border: 0;
   border-left: 2px solid var(--brass);
-  padding: 0.9rem 1rem;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.25rem 0 0.25rem 1rem;
 }
 .roster-entry .class-name { font-size: var(--text-m); }
 .team-pick-filter {
@@ -1498,10 +1509,10 @@ button.row-head:hover { color: var(--lamp); }
 /* ---------- Facts in ink ---------- */
 
 /* `.muted` marks hints. Where it also sits on something to check (a time, a count, a status, a field's
-   label), that is ink like the rest. A name's qualifiers ("(you)", "guild", "usually free") and the
-   server-time aside stay muted, so the name and the time lead. */
-.poll-when .muted, .raid-line .muted, .team-event-pill .muted, .teams-summary .muted,
-.slot-detail .muted:not(.slot-detail-idle), .event-me > .muted:first-child, p.event-me.muted,
+   label), that is ink like the rest. A name's qualifiers ("(you)", "guild", "usually free"), the
+   server-time aside and the time and count after a linked raid's name stay muted, so the name leads. */
+.poll-when .muted, .raid-line .muted, .teams-summary .muted,
+.slot-detail .muted, .event-me > .muted:first-child, p.event-me.muted,
 .my-roles > .muted, .my-spec > .muted,
 .my-note > .muted, .my-alts > .muted, .my-away-form span.muted, .my-lock > .muted, .composition .muted,
 .best-lock > .muted, .makeup-rest, .recent-list .muted { color: var(--ink); }
@@ -1548,9 +1559,10 @@ button.row-head:hover { color: var(--lamp); }
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
-  gap: 0.5rem;
+  gap: 0.5rem 0.9rem;
 }
-.group { display: grid; align-content: start; gap: 0.2rem; padding: 0.45rem 0.55rem 0.55rem; border: 1px solid var(--line-strong); border-radius: 6px; }
+/* An open column under a rule, inside the raid's card; all of it takes a drop. */
+.group { display: grid; align-content: start; gap: 0.2rem; padding: 0.45rem 0.25rem 0.4rem; border: 0; border-top: 1px solid var(--line-strong); border-radius: 0; background: transparent; }
 .group-name {
   display: flex;
   flex-wrap: wrap;
@@ -1598,16 +1610,10 @@ button.group-person:disabled { cursor: progress; }
 }
 .groups-unplaced { align-items: center; }
 .groups-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1.2rem; margin: 0; font-size: var(--text-m); }
-.best-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.best-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 1.1rem; }
 .event-picked-avail { margin: 0.5rem 0 0; font-size: var(--text-m); color: var(--ink); }
 .event-picked-avail strong { color: var(--ink); font-weight: 500; }
-.event-suggest {
-  margin-top: 0.65rem;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--floor);
-}
+.event-suggest { margin-top: 0.65rem; padding-top: 0.65rem; border-top: 1px solid var(--line); }
 .event-suggest-head { margin: 0 0 0.45rem; font-size: var(--text-m); color: var(--ink); }
 .event-suggest-list { display: grid; gap: 0.35rem; }
 .event-suggest-btn {
@@ -1617,10 +1623,10 @@ button.group-person:disabled { cursor: progress; }
   justify-content: space-between;
   gap: 0.25rem 0.75rem;
   width: 100%;
-  padding: 0.4rem 0.6rem;
+  padding: 0.4rem 0.9rem;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--wall);
+  border-radius: 1.5rem;
+  background: transparent;
   color: var(--ink);
   font-size: var(--text-m);
   text-align: left;
