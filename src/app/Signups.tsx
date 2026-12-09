@@ -1,6 +1,6 @@
 import { type ReactNode, useContext, useState } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
-import { type RaidOf, nightsOf } from '../core/event';
+import type { RaidOf } from '../core/event';
 import type { RaidNight } from '../core/raid';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
@@ -27,7 +27,11 @@ function nightLabel(instant: number, zone: string): string {
 /** "main:" for their main as usual, "main:holy" for a spec this night, "<alt id>:" for an alt, and so on. */
 const playValue = (s: Pick<Signup, 'as' | 'specs'> | undefined) => `${s?.as ?? 'main'}:${s?.specs?.join('+') ?? ''}`;
 
-/** in · late · maybe · out for one night, how late once late, and who they're playing once coming. */
+/**
+ * Your answer for one night, in two parts that share `sending`: `answer` is in · late · maybe · out and how
+ * late once late; `details` is who they're playing once coming, and a note. Buttons say they're busy with
+ * aria-disabled, which, unlike disabled, leaves the keyboard where it was.
+ */
 export function SignupButtons({
   pollId,
   owner,
@@ -35,7 +39,8 @@ export function SignupButtons({
   me,
   current,
   auth,
-  compact = false,
+  part,
+  sending: [busy, setBusy],
   onState,
 }: {
   pollId: string;
@@ -44,10 +49,10 @@ export function SignupButtons({
   me: Person;
   current: Signup | undefined;
   auth: Auth;
-  compact?: boolean;
+  part: 'answer' | 'details';
+  sending: [boolean, (busy: boolean) => void];
   onState: (state: PollState) => void;
 }) {
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [noting, setNoting] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
@@ -56,6 +61,7 @@ export function SignupButtons({
     late?: number,
     extra?: { as?: string | null; specs?: string[] | null; note?: string | null },
   ) => {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -69,137 +75,144 @@ export function SignupButtons({
   };
   return (
     <span className="signup">
-      <span className="segmented small" role="group" aria-label="Coming?">
-        {(Object.keys(LABELS) as SignupStatus[]).map((status) => (
-          <button
-            key={status}
-            type="button"
-            aria-pressed={current?.status === status}
-            disabled={busy}
-            onClick={() =>
-              void (current?.status === status ? send(null) : send(status, status === 'late' ? LATE_STEPS[0] : undefined))
-            }
-          >
-            {LABELS[status]}
-          </button>
-        ))}
-      </span>
-      {current?.status === 'late' && (
-        <select
-          aria-label="How late"
-          value={current.late}
-          disabled={busy}
-          onChange={(e) => void send('late', Number(e.target.value))}
-        >
-          {LATE_STEPS.map((m) => (
-            <option key={m} value={m}>
-              {m} min late
-            </option>
-          ))}
-        </select>
-      )}
-      {!compact && (!current || current.status !== 'out') && !current?.as && me.cls && me.specs.length > 1 && (
-        <span className="signup-roles" role="group" aria-label="Sign up as role">
-          <span className="muted">as:</span>
-          {me.specs.map((spec) => {
-            const r = rolesFor(me.cls, [spec]);
-            const primary = r[0] ?? 'dps';
-            const active = Boolean(current) && current?.specs?.length === 1 && current.specs[0] === spec;
-            return (
+      {part === 'answer' ? (
+        <>
+          <span className="segmented small" role="group" aria-label="Coming?">
+            {(Object.keys(LABELS) as SignupStatus[]).map((status) => (
               <button
-                key={spec}
+                key={status}
                 type="button"
-                className="chip small signup-role-btn"
-                aria-pressed={active}
-                disabled={busy}
+                aria-pressed={current?.status === status}
+                aria-disabled={busy}
                 onClick={() =>
-                  void send(current ? current.status : 'in', current?.late, { as: null, specs: [spec] })
+                  void (current?.status === status ? send(null) : send(status, status === 'late' ? LATE_STEPS[0] : undefined))
                 }
               >
-                <RoleIcon role={primary} />
-                {r.length ? `${r.join('/')} · ${spec}` : spec}
+                {LABELS[status]}
               </button>
-            );
-          })}
-          <button
-            type="button"
-            className="chip small signup-role-btn"
-            aria-pressed={Boolean(current && current.status !== 'out' && !current.specs?.length)}
-            disabled={busy}
-            onClick={() =>
-              void send(current ? current.status : 'in', current?.late, { as: null, specs: null })
-            }
-          >
-            either
-          </button>
-        </span>
-      )}
-      {!compact && current && current.status !== 'out' && (me.alts.length > 0 || specsFor(me.cls).length > 0) && (
-        <select
-          aria-label="Playing"
-          className="signup-playing"
-          value={playValue(current)}
-          disabled={busy}
-          onChange={(e) => {
-            const [as, specs] = e.target.value.split(':');
-            void send(current.status, current.late, { as: as === 'main' ? null : as, specs: specs ? specs.split('+') : null });
-          }}
-        >
-          {[{ id: 'main', name: me.name, cls: me.cls, specs: me.specs }, ...me.alts].map((c) => (
-            <optgroup key={c.id} label={c.id === 'main' ? `${c.name} (main)` : c.name}>
-              <option value={`${c.id}:`}>
-                {c.name}, {classLabel(c.cls, c.specs)}
-              </option>
-              {specsFor(c.cls)
-                .filter((spec) => c.specs.join() !== spec)
-                .map((spec) => (
-                  <option key={spec} value={`${c.id}:${spec}`}>
-                    {c.name}, {spec} {c.cls} this night
+            ))}
+          </span>
+          {current?.status === 'late' && (
+            <select
+              aria-label="How late"
+              value={current.late}
+              aria-disabled={busy}
+              onChange={(e) => void send('late', Number(e.target.value))}
+            >
+              {LATE_STEPS.map((m) => (
+                <option key={m} value={m}>
+                  {m} min late
+                </option>
+              ))}
+            </select>
+          )}
+        </>
+      ) : (
+        <>
+          {(!current || current.status !== 'out') && !current?.as && me.cls && me.specs.length > 1 && (
+            <span className="signup-roles" role="group" aria-label="Sign up as role">
+              <span className="muted">as:</span>
+              {me.specs.map((spec) => {
+                const r = rolesFor(me.cls, [spec]);
+                const primary = r[0] ?? 'dps';
+                const active = Boolean(current) && current?.specs?.length === 1 && current.specs[0] === spec;
+                return (
+                  <button
+                    key={spec}
+                    type="button"
+                    className="chip small signup-role-btn"
+                    aria-pressed={active}
+                    aria-disabled={busy}
+                    onClick={() =>
+                      void send(current ? current.status : 'in', current?.late, { as: null, specs: [spec] })
+                    }
+                  >
+                    <RoleIcon role={primary} />
+                    {r.length ? `${r.join('/')} · ${spec}` : spec}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="chip small signup-role-btn"
+                aria-pressed={Boolean(current && current.status !== 'out' && !current.specs?.length)}
+                aria-disabled={busy}
+                onClick={() =>
+                  void send(current ? current.status : 'in', current?.late, { as: null, specs: null })
+                }
+              >
+                either
+              </button>
+            </span>
+          )}
+          {current && current.status !== 'out' && (me.alts.length > 0 || specsFor(me.cls).length > 0) && (
+            <select
+              aria-label="Playing"
+              className="signup-playing"
+              value={playValue(current)}
+              aria-disabled={busy}
+              onChange={(e) => {
+                const [as, specs] = e.target.value.split(':');
+                void send(current.status, current.late, { as: as === 'main' ? null : as, specs: specs ? specs.split('+') : null });
+              }}
+            >
+              {[{ id: 'main', name: me.name, cls: me.cls, specs: me.specs }, ...me.alts].map((c) => (
+                <optgroup key={c.id} label={c.id === 'main' ? `${c.name} (main)` : c.name}>
+                  <option value={`${c.id}:`}>
+                    {c.name}, {classLabel(c.cls, c.specs)}
                   </option>
-                ))}
-            </optgroup>
-          ))}
-        </select>
+                  {specsFor(c.cls)
+                    .filter((spec) => c.specs.join() !== spec)
+                    .map((spec) => (
+                      <option key={spec} value={`${c.id}:${spec}`}>
+                        {c.name}, {spec} {c.cls} this night
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
+          {current &&
+            (noting ? (
+              <form
+                className="signup-note-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void send(current.status, current.late, { note: noteDraft.trim() || null });
+                }}
+              >
+                <input
+                  aria-label="Sign-up note"
+                  value={noteDraft}
+                  maxLength={SIGNUP_NOTE_MAX}
+                  placeholder="Optional note (e.g. can flex heal, hard stop at 11)"
+                  disabled={busy}
+                  autoFocus
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                />
+                <button type="submit" className="button small" disabled={busy}>
+                  save
+                </button>
+                <button type="button" className="text-button" onClick={() => setNoting(false)}>
+                  cancel
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="text-button signup-note-toggle"
+                aria-disabled={busy}
+                onClick={() => {
+                  if (busy) return;
+                  setNoteDraft(current.note ?? '');
+                  setNoting(true);
+                }}
+              >
+                {current.note ? 'edit note' : '+ note'}
+              </button>
+            ))}
+        </>
       )}
-      {!compact &&
-        current &&
-        (noting ? (
-          <form
-            className="signup-note-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void send(current.status, current.late, { note: noteDraft.trim() || null });
-            }}
-          >
-            <input
-              aria-label="Sign-up note"
-              value={noteDraft}
-              maxLength={SIGNUP_NOTE_MAX}
-              placeholder="Optional note (e.g. can flex heal, hard stop at 11)"
-              disabled={busy}
-              autoFocus
-              onChange={(e) => setNoteDraft(e.target.value)}
-            />
-            <button type="submit" className="button small" disabled={busy}>
-              save
-            </button>
-            <button type="button" className="text-button" onClick={() => setNoting(false)}>
-              cancel
-            </button>
-          </form>
-        ) : (
-          <button
-            type="button"
-            className="text-button signup-note-toggle"
-            disabled={busy}
-            onClick={() => {
-              setNoteDraft(current.note ?? '');
-              setNoting(true);
-            }}
-          >
-            {current.note ? 'edit note' : '+ note'}
-          </button>
-        ))}
       {error && (
         <span className="error" role="alert">
           {' '}
@@ -210,7 +223,7 @@ export function SignupButtons({
   );
 }
 
-/** A raid's coming nights: pick one, answer for it, and see its roster. */
+/** A raid's coming nights: pick one, say who you'll play, and see its roster. */
 export function EventPanel({
   poll,
   state,
@@ -218,7 +231,10 @@ export function EventPanel({
   zone,
   me,
   auth,
-  initialNight,
+  night,
+  nights,
+  onPick,
+  sending,
   onSignIn,
   renderFooter,
   onState,
@@ -230,19 +246,18 @@ export function EventPanel({
   zone: string;
   me?: Person;
   auth: Auth;
-  initialNight?: string;
+  /** The night shown, one of `nights`; the card's head shows the same one. */
+  night: RaidNight;
+  nights: RaidNight[];
+  onPick: (night: string) => void;
+  sending: [boolean, (busy: boolean) => void];
   onSignIn?: () => void;
   renderFooter?: (night: RaidNight) => ReactNode;
   onState: (state: PollState) => void;
 }) {
   const { owner, raid, seats: team } = of;
-  const allNights = nightsOf(poll, of, Date.now(), of.mode === 'weekly' ? 4 : 1);
-  const [picked, setPicked] = useState<string | null>(initialNight ?? null);
   const [error, setError] = useState('');
   const absences = useContext(AbsencesContext);
-  const firstActive = allNights.find((n) => !n.off) ?? allNights[0];
-  const night = (picked ? allNights.find((n) => n.night === picked) : null) ?? firstActive;
-  if (!night) return null;
   const event = state.signups[eventKey(owner, night.night)];
   const people = state.people;
   const byId = new Map(people.map((p) => [p.id, p]));
@@ -306,16 +321,16 @@ export function EventPanel({
 
   return (
     <div className="event">
-      {allNights.length > 1 && (
+      {nights.length > 1 && (
         <div className="event-nights" role="group" aria-label="Night">
-          {allNights.map((n) => (
+          {nights.map((n) => (
             <button
               key={n.night}
               type="button"
               className="chip small"
               aria-pressed={n.night === night.night}
               data-off={n.off || undefined}
-              onClick={() => setPicked(n.night)}
+              onClick={() => onPick(n.night)}
             >
               {nightLabel(n.start, zone)}
               {n.off && ' · off'}
@@ -330,20 +345,24 @@ export function EventPanel({
       ) : me && team?.closed && !members.has(me.id) ? (
         <p className="event-me muted">Team only: for the people on {of.team?.name ?? 'the team'}.</p>
       ) : me ? (
-        <div className="event-me">
-          <span className="muted">You, {nightLabel(night.start, zone)}:</span>{' '}
-          {meAway && <span className="event-away">away{meAway.note && ` (${meAway.note})`}, unless you sign up</span>}
-          <SignupButtons
-            key={night.night}
-            pollId={poll.id}
-            owner={owner}
-            night={night.night}
-            me={me}
-            current={signup(me.id)}
-            auth={auth}
-            onState={onState}
-          />
-        </div>
+        (meAway || signup(me.id) || (me.cls && me.specs.length > 1)) && (
+          <div className="event-me">
+            <span className="muted">You, {nightLabel(night.start, zone)}:</span>{' '}
+            {meAway && <span className="event-away">away{meAway.note && ` (${meAway.note})`}, unless you sign up</span>}
+            <SignupButtons
+              key={night.night}
+              part="details"
+              sending={sending}
+              pollId={poll.id}
+              owner={owner}
+              night={night.night}
+              me={me}
+              current={signup(me.id)}
+              auth={auth}
+              onState={onState}
+            />
+          </div>
+        )
       ) : (
         onSignIn && (
           <div className="event-me">
@@ -357,17 +376,13 @@ export function EventPanel({
       {!night.off && (
         <>
           <p className="event-count">
-            <span className="count">
-              {r.seating.seated.length}
-              {size > 0 && <span className="of">/{size}</span>}
-            </span>{' '}
-            <span className="count-words">
-              {size === 0
-                ? 'coming'
-                : short.length === 0
-                  ? `fills the ${size}`
-                  : `seated, needs ${short.map(([role, n]) => (role === 'dps' ? `${n} dps` : plural(n, role))).join(', ')}`}
-            </span>
+            {r.seating.seated.length}
+            {size > 0 && `/${size}`}{' '}
+            {size === 0
+              ? 'coming'
+              : short.length === 0
+                ? `fills the ${size}`
+                : `seated, needs ${short.map(([role, n]) => (role === 'dps' ? `${n} dps` : plural(n, role))).join(', ')}`}
           </p>
           {r.seating.seated.length > 0 && (
             <ul className="event-roster" aria-label="Seated">

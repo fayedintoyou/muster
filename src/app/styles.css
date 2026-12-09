@@ -1318,33 +1318,6 @@ button.row-head:hover { color: var(--lamp); }
   margin: 0.6rem 0 0.25rem;
 }
 .team-pick-filter input { flex: 1 1 12rem; max-width: 18rem; font-size: var(--text-field); padding: 0.35rem 0.65rem; }
-.week-strip {
-  padding: 0.9rem 1.2rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  background: var(--wall);
-}
-.week-strip-head {
-  margin: 0 0 0.65rem;
-  font-size: var(--text-m);
-  color: var(--ink);
-  font-weight: 500;
-}
-.week-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.55rem; }
-.week-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem 1rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--line);
-}
-.week-row:first-child { padding-top: 0; border-top: 0; }
-.week-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.65rem; text-decoration: none; }
-.week-info:hover .week-name { color: var(--lamp); }
-.week-name { font-weight: 500; }
-.week-meta { font-size: var(--text-m); color: var(--ink); }
 .raid-foot {
   display: flex;
   flex-wrap: wrap;
@@ -1410,13 +1383,14 @@ button.row-head:hover { color: var(--lamp); }
 .signup { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; vertical-align: middle; min-width: 0; max-width: 100%; }
 .segmented.small button { min-height: 1.9rem; padding: 0.15rem 0.7rem; }
 .signup .segmented button[aria-pressed='true'] { background: var(--lamp); color: var(--night); font-weight: 500; }
+.signup [aria-disabled='true'] { opacity: 0.5; cursor: default; }
 .signup select { width: auto; max-width: 100%; min-width: 8rem; min-height: 1.9rem; padding: 0.1rem 1.7rem 0.1rem 0.4rem; text-overflow: ellipsis; font-size: var(--text-field); }
 .raid-line .signup { margin-left: 0.25rem; }
 
 .event { margin-top: 1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; max-width: 46rem; }
 .event-nights { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .event-me { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
-.event-count { display: flex; align-items: baseline; gap: 0.6rem; margin: 0.2rem 0 0; }
+.event-count { margin: 0.2rem 0 0; font-size: var(--text); color: var(--ink); }
 .event-roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
 .event-roster li, .event-line {
   display: flex;
@@ -1446,6 +1420,79 @@ button.row-head:hover { color: var(--lamp); }
 .event-details summary:hover { color: var(--lamp); }
 @media (max-width: 560px) {
   .event-role { flex-basis: 100%; }
+}
+
+/* ---------- One card per raid: a head that's always there, a body that opens ---------- */
+
+.events { gap: 0.75rem; }
+.team.raid-card { padding: 0.5rem 0.9rem 0.5rem 0.5rem; }
+.raid-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.25rem 0.6rem; }
+.raid-toggle {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.raid-toggle:hover { color: var(--lamp); }
+.raid-toggle svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.raid-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.raid-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; min-width: 0; }
+.raid-title h3 {
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--head-s);
+  font-weight: 400;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* Open, a name too long for its line is read in full. */
+.raid-card[data-open] .raid-title h3 { white-space: normal; overflow-wrap: anywhere; }
+.raid-summary { margin: 0; font-size: var(--text-m); color: var(--ink); }
+.raid-answer { justify-self: end; min-width: 0; margin: 0; }
+.raid-body { margin-top: 0.5rem; padding: 0.75rem 0 0.5rem 0.5rem; border-top: 1px solid var(--line); }
+.raid-body .team-size + .raid-when { margin-top: 0.2rem; }
+/* Under the head's name, the full time line steps down from the size it has on its own. */
+.raid-body .raid-when { font-size: var(--text-l); }
+/* In the head: buttons and how late on one row, and an answer that didn't save said under the buttons,
+   without widening their column. */
+.raid-answer .signup { display: grid; grid-template-columns: auto; grid-auto-columns: auto; align-items: center; gap: 0.25rem 0.4rem; }
+.raid-answer .signup select { grid-column: 2; grid-row: 1; }
+.raid-answer .error { grid-column: 1; margin: 0; contain: inline-size; }
+@media (max-width: 720px) {
+  .team.raid-card { padding: 0.4rem 0.55rem 0.55rem 0.3rem; }
+  .raid-head { grid-template-columns: auto minmax(0, 1fr); column-gap: 0.25rem; }
+  .raid-title { display: block; }
+  .raid-title h3 { font-size: var(--text-l); }
+  .raid-answer { grid-column: 1 / -1; justify-self: stretch; padding-left: 0.25rem; }
+  .raid-answer .signup { grid-auto-columns: minmax(0, 8rem); justify-content: start; column-gap: 0.25rem; }
+  .raid-answer .segmented { flex: none; flex-wrap: nowrap; }
+  .raid-answer .segmented button { justify-content: center; min-width: 2.25rem; min-height: 2.75rem; padding-inline: 0.4rem; }
+  .raid-answer .signup select { width: 100%; min-width: 0; min-height: 2.75rem; }
+  .raid-body { margin-top: 0.4rem; padding: 0.6rem 0.25rem 0 0.45rem; }
+}
+/* On the narrowest phones the night and count take the card's whole width, to stay on one line. */
+@media (max-width: 380px) {
+  .raid-title { display: contents; }
+  .raid-title h3 { font-size: var(--text); }
+  .raid-summary { grid-column: 1 / -1; padding-left: 0.45rem; }
+  .raid-answer { padding-left: 0; }
+  .team.raid-card { padding-inline: 0.25rem; }
+  /* Tight, so the minutes-late select beside them has a few pixels to spare at 320px. */
+  .raid-answer .segmented button { padding-inline: 0.18rem; min-width: 1.9rem; }
+  .raid-answer .signup select {
+    padding-left: 0.25rem;
+    padding-right: 0.9rem;
+    background-position: calc(100% - 0.55rem) 55%, calc(100% - 0.25rem) 55%;
+  }
 }
 
 /* ---------- Facts in ink ---------- */
