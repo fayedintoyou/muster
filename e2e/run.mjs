@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { typeCheck, typeReport } from './type.mjs';
 
 const CHROME =
   process.env.CHROME ??
@@ -84,7 +85,10 @@ const watch = (page, who) => {
   page.on('console', (m) => m.type() === 'error' && errors.push(`${who}: ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
 };
-const shot = (page, name, fullPage = true) => page.screenshot({ path: `${SHOTS}${name}.png`, fullPage });
+const shot = async (page, name, fullPage = true) => {
+  await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage });
+  await typeCheck(page, name);
+};
 async function goTab(page, tab) {
   if (tab === 'mine' || tab === 'group' || tab === 'best') {
     const av = page.locator('#tab-availability');
@@ -328,6 +332,7 @@ try {
       }).then((r) => r.status);
     assert.equal(await asImpostor(), 200, 'an unlocked name is anyone’s');
     await p2.click('.my-lock button:text("lock with a password")');
+    await typeCheck(p2, 'password-form');
     await p2.fill('.my-lock input[type="password"]', 'healz4days');
     await p2.click('.my-lock button:text("save password")');
     await p2.waitForSelector('.my-lock :text("locked with a password")');
@@ -632,6 +637,7 @@ try {
   await p1.click('.team-form .segmented[aria-label="Raid size"] button:text("10 players")');
   for (const name of ['Bo', 'Cy', 'Dee']) await p1.locator('.team-pick li', { hasText: name }).locator('input').check();
   assert.match(await p1.locator('.team-form legend', { hasText: 'Who’s on it?' }).innerText(), /3 of 10/, 'the picker counts toward the size');
+  await typeCheck(p1, 'team-form');
   await p1.click('.team-form button:text("make the team")');
   await p1.waitForSelector('.team h3:text("Thursday 10")');
   const team = p1.locator('.team[aria-label="Thursday 10"]');
@@ -977,6 +983,7 @@ try {
   // Inline organizer title rename works right from the header.
   await p1.click('.title-rename');
   await p1.fill('.title-edit input', 'Molten Core Hub');
+  await typeCheck(p1, 'title-edit');
   await p1.click('.title-edit button[type="submit"]');
   await p1.waitForSelector('h1.title:text("Molten Core Hub")');
   await p1.click('.title-rename');
@@ -1219,6 +1226,7 @@ try {
   assert.equal((await joinPoll({ name: 'Hal', claim: true })).status, 201, 'then they sign back in by name');
   await halRow.locator('button:text("rename")').click();
   await halRow.locator('.org-do input').fill('Halric');
+  await typeCheck(p1, 'organizer-rename');
   await halRow.locator('.org-do button:text("rename")').click();
   await p1.locator('.org-name', { hasText: 'Halric' }).waitFor();
   // Closed: no one new, but people who've answered still sign in.
@@ -1350,6 +1358,7 @@ try {
   await fullDesk.waitForSelector('.heat .empty-band');
   await shot(fullDesk, '13c-full-day-folded-desk');
 
+  typeReport('run');
   console.log(`ok: ${pollUrl}`);
 } finally {
   await browser.close();

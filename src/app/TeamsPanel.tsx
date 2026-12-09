@@ -622,7 +622,7 @@ function TeamForm({
       <fieldset className="field">
         <legend>
           Who’s on it?{' '}
-          <span className="muted">
+          <span>
             {size ? `${combinedCount} of ${size}` : `${combinedCount} picked`}
             {inherited.size > 0 && ` (${inherited.size} via sub-groups)`}
           </span>
