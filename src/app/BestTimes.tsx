@@ -203,7 +203,7 @@ export function BestTimes({
                     <div className="best-actions">
                       <button
                         type="button"
-                        className="button small"
+                        className="text-button"
                         onClick={() =>
                           copy(
                             id,

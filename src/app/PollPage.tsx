@@ -811,7 +811,6 @@ export function PollPage({ id }: { id: string }) {
                 </div>
                 {poll.classes.length > 0 ? (
                   <div className="my-class">
-                    {!me.cls && !classDraft && <p className="hint">Choose your class and spec.</p>}
                     <ClassPicker
                       classes={poll.classes}
                       cls={classDraft?.cls ?? me.cls}
@@ -913,7 +912,6 @@ export function PollPage({ id }: { id: string }) {
                 />
                 {!nothingMarked && (
                   <div className="next-step">
-                    <p>Your times save automatically.</p>
                     <button
                       type="button"
                       className="button small"
@@ -967,12 +965,7 @@ export function PollPage({ id }: { id: string }) {
               <div className="group-main" ref={heatRef}>
               {/* Always one line, so pointing along the list doesn't nudge the grid. */}
               <p className="hint group-hint" data-tracing={tracePerson ? true : undefined}>
-                {traceLine ?? (
-                  <>
-                    <span className="hint-touch">Tap a window to see who’s free.</span>
-                    <span className="hint-mouse">Point at someone to trace their times.</span>
-                  </>
-                )}
+                {traceLine ?? <span className="hint-touch">Tap a window to see who’s free.</span>}
               </p>
               <div className="legend">
                 <span aria-hidden="true">none free</span>
@@ -1017,7 +1010,7 @@ export function PollPage({ id }: { id: string }) {
             )}
             {counted.length > 0 && (
               <div className="slot-detail" aria-live="polite">
-                {focusSlot && focusTally ? (
+                {focusSlot && focusTally && (
                   <>
                     <p className="slot-detail-head">
                       <strong>{slotLabel(grid, focusSlot, true)}</strong>{' '}
@@ -1044,8 +1037,6 @@ export function PollPage({ id }: { id: string }) {
                       return away.length > 0 ? <p className="muted">not free: {away.map((p) => p.name).join(', ')}</p> : null;
                     })()}
                   </>
-                ) : (
-                  <p className="muted slot-detail-idle">Point at a window to see who’s free then.</p>
                 )}
               </div>
             )}

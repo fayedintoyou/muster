@@ -219,7 +219,7 @@ function inPage() {
       if (w > 1.5 && h > Math.min(p.r.height, q.r.height) / 2) add('overlap', p.el, `${p.text} / ${q.text}`, describe(q.el));
     }
   }
-  for (const row of document.querySelectorAll('.tabs, .signup .segmented, .tool, .avail-switch')) {
+  for (const row of document.querySelectorAll('.tabs, .signup .segmented, .tool, .avail-switch, .week-chips')) {
     const tops = new Set([...row.children].filter(shown).map((c) => c.offsetTop));
     if (tops.size > 1) add('wrapped', row, row.textContent, `${tops.size} lines`);
   }
