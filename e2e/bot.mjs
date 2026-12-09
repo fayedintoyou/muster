@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 
 const POLL_RAID = 'raid';
 import { chromium } from 'playwright-core';
+import { typeCheck, typeReport } from './type.mjs';
 
 const CHROME =
   process.env.CHROME ??
@@ -634,6 +635,7 @@ try {
     assert.equal(await altCh.inputValue(), ALT_CHANNEL, 'the team’s channel override is shown');
     await page.locator('.org-discord').scrollIntoViewIfNeeded();
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-connected-${name}.png` });
+    await typeCheck(page, `bot-connected-${name}`);
 
     const { id: freshId, admin: freshAdmin } = await api('POST', '/api/polls', { title: 'Onyxia', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: TZ });
     await page.goto(`${BASE}/e/${freshId}#admin=${freshAdmin}`);
@@ -642,6 +644,7 @@ try {
     const command = await page.locator('.org-command code').innerText();
     assert.match(command, new RegExp(`^/muster connect code:${freshId}-[\\w-]{12}$`), 'the command to send in Discord');
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-connect-${name}.png` });
+    await typeCheck(page, `bot-connect-${name}`);
     if (name === 'phone') {
       // Sending it in Discord: the tab notices on its own.
       const fresh = await connect(command.replace('/muster connect code:', ''));
@@ -652,6 +655,7 @@ try {
     await context.close();
   }
 
+  typeReport('bot');
   console.log('bot e2e: all checks passed');
 } finally {
   await browser.close();

@@ -61,10 +61,10 @@ interface Region {
 }
 
 const REGIONS: Region[] = [
-  { name: 'Pacific', tz: 'America/Los_Angeles', shape: path([[-125, 49.6], ...reach(PACIFIC_MOUNTAIN), [-125, 24.4]]), at: [-120.9, 40.5] },
-  { name: 'Mountain', tz: 'America/Denver', shape: path(between(PACIFIC_MOUNTAIN, MOUNTAIN_CENTRAL)), at: [-109.2, 41.5] },
+  { name: 'Pacific', tz: 'America/Los_Angeles', shape: path([[-125, 49.6], ...reach(PACIFIC_MOUNTAIN), [-125, 24.4]]), at: [-118.3, 46] },
+  { name: 'Mountain', tz: 'America/Denver', shape: path(between(PACIFIC_MOUNTAIN, MOUNTAIN_CENTRAL)), at: [-108.6, 37.2] },
   { name: 'Central', tz: 'America/Chicago', shape: path(between(MOUNTAIN_CENTRAL, CENTRAL_EASTERN)), at: [-94, 39.5] },
-  { name: 'Eastern', tz: 'America/New_York', shape: path([...reach(CENTRAL_EASTERN), [-66.5, 24.4], [-66.5, 49.6]]), at: [-79.6, 38.6] },
+  { name: 'Eastern', tz: 'America/New_York', shape: path([...reach(CENTRAL_EASTERN), [-66.5, 24.4], [-66.5, 49.6]]), at: [-80.4, 40.2] },
 ];
 
 const OTHER_US = [
@@ -195,11 +195,11 @@ export function ZonePicker({
                   <text x={x} y={y}>
                     {r.name}
                   </text>
-                  <text x={x} y={y + 40} className="zone-label-time">
+                  <text x={x} y={y} dy="1.15em" className="zone-label-time">
                     {formatTime(now, r.tz)}
                   </text>
                   {detectedPlace === r.name && place !== r.name && (
-                    <text x={x} y={y + 76} className="zone-label-yours">
+                    <text x={x} y={y} dy="2.3em" className="zone-label-yours">
                       yours
                     </text>
                   )}

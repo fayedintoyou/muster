@@ -12,7 +12,10 @@
 - Before pushing: `npm test`, `npm run typecheck`, and `npm run test:e2e`. For any change to how a page
   looks, look at the screenshots in `e2e/shots/` at phone and desktop sizes, and put taste calls in the
   pull request for Faye rather than settling them.
-- The look follows the room (fayelore.com): `--night`, `--lamp`, `--moon`, Fraunces and IBM Plex Mono,
-  lowercase controls. The glow ramp lives in `src/app/glow.ts`; `scripts/art.mjs` copies it for the link
+- The look follows the room (fayelore.com): `--night`, `--lamp`, `--moon`, lowercase controls. Fraunces
+  for everything read or tapped; IBM Plex Mono only for the day and time labels of the grids and the share
+  link. Nothing read is under 14px (those axis labels may be 12px), and the sizes are the `--text-*` and
+  `--head*` properties at the top of `styles.css`. `e2e/type.mjs` checks this on every screen the e2e
+  runs screenshot. The glow ramp lives in `src/app/glow.ts`; `scripts/art.mjs` copies it for the link
   preview image.
 - Dependencies earn their way in; add one only when a change needs it.
