@@ -203,6 +203,7 @@ export function SignupButtons({
                 className="text-button signup-note-toggle"
                 aria-disabled={busy}
                 onClick={() => {
+                  if (busy) return;
                   setNoteDraft(current.note ?? '');
                   setNoting(true);
                 }}

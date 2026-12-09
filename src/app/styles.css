@@ -1486,7 +1486,8 @@ button.row-head:hover { color: var(--lamp); }
   .raid-summary { grid-column: 1 / -1; padding-left: 0.45rem; }
   .raid-answer { padding-left: 0; }
   .team.raid-card { padding-inline: 0.25rem; }
-  .raid-answer .segmented button { padding-inline: 0.3rem; min-width: 1.9rem; }
+  /* Tight, so the minutes-late select beside them has a few pixels to spare at 320px. */
+  .raid-answer .segmented button { padding-inline: 0.18rem; min-width: 1.9rem; }
   .raid-answer .signup select {
     padding-left: 0.25rem;
     padding-right: 0.9rem;

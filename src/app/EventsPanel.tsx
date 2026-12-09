@@ -99,8 +99,10 @@ export function EventsPanel({
   // Which cards are open, by raid, for as long as the tab is. Untouched, only the soonest raid is: the one
   // that was soonest when the tab opened, so calling a night off doesn't open or close anything.
   const [opened, setOpened] = useState<Record<string, boolean>>(() => (focusRaid ? { [focusRaid.owner]: true } : {}));
-  const [soonest, setSoonest] = useState(coming[0]?.raid.owner);
-  if (!soonest && coming[0]) setSoonest(coming[0].raid.owner);
+  const [pinned, setPinned] = useState(coming[0]?.raid.owner);
+  if (!pinned && coming[0]) setPinned(coming[0].raid.owner);
+  // If that raid is removed, the one now soonest takes its place, so the tab never shows every card shut.
+  const soonest = coming.some((c) => c.raid.owner === pinned) ? pinned : coming[0]?.raid.owner;
   const card = (owner: string) => ({
     open: opened[owner] ?? owner === soonest,
     onOpen: (open: boolean) => setOpened((o) => ({ ...o, [owner]: open })),
