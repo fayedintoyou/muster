@@ -61,7 +61,7 @@ interface Region {
 }
 
 const REGIONS: Region[] = [
-  { name: 'Pacific', tz: 'America/Los_Angeles', shape: path([[-125, 49.6], ...reach(PACIFIC_MOUNTAIN), [-125, 24.4]]), at: [-119.3, 40] },
+  { name: 'Pacific', tz: 'America/Los_Angeles', shape: path([[-125, 49.6], ...reach(PACIFIC_MOUNTAIN), [-125, 24.4]]), at: [-119.3, 39.6] },
   { name: 'Mountain', tz: 'America/Denver', shape: path(between(PACIFIC_MOUNTAIN, MOUNTAIN_CENTRAL)), at: [-108.6, 45.6] },
   { name: 'Central', tz: 'America/Chicago', shape: path(between(MOUNTAIN_CENTRAL, CENTRAL_EASTERN)), at: [-94, 39.5] },
   { name: 'Eastern', tz: 'America/New_York', shape: path([...reach(CENTRAL_EASTERN), [-66.5, 24.4], [-66.5, 49.6]]), at: [-79.8, 40.2] },

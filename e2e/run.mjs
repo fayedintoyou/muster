@@ -2036,7 +2036,7 @@ try {
     await shot(p1, '15c-teams-phone');
 
     // ---- The zone map: each name and time stays inside its own zone, even at the longest times ----
-    for (const width of [360, 390]) {
+    for (const width of [320, 360, 390]) {
       const zones = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'America/New_York', locale: 'en-US', hasTouch: true, isMobile: true });
       await zones.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
       const map = await zones.newPage();
