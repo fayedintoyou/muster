@@ -1690,6 +1690,168 @@ try {
   await fullDesk.waitForSelector('.heat .empty-band');
   await shot(fullDesk, '13c-full-day-folded-desk');
 
+  // ---- A guild-sized 10-man: every row full, long notes, and a crowd who haven't answered ----
+  {
+    const asJson = { 'content-type': 'application/json' };
+    const send = async (method, path, body, headers = asJson) => {
+      const res = await fetch(`${BASE}/api/polls${path}`, { method, headers, body: JSON.stringify(body) });
+      const out = await res.json();
+      assert.ok(res.ok, `${method} ${path}: ${out.error}`);
+      return out;
+    };
+    const hub = await send('POST', '', {
+      title: 'Lantern Company', notes: '', mode: 'weekly', days: ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6'], start: 0, end: 0, slot: 30,
+      tz: 'America/New_York', realm: 'America/Chicago', roles: ['tank', 'healer', 'dps'],
+      classes: ['warrior', 'paladin', 'hunter', 'rogue', 'priest', 'shaman', 'mage', 'warlock', 'druid'],
+    });
+    const allWeek = (mark) =>
+      Object.fromEntries(
+        Array.from({ length: 7 * 48 }, (_, i) => [`w${Math.floor(i / 48)}/${(i % 48) * 30}`, mark]),
+      );
+    const ids = {};
+    let mine;
+    const add = async (name, cls, spec, { mark, levelling } = {}) => {
+      const made = await send('POST', `/${hub.id}/people`, {
+        name, cls, specs: [spec], level60: !levelling, ...(mark ? { marks: allWeek(mark) } : {}),
+      });
+      ids[name] = made.person.id;
+      mine ??= { personId: made.person.id, token: made.token, admin: hub.admin };
+    };
+    // Who's coming, in the order they answer: ten take the seats, two more stand by.
+    const coming = [
+      ['Bramble Oakhart', 'warrior', 'protection'],
+      ['Corvane', 'paladin', 'protection'],
+      ['Isolde Marsh', 'priest', 'holy'],
+      ['Thistlewick', 'shaman', 'restoration'],
+      ['Dunmara Vale', 'hunter', 'marksmanship', { levelling: true }],
+      ['Fenwick', 'mage', 'frost'],
+      ['Garrow Ashdown', 'rogue', 'combat', {}, { status: 'late', late: 15 }],
+      ['Hollis Brightwater', 'warlock', 'destruction'],
+      ['Juniper', 'priest', 'holy', {}, { specs: ['shadow'] }],
+      ['Kestrel', 'shaman', 'enhancement'],
+      ['Lumen Reed', 'mage', 'fire', { levelling: true }],
+      ['Mossback', 'warrior', 'fury'],
+    ];
+    const maybe = [
+      ['Nettle Crow', 'druid', 'balance', {}, { status: 'tentative', note: 'might be home late from work' }],
+      ['Peregrin', 'hunter', 'survival', {}, { status: 'tentative' }],
+    ];
+    const out = [
+      ['Quillon', 'rogue', 'subtlety', {}, { status: 'out', note: 'visiting family all weekend' }],
+      ['Rowan Underbough', 'mage', 'arcane', {}, { status: 'out', note: 'closing shift until midnight, sorry' }],
+      ['Sable Thorn', 'warrior', 'arms', {}, { status: 'out', note: 'computer is in the shop, back next week' }],
+      ['Umber Hollow', 'druid', 'feral', { levelling: true }, { status: 'out', note: 'exam first thing the next morning' }],
+    ];
+    for (const [name, cls, spec, extra] of [...coming, ...maybe, ...out]) await add(name, cls, spec, extra);
+    for (const [name, cls, spec, mark] of [
+      ['Vesper', 'priest', 'discipline', 2], ['Wren Holloway', 'druid', 'restoration', 2], ['Yarrow Pike', 'hunter', 'marksmanship', 2],
+      ['Zephyr Dunn', 'rogue', 'assassination', 2], ['Alder Quill', 'paladin', 'holy', 2], ['Cinder Voss', 'warlock', 'affliction', 1],
+      ['Maple Fern', 'shaman', 'elemental', 1], ['Tansy Brook', 'mage', 'frost', 1], ['Elowen Thatch', 'priest', 'shadow'],
+      ['Larkspur', 'warrior', 'fury'], ['Sorrel Windmere', 'paladin', 'retribution'],
+    ]) await add(name, cls, spec, { mark });
+
+    const night = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(Date.now() + 3 * 86_400_000);
+    const noonish = Date.parse(`${night}T19:30:00Z`);
+    const nyHour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(noonish));
+    const asOrganizer = { ...asJson, 'x-admin-token': hub.admin };
+    const state = await send(
+      'POST',
+      `/${hub.id}/events`,
+      { name: 'Sunken Vault', at: noonish + (19 - nyHour) * 3_600_000, minutes: 180, size: 10, makeup: { tank: 2, healer: 2 }, teams: [], note: '' },
+      asOrganizer,
+    );
+    const owner = state.events[0].id;
+    for (const [name, , , , answer] of [...coming, ...maybe, ...out]) {
+      await send('PUT', `/${hub.id}/signups/${owner}/${night}/${ids[name]}`, { status: 'in', ...answer }, asOrganizer);
+    }
+    const parties = [
+      ['Corvane', 'Thistlewick', 'Isolde Marsh', 'Juniper', 'Kestrel'],
+      ['Bramble Oakhart', 'Dunmara Vale', 'Fenwick', 'Garrow Ashdown', 'Hollis Brightwater'],
+    ];
+    for (const [group, names] of parties.entries()) {
+      for (const name of names) await send('PUT', `/${hub.id}/groups/${owner}/${night}/${ids[name]}`, { group }, asOrganizer);
+    }
+
+    const big = await browser.newContext({ viewport: { width: 1366, height: 900 }, timezoneId: 'America/New_York', locale: 'en-US' });
+    await big.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
+    const bigDesk = await big.newPage();
+    watch(bigDesk, 'dense-desk');
+    for (const [page, name] of [[bigDesk, 'desk'], [p1, 'phone']]) {
+      await page.goto(`${BASE}/`);
+      await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`muster:poll:${hub.id}`, JSON.stringify(mine)]);
+      await page.goto(`${BASE}/e/${hub.id}`);
+      await goTab(page, 'raids');
+      const card = page.locator(`#raid-${owner}`);
+      await openCard(card);
+      await card.locator('.group[data-group="2"] .group-person').nth(4).waitFor();
+      assert.match(await card.locator('.event-count').innerText(), /10\/10 fills the 10/);
+      assert.equal(await card.locator('.event-roster .event-person').count(), 10);
+      assert.equal(await card.locator('.event-line:has-text("standby") .event-person').count(), 2);
+      assert.equal(await card.locator('.event button:text-is("bench")').count(), 10, 'every seat can still be benched');
+      const quiet = card.locator('details.event-quiet');
+      assert.equal(await quiet.getAttribute('open'), null, 'a crowd who haven’t answered starts folded');
+      assert.equal(await quiet.locator('summary').innerText(), 'not answered (11 · 5 usually free)');
+      assert.equal(await quiet.locator('.event-bucket').first().isVisible(), false);
+      await page.evaluate(() => scrollTo(0, 0));
+      await shot(page, `14-dense-raid-${name}`);
+      await quiet.locator('summary').click();
+      assert.equal(await quiet.locator('.event-bucket').count(), 3);
+      await page.evaluate(() => scrollTo(0, 0));
+      await shot(page, `14b-dense-raid-open-${name}`);
+    }
+
+    const card = bigDesk.locator(`#raid-${owner}`);
+    assert.match(
+      await card.locator('.raid-when').innerText(),
+      /^7:30–10:30pm Eastern time \(6:30–9:30pm server\)$/,
+      'the head has the date, so the line under it doesn’t repeat it',
+    );
+    const size = bigDesk.viewportSize();
+    for (const width of [768, 1366]) {
+      await bigDesk.setViewportSize({ width, height: size.height });
+      const rows = await card.locator('.event-roster li, p.event-line:not(.groups-unplaced)').evaluateAll((els) =>
+        els.map((row) => {
+          const label = row.querySelector('.event-role').getBoundingClientRect();
+          const people = [...row.querySelectorAll('.event-person, .event-bucket')].map((e) => e.getBoundingClientRect());
+          return {
+            row: row.querySelector('.event-role').textContent,
+            under: people.filter((p) => p.left < label.right - 1).length,
+            lines: new Set(people.map((p) => Math.round(p.top))).size,
+          };
+        }),
+      );
+      for (const row of rows) assert.equal(row.under, 0, `${row.row} stays beside its label at ${width}`);
+      if (width === 768) assert.ok(rows.some((row) => row.lines > 1), 'and some of these rows did wrap');
+    }
+    for (const width of [390, 1366]) {
+      await bigDesk.setViewportSize({ width, height: size.height });
+      const [one, two] = await Promise.all(
+        [1, 2].map((g) => card.locator(`.group[data-group="${g}"] .group-slot`).first().boundingBox()),
+      );
+      assert.ok(Math.abs(one.y - two.y) < 1 && two.x > one.x, `the two groups start level at ${width}`);
+      const adrift = await card.locator('.event-bucket').evaluateAll((els) =>
+        els.filter((e) => Math.abs(e.getBoundingClientRect().bottom - e.querySelector('.muted').getBoundingClientRect().bottom) > 6).length,
+      );
+      assert.equal(adrift, 0, `each bucket’s label ends its last line at ${width}`);
+    }
+    await bigDesk.setViewportSize({ width: 320, height: size.height });
+    await card.screenshot({ path: `${SHOTS}14c-dense-raid-320.png` });
+    await bigDesk.setViewportSize(size);
+    const [grid, last, foot] = await Promise.all(
+      ['.group-grid', '.group[data-group="2"]', '.raid-foot'].map((s) => card.locator(s).boundingBox()),
+    );
+    const inner = await card.locator('.raid-body').evaluate((e) => {
+      const s = getComputedStyle(e);
+      return e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+    });
+    assert.ok(Math.abs(foot.width - inner) <= 1, `the foot spans the card (${foot.width} of ${inner})`);
+    assert.ok(Math.abs(grid.width - inner) <= 1 && grid.x + grid.width - (last.x + last.width) <= 1, 'and so do the two groups');
+    const tops = await card.locator('.event-line:has-text("out") .event-person').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+    assert.equal(tops.length, 4);
+    assert.ok(tops.every((top, i) => i === 0 || top > tops[i - 1] + 10), `each note has its own line (${tops})`);
+    await big.close();
+  }
+
   typeReport('run');
   console.log(`ok: ${pollUrl}`);
 } finally {

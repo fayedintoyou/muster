@@ -582,8 +582,11 @@ function EventCard({
             {of.seats?.closed && <span className="team-only"> · team only</span>}
           </p>
           <p className="raid-when">
-            {nightWhen(first.start, first.end, weekly, zone)} <span className="muted">{zonePlace(zone)} time</span>
-            {server && <span className="muted"> ({server} server)</span>}
+            {/* The head already says a one-off's date. */}
+            {weekly ? nightWhen(first.start, first.end, weekly, zone) : formatRange(first.start, first.end, zone)}{' '}
+            <span className="muted">{zonePlace(zone)} time</span>
+            {server && ' '}
+            {server && <span className="muted raid-when-server">({server} server)</span>}
             {o.off && <span className="raid-off"> called off</span>}
           </p>
           {o.note && <p className="poll-notes">{o.note}</p>}
