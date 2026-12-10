@@ -81,7 +81,7 @@ export function People({
                 {marked > 0 && (
                   <button
                     type="button"
-                    className="toggle"
+                    className="toggle quiet"
                     aria-pressed={pinned === p.id}
                     onClick={() => onPin(pinned === p.id ? null : p.id)}
                     title={`Trace ${p.id === meId ? 'your' : `${p.name}’s`} times on the grid`}
@@ -92,7 +92,7 @@ export function People({
                 )}
                 <button
                   type="button"
-                  className="toggle"
+                  className="toggle quiet"
                   aria-pressed={must}
                   disabled={out}
                   onClick={() => onRequire(p.id, !must)}

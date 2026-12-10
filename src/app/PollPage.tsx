@@ -1009,35 +1009,37 @@ export function PollPage({ id }: { id: string }) {
               />
             )}
             {counted.length > 0 && (
-              <div className="slot-detail" aria-live="polite">
-                {focusSlot && focusTally && (
-                  <>
-                    <p className="slot-detail-head">
-                      <strong>{slotLabel(grid, focusSlot, true)}</strong>{' '}
-                      <span className="muted">
-                        {focusTally.yes.length + focusTally.maybe.length} of {counted.length} free
-                      </span>
+              <div className="slot-hold" data-picked={selected ? true : undefined}>
+                <div className="slot-detail" aria-live="polite">
+                  {focusSlot && focusTally && (
+                    <>
+                      <p className="slot-detail-head">
+                        <strong>{slotLabel(grid, focusSlot, true)}</strong>{' '}
+                        <span className="muted">
+                          {focusTally.yes.length + focusTally.maybe.length} of {counted.length} free
+                        </span>
+                        {(() => {
+                          const server = serverTime(poll.realm, zone, focusSlot.instant);
+                          return server ? <span className="muted server-time">{server} server</span> : null;
+                        })()}
+                      </p>
+                      {focusTally.yes.length > 0 && (
+                        <p>
+                          <span className="swatch yes" aria-hidden="true" /> {focusTally.yes.map(nameOf).join(', ')}
+                        </p>
+                      )}
+                      {focusTally.maybe.length > 0 && (
+                        <p>
+                          <span className="swatch maybe" aria-hidden="true" /> if needed: {focusTally.maybe.map(nameOf).join(', ')}
+                        </p>
+                      )}
                       {(() => {
-                        const server = serverTime(poll.realm, zone, focusSlot.instant);
-                        return server ? <span className="muted server-time">{server} server</span> : null;
+                        const away = counted.filter((p) => !focusTally.yes.includes(p.id) && !focusTally.maybe.includes(p.id));
+                        return away.length > 0 ? <p className="muted">not free: {away.map((p) => p.name).join(', ')}</p> : null;
                       })()}
-                    </p>
-                    {focusTally.yes.length > 0 && (
-                      <p>
-                        <span className="swatch yes" aria-hidden="true" /> {focusTally.yes.map(nameOf).join(', ')}
-                      </p>
-                    )}
-                    {focusTally.maybe.length > 0 && (
-                      <p>
-                        <span className="swatch maybe" aria-hidden="true" /> if needed: {focusTally.maybe.map(nameOf).join(', ')}
-                      </p>
-                    )}
-                    {(() => {
-                      const away = counted.filter((p) => !focusTally.yes.includes(p.id) && !focusTally.maybe.includes(p.id));
-                      return away.length > 0 ? <p className="muted">not free: {away.map((p) => p.name).join(', ')}</p> : null;
-                    })()}
-                  </>
-                )}
+                    </>
+                  )}
+                </div>
               </div>
             )}
             <h3 className="sub-heading">People</h3>

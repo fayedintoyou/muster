@@ -1,20 +1,19 @@
-import { type ReactNode, useContext, useEffect, useId, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import type { Poll, PollState } from '../core/types';
 import { attendanceForWindow, bestWindows } from '../core/best';
 import { buildGrid } from '../core/grid';
 import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../core/event';
 import { orderedTeams, teamMembers } from '../core/team';
 import { type RaidNight, raidCalendar } from '../core/raid';
-import { POLL_RAID, eventKey, roster } from '../core/signup';
-import { formatDate, formatDuration, formatMinute, formatRange, serverTime, weekdayName, zonePlace } from '../core/format';
+import { POLL_RAID, eventKey } from '../core/signup';
+import { formatDate, formatDuration, formatMinute, formatRange, plural, serverTime, weekdayName, zonePlace } from '../core/format';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } from '../core/time';
 import { seatsFor } from '../core/seating';
 import { discordTimestamps, nextOccurrence } from '../core/occurrence';
-import { AbsencesContext } from './Absences';
 import { api } from './api';
 import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
-import { EventPanel, SignupButtons } from './Signups';
+import { EventPanel, SignupButtons, needs, useRoster } from './Signups';
 
 // The guild's upcoming raids: recurring weekly raids (for teams or the whole guild) and one-off events
 // (pug nights, attunement runs), sorted by what's coming next. Each is one card: a head with its next night
@@ -28,7 +27,8 @@ const TIMES = Array.from({ length: 96 }, (_, i) => i * 15);
 function sizeLine(o: Pick<OneOff, 'size' | 'makeup'>): string {
   if (!o.size) return 'any size';
   const s = seatsFor(o.size, o.makeup);
-  return `${o.size} players: ${s.tank} tanks, ${s.healer} healers, ${s.dps} dps`;
+  // The head says how many; this says of what.
+  return `${plural(s.tank, 'tank')}, ${plural(s.healer, 'healer')}, ${s.dps} dps`;
 }
 
 /** "Fridays, 9–11pm" for weekly, "Sat Dec 12, 9–11pm" for one-off. */
@@ -36,6 +36,38 @@ function nightWhen(start: number, end: number, weekly: boolean, zone: string): s
   const t = localTime(start, zone);
   const day = weekly ? `${weekdayName(t.weekday, 'long')}s` : `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}`;
   return `${day}, ${formatRange(start, end, zone)}`;
+}
+
+/**
+ * What the head doesn't say, in one quiet line: the seats, who it's for and the time on the server. A
+ * weekly raid also keeps its cadence, since the head shows only one night, and the server's time goes there.
+ */
+function RaidMeta({ facts, first, weekly, zone, realm }: { facts: ReactNode[]; first: RaidNight; weekly: boolean; zone: string; realm: string }) {
+  const server = serverTime(realm, zone, first.start, first.end);
+  const serverPart = server && <span className="raid-when-server">{server} server time</span>;
+  return (
+    <>
+      <p className="team-size raid-meta">
+        {[...facts, !weekly && serverPart].filter(Boolean).map((fact, i) => (
+          <Fragment key={i}>
+            {i > 0 && '\u00a0· '}
+            {fact}
+          </Fragment>
+        ))}
+      </p>
+      {weekly && (
+        <p className="raid-when">
+          {nightWhen(first.start, first.end, weekly, zone)}
+          {serverPart && (
+            <>
+              {'\u00a0· '}
+              {serverPart}
+            </>
+          )}
+        </p>
+      )}
+    </>
+  );
 }
 
 function downloadIcs(poll: Poll, title: string, of: RaidOf) {
@@ -250,17 +282,17 @@ function RaidCard({
   onState: (state: PollState) => void;
   children: (pick: NightPick) => ReactNode;
 }) {
-  const { owner, raid, seats: team } = of;
+  const { owner, seats: team } = of;
   const bodyId = useId();
-  const absences = useContext(AbsencesContext);
   const [picked, setPicked] = useState<string | null>(initialNight ?? null);
   const sending = useState(false);
   const nights = nightsOf(poll, of, Date.now(), of.mode === 'weekly' ? 4 : 1);
   const night = (picked ? nights.find((n) => n.night === picked) : null) ?? nights.find((n) => !n.off) ?? nights[0] ?? first;
   const key = eventKey(owner, night.night);
-  const seated = roster(state.people, state.signups[key], raid, team, poll, { night: night.night, of: absences }).seating
-    .seated.length;
+  const { seating } = useRoster(poll, state, of, night.night);
+  const seated = seating.seated.length;
   const size = team ? team.size : poll.size;
+  const need = size ? needs(seating) : '';
 
   // An answer from a closed card that still leaves a role or a character to choose opens it.
   const answered = (next: PollState) => {
@@ -297,7 +329,13 @@ function RaidCard({
           <h3 onClick={() => onOpen(!open)}>{title}</h3>
           <p className="raid-summary">
             {nightWhen(night.start, night.end, false, zone)}
-            {!night.off && ` · ${size ? `${seated}/${size}` : `${seated} coming`}`}
+            {!night.off && `\u00a0· ${size ? `${seated}/${size}` : `${seated} coming`}`}
+            {!night.off && need && (
+              <>
+                <span className="raid-needs-dot">{'\u00a0· '}</span>
+                <span className="raid-needs">{need}</span>
+              </>
+            )}
           </p>
         </div>
         {night.off ? (
@@ -362,7 +400,6 @@ function ScheduledRaidCard({
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState('');
   const weekly = of.mode === 'weekly';
-  const server = serverTime(poll.realm, zone, first.start, first.end);
 
   const saveRaid = async (next: Parameters<typeof api.lockRaid>[2] | null) => {
     if (!admin) return;
@@ -395,15 +432,17 @@ function ScheduledRaidCard({
     >
       {({ night, nights, onPick, sending }) => (
         <>
-          <p className="team-size">
-            {sizeLine({ size: team ? team.size : poll.size, makeup: team ? team.makeup : poll.makeup })}
-            {weekly && ' · weekly'}
-            {team ? (team.closed ? <span className="team-only"> · team only</span> : ` · for ${team.name}`) : ' · guild raid'}
-          </p>
-          <p className="raid-when">
-            {nightWhen(first.start, first.end, weekly, zone)} <span className="muted">{zonePlace(zone)} time</span>
-            {server && <span className="muted"> ({server} server)</span>}
-          </p>
+          <RaidMeta
+            facts={[
+              sizeLine({ size: team ? team.size : poll.size, makeup: team ? team.makeup : poll.makeup }),
+              weekly && 'weekly',
+              team ? team.closed ? <span className="team-only">team only</span> : `for ${team.name}` : 'guild raid',
+            ]}
+            first={first}
+            weekly={weekly}
+            zone={zone}
+            realm={poll.realm}
+          />
           <EventPanel
             poll={poll}
             state={state}
@@ -510,7 +549,6 @@ function EventCard({
   const [error, setError] = useState('');
   const [copied, copy] = useCopied();
   const weekly = o.repeat === 'weekly';
-  const server = serverTime(poll.realm, zone, first.start, first.end);
   const teams = of.teams && of.teams.length > 0 ? of.teams : of.team ? [of.team] : [];
   const teamLabel =
     teams.length === 0
@@ -575,20 +613,19 @@ function EventCard({
     >
       {({ night, nights, onPick, sending }) => (
         <>
-          <p className="team-size">
-            {sizeLine(o)}
-            {weekly && ' · weekly'}
-            {` · ${teamLabel}`}
-            {of.seats?.closed && <span className="team-only"> · team only</span>}
-          </p>
-          <p className="raid-when">
-            {/* The head already says a one-off's date. */}
-            {weekly ? nightWhen(first.start, first.end, weekly, zone) : formatRange(first.start, first.end, zone)}{' '}
-            <span className="muted">{zonePlace(zone)} time</span>
-            {server && ' '}
-            {server && <span className="muted raid-when-server">({server} server)</span>}
-            {o.off && <span className="raid-off"> called off</span>}
-          </p>
+          <RaidMeta
+            facts={[
+              sizeLine(o),
+              weekly && 'weekly',
+              teamLabel,
+              of.seats?.closed && <span className="team-only">team only</span>,
+              o.off && <span className="raid-off">called off</span>,
+            ]}
+            first={first}
+            weekly={weekly}
+            zone={zone}
+            realm={poll.realm}
+          />
           {o.note && <p className="poll-notes">{o.note}</p>}
           <EventPanel
             poll={poll}

@@ -356,36 +356,23 @@ function TeamCard({
         <p className="empty">No one picked yet.</p>
       ) : (
         <>
-          <div className="team-role-summary" aria-hidden="true">
-            {ROLES.map((role) => {
-              const count = grouped.get(role)?.length ?? 0;
-              const target = want && role in want ? want[role as keyof typeof want] : undefined;
-              const short = target !== undefined && count < target;
-              return (
-                <span key={role} className={short ? 'team-role-short' : undefined}>
-                  {ROLE_TITLES[role].toLowerCase()} {count}
-                  {target !== undefined && target > 0 ? `/${target}` : ''}
-                </span>
-              );
-            })}
-          </div>
           <div className="team-roles" data-wide-dps={wideDps || undefined}>
             {roleCols.map((role) => {
               const list = grouped.get(role) ?? [];
               const target = want && role in want ? want[role as keyof typeof want] : undefined;
+              const short = target !== undefined && list.length < target;
               return (
-                <div key={role} className="team-role-col" data-role={role} data-empty={list.length === 0 || undefined}>
+                // On a phone an empty column is left out, unless it's short: then its heading says so.
+                <div key={role} className="team-role-col" data-role={role} data-empty={(list.length === 0 && !short) || undefined}>
                   <h4 className="team-role-head">
                     <RoleIcon role={role} />
                     <span>{ROLE_TITLES[role] ?? role}</span>
-                    <span className="team-role-count">
+                    <span className={short ? 'team-role-count team-role-short' : 'team-role-count'}>
                       {list.length}
                       {target !== undefined && target > 0 ? `/${target}` : ''}
                     </span>
                   </h4>
-                  {list.length === 0 ? (
-                    <p className="team-role-empty">—</p>
-                  ) : (
+                  {list.length > 0 && (
                     <ul className="team-roster">
                       {list.map((p) => {
                         const flex = flexRoles(p, role);

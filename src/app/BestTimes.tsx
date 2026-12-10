@@ -190,14 +190,23 @@ export function BestTimes({
                     />
                   )}
                   {c.missing.length > 0 && (
-                    <p className="best-missing">
-                      Not free: {names(c.missing, nameOf)}.
-                      {g.list.length === 1 &&
-                        c.partly.length > 0 &&
-                        ` ${c.partly
-                          .map((p) => `${nameOf(p.id)} can make ${formatDuration(p.slots * poll.slot)} of it`)
-                          .join('; ')}.`}
-                    </p>
+                    <div className="best-missing">
+                      <p className="event-line">
+                        <span className="event-role">not free</span>
+                        <span>{names(c.missing, nameOf)}</span>
+                      </p>
+                      {g.list.length === 1 && c.partly.length > 0 && (
+                        <p className="event-line">
+                          <span className="event-role">part of it</span>
+                          <span>
+                            {c.partly
+                              // A name and how long stay on one line together.
+                              .map((p) => `${nameOf(p.id)}\u00a0${formatDuration(p.slots * poll.slot).replace(' ', '\u00a0')}`)
+                              .join(', ')}
+                          </span>
+                        </p>
+                      )}
+                    </div>
                   )}
                   {occurrences.length > 0 && (
                     <div className="best-actions">
