@@ -2003,6 +2003,17 @@ try {
     await only60.click();
     assert.equal(await only60.getAttribute('aria-pressed'), 'false');
     assert.equal(await bigDesk.locator('.people-list li[data-out]').count(), 0);
+    // Asking before removing someone leaves their name its width: the question goes under it.
+    const ask = row.locator('.person-actions > .text-button');
+    assert.equal(await ask.count(), 1, 'an organizer can remove someone');
+    {
+      const wide = (await row.locator('.person-name').boundingBox()).width;
+      await ask.click();
+      await row.locator('.confirm').waitFor();
+      const asked = await row.locator('.person-name').boundingBox();
+      assert.ok(asked.width >= wide && asked.height < 30, `the name keeps its line while asked (${asked.width}x${asked.height})`);
+      await row.locator('.confirm button', { hasText: 'keep' }).click();
+    }
     assert.deepEqual(writes, [], 'showing, requiring and leaving out stay in this browser');
     bigDesk.off('request', count);
     await shot(bigDesk, '15-quiet-people-desk');

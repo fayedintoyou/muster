@@ -239,7 +239,7 @@ function inPage() {
   if (innerWidth <= 390) {
     // A raid's title opens its card too: the title block where it is one, its name where the block is unboxed.
     const titles = [...document.querySelectorAll('.raid-title')].map((t) => (t.getBoundingClientRect().height ? t : t.querySelector('h3')));
-    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle'), ...titles]) {
+    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle'), ...titles]) {
       const r = el.getBoundingClientRect();
       if (shown(el) && r.height && r.height < 43.95) add('tap', el, el.textContent || el.tagName, `${r.height.toFixed(1)}px tall`);
     }
@@ -340,13 +340,24 @@ export async function renderedContrast(page, locator) {
           return sum + k * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
         }, 0);
       const scale = width / runs.width;
-      // Pixels the text changed, by run; ::before and ::after marks belong to no text node and are judged together.
-      const byRun = [...runs.runs.map(() => []), []];
+      // Pixels the text changed, by run. A pixel outside every run (a ::before mark, an italic's overhang) goes
+      // to the run it is nearest: alone, a thin mark's soft edges would be judged as if they were its colour.
+      const byRun = runs.runs.map(() => []);
+      const far = ([l, t, r, bottom], x, y) => Math.hypot(Math.max(l - x, 0, x - r), Math.max(t - y, 0, y - bottom));
+      const nearest = (x, y) => {
+        let [best, least] = [0, Infinity];
+        runs.runs.forEach((rects, n) => {
+          const d = Math.min(...rects.map((rect) => far(rect, x, y)));
+          if (d < least) [best, least] = [n, d];
+        });
+        return best;
+      };
+      if (!byRun.length) byRun.push([]);
       for (let i = 0; i < a.length; i += 4) {
         if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) < 12) continue;
         const [x, y] = [((i / 4) % width) / scale, Math.floor(i / 4 / width) / scale];
         let run = runs.runs.findIndex((rects) => rects.some(([l, t, r, bottom]) => x >= l - 1 && x <= r + 1 && y >= t - 1 && y <= bottom + 1));
-        if (run < 0) run = runs.runs.length;
+        if (run < 0) run = nearest(x, y);
         const [hi, lo] = [lum(a, i), lum(b, i)].sort((p, q) => q - p);
         byRun[run].push((hi + 0.05) / (lo + 0.05));
       }

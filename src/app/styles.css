@@ -1075,6 +1075,13 @@ button.row-head:hover { color: var(--lamp); }
 .with-you[data-none] { color: var(--accent); }
 .person-actions { grid-area: actions; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; justify-content: flex-end; }
 .confirm { display: inline-flex; gap: 0.6rem; }
+/* Asking "remove Bramble Oakhart · keep" needs the row's width, so it goes under the name. */
+.people-list li:has(.confirm) { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'name' 'meta' 'note' 'actions'; }
+.people-list li:has(.confirm) .person-actions { justify-content: flex-start; padding: 0.35rem 0 0 1.7rem; }
+.confirm { flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .people-filter .toggle { min-height: 2.75rem; }
+}
 /* On the narrowest phones a person's buttons go under their name, which would otherwise be squeezed. */
 @media (max-width: 360px) {
   .people-list li { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'name' 'meta' 'note' 'actions'; }
