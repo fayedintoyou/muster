@@ -289,7 +289,7 @@ export function EventPanel({
         {now?.alt && <span className="muted"> ({p!.name}’s alt)</span>}
         {now?.changed && <span className="muted"> {classLabel(now.cls, now.specs)}</span>}
         {id === me?.id && <span className="muted"> (you)</span>}
-        {p?.level60 === false && <span className="muted"> levelling</span>}
+        {p?.level60 === false && <span className="levelling"> levelling</span>}
         {s?.status === 'late' && <span className="muted"> {s.late} min late</span>}
         {team && !members.has(id) && <span className="muted"> guild</span>}
         {s?.note && <span className="signup-note"> — {s.note}</span>}
@@ -318,6 +318,17 @@ export function EventPanel({
     'if needed': 'free if needed',
     busy: 'not usually free',
   };
+  // A row where someone left a note lists one person to a line, so each note is plainly theirs.
+  const noted = (ids: string[]) => ids.some((id) => signup(id)?.note) || undefined;
+  const usuallyFreeCount = r.unanswered.filter((x) => x.usually === 'free').length;
+  const buckets = (['free', 'if needed', 'busy'] as const)
+    .map((u) => [u, r.unanswered.filter((x) => x.usually === u)] as const)
+    .filter(([, list]) => list.length > 0)
+    .map(([u, list]) => (
+      <span key={u} className="event-bucket">
+        {list.map((x) => byId.get(x.id)?.name).join(', ')} <span className="muted">({groups[u]})</span>
+      </span>
+    ));
 
   return (
     <div className="event">
@@ -392,11 +403,13 @@ export function EventPanel({
                 return (
                   <li key={role}>
                     <span className="event-role">{role}</span>
-                    {seated.map((s) => (
-                      <span key={s.id} className="event-person">
-                        {name(s.id)} {moveButton(s.id, true)}
-                      </span>
-                    ))}
+                    <span className="event-people">
+                      {seated.map((s) => (
+                        <span key={s.id} className="event-person">
+                          {name(s.id)} {moveButton(s.id, true)}
+                        </span>
+                      ))}
+                    </span>
                   </li>
                 );
               })}
@@ -405,56 +418,68 @@ export function EventPanel({
           {r.standby.length > 0 && (
             <p className="event-line">
               <span className="event-role">standby</span>
-              {r.standby.map((id) => (
-                <span key={id} className="event-person">
-                  {name(id)} {moveButton(id, false)}
-                </span>
-              ))}
+              <span className="event-people" data-list={noted(r.standby)}>
+                {r.standby.map((id) => (
+                  <span key={id} className="event-person">
+                    {name(id)} {moveButton(id, false)}
+                  </span>
+                ))}
+              </span>
             </p>
           )}
           {r.tentative.length > 0 && (
             <p className="event-line">
               <span className="event-role">maybe</span>
-              {r.tentative.map((id) => (
-                <span key={id} className="event-person">
-                  {name(id)}
-                </span>
-              ))}
+              <span className="event-people" data-list={noted(r.tentative)}>
+                {r.tentative.map((id) => (
+                  <span key={id} className="event-person">
+                    {name(id)}
+                  </span>
+                ))}
+              </span>
             </p>
           )}
           {r.out.length > 0 && (
             <p className="event-line">
               <span className="event-role">out</span>
-              {r.out.map((id) => (
-                <span key={id} className="event-person">
-                  {name(id)}
-                </span>
-              ))}
+              <span className="event-people" data-list={noted(r.out)}>
+                {r.out.map((id) => (
+                  <span key={id} className="event-person">
+                    {name(id)}
+                  </span>
+                ))}
+              </span>
             </p>
           )}
           {r.away.length > 0 && (
             <p className="event-line">
               <span className="event-role">away</span>
-              {r.away.map((a) => (
-                <span key={a.id} className="event-person">
-                  {name(a.id)}
-                  {a.note && <span className="muted">{a.note}</span>}
-                </span>
-              ))}
-            </p>
-          )}
-          {r.unanswered.length > 0 && (
-            <p className="event-line event-quiet">
-              <span className="event-role">not answered</span>
-              {(['free', 'if needed', 'busy'] as const)
-                .map((u) => [u, r.unanswered.filter((x) => x.usually === u)] as const)
-                .filter(([, list]) => list.length > 0)
-                .map(([u, list]) => (
-                  <span key={u} className="event-person">
-                    {list.map((x) => byId.get(x.id)?.name).join(', ')} <span className="muted">({groups[u]})</span>
+              <span className="event-people" data-list={r.away.some((a) => a.note) || undefined}>
+                {r.away.map((a) => (
+                  <span key={a.id} className="event-person">
+                    {name(a.id)}
+                    {a.note && <span className="muted">{a.note}</span>}
                   </span>
                 ))}
+              </span>
             </p>
+          )}
+          {r.unanswered.length > 5 ? (
+            // A guild's worth of names is folded to a count, and each night starts folded.
+            <details key={`unanswered ${night.night}`} className="event-quiet event-quiet-details">
+              <summary>
+                not answered ({r.unanswered.length}
+                {usuallyFreeCount > 0 && ` · ${usuallyFreeCount} usually free`})
+              </summary>
+              <div className="event-people">{buckets}</div>
+            </details>
+          ) : (
+            r.unanswered.length > 0 && (
+              <p className="event-line event-quiet">
+                <span className="event-role">not answered</span>
+                <span className="event-people">{buckets}</span>
+              </p>
+            )
           )}
           {r.seating.seated.length > 0 &&
             (placedCount > 0 ? (

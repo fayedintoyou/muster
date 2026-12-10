@@ -170,16 +170,18 @@ export function Groups({
       {(unplaced.length > 0 || picked) && (
         <p className="event-line groups-unplaced" {...dropOn(() => ({ group: null }))}>
           <span className="event-role">unplaced</span>
-          {unplaced.map((id) => (
-            <span key={id} className="event-person">
-              {person(id)}
-            </span>
-          ))}
-          {picked && groups.some((g) => g.includes(picked)) && (
-            <button type="button" className="text-button" disabled={busy} onClick={() => move(picked, { group: null })}>
-              take {byId.get(picked)?.name ?? 'them'} out
-            </button>
-          )}
+          <span className="event-people">
+            {unplaced.map((id) => (
+              <span key={id} className="event-person">
+                {person(id)}
+              </span>
+            ))}
+            {picked && groups.some((g) => g.includes(picked)) && (
+              <button type="button" className="text-button" disabled={busy} onClick={() => move(picked, { group: null })}>
+                take {byId.get(picked)?.name ?? 'them'} out
+              </button>
+            )}
+          </span>
         </p>
       )}
       {admin && (

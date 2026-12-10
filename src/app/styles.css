@@ -1398,29 +1398,46 @@ button.row-head:hover { color: var(--lamp); }
 .signup select { width: auto; max-width: 100%; min-width: 8rem; min-height: 1.9rem; padding: 0.1rem 1.7rem 0.1rem 0.4rem; text-overflow: ellipsis; font-size: var(--text-field); }
 .raid-line .signup { margin-left: 0.25rem; }
 
-.event { margin-top: 1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; max-width: 46rem; }
+.event { margin-top: 1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
 .event-nights { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .event-me { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
 .event-count { margin: 0.2rem 0 0; font-size: var(--text); color: var(--ink); }
 .event-roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+/* The row's label has a column to itself, so names that wrap stay beside it. */
 .event-roster li, .event-line {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
   align-items: baseline;
-  gap: 0.2rem 1rem;
+  gap: 0.25rem 1rem;
   margin: 0;
   font-size: var(--text-m);
 }
 .event-role {
-  flex: 0 0 6.5rem;
   font-size: var(--text-m);
   /* The row's label steps back; the names beside it are what is read. */
   color: var(--muted);
 }
-.event-person { display: inline-flex; align-items: baseline; gap: 0.4rem; }
+/* More room between people than between a name and its own button. */
+.event-people { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 1.35rem; min-width: 0; }
+.event-people[data-list] { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 0.3rem; }
+.event-person { display: inline-flex; align-items: baseline; gap: 0.35rem; min-width: 0; max-width: 100%; }
+/* Beside every seated name: quiet, so the names lead. */
+.event-person .text-button {
+  flex: none;
+  color: var(--muted);
+  text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent);
+  font-size: var(--text-s);
+}
+.event-person .text-button:hover { color: var(--lamp); text-decoration-color: var(--lamp); }
+.event-bucket { display: block; flex-basis: 100%; }
 .roster-name { color: var(--class, var(--ink)); }
 .roster-name .muted { font-size: var(--text-s); }
 .event-quiet { color: var(--ink); }
+.event-quiet-details { font-size: var(--text-m); }
+.event-quiet-details summary { cursor: pointer; }
+.event-quiet-details summary:hover { color: var(--lamp); }
+/* Opened, the names line up with the rows above. */
+.event-quiet-details .event-people { margin-top: 0.35rem; padding-left: 7.5rem; }
 .event-away { color: var(--moon); font-size: var(--text-m); }
 .event-details { margin-top: 0.75rem; }
 .event-details summary {
@@ -1430,7 +1447,8 @@ button.row-head:hover { color: var(--lamp); }
 }
 .event-details summary:hover { color: var(--lamp); }
 @media (max-width: 560px) {
-  .event-role { flex-basis: 100%; }
+  .event-roster li, .event-line { grid-template-columns: minmax(0, 1fr); }
+  .event-quiet-details .event-people { padding-left: 0; }
 }
 
 /* ---------- One card per raid: a head that's always there, a body that opens ---------- */
@@ -1473,6 +1491,8 @@ button.row-head:hover { color: var(--lamp); }
 .raid-body .team-size + .raid-when { margin-top: 0.2rem; }
 /* Under the head's name, the full time line steps down from the size it has on its own. */
 .raid-body .raid-when { font-size: var(--text-l); }
+/* A narrow phone breaks before the server time, not inside it. */
+.raid-when-server { white-space: nowrap; }
 /* In the head: buttons and how late on one row, and an answer that didn't save said under the buttons,
    without widening their column. */
 .raid-answer .signup { display: grid; grid-template-columns: auto; grid-auto-columns: auto; align-items: center; gap: 0.25rem 0.4rem; }
@@ -1555,19 +1575,22 @@ button.row-head:hover { color: var(--lamp); }
 .groups-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 1rem; margin: 0; font-size: var(--text-m); }
 .group-grid {
   list-style: none;
-  margin: 0;
+  margin: 0 0 -0.5rem; /* the last line of groups' own spacing */
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
-  gap: 0.5rem 0.9rem;
+  /* auto-fit: a 10's two groups share the card, with no empty columns beside them. */
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: 0 0.9rem;
 }
 /* An open column under a rule, inside the raid's card; all of it takes a drop. */
-.group { display: grid; align-content: start; gap: 0.2rem; padding: 0.45rem 0.25rem 0.4rem; border: 0; border-top: 1px solid var(--line-strong); border-radius: 0; background: transparent; }
+/* Name and five places on rows shared across the line, so side by side they start level. */
+.group { display: grid; grid-row: span 6; grid-template-rows: subgrid; row-gap: 0.2rem; margin-bottom: 0.5rem; padding: 0.45rem 0.25rem 0.4rem; border: 0; border-top: 1px solid var(--line-strong); border-radius: 0; background: transparent; }
 .group-name {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.5rem;
+  align-content: start;
+  align-items: baseline;
+  gap: 0 0.75rem;
   font-size: var(--text-m);
   color: var(--ink);
   font-weight: 500;
@@ -1578,7 +1601,8 @@ button.row-head:hover { color: var(--lamp); }
   flex: 1;
   display: grid;
   justify-items: start;
-  align-content: center;
+  /* From the top, so names stay level with the group beside when one of them takes two lines. */
+  align-content: start;
   gap: 0.05rem;
   min-width: 0;
   padding: 0.15rem 0.35rem;
@@ -1608,7 +1632,6 @@ button.group-person:disabled { cursor: progress; }
   font-size: var(--text-m);
   cursor: pointer;
 }
-.groups-unplaced { align-items: center; }
 .groups-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1.2rem; margin: 0; font-size: var(--text-m); }
 .best-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 1.1rem; }
 .event-picked-avail { margin: 0.5rem 0 0; font-size: var(--text-m); color: var(--ink); }
@@ -1639,4 +1662,7 @@ button.group-person:disabled { cursor: progress; }
 .event-suggest-stats strong { color: var(--lamp-hot); font-weight: 500; }
 @media (max-width: 560px) {
   .group-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 359px) {
+  .group-grid { grid-template-columns: minmax(0, 1fr); }
 }
