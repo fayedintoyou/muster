@@ -28,6 +28,9 @@ npm run deploy:preview     # https://muster-preview.fayelore.workers.dev
 It has its own Durable Objects, so its polls are separate from the live ones, and its links only work
 there. CI doesn't deploy it: it's one shared address, so the last branch deployed wins.
 
+To have something to look at there, `node scripts/seed-preview.mjs` makes a made-up guild (the one the
+e2e run uses, `e2e/guild.mjs`) and prints a member link and an organizer link.
+
 Unlike the room and lineage, which are private and run on the Mac's self-hosted runners, muster is a
 public repository, so its jobs run on GitHub's own machines: free for public repositories, and they
 never run a stranger's pull request on the Mac. Secrets aren't given to pull requests.

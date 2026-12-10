@@ -1,7 +1,9 @@
 // Checks that what's on screen can be read, at the page's own width and then at each of WIDTHS: Fraunces
 // everywhere but the grids' day and time labels and the share link, nothing under 14px (12px on those
 // labels), no transformed case, 4.5:1 contrast against what's painted behind (3:1 for something switched
-// off), nothing sideways or cut off, and the rows that must stay on one line staying on one.
+// off), nothing sideways or cut off, and the rows that must stay on one line staying on one. At phone
+// widths, everything tapped in a raid card, and the pills in the people list, is at least 44px tall.
+// `renderedContrast` reads a piece of text's contrast off the screen's own pixels.
 // run.mjs and bot.mjs call `typeCheck` wherever they take a screenshot; `typeReport` fails the run on
 // anything found. With TYPE_REPORT=<file.json> it writes what it found there instead of failing.
 
@@ -165,6 +167,7 @@ function inPage() {
     }
     if (el.matches('button, a, .chip, .col-head, .row-head, .door, .share-link') && el.clientWidth) {
       for (const child of [el, ...el.querySelectorAll('span, strong')]) {
+        if (child.closest('.visually-hidden')) continue; // never painted
         for (const node of child.childNodes) {
           if (node.nodeType !== 3 || !node.data.trim() || !shown(child)) continue;
           const range = document.createRange();
@@ -233,6 +236,14 @@ function inPage() {
     const key = `${el.tagName.toLowerCase()}.${el.getAttribute('class') ?? ''} ${el.id} ${label.slice(0, 40)}`;
     taps[key] = Math.min(taps[key] ?? Infinity, Math.round(r.height * 10) / 10);
   }
+  if (innerWidth <= 390) {
+    // A raid's title opens its card too: the title block where it is one, its name where the block is unboxed.
+    const titles = [...document.querySelectorAll('.raid-title')].map((t) => (t.getBoundingClientRect().height ? t : t.querySelector('h3')));
+    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle'), ...titles]) {
+      const r = el.getBoundingClientRect();
+      if (shown(el) && r.height && r.height < 43.95) add('tap', el, el.textContent || el.tagName, `${r.height.toFixed(1)}px tall`);
+    }
+  }
   return { out, taps };
 }
 
@@ -261,6 +272,8 @@ export async function typeCheck(page, screen) {
       .filter((e) => e.scrollTop || e.scrollLeft)
       .map((e) => [e, e.scrollLeft, e.scrollTop]);
   });
+  // The screen at rest: a pointer left lying on the grid would be pointing at something at some width.
+  await page.mouse.move(0, 0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await measure(page, screen, size.width);
   for (const width of WIDTHS.filter((w) => w !== size.width)) {
@@ -274,6 +287,94 @@ export async function typeCheck(page, screen) {
     delete window.typeScroll;
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   });
+}
+
+/**
+ * The contrast a reader gets: the element is photographed with its text and without, and the pixels the text
+ * changed are compared with what was behind them. The core of the strokes is what counts, not their soft
+ * edges, so it's the ratio near the top of them.
+ */
+export async function renderedContrast(page, locator) {
+  await locator.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
+  const photo = async () => (await locator.screenshot({ animations: 'disabled' })).toString('base64');
+  // Each run of text styled on its own (a name, the muted words after it) is judged alone: the answer is the
+  // hardest one to read, so bright words can't carry dim ones beside them.
+  const runs = await locator.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const out = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.data.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()].map((r) => [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top]);
+      if (rects.length) out.push(rects);
+    }
+    // A ::before or ::after mark painted like its element's own text is part of that run. One painted
+    // differently is read on its own, so a bright mark can't carry dim words, nor bright words a dim mark.
+    const marks = [el, ...el.querySelectorAll('*')].flatMap((e) =>
+      ['::before', '::after'].map((which) => [getComputedStyle(e, which), getComputedStyle(e)]).filter(([mark]) => !['none', 'normal', '""'].includes(mark.content)),
+    );
+    const alike = marks.every(([mark, own]) => mark.color === own.color && mark.opacity === '1');
+    return { runs: out, width: box.width, alike };
+  });
+  const painted = await photo();
+  const hide = await page.addStyleTag({
+    content: '[data-bare], [data-bare] *, [data-bare]::before, [data-bare]::after, [data-bare] *::before, [data-bare] *::after { color: transparent !important; text-decoration-color: transparent !important; transition: none !important; }',
+  });
+  await locator.evaluate((el) => (el.dataset.bare = ''));
+  const bare = await photo();
+  await locator.evaluate((el) => delete el.dataset.bare);
+  await hide.evaluate((e) => e.remove());
+  return page.evaluate(
+    async ([first, second, runs]) => {
+      let width = 0;
+      const [a, b] = await Promise.all(
+        [first, second].map(async (data) => {
+          const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+          const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+          width = image.width;
+          const canvas = new OffscreenCanvas(image.width, image.height);
+          const context = canvas.getContext('2d');
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, image.width, image.height).data;
+        }),
+      );
+      const lum = (d, i) =>
+        [0.2126, 0.7152, 0.0722].reduce((sum, k, j) => {
+          const v = d[i + j] / 255;
+          return sum + k * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        }, 0);
+      const scale = width / runs.width;
+      // Pixels the text changed, by run. A pixel outside every run (a mark painted like its text, an italic's
+      // overhang) goes to the run it is nearest: alone, a thin mark's soft edges would be judged as if they
+      // were its colour. Where a mark is painted differently from its text, those pixels are judged apart.
+      const byRun = [...runs.runs.map(() => []), []];
+      const far = ([l, t, r, bottom], x, y) => Math.hypot(Math.max(l - x, 0, x - r), Math.max(t - y, 0, y - bottom));
+      const nearest = (x, y) => {
+        let [best, least] = [0, Infinity];
+        runs.runs.forEach((rects, n) => {
+          const d = Math.min(...rects.map((rect) => far(rect, x, y)));
+          if (d < least) [best, least] = [n, d];
+        });
+        return best;
+      };
+
+      for (let i = 0; i < a.length; i += 4) {
+        if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) < 12) continue;
+        const [x, y] = [((i / 4) % width) / scale, Math.floor(i / 4 / width) / scale];
+        let run = runs.runs.findIndex((rects) => rects.some(([l, t, r, bottom]) => x >= l - 1 && x <= r + 1 && y >= t - 1 && y <= bottom + 1));
+        if (run < 0) run = runs.alike && runs.runs.length ? nearest(x, y) : runs.runs.length;
+        const [hi, lo] = [lum(a, i), lum(b, i)].sort((p, q) => q - p);
+        byRun[run].push((hi + 0.05) / (lo + 0.05));
+      }
+      const tops = byRun
+        .filter((ratios) => ratios.length >= 12)
+        .map((ratios) => ratios.sort((p, q) => p - q)[Math.floor(ratios.length * 0.95)]);
+      return tops.length ? Math.min(...tops) : 0;
+    },
+    [painted, bare, runs],
+  );
 }
 
 export function typeReport(run) {

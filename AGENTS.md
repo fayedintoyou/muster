@@ -21,5 +21,6 @@
 - Controls come in three families, so an action never looks like a choice: buttons are filled blocks with
   corners (`.button`; `primary` is lamp-filled); choices are pills (`.chip`, `.toggle`) or pills in a
   recessed track (`.segmented`); links and quiet actions (`a`, `.text-button`) are underlined words with
-  no frame. No cards inside cards: nest with a rule or an open column.
+  no frame. A choice repeated on every row of a list is `.toggle.quiet`: muted words whose frame shows on
+  hover, focus and when on. No cards inside cards: nest with a rule or an open column.
 - Dependencies earn their way in; add one only when a change needs it.

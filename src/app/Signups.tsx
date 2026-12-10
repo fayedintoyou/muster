@@ -5,6 +5,7 @@ import type { RaidNight } from '../core/raid';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
 import { LATE_STEPS, SIGNUP_NOTE_MAX, type Move, type Signup, type SignupStatus, type Usually, eventKey, playing, roster } from '../core/signup';
+import type { Seating } from '../core/seating';
 import { ROLES, classLabel, rolesFor, specsFor } from '../core/classes';
 import { api } from './api';
 import { classStyle } from './ClassPicker';
@@ -18,6 +19,21 @@ import { Groups } from './Groups';
 type Auth = { token?: string; admin?: string };
 
 const LABELS: Record<SignupStatus, string> = { in: 'in', late: 'late', tentative: 'maybe', out: 'out' };
+
+/** One night's roster, dated absences counted: the card's head and the panel under it read the same one. */
+export function useRoster(poll: Poll, state: PollState, of: RaidOf, night: string) {
+  const absences = useContext(AbsencesContext);
+  return roster(state.people, state.signups[eventKey(of.owner, night)], of.raid, of.seats, poll, { night, of: absences });
+}
+
+/** "needs 1 tank, 3 healers, 1 dps" while seats are short, else nothing. */
+export function needs(seating: Seating): string {
+  const short = Object.entries(seating.want)
+    .map(([role, n]) => [role, n - (seating.filled[role] ?? 0)] as const)
+    .filter(([, n]) => n > 0);
+  if (short.length === 0) return '';
+  return `needs ${short.map(([role, n]) => (role === 'dps' ? `${n} dps` : plural(n, role))).join(', ')}`;
+}
 
 function nightLabel(instant: number, zone: string): string {
   const t = localTime(instant, zone);
@@ -255,13 +271,14 @@ export function EventPanel({
   renderFooter?: (night: RaidNight) => ReactNode;
   onState: (state: PollState) => void;
 }) {
-  const { owner, raid, seats: team } = of;
+  const { owner, seats: team } = of;
   const [error, setError] = useState('');
-  const absences = useContext(AbsencesContext);
+  // Which nights have their seat controls showing: off until the organizer asks, and kept through refreshes.
+  const [seatsOpen, setSeatsOpen] = useState<Record<string, boolean>>({});
+  const editing = Boolean(seatsOpen[night.night]);
   const event = state.signups[eventKey(owner, night.night)];
-  const people = state.people;
-  const byId = new Map(people.map((p) => [p.id, p]));
-  const r = roster(people, event, raid, team, poll, { night: night.night, of: absences });
+  const byId = new Map(state.people.map((p) => [p.id, p]));
+  const r = useRoster(poll, state, of, night.night);
   const meAway = me && r.away.find((a) => a.id === me.id);
   const members = new Set(team?.members ?? []);
   const moves = event?.moves ?? {};
@@ -289,29 +306,45 @@ export function EventPanel({
         {now?.alt && <span className="muted"> ({p!.name}’s alt)</span>}
         {now?.changed && <span className="muted"> {classLabel(now.cls, now.specs)}</span>}
         {id === me?.id && <span className="muted"> (you)</span>}
-        {p?.level60 === false && <span className="levelling"> levelling</span>}
+        {p?.level60 === false && (
+          <>
+            {' '}
+            <span className="levelling">levelling</span>
+          </>
+        )}
         {s?.status === 'late' && <span className="muted"> {s.late} min late</span>}
         {team && !members.has(id) && <span className="muted"> guild</span>}
-        {s?.note && <span className="signup-note"> — {s.note}</span>}
+        {s?.note && (
+          <>
+            {' '}
+            <span className="signup-note">{s.note}</span>
+          </>
+        )}
       </span>
     );
   };
-  const moveButton = (id: string, seated: boolean) =>
-    auth.admin &&
-    (moves[id] ? (
+  // Beside a seated or standby name: the action while seats are being edited; otherwise, for someone the
+  // organizer has moved, a word that says so.
+  const seatControl = (id: string, seated: boolean) => {
+    if (!auth.admin) return null;
+    const moved = moves[id];
+    if (!editing) {
+      if (!moved) return null;
+      const word = moved === 'bench' ? 'benched' : seated ? 'seated by hand' : 'moved by hand';
+      return <span className="muted seat-moved">{word}</span>;
+    }
+    return moved ? (
       <button type="button" className="text-button" onClick={() => void move(id, null)}>
-        undo {moves[id]}
+        undo {moved}
       </button>
     ) : (
       <button type="button" className="text-button" onClick={() => void move(id, seated ? 'bench' : 'seat')}>
         {seated ? 'bench' : 'seat'}
       </button>
-    ));
+    );
+  };
 
   const size = team ? team.size : poll.size;
-  const short = Object.entries(r.seating.want)
-    .map(([role, n]) => [role, n - (r.seating.filled[role] ?? 0)] as const)
-    .filter(([, n]) => n > 0);
   const roles = [...ROLES, ...new Set(r.seating.seated.map((s) => s.role).filter((x) => !ROLES.includes(x)))];
   const groups: Record<Usually, string> = {
     free: 'usually free',
@@ -380,21 +413,21 @@ export function EventPanel({
             <button type="button" className="button small primary" onClick={onSignIn}>
               sign in to sign up
             </button>
-            <span className="muted">Sign in with Discord or add your name on the availability chart.</span>
           </div>
         )
       )}
       {!night.off && (
         <>
-          <p className="event-count">
-            {r.seating.seated.length}
-            {size > 0 && `/${size}`}{' '}
-            {size === 0
-              ? 'coming'
-              : short.length === 0
-                ? `fills the ${size}`
-                : `seated, needs ${short.map(([role, n]) => (role === 'dps' ? `${n} dps` : plural(n, role))).join(', ')}`}
-          </p>
+          {auth.admin && (r.seating.seated.length > 0 || r.standby.length > 0) && (
+            <button
+              type="button"
+              className="text-button event-seats"
+              aria-expanded={editing}
+              onClick={() => setSeatsOpen((open) => ({ ...open, [night.night]: !editing }))}
+            >
+              {editing ? 'done' : 'edit seats'}
+            </button>
+          )}
           {r.seating.seated.length > 0 && (
             <ul className="event-roster" aria-label="Seated">
               {roles.map((role) => {
@@ -406,7 +439,7 @@ export function EventPanel({
                     <span className="event-people">
                       {seated.map((s) => (
                         <span key={s.id} className="event-person">
-                          {name(s.id)} {moveButton(s.id, true)}
+                          {name(s.id)} {seatControl(s.id, true)}
                         </span>
                       ))}
                     </span>
@@ -421,7 +454,7 @@ export function EventPanel({
               <span className="event-people" data-list={noted(r.standby)}>
                 {r.standby.map((id) => (
                   <span key={id} className="event-person">
-                    {name(id)} {moveButton(id, false)}
+                    {name(id)} {seatControl(id, false)}
                   </span>
                 ))}
               </span>
@@ -432,7 +465,7 @@ export function EventPanel({
               <span className="event-role">maybe</span>
               <span className="event-people" data-list={noted(r.tentative)}>
                 {r.tentative.map((id) => (
-                  <span key={id} className="event-person">
+                  <span key={id} className="event-person" data-back>
                     {name(id)}
                   </span>
                 ))}
@@ -444,7 +477,7 @@ export function EventPanel({
               <span className="event-role">out</span>
               <span className="event-people" data-list={noted(r.out)}>
                 {r.out.map((id) => (
-                  <span key={id} className="event-person">
+                  <span key={id} className="event-person" data-back>
                     {name(id)}
                   </span>
                 ))}
@@ -456,9 +489,9 @@ export function EventPanel({
               <span className="event-role">away</span>
               <span className="event-people" data-list={r.away.some((a) => a.note) || undefined}>
                 {r.away.map((a) => (
-                  <span key={a.id} className="event-person">
+                  <span key={a.id} className="event-person" data-back>
                     {name(a.id)}
-                    {a.note && <span className="muted">{a.note}</span>}
+                    {a.note && <span className="signup-note">{a.note}</span>}
                   </span>
                 ))}
               </span>

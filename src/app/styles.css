@@ -3,7 +3,8 @@
 
    Controls come in three families, told apart by shape. A button does something: a filled block with
    corners. A choice is picked or switched: a pill, alone or in a recessed track. A link or quiet action
-   is underlined words with no frame. No card sits inside a card.
+   is underlined words with no frame. No card sits inside a card. A choice repeated down a list is a quiet
+   pill: muted words, framed when pointed at, focused or on.
 
    Type: everything read or tapped is Fraunces. Plex Mono is only for the day and time labels of the grids
    and for the share link, where figures should line up or be copied exactly. Nothing is smaller than
@@ -322,6 +323,21 @@ input[aria-invalid='true'] { border-color: var(--accent); }
 /* Moon, like the outline it draws on the grid. */
 .toggle[aria-pressed='true'] { border-color: var(--moon); color: var(--moon); background: var(--moon-soft); }
 .toggle:disabled { opacity: 0.5; cursor: default; }
+/* The same pill on every row of a long list: its frame waits until it's pointed at, focused or on, so the
+   names lead. Switched off is dim ink rather than faded, which would take it under 3:1. */
+.toggle.quiet:not([aria-pressed='true']) { color: var(--muted); border-color: transparent; }
+.toggle.quiet:not([aria-pressed='true']):not(:disabled):focus-visible { color: var(--ink); border-color: var(--brass); }
+@media (hover: hover) {
+  .toggle.quiet:not([aria-pressed='true']):not(:disabled):hover { color: var(--ink); border-color: var(--brass); }
+}
+.toggle.quiet:disabled { opacity: 1; color: var(--dim); }
+/* With no frames to keep apart, the pills sit closer and leave the name its room. */
+.person-actions .toggle.quiet { padding-inline: 0.45rem; }
+.person-actions:has(.toggle.quiet) { gap: 0.2rem; }
+.person-actions:has(.toggle.quiet) > :is(.text-button, .confirm) { margin-left: 0.35rem; }
+@media (pointer: coarse), (max-width: 720px) {
+  .toggle.quiet { min-height: 2.75rem; }
+}
 
 input, textarea, select {
   font: inherit;
@@ -413,8 +429,9 @@ option { background: var(--wall); color: var(--ink); }
 .zone-label text { paint-order: stroke; stroke: var(--wall-2); stroke-width: 0.24em; stroke-linejoin: round; }
 .zone-label[data-on] text { stroke: var(--lamp); }
 @media (max-width: 479px) { .zone-label { font-size: 46px; } }
-@media (max-width: 389px) { .zone-label { font-size: 50px; } }
-@media (max-width: 359px) { .zone-label { font-size: 58px; } }
+/* Pacific is the narrowest: as its type grows, its label shifts out over the coast, never over Mountain. */
+@media (max-width: 389px) { .zone-label { font-size: 50px; } .zone-label[data-zone='Pacific'] { transform: translateX(-10px); } }
+@media (max-width: 359px) { .zone-label { font-size: 58px; } .zone-label[data-zone='Pacific'] { transform: translateX(-30px); } }
 .zone-label[data-on] text { fill: var(--night); font-weight: 500; }
 .zone-others { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.75rem; }
 .zone-note { color: var(--muted); }
@@ -680,10 +697,20 @@ option { background: var(--wall); color: var(--ink); }
   /* Everyone: the grid, with who's free and the people beside it. */
   .panel-group { display: grid; grid-template-columns: minmax(0, 36rem) minmax(16rem, 24rem); gap: 3rem; align-items: start; }
   .panel-group > .empty { grid-column: 1 / -1; }
-  .group-side { position: sticky; top: 1.5rem; }
-  .group-side .slot-detail { min-height: 7.5rem; margin-top: 2.6rem; }
+  /* Level with the legend, which sits under the one-line trace hint: that hint's height, less its pull up,
+     plus its space below. Who's free takes the top of the column only while a time is pointed at or picked. */
+  .group-side { position: sticky; top: 1.5rem; margin-top: calc(var(--text-s) * 1.45 + 0.4rem); }
+  .group-side .sub-heading { margin-top: 0; }
+  /* Pointing at a time shows who's free over the top of the column, so nothing under it moves. A picked
+     time, which stays, takes room of its own and the people stay in reach below it. */
+  .group-side .slot-hold:not([data-picked]) { height: 0; }
+  .group-side .slot-detail { margin-top: 0; }
+  .group-side .slot-detail:not(:empty) { min-height: 7.5rem; padding-bottom: 0.5rem; }
+  .group-side .slot-hold:not([data-picked]) .slot-detail:not(:empty) { border-bottom: 1px solid var(--line-strong); }
+  .group-side .slot-hold[data-picked] { margin-bottom: 1rem; }
   /* Scrolled down a long list, who's free still shows at the top of the column. */
-  .group-side .slot-detail { position: sticky; top: 0; z-index: 1; background: var(--night); padding-bottom: 0.5rem; }
+  .group-side .slot-hold { position: sticky; top: 0; z-index: 1; }
+  .group-side .slot-detail { background: var(--night); }
   .best-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 2.5rem; max-width: 60rem; }
   .best-item { padding-inline: 0; }
 }
@@ -722,6 +749,7 @@ option { background: var(--wall); color: var(--ink); }
 .my-class { margin-top: 1.1rem; max-width: 34rem; }
 .my-class .class-picker .chip { min-height: 2.1rem; padding: 0.2rem 0.7rem; }
 .composition { font-size: var(--text-m); line-height: 1.7; margin: -0.2rem 0 0.75rem; }
+.people-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0 0 0.75rem; font-size: var(--text-s); }
 .best-classes { font-size: var(--text-m); margin: 0; }
 .person-note {
   grid-area: note;
@@ -740,7 +768,10 @@ option { background: var(--wall); color: var(--ink); }
 .alt-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.75rem; }
 .alt-form { display: grid; gap: 0.25rem; padding: 0.75rem 0.9rem; border: 1px solid var(--line); border-radius: 8px; width: 100%; box-sizing: border-box; }
 .alt-form .field > span { font-size: var(--text-m); }
-.levelling { color: var(--moon); font-size: var(--text-s); }
+/* Not 60 yet. Italic behind an up arrow, so it never reads as part of a name or as one of its own. */
+.levelling { color: var(--muted); font-size: var(--text-s); font-style: italic; white-space: nowrap; }
+/* The arrow stays upright: slanted, it reads as a dagger. */
+.levelling::before { content: '↑'; display: inline-block; margin-right: 0.2em; font-style: normal; }
 .my-note { display: grid; gap: 0.35rem; margin-top: 0.9rem; max-width: 30rem; }
 .my-note .muted { font-size: var(--text-m); }
 .my-note textarea { min-height: 3.2rem; font-size: var(--text-field); padding: 0.45rem 0.6rem; }
@@ -1028,7 +1059,8 @@ button.row-head:hover { color: var(--lamp); }
 .people-list li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'name actions' 'meta actions' 'note note';
+  /* The class and spec line runs the row's whole width, under the name and its actions. */
+  grid-template-areas: 'name actions' 'meta meta' 'note note';
   align-items: center;
   gap: 0 0.75rem;
   padding: 0.55rem 0;
@@ -1043,6 +1075,13 @@ button.row-head:hover { color: var(--lamp); }
 .with-you[data-none] { color: var(--accent); }
 .person-actions { grid-area: actions; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; justify-content: flex-end; }
 .confirm { display: inline-flex; gap: 0.6rem; }
+/* Asking "remove Bramble Oakhart · keep" needs the row's width, so it goes under the name. */
+.people-list li:has(.confirm) { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'name' 'meta' 'note' 'actions'; }
+.people-list li:has(.confirm) .person-actions { justify-content: flex-start; padding: 0.35rem 0 0 1.7rem; }
+.confirm { flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .people-filter .toggle { min-height: 2.75rem; }
+}
 /* On the narrowest phones a person's buttons go under their name, which would otherwise be squeezed. */
 @media (max-width: 360px) {
   .people-list li { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'name' 'meta' 'note' 'actions'; }
@@ -1062,8 +1101,8 @@ button.row-head:hover { color: var(--lamp); }
   padding: 1.1rem 0 1.15rem;
   border-top: 1px solid var(--line);
 }
-.best-item[data-top] { border-top: 2px solid var(--lamp); }
-.best-item[data-top] .best-when h3 { font-size: var(--head); }
+/* The first keeps its lamp rule, a pixel heavier, and gives the pixel back so headings in a row stay level. */
+.best-item[data-top] { border-top: 2px solid var(--lamp); padding-top: calc(1.1rem - 1px); }
 .best-when h3 {
   font-size: var(--head-s);
   font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 48;
@@ -1090,7 +1129,8 @@ button.row-head:hover { color: var(--lamp); }
 }
 .roles-count li[data-none] { color: var(--accent); }
 .role-n { font-weight: 500; }
-.best-missing { color: var(--ink); font-size: var(--text-m); margin: 0; }
+/* Who can't: two labelled rows, stepping back from the counts above. */
+.best-missing { display: grid; gap: 0.25rem; color: var(--muted); }
 .best-item .button { justify-self: start; margin-top: 0.25rem; }
 .best-more { margin-top: 0.75rem; }
 
@@ -1236,7 +1276,6 @@ button.row-head:hover { color: var(--lamp); }
 }
 .team-event-pill:hover .team-event-name { text-decoration-color: var(--lamp); }
 .team-event-pill:hover .muted { color: var(--ink); }
-.team-role-summary { display: none; }
 .team-roles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1252,19 +1291,9 @@ button.row-head:hover { color: var(--lamp); }
 }
 @media (max-width: 720px) {
   .team { padding: 1rem 1.05rem; }
-  .team-role-summary {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem 0.85rem;
-    margin-top: 0.9rem;
-    padding-top: 0.8rem;
-    border-top: 1px solid var(--line);
-    font-size: var(--text-m);
-    color: var(--ink);
-  }
-  .team-role-short { color: var(--lamp); }
+  .team-role-count.team-role-short { color: var(--lamp); }
   .team-roles,
-  .team-roles[data-wide-dps='true'] { grid-template-columns: 1fr; gap: 0.85rem; border-top: 0; padding-top: 0.65rem; margin-top: 0; }
+  .team-roles[data-wide-dps='true'] { grid-template-columns: 1fr; gap: 0.85rem; margin-top: 0.9rem; padding-top: 0.8rem; }
   .team-roles[data-wide-dps='true'] .team-role-col[data-role='dps'] .team-roster { grid-template-columns: 1fr; }
   .team-role-col[data-empty='true'] { display: none; }
 }
@@ -1373,6 +1402,8 @@ button.row-head:hover { color: var(--lamp); }
 .signup-role-btn { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.9rem; padding: 0.15rem 0.6rem; }
 .signup-role-btn .icon { width: 0.85rem; height: 0.85rem; flex: none; }
 .signup-note { color: var(--ink); font-style: italic; }
+.signup-note::before { content: '“'; }
+.signup-note::after { content: '”'; }
 .signup-note-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; flex: 1 1 16rem; }
 .signup-note-form input { flex: 1 1 12rem; max-width: 24rem; font-size: var(--text-field); padding: 0.35rem 0.6rem; }
 .team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.85rem; }
@@ -1401,7 +1432,6 @@ button.row-head:hover { color: var(--lamp); }
 .event { margin-top: 1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
 .event-nights { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .event-me { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
-.event-count { margin: 0.2rem 0 0; font-size: var(--text); color: var(--ink); }
 .event-roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
 /* The row's label has a column to itself, so names that wrap stay beside it. */
 .event-roster li, .event-line {
@@ -1421,7 +1451,9 @@ button.row-head:hover { color: var(--lamp); }
 .event-people { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 1.35rem; min-width: 0; }
 .event-people[data-list] { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 0.3rem; }
 .event-person { display: inline-flex; align-items: baseline; gap: 0.35rem; min-width: 0; max-width: 100%; }
-/* Beside every seated name: quiet, so the names lead. */
+/* The organizer's own: the toggle, and the actions it shows beside seated and standby names. */
+.event-seats { justify-self: start; }
+.event-person .seat-moved { font-size: var(--text-s); }
 .event-person .text-button {
   flex: none;
   color: var(--muted);
@@ -1432,7 +1464,12 @@ button.row-head:hover { color: var(--lamp); }
 .event-bucket { display: block; flex-basis: 100%; }
 .roster-name { color: var(--class, var(--ink)); }
 .roster-name .muted { font-size: var(--text-s); }
-.event-quiet { color: var(--ink); }
+/* The seated lead. Maybe, out and away keep their class colour stepped back, with their words muted. */
+.event-person[data-back] .roster-name { color: color-mix(in srgb, var(--class, var(--ink)) 50%, var(--muted)); }
+.event-person[data-back] .signup-note { color: var(--muted); }
+/* Someone seated or standing by who isn't 60 is worth noticing. */
+.event-person:not([data-back]) .roster-name .levelling { color: var(--lamp); }
+.event-quiet { color: var(--muted); }
 .event-quiet-details { font-size: var(--text-m); }
 .event-quiet-details summary { cursor: pointer; }
 .event-quiet-details summary:hover { color: var(--lamp); }
@@ -1471,7 +1508,7 @@ button.row-head:hover { color: var(--lamp); }
 .raid-toggle:hover { color: var(--lamp); }
 .raid-toggle svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .raid-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
-.raid-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; min-width: 0; }
+.raid-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; min-width: 0; cursor: pointer; }
 .raid-title h3 {
   max-width: 100%;
   margin: 0;
@@ -1486,11 +1523,14 @@ button.row-head:hover { color: var(--lamp); }
 /* Open, a name too long for its line is read in full. */
 .raid-card[data-open] .raid-title h3 { white-space: normal; overflow-wrap: anywhere; }
 .raid-summary { margin: 0; font-size: var(--text-m); color: var(--ink); }
+/* What's missing moves to the next line whole when it doesn't fit beside the night and count. */
+.raid-needs { display: inline-block; }
 .raid-answer { justify-self: end; min-width: 0; margin: 0; }
 .raid-body { margin-top: 0.5rem; padding: 0.75rem 0 0.5rem 0.5rem; border-top: 1px solid var(--line); }
+.raid-body .raid-meta { color: var(--muted); }
 .raid-body .team-size + .raid-when { margin-top: 0.2rem; }
-/* Under the head's name, the full time line steps down from the size it has on its own. */
-.raid-body .raid-when { font-size: var(--text-l); }
+/* A weekly raid's cadence, under the head's one night: reading size, no larger. */
+.raid-body .raid-when { font-size: var(--text-m); }
 /* A narrow phone breaks before the server time, not inside it. */
 .raid-when-server { white-space: nowrap; }
 /* In the head: buttons and how late on one row, and an answer that didn't save said under the buttons,
@@ -1509,11 +1549,22 @@ button.row-head:hover { color: var(--lamp); }
   .raid-answer .segmented button { justify-content: center; min-width: 2.25rem; min-height: 2.75rem; padding-inline: 0.4rem; }
   .raid-answer .signup select { width: 100%; min-width: 0; min-height: 2.75rem; }
   .raid-body { margin-top: 0.4rem; padding: 0.6rem 0.25rem 0 0.45rem; }
+  /* Everything tapped in an open card is a finger's height. */
+  .raid-body :is(.chip.small, .button.small, .text-button, select, input:not([type='checkbox'])) { min-height: 2.75rem; }
+  .raid-body summary { padding-block: 0.7rem; }
+  /* Those targets carry their own space, so the rows around them close up. */
+  .raid-body .event { margin-top: 0.5rem; gap: 0.4rem; }
+  .raid-body .event-me { row-gap: 0; }
+  .raid-body .raid-foot { gap: 0 1rem; margin-top: 0; padding-top: 0.25rem; }
+  /* What's missing has a line of its own under the night and count. */
+  .raid-needs { display: block; }
+  .raid-needs-dot { display: none; }
 }
 /* On the narrowest phones the night and count take the card's whole width, to stay on one line. */
 @media (max-width: 380px) {
   .raid-title { display: contents; }
-  .raid-title h3 { font-size: var(--text); }
+  /* The name fills the row the arrow makes, so it is a finger's height to tap. */
+  .raid-title h3 { font-size: var(--text); align-self: stretch; padding-block: calc((2.75rem - 1.35em) / 2); }
   .raid-summary { grid-column: 1 / -1; padding-left: 0.45rem; }
   .raid-answer { padding-left: 0; }
   .team.raid-card { padding-inline: 0.25rem; }
@@ -1584,7 +1635,7 @@ button.row-head:hover { color: var(--lamp); }
 }
 /* An open column under a rule, inside the raid's card; all of it takes a drop. */
 /* Name and five places on rows shared across the line, so side by side they start level. */
-.group { display: grid; grid-row: span 6; grid-template-rows: subgrid; row-gap: 0.2rem; margin-bottom: 0.5rem; padding: 0.45rem 0.25rem 0.4rem; border: 0; border-top: 1px solid var(--line-strong); border-radius: 0; background: transparent; }
+.group { display: grid; grid-row: span 6; grid-template-rows: subgrid; row-gap: 0.15rem; margin-bottom: 0.5rem; padding: 0.45rem 0.25rem 0.4rem; border: 0; border-top: 1px solid var(--line-strong); border-radius: 0; background: transparent; }
 .group-name {
   display: flex;
   flex-wrap: wrap;
@@ -1596,14 +1647,15 @@ button.row-head:hover { color: var(--lamp); }
   font-weight: 500;
 }
 .group-hints { color: var(--moon); font-weight: 400; }
-.group-slot { min-height: 2.35rem; display: flex; align-items: stretch; }
+/* The hints wrap to the column the names make, and don't widen it. */
+.group-name { contain: inline-size; }
+/* One line a person. Whoever can move them gets a finger's height; everyone else reads closer rows. */
+.group-slot { min-height: 1.8rem; display: flex; align-items: stretch; }
 .group-person {
   flex: 1;
-  display: grid;
-  justify-items: start;
-  /* From the top, so names stay level with the group beside when one of them takes two lines. */
-  align-content: start;
-  gap: 0.05rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   min-width: 0;
   padding: 0.15rem 0.35rem;
   margin: 0 -0.35rem;
@@ -1615,14 +1667,18 @@ button.row-head:hover { color: var(--lamp); }
   font-size: var(--text-m);
   text-align: left;
 }
-button.group-person { cursor: grab; touch-action: manipulation; }
+/* A name with no spaces in it breaks where it must, and never pushes the card wider than the phone. */
+.group, .group-slot { min-width: 0; }
+.group-person > * { min-width: 0; overflow-wrap: anywhere; }
+button.group-person { min-height: 2.75rem; cursor: grab; touch-action: manipulation; }
 button.group-person:hover { border-color: var(--line-strong); }
 button.group-person[aria-pressed='true'] { border-color: var(--lamp); background: var(--lamp-soft); }
 button.group-person:disabled { cursor: progress; }
 .event-person .group-person { margin: 0; }
-.group-meta { font-size: var(--text-s); color: var(--ink); }
-.group-empty { border-bottom: 1px dashed var(--line-strong); margin-bottom: 0.3rem; min-height: 2.05rem; }
+.group-role { flex: none; display: inline-flex; width: 0.95rem; color: var(--muted); }
+.group-empty { border-bottom: 1px dashed var(--line-strong); margin-bottom: 0.3rem; min-height: 2.45rem; }
 .group-free {
+  min-height: 2.75rem;
   justify-content: center;
   align-items: center;
   border: 1px dashed var(--lamp);
@@ -1661,7 +1717,15 @@ button.group-person:disabled { cursor: progress; }
 .event-suggest-stats { color: var(--ink); }
 .event-suggest-stats strong { color: var(--lamp-hot); font-weight: 500; }
 @media (max-width: 560px) {
-  .group-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Each column as wide as its names ask, so a long one doesn't wrap while its neighbour has room. */
+  .group-grid { grid-template-columns: repeat(2, minmax(7rem, auto)); column-gap: 0.3rem; }
+  .group { padding-inline: 0; }
+  .group-person { margin: 0; padding-inline: 0; gap: 0.25rem; }
+  .group-role { width: 0.85rem; }
+}
+/* Where there's room, the narrower group still has enough for its hints on a line. */
+@media (min-width: 380px) and (max-width: 560px) {
+  .group-grid { grid-template-columns: repeat(2, minmax(8.75rem, auto)); }
 }
 @media (max-width: 359px) {
   .group-grid { grid-template-columns: minmax(0, 1fr); }

@@ -4,6 +4,7 @@ import type { Seat } from '../core/seating';
 import { type GroupMove, type Groups as GroupList, GROUP_SIZE, arrange, groupCount, groupHints, moveInGroups } from '../core/groups';
 import { api } from './api';
 import { classStyle } from './ClassPicker';
+import { RoleIcon } from './icons';
 
 // One night's groups of five. Everyone sees them; the organizer arranges them by hand: drag someone onto a
 // group or onto someone to swap, or on a phone tap someone, then tap a free place or another person.
@@ -97,16 +98,27 @@ export function Groups({
     },
   });
 
+  // One line each: the role's icon and the name, in the class's colour. Class and role are in words for
+  // whoever has the page read to them.
   const person = (id: string) => {
     const p = byId.get(id);
-    const meta = [p?.cls, roleOf.get(id)].filter(Boolean).join(' · ');
+    const role = roleOf.get(id) ?? '';
+    const meta = [p?.cls, role].filter(Boolean).join(', ');
     const body = (
       <>
+        <span className="group-role">
+          <RoleIcon role={role} />
+        </span>
         <span className="roster-name" style={classStyle(p?.cls ?? '')}>
           {p?.name ?? 'someone'}
           {id === me?.id && <span className="muted"> (you)</span>}
         </span>
-        {meta && <span className="group-meta">{meta}</span>}
+        {meta && (
+          <>
+            <span className="visually-hidden">, </span>
+            <span className="group-meta visually-hidden">{meta}</span>
+          </>
+        )}
       </>
     );
     if (!admin) return <span className="group-person">{body}</span>;

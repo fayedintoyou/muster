@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-import { typeCheck, typeReport } from './type.mjs';
+import { renderedContrast, typeCheck, typeReport } from './type.mjs';
+import { BENCHED, seedGuild } from './guild.mjs';
 
 const CHROME =
   process.env.CHROME ??
@@ -632,7 +633,8 @@ try {
   await p1.locator('.people-list li', { hasText: 'Cy' }).locator('button:text("must come")').click();
   await goTab(p1, 'best');
   const withCy = await p1.locator('.best-item').allInnerTexts();
-  assert.ok(withCy.length > 0 && withCy.every((t) => !/Not free:[^.]*Cy/.test(t)), 'every window includes Cy');
+  const notFree = await p1.locator('.best-missing .event-line:first-child > span:last-child').allInnerTexts();
+  assert.ok(withCy.length > 0 && notFree.every((t) => !/\bCy\b/.test(t)), 'every window includes Cy');
 
   // ---- Lock it in: the maker picks the top time, and it becomes the raid ----
   await p1.locator('.best-item').first().locator('button:text("lock in this time")').click();
@@ -642,7 +644,7 @@ try {
   await guildCard.waitFor();
   await openCard(guildCard);
   assert.match(await guildCard.locator('.raid-when').innerText(), /^Thursdays, /, 'the raid repeats on its night');
-  assert.match(await guildCard.locator('.raid-when').innerText(), /server\)$/);
+  assert.match(await guildCard.locator('.raid-when').innerText(), /server time$/);
   assert.equal(await guildCard.locator('.event-nights button').count(), 4, 'and the nights coming up');
   await guildCard.locator('.raid-foot button:text("call off night")').click();
   await guildCard.locator('.event-nights button[data-off]').waitFor();
@@ -762,7 +764,7 @@ try {
   await t10.locator('.raid-answer button[aria-pressed="true"]:text-is("in")').waitFor();
   assert.match(await t10.locator('.event-roster').innerText(), /Bo \(you\)/, 'Bo is seated');
   assert.match(await t10.locator('.event-quiet').innerText(), /Cy.*Dee|Dee.*Cy/, 'and Cy and Dee haven’t answered');
-  assert.equal(await t10.locator('.event button:text("bench")').count(), 0, 'only the maker moves people');
+  assert.equal(await t10.locator('.event button:text("bench"), .event-seats').count(), 0, 'only the maker moves people');
   await p1.reload();
   await goTab(p1, 'raids');
   const t10Maker = p1.locator('.team[aria-label="Thursday 10"]');
@@ -779,6 +781,7 @@ try {
   await p1.reload();
   await goTab(p1, 'raids');
   await openCard(t10Maker);
+  await t10Maker.locator('button:text-is("edit seats")').click();
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("bench")').click();
   await t10Maker.locator('.event-line:has-text("standby") :text("Faye")').waitFor();
   await p1.evaluate(() => window.scrollTo(0, 0));
@@ -797,7 +800,8 @@ try {
   await groups.locator('.group[data-group="1"] button.group-free').tap();
   await groups.locator('.group[data-group="1"] .group-person', { hasText: 'Bo' }).waitFor();
   assert.equal(await groups.locator('.group[data-group="1"] .group-hints').innerText(), 'priest', 'a group with a priest says so');
-  assert.match(await groups.locator('.group[data-group="1"] .group-meta').innerText(), /^priest · healer$/, 'with each person’s class and role');
+  assert.equal(await groups.locator('.group[data-group="1"] .group-meta').textContent(), 'priest, healer', 'with each person’s class and role, in words');
+  assert.equal(await groups.locator('.group[data-group="1"] .group-person .role-icon').count(), 1, 'and the role’s icon on their line');
   // Dragged with a mouse: Faye into group 2.
   await groups.locator('.groups-unplaced .group-person', { hasText: 'Faye' }).dragTo(groups.locator('.group[data-group="2"]'));
   await groups.locator('.group[data-group="2"] .group-person', { hasText: 'Faye' }).waitFor();
@@ -1024,8 +1028,9 @@ try {
   const pug = p1.locator('.team[aria-label="Pug night"]');
   await pug.waitFor();
   await openCard(pug);
-  assert.match(await pug.locator('.raid-when').innerText(), /10pm–12am Eastern time \(9–11pm server\)/, 'New York sees it an hour later than server time');
-  assert.match(await pug.locator('.team-size').innerText(), /10 players.*open to the guild/);
+  assert.match(await pug.locator('.raid-summary').innerText(), /10pm–12am/, 'New York sees it');
+  assert.match(await pug.locator('.team-size').innerText(), /tanks.*healers.*dps.*open to the guild.*9–11pm server time/, 'an hour later than server time');
+  assert.equal(await pug.locator('.raid-when').count(), 0, 'a one-off’s time is in the head, not said again');
   // Dual-spec player (Faye: protection / retribution) can sign up directly as a specific role in one tap.
   await pug.locator('.signup-role-btn', { hasText: 'dps · retribution' }).click();
   await pug.locator('.event-roster li:has-text("dps") :text("Faye")').waitFor();
@@ -1221,6 +1226,7 @@ try {
   const standby = long.locator('.event-line:has-text("standby") .event-person').first();
   await standby.waitFor();
   const waiting = (await standby.locator('.roster-name').innerText()).split(' ')[0];
+  await long.locator('button:text-is("edit seats")').click();
   await standby.locator('button:text-is("seat")').click();
   const seatedNow = long.locator('.event-roster .event-person', { hasText: waiting });
   await seatedNow.locator('button:text("undo seat")').click();
@@ -1235,7 +1241,11 @@ try {
     const heads = await p1.$$eval('.raid-card', (cards) =>
       cards.map((card) => {
         const box = card.getBoundingClientRect();
-        const lines = (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
+        // Lines of text, not the box: a name may carry padding to be a finger's height.
+        const lines = (e) => {
+          const s = getComputedStyle(e);
+          return Math.round((e.getBoundingClientRect().height - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight));
+        };
         const controls = [...card.querySelectorAll('.raid-head button, .raid-head select')].map((e) => ({
           rect: e.getBoundingClientRect(),
           answer: !e.matches('.raid-toggle'),
@@ -1244,7 +1254,9 @@ try {
           name: card.querySelector('h3').textContent,
           height: Math.round(card.querySelector('.raid-head').getBoundingClientRect().height),
           nameLines: lines(card.querySelector('h3')),
+          // The night and count take one line; what's missing, when anything is, at most one more.
           summaryLines: lines(card.querySelector('.raid-summary')),
+          needs: card.querySelector('.raid-needs') ? lines(card.querySelector('.raid-needs')) : 0,
           answerRows: new Set(controls.filter((c) => c.answer).map((c) => Math.round(c.rect.top + c.rect.height / 2))).size,
           shortest: Math.min(...controls.map((c) => c.rect.height)),
           outside: controls.filter((c) => c.rect.left < box.left || c.rect.right > box.right).length,
@@ -1273,7 +1285,8 @@ try {
       assert.ok(h.answerRows <= 1, `answers on one row: ${at}`);
       if (width <= 390) assert.ok(h.shortest >= 44, `${h.shortest}px to tap: ${at}`);
       if (h.name.length <= longName.length) assert.equal(h.nameLines, 1, `name on one line: ${at}`);
-      assert.equal(h.summaryLines, 1, `night and count on one line: ${at}`);
+      assert.ok(h.needs <= 1, `what’s missing on one line: ${at}`);
+      assert.ok(h.summaryLines <= (h.needs ? 2 : 1), `night and count on one line (${h.summaryLines}): ${at}`);
     }
   }
   // An answer the Worker refuses is said under the buttons, inside the card, at the narrowest width.
@@ -1690,87 +1703,29 @@ try {
   await fullDesk.waitForSelector('.heat .empty-band');
   await shot(fullDesk, '13c-full-day-folded-desk');
 
-  // ---- A guild-sized 10-man: every row full, long notes, and a crowd who haven't answered ----
+  // ---- A guild-sized raid night (guild.mjs): every row full, long notes, and a crowd who haven't answered ----
   {
-    const asJson = { 'content-type': 'application/json' };
-    const send = async (method, path, body, headers = asJson) => {
-      const res = await fetch(`${BASE}/api/polls${path}`, { method, headers, body: JSON.stringify(body) });
-      const out = await res.json();
-      assert.ok(res.ok, `${method} ${path}: ${out.error}`);
-      return out;
+    const guild = await seedGuild(BASE);
+    const { vault, barrow } = guild.events;
+    const spaced = async (locator) => (await locator.textContent()).replaceAll(' ', ' ');
+    // What a write sends. src/app/api.ts is the same as it was before the seat controls went behind a toggle,
+    // and these are the requests that build sent for the same clicks.
+    const sends = async (page, act) => {
+      const [request] = await Promise.all([page.waitForRequest((r) => r.method() !== 'GET' && r.url().includes('/api/')), act()]);
+      const sent = { method: request.method(), path: new URL(request.url()).pathname, body: request.postData() };
+      await request.response();
+      return sent;
     };
-    const hub = await send('POST', '', {
-      title: 'Lantern Company', notes: '', mode: 'weekly', days: ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6'], start: 0, end: 0, slot: 30,
-      tz: 'America/New_York', realm: 'America/Chicago', roles: ['tank', 'healer', 'dps'],
-      classes: ['warrior', 'paladin', 'hunter', 'rogue', 'priest', 'shaman', 'mage', 'warlock', 'druid'],
+    const moved = (who, move) => ({
+      method: 'PUT',
+      path: `/api/polls/${guild.id}/moves/${vault}/${guild.nights.vault}/${guild.ids[who]}`,
+      body: JSON.stringify({ move }),
     });
-    const allWeek = (mark) =>
-      Object.fromEntries(
-        Array.from({ length: 7 * 48 }, (_, i) => [`w${Math.floor(i / 48)}/${(i % 48) * 30}`, mark]),
-      );
-    const ids = {};
-    let mine;
-    const add = async (name, cls, spec, { mark, levelling } = {}) => {
-      const made = await send('POST', `/${hub.id}/people`, {
-        name, cls, specs: [spec], level60: !levelling, ...(mark ? { marks: allWeek(mark) } : {}),
-      });
-      ids[name] = made.person.id;
-      mine ??= { personId: made.person.id, token: made.token, admin: hub.admin };
-    };
-    // Who's coming, in the order they answer: ten take the seats, two more stand by.
-    const coming = [
-      ['Bramble Oakhart', 'warrior', 'protection'],
-      ['Corvane', 'paladin', 'protection'],
-      ['Isolde Marsh', 'priest', 'holy'],
-      ['Thistlewick', 'shaman', 'restoration'],
-      ['Dunmara Vale', 'hunter', 'marksmanship', { levelling: true }],
-      ['Fenwick', 'mage', 'frost'],
-      ['Garrow Ashdown', 'rogue', 'combat', {}, { status: 'late', late: 15 }],
-      ['Hollis Brightwater', 'warlock', 'destruction'],
-      ['Juniper', 'priest', 'holy', {}, { specs: ['shadow'] }],
-      ['Kestrel', 'shaman', 'enhancement'],
-      ['Lumen Reed', 'mage', 'fire', { levelling: true }],
-      ['Mossback', 'warrior', 'fury'],
-    ];
-    const maybe = [
-      ['Nettle Crow', 'druid', 'balance', {}, { status: 'tentative', note: 'might be home late from work' }],
-      ['Peregrin', 'hunter', 'survival', {}, { status: 'tentative' }],
-    ];
-    const out = [
-      ['Quillon', 'rogue', 'subtlety', {}, { status: 'out', note: 'visiting family all weekend' }],
-      ['Rowan Underbough', 'mage', 'arcane', {}, { status: 'out', note: 'closing shift until midnight, sorry' }],
-      ['Sable Thorn', 'warrior', 'arms', {}, { status: 'out', note: 'computer is in the shop, back next week' }],
-      ['Umber Hollow', 'druid', 'feral', { levelling: true }, { status: 'out', note: 'exam first thing the next morning' }],
-    ];
-    for (const [name, cls, spec, extra] of [...coming, ...maybe, ...out]) await add(name, cls, spec, extra);
-    for (const [name, cls, spec, mark] of [
-      ['Vesper', 'priest', 'discipline', 2], ['Wren Holloway', 'druid', 'restoration', 2], ['Yarrow Pike', 'hunter', 'marksmanship', 2],
-      ['Zephyr Dunn', 'rogue', 'assassination', 2], ['Alder Quill', 'paladin', 'holy', 2], ['Cinder Voss', 'warlock', 'affliction', 1],
-      ['Maple Fern', 'shaman', 'elemental', 1], ['Tansy Brook', 'mage', 'frost', 1], ['Elowen Thatch', 'priest', 'shadow'],
-      ['Larkspur', 'warrior', 'fury'], ['Sorrel Windmere', 'paladin', 'retribution'],
-    ]) await add(name, cls, spec, { mark });
-
-    const night = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(Date.now() + 3 * 86_400_000);
-    const noonish = Date.parse(`${night}T19:30:00Z`);
-    const nyHour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(noonish));
-    const asOrganizer = { ...asJson, 'x-admin-token': hub.admin };
-    const state = await send(
-      'POST',
-      `/${hub.id}/events`,
-      { name: 'Sunken Vault', at: noonish + (19 - nyHour) * 3_600_000, minutes: 180, size: 10, makeup: { tank: 2, healer: 2 }, teams: [], note: '' },
-      asOrganizer,
-    );
-    const owner = state.events[0].id;
-    for (const [name, , , , answer] of [...coming, ...maybe, ...out]) {
-      await send('PUT', `/${hub.id}/signups/${owner}/${night}/${ids[name]}`, { status: 'in', ...answer }, asOrganizer);
-    }
-    const parties = [
-      ['Corvane', 'Thistlewick', 'Isolde Marsh', 'Juniper', 'Kestrel'],
-      ['Bramble Oakhart', 'Dunmara Vale', 'Fenwick', 'Garrow Ashdown', 'Hollis Brightwater'],
-    ];
-    for (const [group, names] of parties.entries()) {
-      for (const name of names) await send('PUT', `/${hub.id}/groups/${owner}/${night}/${ids[name]}`, { group }, asOrganizer);
-    }
+    const grouped = (who, to) => ({
+      method: 'PUT',
+      path: `/api/polls/${guild.id}/groups/${vault}/${guild.nights.vault}/${guild.ids[who]}`,
+      body: JSON.stringify(to),
+    });
 
     const big = await browser.newContext({ viewport: { width: 1366, height: 900 }, timezoneId: 'America/New_York', locale: 'en-US' });
     await big.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
@@ -1778,34 +1733,120 @@ try {
     watch(bigDesk, 'dense-desk');
     for (const [page, name] of [[bigDesk, 'desk'], [p1, 'phone']]) {
       await page.goto(`${BASE}/`);
-      await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`muster:poll:${hub.id}`, JSON.stringify(mine)]);
-      await page.goto(`${BASE}/e/${hub.id}`);
+      await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`muster:poll:${guild.id}`, JSON.stringify(guild.mine)]);
+      await page.goto(`${BASE}/e/${guild.id}`);
       await goTab(page, 'raids');
-      const card = page.locator(`#raid-${owner}`);
+      const card = page.locator(`#raid-${vault}`);
       await openCard(card);
       await card.locator('.group[data-group="2"] .group-person').nth(4).waitFor();
-      assert.match(await card.locator('.event-count').innerText(), /10\/10 fills the 10/);
+
+      // The head says how many, and what's missing only when something is.
+      assert.match(await spaced(card.locator('.raid-summary')), /· 10\/10$/, 'a full raid is just the count');
+      assert.match(await spaced(page.locator(`#raid-${barrow} .raid-summary`)), /· 5\/10 · needs 1 tank, 2 healers, 2 dps$/, 'a short one says what it needs');
+      assert.equal(await page.locator('.event-count').count(), 0, 'and no line under the head says it again');
+      assert.doesNotMatch(await card.locator('.raid-body').innerText(), /fills the|seated, needs|10 players/);
+      assert.equal(
+        await spaced(card.locator('.raid-meta')),
+        '2 tanks, 2 healers, 6 dps · open to the guild · 6:30–9:30pm server time',
+        'one quiet line under it',
+      );
+      assert.equal(await card.locator('.raid-when').count(), 0);
+
       assert.equal(await card.locator('.event-roster .event-person').count(), 10);
       assert.equal(await card.locator('.event-line:has-text("standby") .event-person').count(), 2);
-      assert.equal(await card.locator('.event button:text-is("bench")').count(), 10, 'every seat can still be benched');
       const quiet = card.locator('details.event-quiet');
       assert.equal(await quiet.getAttribute('open'), null, 'a crowd who haven’t answered starts folded');
       assert.equal(await quiet.locator('summary').innerText(), 'not answered (11 · 5 usually free)');
       assert.equal(await quiet.locator('.event-bucket').first().isVisible(), false);
+
+      // Seat controls wait behind one toggle; someone moved by hand still says so.
+      const toggle = card.locator('.event-seats');
+      assert.equal(await toggle.innerText(), 'edit seats');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      assert.equal(await card.locator('.event-person button').count(), 0, 'no action beside any name');
+      assert.equal(await card.locator('.event-person', { hasText: BENCHED }).locator('.seat-moved').innerText(), 'benched');
+      assert.equal(await card.locator('.seat-moved').count(), 1);
+
+      // Notes are in the person's own words, quoted, with no dash from the page.
+      const note = card.locator('.signup-note', { hasText: 'visiting family all weekend' });
+      assert.equal(await note.textContent(), 'visiting family all weekend', 'the words are as written');
+      assert.deepEqual(
+        await note.evaluate((e) => [getComputedStyle(e, '::before').content, getComputedStyle(e, '::after').content, getComputedStyle(e).fontStyle]),
+        ['"“"', '"”"', 'italic'],
+      );
+      assert.doesNotMatch(await card.innerText(), /—/);
+
+      // The seated lead: out and maybe keep their class's colour, stepped back; "levelling" never looks like a name.
+      const colour = (locator) => locator.evaluate((e) => getComputedStyle(e).color);
+      assert.notEqual(
+        await colour(card.locator('.event-person[data-back] .roster-name', { hasText: 'Quillon' })),
+        await colour(card.locator('.event-person:not([data-back]) .roster-name', { hasText: 'Garrow' })),
+        'a rogue who is out is quieter than a rogue who is seated',
+      );
+      for (const levelling of await card.locator('.levelling').all()) {
+        assert.deepEqual(
+          await levelling.evaluate((e) => [getComputedStyle(e).fontStyle, getComputedStyle(e, '::before').content]),
+          ['italic', '"↑"'],
+        );
+      }
+
       await page.evaluate(() => scrollTo(0, 0));
       await shot(page, `14-dense-raid-${name}`);
       await quiet.locator('summary').click();
       assert.equal(await quiet.locator('.event-bucket').count(), 3);
       await page.evaluate(() => scrollTo(0, 0));
       await shot(page, `14b-dense-raid-open-${name}`);
+
+      // One line a person, the role's icon and the name; class and role are still said to a screen reader.
+      for (const slot of await card.locator('.group-person').all()) {
+        const lines = await slot.locator('.roster-name').evaluate((e) => new Set([...e.getClientRects()].map((r) => Math.round(r.top))).size);
+        assert.equal(lines, 1, `${await slot.textContent()} takes one line at ${name}`);
+        assert.ok((await slot.boundingBox()).height >= 43.9, 'with a finger’s height for the organizer');
+      }
+      assert.equal(await card.getByRole('button', { name: /Corvane\s*,\s*paladin, tank/ }).count(), 1);
     }
 
-    const card = bigDesk.locator(`#raid-${owner}`);
-    assert.match(
-      await card.locator('.raid-when').innerText(),
-      /^7:30–10:30pm Eastern time \(6:30–9:30pm server\)$/,
-      'the head has the date, so the line under it doesn’t repeat it',
-    );
+    // Opened, the controls are the same ones as before, each sending the same request.
+    const card = bigDesk.locator(`#raid-${vault}`);
+    const toggle = card.locator('.event-seats');
+    await toggle.focus();
+    await bigDesk.keyboard.press('Enter');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await toggle.innerText(), 'done');
+    assert.equal(await card.locator('.event-roster button:text-is("bench")').count(), 10, 'every seat can be benched');
+    assert.equal(await card.locator('.event-line button:text-is("seat"), .event-line button:text-is("undo bench")').count(), 2);
+    assert.equal(await card.locator('.seat-moved').count(), 0, 'the buttons say it while they show');
+    await shot(bigDesk, '14d-edit-seats-desk');
+    await p1.locator(`#raid-${vault} .event-seats`).click();
+    await shot(p1, '14d-edit-seats-phone');
+    await p1.locator(`#raid-${vault} .event-seats`).click();
+    const person = (who) => card.locator('.event-person', { hasText: who });
+    assert.deepEqual(await sends(bigDesk, () => person('Corvane').locator('button:text-is("bench")').click()), moved('Corvane', 'bench'));
+    assert.deepEqual(await sends(bigDesk, () => person('Corvane').locator('button:text-is("undo bench")').click()), moved('Corvane', null));
+    await person('Corvane').locator('button:text-is("bench")').waitFor();
+    assert.deepEqual(await sends(bigDesk, () => person('Mossback').locator('button:text-is("seat")').click()), moved('Mossback', 'seat'));
+    await person('Mossback').locator('button:text-is("undo seat")').waitFor();
+    // A refresh from the Worker leaves the controls as they were.
+    await bigDesk.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await bigDesk.waitForLoadState('networkidle');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await toggle.click();
+    assert.equal(await person('Mossback').locator('.seat-moved').innerText(), 'seated by hand');
+    await toggle.click();
+    assert.deepEqual(await sends(bigDesk, () => person('Mossback').locator('button:text-is("undo seat")').click()), moved('Mossback', null));
+    await person('Mossback').locator('button:text-is("seat")').waitFor();
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+
+    // Groups still move by tapping and by dragging.
+    const slot = (n, who) => card.locator(`.group[data-group="${n}"] button.group-person`, { hasText: who });
+    await slot(1, 'Corvane').click();
+    assert.deepEqual(await sends(bigDesk, () => slot(2, 'Fenwick').click()), grouped('Corvane', { swap: guild.ids.Fenwick }));
+    await slot(2, 'Corvane').waitFor();
+    await card.locator('button.group-person:disabled').waitFor({ state: 'detached' });
+    assert.deepEqual(await sends(bigDesk, () => slot(1, 'Fenwick').dragTo(slot(2, 'Corvane'))), grouped('Fenwick', { swap: guild.ids.Corvane }));
+    await slot(1, 'Corvane').waitFor();
+
     const size = bigDesk.viewportSize();
     for (const width of [768, 1366]) {
       await bigDesk.setViewportSize({ width, height: size.height });
@@ -1823,12 +1864,16 @@ try {
       for (const row of rows) assert.equal(row.under, 0, `${row.row} stays beside its label at ${width}`);
       if (width === 768) assert.ok(rows.some((row) => row.lines > 1), 'and some of these rows did wrap');
     }
-    for (const width of [390, 1366]) {
+    for (const width of [360, 390, 1366]) {
       await bigDesk.setViewportSize({ width, height: size.height });
       const [one, two] = await Promise.all(
         [1, 2].map((g) => card.locator(`.group[data-group="${g}"] .group-slot`).first().boundingBox()),
       );
       assert.ok(Math.abs(one.y - two.y) < 1 && two.x > one.x, `the two groups start level at ${width}`);
+      const wrapped = await card.locator('.group-person .roster-name').evaluateAll((els) =>
+        els.filter((e) => new Set([...e.getClientRects()].map((r) => Math.round(r.top))).size > 1).map((e) => e.textContent),
+      );
+      assert.deepEqual(wrapped, [], `every slot is one line at ${width}`);
       const adrift = await card.locator('.event-bucket').evaluateAll((els) =>
         els.filter((e) => Math.abs(e.getBoundingClientRect().bottom - e.querySelector('.muted').getBoundingClientRect().bottom) > 6).length,
       );
@@ -1849,6 +1894,237 @@ try {
     const tops = await card.locator('.event-line:has-text("out") .event-person').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
     assert.equal(tops.length, 4);
     assert.ok(tops.every((top, i) => i === 0 || top > tops[i - 1] + 10), `each note has its own line (${tops})`);
+
+    // Contrast, read off the screen: every kind of text this card has, in each state.
+    const read = {};
+    const contrast = async (what, locator, least = 4.5) => {
+      const ratio = await renderedContrast(bigDesk, locator);
+      read[what] = ratio.toFixed(1);
+      assert.ok(ratio >= least, `${what}: ${ratio.toFixed(2)}:1 on screen`);
+    };
+    // The reader itself, against text it must fail: dim words beside bright ones, and a mark painted
+    // differently from its words, either way round.
+    await bigDesk.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.id = 'contrast-probe';
+      probe.style.cssText = 'position: fixed; left: 0; top: 0; z-index: 9; padding: 8px; background: #07060b; font: 20px Arial;';
+      probe.innerHTML =
+        '<style>#contrast-probe .dim-mark::before { content: "↑ "; color: #333; } #contrast-probe .bright-mark::before { content: "↑ "; color: #fff; } #contrast-probe .same-mark::before { content: "↑ "; }</style>' +
+        '<p class="two"><span style="color:#fff">bright words</span> <span style="color:#333">dim words</span></p>' +
+        '<p class="dim-mark" style="color:#fff">bright words</p><p class="bright-mark" style="color:#333">dim words</p>' +
+        '<p class="same-mark" style="color:#fff">bright words</p>';
+      document.body.append(probe);
+    });
+    for (const probe of ['two', 'dim-mark', 'bright-mark']) {
+      const ratio = await renderedContrast(bigDesk, bigDesk.locator(`#contrast-probe .${probe}`));
+      assert.ok(ratio < 4.5, `the reader fails the ${probe} probe (${ratio.toFixed(2)}:1)`);
+    }
+    assert.ok((await renderedContrast(bigDesk, bigDesk.locator('#contrast-probe .same-mark'))) > 15, 'and passes bright words behind a mark of their own colour');
+    await bigDesk.evaluate(() => document.getElementById('contrast-probe').remove());
+    for (const name of await card.locator('.event-person[data-back] .roster-name').all()) {
+      await contrast(`stepped back ${(await name.textContent()).split(' ')[0]}`, name);
+    }
+    await contrast('seated levelling', card.locator('.event-person:not([data-back]) .levelling').first());
+    await contrast('out levelling', card.locator('.event-person[data-back] .levelling').first());
+    await contrast('note under out', card.locator('.event-person[data-back] .signup-note').first());
+    await contrast('benched', card.locator('.seat-moved'));
+    await contrast('role label', card.locator('.event-role').first());
+    await contrast('meta line', card.locator('.raid-meta'));
+    await contrast('not answered', card.locator('details.event-quiet summary'));
+    await contrast('edit seats', card.locator('.event-seats'));
+    await contrast('needs', bigDesk.locator(`#raid-${barrow} .raid-needs`));
+    await openCard(bigDesk.locator(`#raid-${barrow}`));
+    await contrast('away note', bigDesk.locator(`#raid-${barrow} .event-line:has-text("away") .signup-note`).first());
+
+    // Someone who isn't signed in: no controls, no sentence under the button, closer group rows.
+    const member = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'America/New_York', locale: 'en-US', hasTouch: true, isMobile: true });
+    await member.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
+    const pub = await member.newPage();
+    watch(pub, 'dense-public');
+    await pub.goto(`${BASE}/e/${guild.id}`);
+    await goTab(pub, 'raids');
+    for (const id of [vault, barrow]) await openCard(pub.locator(`#raid-${id}`));
+    await pub.locator(`#raid-${vault} .group-person`).first().waitFor();
+    assert.equal(await pub.locator('.event-me button:text-is("sign in to sign up"):visible').count(), 2, 'a button on each open card');
+    assert.doesNotMatch(await pub.locator('.events').innerText(), /Sign in with Discord/, 'the button says it; the panel it opens offers both ways');
+    assert.equal(await pub.locator('.event-seats, .seat-moved').count(), 0);
+    const rowHeights = await pub.locator(`#raid-${vault} .group-person`).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+    assert.ok(rowHeights.every((h) => h < 36), `rows nobody can move are closer (${rowHeights})`);
+    await shot(pub, '14e-dense-public-phone');
+    await member.close();
+
+    // ---- Availability: quiet pills down the list, and the people level with the chart ----
+    await goTab(bigDesk, 'group');
+    await bigDesk.waitForSelector('.legend');
+    const level = () =>
+      bigDesk.evaluate(() => ['.legend', '.group-side .sub-heading'].map((s) => document.querySelector(s).getBoundingClientRect().top));
+    await bigDesk.mouse.move(0, 0);
+    await bigDesk.evaluate(() => scrollTo(0, 0));
+    const [legendTop, peopleTop] = await level();
+    assert.ok(Math.abs(legendTop - peopleTop) <= 1, `People starts level with the legend (${peopleTop} vs ${legendTop})`);
+    // Pointing at a time covers the top of the column without moving it; picking one makes room above People.
+    const cell = bigDesk.locator('.group-main .heat .cell').first();
+    await cell.hover();
+    await bigDesk.locator('.slot-detail-head').waitFor();
+    assert.equal((await level())[1], peopleTop, 'pointing moves nothing');
+    assert.ok(Math.abs((await bigDesk.locator('.slot-detail').boundingBox()).y - legendTop) <= 1, 'and who’s free starts level with the legend too');
+    // Plain photograph: the type check would count the covered list as printed over.
+    await bigDesk.screenshot({ path: `${SHOTS}15a-pointing-desk.png` });
+    await contrast('who’s free, pointed at', bigDesk.locator('.slot-detail p').last());
+    await cell.click();
+    await bigDesk.mouse.move(0, 0);
+    const detail = await bigDesk.locator('.slot-detail').boundingBox();
+    assert.ok((await level())[1] >= detail.y + detail.height, 'a picked time sits above People');
+    await shot(bigDesk, '15a-picked-desk');
+    await cell.click();
+    await bigDesk.mouse.move(0, 0);
+    await bigDesk.evaluate(() => scrollTo(0, 0)); // the photographs leave the page where they measured last
+    assert.equal((await level())[1], peopleTop, 'and unpicked, it’s level again');
+    const row = bigDesk.locator('.people-list li', { hasText: 'Vesper' });
+    const frame = (button) => button.evaluate((e) => [getComputedStyle(e).borderTopColor, getComputedStyle(e).color]);
+    const [show, must] = ['show', 'must come'].map((t) => row.locator(`button.toggle.quiet:text-is("${t}")`));
+    const clear = 'rgba(0, 0, 0, 0)';
+    assert.equal((await frame(show))[0], clear, 'no frame at rest');
+    assert.equal((await frame(must))[0], clear);
+    await contrast('show at rest', show);
+    await show.hover();
+    await bigDesk.waitForFunction((e) => getComputedStyle(e).borderTopColor !== 'rgba(0, 0, 0, 0)', await show.elementHandle());
+    await bigDesk.mouse.move(0, 0);
+    await show.focus();
+    await bigDesk.keyboard.press('Shift+Tab');
+    await bigDesk.keyboard.press('Tab');
+    await bigDesk.waitForFunction((e) => getComputedStyle(e).borderTopColor !== 'rgba(0, 0, 0, 0)', await show.elementHandle());
+    const writes = [];
+    const count = (r) => r.method() !== 'GET' && writes.push(r.url());
+    bigDesk.on('request', count);
+    await must.click();
+    await bigDesk.mouse.move(0, 0);
+    assert.equal(await must.getAttribute('aria-pressed'), 'true');
+    await bigDesk.waitForFunction((e) => getComputedStyle(e).borderTopColor !== 'rgba(0, 0, 0, 0)', await must.elementHandle());
+    await contrast('must come pressed', must);
+    await must.click();
+    await row.locator('input[type="checkbox"]').click();
+    assert.ok(await must.isDisabled());
+    await bigDesk.mouse.move(0, 0);
+    await contrast('must come switched off', must, 3);
+    await row.locator('input[type="checkbox"]').click();
+    await show.click();
+    await show.click();
+    // "level 60 only" unticks everyone still levelling in one tap, and brings them back with another.
+    const only60 = bigDesk.locator('.people-filter .toggle');
+    const levellers = await bigDesk.locator('.people-list li:has(.levelling)').count();
+    assert.ok(levellers > 0, 'the guild has people still levelling');
+    assert.equal(await bigDesk.locator('.people-list li[data-out]').count(), 0);
+    await only60.click();
+    assert.equal(await only60.getAttribute('aria-pressed'), 'true');
+    assert.equal(await bigDesk.locator('.people-list li[data-out]').count(), levellers);
+    assert.equal(await bigDesk.locator('.people-list li[data-out]:not(:has(.levelling))').count(), 0);
+    await only60.click();
+    assert.equal(await only60.getAttribute('aria-pressed'), 'false');
+    assert.equal(await bigDesk.locator('.people-list li[data-out]').count(), 0);
+    // Asking before removing someone leaves their name its width: the question goes under it.
+    const ask = row.locator('.person-actions > .text-button');
+    assert.equal(await ask.count(), 1, 'an organizer can remove someone');
+    {
+      const wide = (await row.locator('.person-name').boundingBox()).width;
+      await ask.click();
+      await row.locator('.confirm').waitFor();
+      const asked = await row.locator('.person-name').boundingBox();
+      assert.ok(asked.width >= wide && asked.height < 30, `the name keeps its line while asked (${asked.width}x${asked.height})`);
+      await row.locator('.confirm button', { hasText: 'keep' }).click();
+    }
+    assert.deepEqual(writes, [], 'showing, requiring and leaving out stay in this browser');
+    bigDesk.off('request', count);
+    await shot(bigDesk, '15-quiet-people-desk');
+    await goTab(p1, 'group');
+    await shot(p1, '15-quiet-people-phone');
+
+    // ---- Best times: headings level across a row, who can't in two labelled rows ----
+    await goTab(bigDesk, 'best');
+    await bigDesk.waitForSelector('.best-item .best-missing');
+    const heads = await bigDesk.locator('.best-item').evaluateAll((els) =>
+      els.map((e) => ({
+        row: Math.round(e.getBoundingClientRect().top),
+        top: e.querySelector('h3').getBoundingClientRect().top,
+        size: getComputedStyle(e.querySelector('h3')).fontSize,
+      })),
+    );
+    const rows = Object.values(Object.groupBy(heads, (h) => h.row));
+    assert.ok(rows.some((r) => r.length === 2), 'two nights sit side by side');
+    for (const r of rows) for (const h of r) assert.ok(Math.abs(h.top - r[0].top) < 0.5, `headings in a row share a top (${r.map((x) => x.top)})`);
+    assert.equal(new Set(heads.map((h) => h.size)).size, 1, 'one heading size');
+    const labels = await bigDesk.locator('.best-missing .event-role').allInnerTexts();
+    assert.ok(labels.includes('not free') && labels.includes('part of it'), `labelled rows (${labels})`);
+    assert.doesNotMatch(await bigDesk.locator('.best').innerText(), /can make .* of it/);
+    await contrast('not free', bigDesk.locator('.best-missing .event-line > span:last-child').first());
+    await shot(bigDesk, '15b-best-desk');
+    await goTab(p1, 'best');
+    await p1.waitForSelector('.best-item .best-missing');
+    await shot(p1, '15b-best-phone');
+
+    // ---- Teams on a phone: no strip over the role headings, and a short role still says so ----
+    await p1.click('#tab-teams');
+    const ember = p1.locator('.team[aria-label="Ember"]');
+    await ember.waitFor();
+    assert.equal(await p1.locator('.team-role-summary').count(), 0);
+    const tanks = ember.locator('.team-role-col[data-role="tank"]');
+    assert.ok(await tanks.isVisible(), 'an empty role that’s short keeps its heading');
+    assert.equal(await tanks.locator('.team-role-count').innerText(), '0/2');
+    const lamp = await p1.evaluate(() => {
+      const e = document.body.appendChild(document.createElement('span'));
+      e.style.color = 'var(--lamp)';
+      const c = getComputedStyle(e).color;
+      e.remove();
+      return c;
+    });
+    assert.equal(await tanks.locator('.team-role-count').evaluate((e) => getComputedStyle(e).color), lamp, 'in the lamp’s colour');
+    assert.notEqual(await ember.locator('.team-role-col[data-role="healer"] .team-role-count').evaluate((e) => getComputedStyle(e).color), lamp);
+    await shot(p1, '15c-teams-phone');
+
+    // ---- The zone map: each name and time stays inside its own zone, even at the longest times ----
+    for (const width of [320, 360, 390]) {
+      const zones = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'America/New_York', locale: 'en-US', hasTouch: true, isMobile: true });
+      await zones.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
+      const map = await zones.newPage();
+      watch(map, 'zones');
+      await map.clock.setFixedTime(new Date('2027-01-06T20:30:00Z')); // 12:30pm Pacific
+      await map.goto(`${BASE}/e/${guild.id}`);
+      await map.click('.zone-trigger');
+      await map.waitForSelector('.zone-map');
+      await map.evaluate(() => document.fonts.ready);
+      const strays = await map.evaluate(() => {
+        const svg = document.querySelector('.zone-map');
+        const toMap = svg.getScreenCTM().inverse();
+        const at = (x, y) => new DOMPoint(x, y).matrixTransform(toMap);
+        const regions = [...svg.querySelectorAll('.zone-region')];
+        const boxes = [...svg.querySelectorAll('.zone-label')].flatMap((label, zone) =>
+          [...label.querySelectorAll('text')].map((text) => {
+            const r = text.getBoundingClientRect();
+            // The letters sit inside the line box.
+            const from = at(r.left, r.top + r.height * 0.18);
+            const to = at(r.right, r.bottom - r.height * 0.18);
+            return { zone, text: text.textContent, x: from.x, y: from.y, right: to.x, bottom: to.y };
+          }),
+        );
+        const out = [];
+        for (const b of boxes) {
+          for (let i = 0; i <= 10; i++) {
+            for (let j = 0; j <= 4; j++) {
+              const p = new DOMPoint(b.x + ((b.right - b.x) * i) / 10, b.y + ((b.bottom - b.y) * j) / 4);
+              if (!regions[b.zone].isPointInFill(p) && regions.some((r) => r.isPointInFill(p))) out.push(`${b.text} is over a border`);
+            }
+          }
+          for (const o of boxes) {
+            if (o.zone > b.zone && b.x < o.right && o.x < b.right && b.y < o.bottom && o.y < b.bottom) out.push(`${b.text} is over ${o.text}`);
+          }
+        }
+        return [...new Set(out)];
+      });
+      assert.deepEqual(strays, [], `zone labels at ${width}`);
+      await map.screenshot({ path: `${SHOTS}15d-zones-${width}.png` });
+      await zones.close();
+    }
+    console.log(`contrast on screen: ${Object.entries(read).map(([k, v]) => `${k} ${v}`).join(', ')}`);
     await big.close();
   }
 
