@@ -325,8 +325,8 @@ function RaidCard({
             <path d="m6 3.5 4.5 4.5L6 12.5" />
           </svg>
         </button>
-        <div className="raid-title">
-          <h3 onClick={() => onOpen(!open)}>{title}</h3>
+        <div className="raid-title" onClick={() => onOpen(!open)}>
+          <h3>{title}</h3>
           <p className="raid-summary">
             {nightWhen(night.start, night.end, false, zone)}
             {!night.off && `\u00a0· ${size ? `${seated}/${size}` : `${seated} coming`}`}

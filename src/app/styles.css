@@ -1059,7 +1059,8 @@ button.row-head:hover { color: var(--lamp); }
 .people-list li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'name actions' 'meta actions' 'note note';
+  /* The class and spec line runs the row's whole width, under the name and its actions. */
+  grid-template-areas: 'name actions' 'meta meta' 'note note';
   align-items: center;
   gap: 0 0.75rem;
   padding: 0.55rem 0;
@@ -1500,7 +1501,7 @@ button.row-head:hover { color: var(--lamp); }
 .raid-toggle:hover { color: var(--lamp); }
 .raid-toggle svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .raid-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
-.raid-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; min-width: 0; }
+.raid-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; min-width: 0; cursor: pointer; }
 .raid-title h3 {
   max-width: 100%;
   margin: 0;
@@ -1555,7 +1556,8 @@ button.row-head:hover { color: var(--lamp); }
 /* On the narrowest phones the night and count take the card's whole width, to stay on one line. */
 @media (max-width: 380px) {
   .raid-title { display: contents; }
-  .raid-title h3 { font-size: var(--text); }
+  /* The name fills the row the arrow makes, so it is a finger's height to tap. */
+  .raid-title h3 { font-size: var(--text); align-self: stretch; padding-block: calc((2.75rem - 1.35em) / 2); }
   .raid-summary { grid-column: 1 / -1; padding-left: 0.45rem; }
   .raid-answer { padding-left: 0; }
   .team.raid-card { padding-inline: 0.25rem; }
@@ -1658,6 +1660,9 @@ button.row-head:hover { color: var(--lamp); }
   font-size: var(--text-m);
   text-align: left;
 }
+/* A name with no spaces in it breaks where it must, and never pushes the card wider than the phone. */
+.group, .group-slot { min-width: 0; }
+.group-person > * { min-width: 0; overflow-wrap: anywhere; }
 button.group-person { min-height: 2.75rem; cursor: grab; touch-action: manipulation; }
 button.group-person:hover { border-color: var(--line-strong); }
 button.group-person[aria-pressed='true'] { border-color: var(--lamp); background: var(--lamp-soft); }

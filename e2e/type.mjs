@@ -237,7 +237,9 @@ function inPage() {
     taps[key] = Math.min(taps[key] ?? Infinity, Math.round(r.height * 10) / 10);
   }
   if (innerWidth <= 390) {
-    for (const el of document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle')) {
+    // A raid's title opens its card too: the title block where it is one, its name where the block is unboxed.
+    const titles = [...document.querySelectorAll('.raid-title')].map((t) => (t.getBoundingClientRect().height ? t : t.querySelector('h3')));
+    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle'), ...titles]) {
       const r = el.getBoundingClientRect();
       if (shown(el) && r.height && r.height < 43.95) add('tap', el, el.textContent || el.tagName, `${r.height.toFixed(1)}px tall`);
     }
@@ -295,6 +297,21 @@ export async function typeCheck(page, screen) {
 export async function renderedContrast(page, locator) {
   await locator.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
   const photo = async () => (await locator.screenshot({ animations: 'disabled' })).toString('base64');
+  // Each run of text styled on its own (a name, the muted words after it) is judged alone: the answer is the
+  // hardest one to read, so bright words can't carry dim ones beside them.
+  const runs = await locator.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const out = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.data.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()].map((r) => [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top]);
+      if (rects.length) out.push(rects);
+    }
+    return { runs: out, width: box.width };
+  });
   const painted = await photo();
   const hide = await page.addStyleTag({
     content: '[data-bare], [data-bare] *, [data-bare]::before, [data-bare]::after, [data-bare] *::before, [data-bare] *::after { color: transparent !important; text-decoration-color: transparent !important; transition: none !important; }',
@@ -304,11 +321,13 @@ export async function renderedContrast(page, locator) {
   await locator.evaluate((el) => delete el.dataset.bare);
   await hide.evaluate((e) => e.remove());
   return page.evaluate(
-    async (images) => {
+    async ([first, second, runs]) => {
+      let width = 0;
       const [a, b] = await Promise.all(
-        images.map(async (data) => {
+        [first, second].map(async (data) => {
           const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
           const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+          width = image.width;
           const canvas = new OffscreenCanvas(image.width, image.height);
           const context = canvas.getContext('2d');
           context.drawImage(image, 0, 0);
@@ -320,16 +339,23 @@ export async function renderedContrast(page, locator) {
           const v = d[i + j] / 255;
           return sum + k * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
         }, 0);
-      const ratios = [];
+      const scale = width / runs.width;
+      // Pixels the text changed, by run; ::before and ::after marks belong to no text node and are judged together.
+      const byRun = [...runs.runs.map(() => []), []];
       for (let i = 0; i < a.length; i += 4) {
         if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) < 12) continue;
-        const [hi, lo] = [lum(a, i), lum(b, i)].sort((x, y) => y - x);
-        ratios.push((hi + 0.05) / (lo + 0.05));
+        const [x, y] = [((i / 4) % width) / scale, Math.floor(i / 4 / width) / scale];
+        let run = runs.runs.findIndex((rects) => rects.some(([l, t, r, bottom]) => x >= l - 1 && x <= r + 1 && y >= t - 1 && y <= bottom + 1));
+        if (run < 0) run = runs.runs.length;
+        const [hi, lo] = [lum(a, i), lum(b, i)].sort((p, q) => q - p);
+        byRun[run].push((hi + 0.05) / (lo + 0.05));
       }
-      ratios.sort((x, y) => x - y);
-      return ratios.length ? ratios[Math.floor(ratios.length * 0.95)] : 0;
+      const tops = byRun
+        .filter((ratios) => ratios.length >= 12)
+        .map((ratios) => ratios.sort((p, q) => p - q)[Math.floor(ratios.length * 0.95)]);
+      return tops.length ? Math.min(...tops) : 0;
     },
-    [painted, bare],
+    [painted, bare, runs],
   );
 }
 

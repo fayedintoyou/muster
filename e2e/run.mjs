@@ -1241,7 +1241,11 @@ try {
     const heads = await p1.$$eval('.raid-card', (cards) =>
       cards.map((card) => {
         const box = card.getBoundingClientRect();
-        const lines = (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
+        // Lines of text, not the box: a name may carry padding to be a finger's height.
+        const lines = (e) => {
+          const s = getComputedStyle(e);
+          return Math.round((e.getBoundingClientRect().height - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight));
+        };
         const controls = [...card.querySelectorAll('.raid-head button, .raid-head select')].map((e) => ({
           rect: e.getBoundingClientRect(),
           answer: !e.matches('.raid-toggle'),
