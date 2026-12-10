@@ -310,7 +310,13 @@ export async function renderedContrast(page, locator) {
       const rects = [...range.getClientRects()].map((r) => [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top]);
       if (rects.length) out.push(rects);
     }
-    return { runs: out, width: box.width };
+    // A ::before or ::after mark painted like its element's own text is part of that run. One painted
+    // differently is read on its own, so a bright mark can't carry dim words, nor bright words a dim mark.
+    const marks = [el, ...el.querySelectorAll('*')].flatMap((e) =>
+      ['::before', '::after'].map((which) => [getComputedStyle(e, which), getComputedStyle(e)]).filter(([mark]) => !['none', 'normal', '""'].includes(mark.content)),
+    );
+    const alike = marks.every(([mark, own]) => mark.color === own.color && mark.opacity === '1');
+    return { runs: out, width: box.width, alike };
   });
   const painted = await photo();
   const hide = await page.addStyleTag({
@@ -340,9 +346,10 @@ export async function renderedContrast(page, locator) {
           return sum + k * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
         }, 0);
       const scale = width / runs.width;
-      // Pixels the text changed, by run. A pixel outside every run (a ::before mark, an italic's overhang) goes
-      // to the run it is nearest: alone, a thin mark's soft edges would be judged as if they were its colour.
-      const byRun = runs.runs.map(() => []);
+      // Pixels the text changed, by run. A pixel outside every run (a mark painted like its text, an italic's
+      // overhang) goes to the run it is nearest: alone, a thin mark's soft edges would be judged as if they
+      // were its colour. Where a mark is painted differently from its text, those pixels are judged apart.
+      const byRun = [...runs.runs.map(() => []), []];
       const far = ([l, t, r, bottom], x, y) => Math.hypot(Math.max(l - x, 0, x - r), Math.max(t - y, 0, y - bottom));
       const nearest = (x, y) => {
         let [best, least] = [0, Infinity];
@@ -352,12 +359,12 @@ export async function renderedContrast(page, locator) {
         });
         return best;
       };
-      if (!byRun.length) byRun.push([]);
+
       for (let i = 0; i < a.length; i += 4) {
         if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) < 12) continue;
         const [x, y] = [((i / 4) % width) / scale, Math.floor(i / 4 / width) / scale];
         let run = runs.runs.findIndex((rects) => rects.some(([l, t, r, bottom]) => x >= l - 1 && x <= r + 1 && y >= t - 1 && y <= bottom + 1));
-        if (run < 0) run = nearest(x, y);
+        if (run < 0) run = runs.alike && runs.runs.length ? nearest(x, y) : runs.runs.length;
         const [hi, lo] = [lum(a, i), lum(b, i)].sort((p, q) => q - p);
         byRun[run].push((hi + 0.05) / (lo + 0.05));
       }

@@ -1902,6 +1902,25 @@ try {
       read[what] = ratio.toFixed(1);
       assert.ok(ratio >= least, `${what}: ${ratio.toFixed(2)}:1 on screen`);
     };
+    // The reader itself, against text it must fail: dim words beside bright ones, and a mark painted
+    // differently from its words, either way round.
+    await bigDesk.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.id = 'contrast-probe';
+      probe.style.cssText = 'position: fixed; left: 0; top: 0; z-index: 9; padding: 8px; background: #07060b; font: 20px Arial;';
+      probe.innerHTML =
+        '<style>#contrast-probe .dim-mark::before { content: "↑ "; color: #333; } #contrast-probe .bright-mark::before { content: "↑ "; color: #fff; } #contrast-probe .same-mark::before { content: "↑ "; }</style>' +
+        '<p class="two"><span style="color:#fff">bright words</span> <span style="color:#333">dim words</span></p>' +
+        '<p class="dim-mark" style="color:#fff">bright words</p><p class="bright-mark" style="color:#333">dim words</p>' +
+        '<p class="same-mark" style="color:#fff">bright words</p>';
+      document.body.append(probe);
+    });
+    for (const probe of ['two', 'dim-mark', 'bright-mark']) {
+      const ratio = await renderedContrast(bigDesk, bigDesk.locator(`#contrast-probe .${probe}`));
+      assert.ok(ratio < 4.5, `the reader fails the ${probe} probe (${ratio.toFixed(2)}:1)`);
+    }
+    assert.ok((await renderedContrast(bigDesk, bigDesk.locator('#contrast-probe .same-mark'))) > 15, 'and passes bright words behind a mark of their own colour');
+    await bigDesk.evaluate(() => document.getElementById('contrast-probe').remove());
     for (const name of await card.locator('.event-person[data-back] .roster-name').all()) {
       await contrast(`stepped back ${(await name.textContent()).split(' ')[0]}`, name);
     }
