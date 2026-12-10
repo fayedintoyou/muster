@@ -1987,6 +1987,18 @@ try {
     await row.locator('input[type="checkbox"]').click();
     await show.click();
     await show.click();
+    // "level 60 only" unticks everyone still levelling in one tap, and brings them back with another.
+    const only60 = bigDesk.locator('.people-filter .toggle');
+    const levellers = await bigDesk.locator('.people-list li:has(.levelling)').count();
+    assert.ok(levellers > 0, 'the guild has people still levelling');
+    assert.equal(await bigDesk.locator('.people-list li[data-out]').count(), 0);
+    await only60.click();
+    assert.equal(await only60.getAttribute('aria-pressed'), 'true');
+    assert.equal(await bigDesk.locator('.people-list li[data-out]').count(), levellers);
+    assert.equal(await bigDesk.locator('.people-list li[data-out]:not(:has(.levelling))').count(), 0);
+    await only60.click();
+    assert.equal(await only60.getAttribute('aria-pressed'), 'false');
+    assert.equal(await bigDesk.locator('.people-list li[data-out]').count(), 0);
     assert.deepEqual(writes, [], 'showing, requiring and leaving out stay in this browser');
     bigDesk.off('request', count);
     await shot(bigDesk, '15-quiet-people-desk');

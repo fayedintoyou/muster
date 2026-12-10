@@ -749,6 +749,7 @@ option { background: var(--wall); color: var(--ink); }
 .my-class { margin-top: 1.1rem; max-width: 34rem; }
 .my-class .class-picker .chip { min-height: 2.1rem; padding: 0.2rem 0.7rem; }
 .composition { font-size: var(--text-m); line-height: 1.7; margin: -0.2rem 0 0.75rem; }
+.people-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0 0 0.75rem; font-size: var(--text-s); }
 .best-classes { font-size: var(--text-m); margin: 0; }
 .person-note {
   grid-area: note;

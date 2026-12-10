@@ -391,6 +391,9 @@ export function PollPage({ id }: { id: string }) {
     () => people.filter((p) => !excluded.has(p.id) && Object.keys(p.marks).length > 0),
     [people, excluded],
   );
+  // The people a "level 60 only" look leaves out: it unticks them, like unticking each by hand.
+  const levelling = useMemo(() => people.filter((p) => p.level60 === false).map((p) => p.id), [people]);
+  const only60 = levelling.length > 0 && levelling.every((pid) => excluded.has(pid));
   const countedRequired = useMemo(
     () => new Set([...required].filter((rid) => counted.some((p) => p.id === rid))),
     [required, counted],
@@ -1044,6 +1047,28 @@ export function PollPage({ id }: { id: string }) {
             )}
             <h3 className="sub-heading">People</h3>
             <Composition people={counted} classes={poll.classes} lead={`Of the ${counted.length}:`} />
+            {levelling.length > 0 && (
+              <p className="people-filter">
+                <button
+                  type="button"
+                  className="toggle"
+                  aria-pressed={only60}
+                  onClick={() =>
+                    setExcluded((s) => {
+                      const next = new Set(s);
+                      for (const pid of levelling) {
+                        if (only60) next.delete(pid);
+                        else next.add(pid);
+                      }
+                      return next;
+                    })
+                  }
+                >
+                  level 60 only
+                </button>
+                <span className="muted">{levelling.length} still levelling</span>
+              </p>
+            )}
             <People
               people={people}
               meId={me?.id}
