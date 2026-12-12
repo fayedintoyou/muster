@@ -448,6 +448,37 @@ try {
   const jointPost = await waitFor('Joint Hyjal weekly card', (m) => m.method === 'POST' && embedText(m).includes('Joint Hyjal'), mark);
   assert.match(embedText(jointPost), /Every week · For Thursday 10 & Alt run/, 'shows weekly cadence and both teams');
 
+  // A weekly event made for a date more than a week off starts on that date, not the same weekday before it.
+  mark = sent.length;
+  const laterDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(Date.now() + 10 * 86_400_000);
+  const laterSlash = await interact({
+    type: 2,
+    guild_id: GUILD,
+    channel_id: CHANNEL,
+    member: { user: { id: ANA, username: 'ana' } },
+    data: {
+      name: 'muster',
+      options: [
+        {
+          type: 1,
+          name: 'event',
+          options: [
+            { name: 'name', value: 'Later Weekly' },
+            { name: 'date', value: laterDate },
+            { name: 'time', value: '8:30pm ET' },
+            { name: 'size', value: 20 },
+            { name: 'repeat', value: 'weekly' },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(laterSlash.status, 200);
+  const laterAt = Number(laterSlash.body.data.content.match(/<t:(\d+):F>/)[1]);
+  const laterPost = await waitFor('Later Weekly card', (m) => m.method === 'POST' && embedText(m).includes('Later Weekly'), mark);
+  assert.ok(embedText(laterPost).includes(`<t:${laterAt}:`), 'the first card is for the date that was asked for');
+  assert.ok(!embedText(laterPost).includes(`<t:${laterAt - 7 * 86_400}:`), 'and not for a week before it');
+
   // ---- Change spec for a night: Bo, a holy priest, plays shadow ----
   const pollButton = (label) => buttonsOf(pollPost.body).find((b) => b.label === label).custom_id;
   const specs = await press(BO, pollButton('role / spec'));

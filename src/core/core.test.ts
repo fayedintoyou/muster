@@ -13,7 +13,7 @@ import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
 import { DEFAULT_SETTINGS, channelOf, validateBotSettings } from './bot';
-import { currentEvents, eventRaid, parseWhen, raidsOf, validateEvent } from './event';
+import { currentEvents, eventRaid, nightsOf, parseWhen, raidsOf, validateEvent } from './event';
 import { claimSelectId, joinClassId, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
 
@@ -685,6 +685,21 @@ describe('recurring and multi-team events', () => {
     expect(list[0].mode).toBe('weekly');
     expect(list[0].seats?.members).toEqual(['a', 'b', 'c']);
     expect(list[0].teams?.map((t) => t.name)).toEqual(['Murky', 'Terky']);
+  });
+
+  it('starts a weekly event on its first night, not the same weekday a week earlier', () => {
+    // Made on Saturday Dec 12 for Monday Dec 21: Monday Dec 14 isn't one of its nights.
+    const made = zonedInstant({ y: 2026, m: 12, d: 12 }, 60, NY);
+    const at = zonedInstant({ y: 2026, m: 12, d: 21 }, 20 * 60 + 30, NY);
+    const ev = { id: 'ev2222', name: 'Mondays', at, minutes: 180, size: 20, makeup: {}, team: null, note: '', off: false, repeat: 'weekly' as const, version: 1 };
+    const of = { raid: eventRaid(ev, NY), mode: 'weekly' as const };
+    expect(nightsOf({ tz: NY }, of, made, 3).map((n) => n.night)).toEqual(['2026-12-21', '2026-12-28', '2027-01-04']);
+    expect(nightsOf({ tz: NY }, of, made, 1)[0].start).toBe(at);
+    // Once it has begun, it carries on from whichever week it is.
+    expect(nightsOf({ tz: NY }, of, at + 8 * 86_400_000, 1)[0].night).toBe('2027-01-04');
+    // Made many weeks ahead, it still lists its nights.
+    const far = { ...of, raid: { ...of.raid, from: at + 70 * 86_400_000 } };
+    expect(nightsOf({ tz: NY }, far, made, 2).map((n) => n.night)).toEqual(['2027-03-01', '2027-03-08']);
   });
 
   it('parses optional timezone suffixes in parseWhen', () => {

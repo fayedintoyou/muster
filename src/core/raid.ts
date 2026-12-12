@@ -15,6 +15,8 @@ export interface Raid {
   skips: string[];
   /** Goes up with every change, so calendars know to update. */
   version: number;
+  /** A weekly raid's first night starts at or after this instant; earlier weeks don't exist. */
+  from?: number;
 }
 
 export interface RaidNight {
@@ -49,7 +51,7 @@ export function validateRaid(
 /** The raid's next nights, from any still under way, called-off ones included. */
 export function raidNights(
   poll: Pick<PollSettings, 'mode' | 'tz'>,
-  raid: Pick<Raid, 'start' | 'minutes' | 'skips'>,
+  raid: Pick<Raid, 'start' | 'minutes' | 'skips' | 'from'>,
   now = Date.now(),
   count = 4,
 ): RaidNight[] {
@@ -68,12 +70,14 @@ export function raidNights(
   }
   const weekday = Number(parsed.day.slice(1));
   const out: RaidNight[] = [];
-  const t = today(poll.tz, now);
+  // A raid that starts in a later week is counted from its first night, not from today.
+  const from = raid.from ?? 0;
+  const t = today(poll.tz, Math.max(now, from));
   for (let k = -2; out.length < count && k < count * 7 + 7; k++) {
     const date = addDays(t, k);
     if (weekdayOf(date) !== weekday) continue;
     const n = night(date);
-    if (n.end >= now) out.push(n);
+    if (n.end >= now && n.start >= from) out.push(n);
   }
   return out;
 }
