@@ -127,7 +127,7 @@ export interface RaidOf {
 export function eventRaid(o: OneOff, tz: string): Raid {
   const t = localTime(o.at, tz);
   if (o.repeat === 'weekly') {
-    return { start: `w${weekdayOf(t)}/${t.minutes}`, minutes: o.minutes, skips: o.skips ?? [], version: o.version };
+    return { start: `w${weekdayOf(t)}/${t.minutes}`, minutes: o.minutes, skips: o.skips ?? [], version: o.version, from: o.at };
   }
   const night = dateKey(t);
   return { start: `${night}/${t.minutes}`, minutes: o.minutes, skips: o.off ? [night] : [], version: o.version };
