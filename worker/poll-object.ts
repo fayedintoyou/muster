@@ -26,7 +26,7 @@ import {
   validateSettings,
 } from '../src/core/validate';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
-import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, validateBotSettings } from '../src/core/bot';
+import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, validateBotSettings, withKnownBoards } from '../src/core/bot';
 import {
   DAY,
   type DiscordMessage,
@@ -1239,7 +1239,7 @@ export class PollObject extends DurableObject<Env> {
     const before = this.bot();
     // Moving to another channel starts its posts afresh there; the old channel's cards are left as they are.
     if (before && before.channel !== where.channel) for (const [k] of this.kv.list({ prefix: 'c:' })) this.kv.delete(k);
-    this.kv.put('bot', { ...where, at: Date.now(), settings: before?.settings ?? DEFAULT_SETTINGS } satisfies BotLink);
+    this.kv.put('bot', { ...where, at: Date.now(), settings: withKnownBoards(before?.settings ?? DEFAULT_SETTINGS, where.channel) } satisfies BotLink);
     this.kv.put('bot-origin', origin);
     this.kv.delete('bot-error');
     this.bump();
@@ -1258,7 +1258,7 @@ export class PollObject extends DurableObject<Env> {
     const link = this.bot();
     if (!link) return fail(409, 'Connect Discord first.');
     const owners = new Set([POLL_RAID, ...this.teams().map((t) => t.id)]);
-    const checked = validateBotSettings(input, owners, link.settings);
+    const checked = validateBotSettings(input, owners, link.settings, link.channel);
     if (!checked.ok) return fail(400, checked.error);
     const next = { ...link, settings: checked.value };
     this.kv.put('bot', next);
