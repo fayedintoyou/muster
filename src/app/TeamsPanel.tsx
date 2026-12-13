@@ -532,6 +532,7 @@ function TeamForm({
   const [closed, setClosed] = useState(initial.closed);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [showOthers, setShowOthers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const forbiddenParents = editingId ? new Set([editingId, ...teamDescendants(editingId, teams)]) : new Set<string>();
@@ -555,9 +556,9 @@ function TeamForm({
   ]);
   const elsewhereOf = (id: string) => teams.filter((t) => !family.has(t.id) && t.members.includes(id)).map((t) => t.name);
   const isPicked = (id: string) => inherited.has(id) || members.includes(id);
-  // People on another team stay out of the way until asked for, or looked up by name.
-  const [showOthers, setShowOthers] = useState(false);
-  const hiddenCount = people.filter((p) => !isPicked(p.id) && elsewhereOf(p.id).length > 0).length;
+  // People on another team stay out of the way until asked for, or looked up by name. The count is of
+  // those the toggle would bring in under the role being looked at; a name looked up finds them anyway.
+  const hiddenCount = needle ? 0 : visible.filter((p) => !isPicked(p.id) && elsewhereOf(p.id).length > 0).length;
   const shown = visible
     .filter((p) => showOthers || needle || isPicked(p.id) || elsewhereOf(p.id).length === 0)
     // Those on the team first, in each role.
@@ -711,7 +712,7 @@ function TeamForm({
         {people.length === 0 ? (
           <p className="empty">No one on the roster yet.</p>
         ) : (
-          shown.length === 0 && <p className="empty">No one matches that filter.</p>
+          visible.length === 0 && <p className="empty">No one matches that filter.</p>
         )}
       </fieldset>
       <fieldset className="field">
