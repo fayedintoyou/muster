@@ -1530,8 +1530,8 @@ button.row-head:hover { color: var(--lamp); }
   .cal-entry > span { display: none; }
   .cal-entry::before { content: ''; width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1.5px solid var(--ink); }
   .cal-entry[data-mine='in']::before, .cal-entry[data-mine='late']::before { background: var(--lamp); border-color: var(--lamp); }
-  .cal-entry[data-mine='maybe']::before { border-color: var(--moon); }
-  .cal-entry[data-mine='out']::before, .cal-entry[data-off]::before { border-color: var(--muted); opacity: 0.6; }
+  .cal-entry[data-mine='tentative']::before { border-color: var(--moon); }
+  .cal-entry[data-mine='out']::before, .cal-entry[data-off]::before { background: none; border-color: var(--muted); opacity: 0.6; }
 }
 .team.raid-card { padding: 0.5rem 0.9rem 0.5rem 0.5rem; }
 .raid-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.25rem 0.6rem; }

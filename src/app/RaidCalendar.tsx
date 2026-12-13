@@ -44,10 +44,15 @@ export function RaidCalendar({
       days.set(key, [...(days.get(key) ?? []), { owner: r.owner, name: r.name, start: n.start, off: n.off, mine }]);
     }
   }
-  if (days.size === 0) return null;
   const first = today(zone, now);
-  const sunday = addDays(first, -weekdayOf(first));
-  const last = [...days.keys()].sort().at(-1)!;
+  const keys = [...days.keys()].sort();
+  // This week's Sunday, or last week's when a night that began before it is still under way.
+  const thisSunday = addDays(first, -weekdayOf(first));
+  const sunday = keys.length > 0 && keys[0] < dateKey(thisSunday) ? addDays(thisSunday, -7) : thisSunday;
+  // A night past the six weeks shown doesn't stretch the calendar out to reach it.
+  const shown = keys.filter((k) => k <= dateKey(addDays(sunday, 41)));
+  if (shown.length === 0) return null;
+  const last = shown.at(-1)!;
   const weeks: string[][] = [];
   for (let w = 0; w < 6; w++) {
     const week = WEEK.map((d) => dateKey(addDays(sunday, w * 7 + d)));
@@ -63,10 +68,10 @@ export function RaidCalendar({
           <span key={d}>{weekdayName(d)}</span>
         ))}
       </div>
-      {weeks.map((week) => (
+      {weeks.map((week, w) => (
         <div className="cal-week" key={week[0]}>
           {week.map((key, i) => {
-            const date = addDays(sunday, weeks.indexOf(week) * 7 + i);
+            const date = addDays(sunday, w * 7 + i);
             const entries = (days.get(key) ?? []).sort((a, b) => a.start - b.start);
             return (
               <div
@@ -75,7 +80,7 @@ export function RaidCalendar({
                 data-today={key === todayKey || undefined}
                 data-past={compareDates(date, first) < 0 || undefined}
               >
-                <span className="cal-date">{date.d === 1 || (i === 0 && week === weeks[0]) ? formatDate(date) : date.d}</span>
+                <span className="cal-date">{date.d === 1 || (i === 0 && w === 0) ? formatDate(date) : date.d}</span>
                 {entries.map((e) => (
                   <button
                     type="button"
@@ -83,7 +88,7 @@ export function RaidCalendar({
                     key={`${e.owner}/${e.start}`}
                     data-mine={e.mine}
                     data-off={e.off || undefined}
-                    aria-label={`${e.name}, ${weekdayName(i, 'long')} ${formatDate(date)}, ${formatTime(e.start, zone)}${e.off ? ', called off' : ''}`}
+                    aria-label={`${e.name}, ${weekdayName(i, 'long')} ${formatDate(date)}, ${formatTime(e.start, zone)}${e.off ? ', called off' : e.mine ? `, you’re ${e.mine === 'tentative' ? 'a maybe' : e.mine}` : ''}`}
                     onClick={() => onPick(e.owner)}
                   >
                     <span className="cal-time">{formatTime(e.start, zone)}</span> <span className="cal-name">{e.name}</span>
