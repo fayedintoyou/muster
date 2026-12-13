@@ -1,7 +1,8 @@
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
-import { type EventSignups, type Seats, type Signup, type SignupStatus, playing, roster } from './signup';
+import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, playing, roster } from './signup';
 import { type DiscordMessage, type EmojiMap, EPHEMERAL, type Press, plain } from './card';
+import { SNOWFLAKE } from './bot';
 import { classLabel } from './classes';
 import { formatRange } from './format';
 import { addDays, compareDates, dateKey, localTime, parseDate, today, zonedInstant } from './time';
@@ -229,15 +230,25 @@ export function dayHeading(date: string, tz: string, now: number): string {
   return label;
 }
 
-/** A field's lines, kept under Discord's 1024 characters. */
-function fieldValue(lines: string[], max: number = LIMITS.field - 40): string {
-  let out = '';
-  for (let i = 0; i < lines.length; i++) {
-    const next = out ? `${out}\n${lines[i]}` : lines[i];
-    if (next.length > max) return `${out}\n…and ${lines.length - i} more on muster`;
-    out = next;
+/**
+ * A field's lines in at most `max` characters. Whatever doesn't fit is counted, so the lines shown plus the
+ * count in "…and N more on muster" always equal the number of lines given. It is the only place a field is
+ * cut: callers keep every line until they know the final size.
+ */
+function fitLines(lines: string[], max: number): string {
+  if (!lines.length) return '—';
+  const all = lines.join('\n');
+  if (all.length <= max) return all;
+  const more = (shown: number) => `…and ${lines.length - shown} more on muster`;
+  let best = 0;
+  let used = 0;
+  for (let k = 0; k < lines.length; k++) {
+    // k lines shown, so far `used` characters (with their newlines).
+    if (used + more(k).length <= max) best = k;
+    used += (k ? 1 : 0) + lines[k].length;
+    if (used > max) break;
   }
-  return out;
+  return best ? `${lines.slice(0, best).join('\n')}\n${more(best)}` : more(0);
 }
 
 // Custom ids. The board's menu carries the channel; each option's value names one night. Buttons on the
@@ -251,6 +262,21 @@ export function boardSelectId(channel: string, page: number): string {
 export function parseBoardSelectId(id: string): { channel: string; page: number } | null {
   const m = id.match(/^bs:(\d{5,25}):(\d)$/);
   return m ? { channel: m[1], page: Number(m[2]) } : null;
+}
+
+/**
+ * A channel with exactly one night to open gets a button instead of a menu (a menu keeps its one option
+ * checked in Discord's client, so it can't be chosen twice). The button's id carries the night itself, in
+ * the same 'poll:owner:night' form as a menu option's value, so `parseEntryValue` reads it.
+ */
+export function boardOpenId(channel: string, e: Pick<BoardEntry, 'poll' | 'owner' | 'night'>): string {
+  return `bs:${channel}:${entryValue(e)}`;
+}
+
+export function parseBoardOpenId(id: string): { channel: string; poll: string; owner: string; night: string } | null {
+  const m = id.match(/^bs:(\d{5,25}):(.+)$/);
+  const night = m && parseEntryValue(m[2]);
+  return m && night ? { channel: m[1], ...night } : null;
 }
 
 export function entryValue(e: Pick<BoardEntry, 'poll' | 'owner' | 'night'>): string {
@@ -268,7 +294,11 @@ export function panelId(poll: string, owner: string, night: string, press: Press
 
 export function parsePanelId(id: string): { poll: string; owner: string; night: string; press: Press | 'refresh' } | null {
   const m = id.match(/^b:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main|note|refresh)$/);
-  return m ? { poll: m[1], owner: m[2], night: m[3], press: m[4] as Press | 'refresh' } : null;
+  if (!m) return null;
+  const press = m[4] as Press | 'refresh';
+  // Only the real "how late" steps, as parseCustomId in card.ts does.
+  if (press.startsWith('late') && press !== 'late' && !LATE_STEPS.includes(Number(press.slice(4)))) return null;
+  return { poll: m[1], owner: m[2], night: m[3], press };
 }
 
 export interface BoardInput {
@@ -292,7 +322,7 @@ export function board(input: BoardInput): DiscordMessage {
   const { tz, realm, url, now } = input;
   const days = boardDays(input.entries, tz, now, input.days ?? BOARD_DAYS);
   // Discord caps a whole embed at 6000 characters: days fill in order, and whatever doesn't fit is counted.
-  const title = plain(input.title ?? 'Raids and events');
+  const title = plain(input.title ?? 'Raids and events').slice(0, 256);
   let budget = LIMITS.embed - title.length - 40;
   let hidden = 0;
   const fields: { name: string; value: string }[] = [];
@@ -320,7 +350,11 @@ export function board(input: BoardInput): DiscordMessage {
   const shortDay = (at: number) => dayHeading(dateKey(localTime(Math.max(at, now), tz)), tz, now).split(' · ')[0];
   const optionTime = (e: BoardEntry) => formatRange(e.start, e.end, realm || tz, true) + (realm ? ' server' : '');
   const components: object[] = pages.map((page, i) => {
-    const dates = [page[0], page[page.length - 1]].map((e) => dayHeading(dateKey(localTime(e.start, tz)), tz, now).split(' · ').pop());
+    if (shown.length === 1) {
+      return { type: ROW, components: [{ type: BUTTON, style: STYLE.primary, label: 'sign up or see who’s coming', custom_id: boardOpenId(input.channel, page[0]) }] };
+    }
+    // A night under way past midnight counts as today, as the option's own label does.
+    const dates = [page[0], page[page.length - 1]].map((e) => dayHeading(dateKey(localTime(Math.max(e.start, now), tz)), tz, now).split(' · ').pop());
     return {
       type: ROW,
       components: [
@@ -464,10 +498,12 @@ export function eventPanel(input: PanelInput): DiscordMessage {
     const note = signups[id]?.note && (officer || id === viewer) ? ` — *${plain(signups[id].note!)}*` : '';
     return `${label}${cls ? ` · ${cls}` : ''}${late}${note}`;
   };
-  const fields: { name: string; value: string; inline?: boolean }[] = [];
+  // Each field keeps its raw lines until the embed's final size is known, then is cut once (see fitLines).
+  // `text` is a fixed value that is never cut.
+  const fields: { name: string; inline?: boolean; text?: string; lines?: string[] }[] = [];
   const mine = standing(input);
   const own = viewer ? signups[viewer] : undefined;
-  fields.push({ name: 'Your answer', value: STANDING_TEXT[mine] + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
+  fields.push({ name: 'Your answer', text: STANDING_TEXT[mine] + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
 
   if (entry.selection === 'open') {
     const r = roster(people, event, input.raid, input.team, poll);
@@ -477,27 +513,27 @@ export function eventPanel(input: PanelInput): DiscordMessage {
       const want = r.seating.want[role];
       fields.push({
         name: `${ROLE_LABEL[role] ?? (role || 'Coming')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
-        value: fieldValue(seated.map((x) => name(x.id))) || '—',
+        lines: seated.map((x) => name(x.id)),
         inline: true,
       });
     }
-    if (r.standby.length) fields.push({ name: `Standby ${r.standby.length}`, value: fieldValue(r.standby.map(name)) });
-    if (r.tentative.length) fields.push({ name: `Maybe ${r.tentative.length}`, value: fieldValue(r.tentative.map(name)) });
-    if (r.out.length) fields.push({ name: `Out ${r.out.length}`, value: officer ? fieldValue(r.out.map(name)) : `${r.out.length} can’t make it` });
+    if (r.standby.length) fields.push({ name: `Standby ${r.standby.length}`, lines: r.standby.map(name) });
+    if (r.tentative.length) fields.push({ name: `Maybe ${r.tentative.length}`, lines: r.tentative.map(name) });
+    if (r.out.length) fields.push({ name: `Out ${r.out.length}`, ...(officer ? { lines: r.out.map(name) } : { text: `${r.out.length} can’t make it` }) });
   } else {
     const c = curatedPicks(input);
     if (entry.published || officer) {
       const heading = entry.published ? 'Roster' : 'Picked so far (only officers see this)';
-      fields.push({ name: `${heading} ${c.picked.length}${entry.size ? `/${entry.size}` : ''}`, value: fieldValue(c.picked.map((p) => name(p.id))) || '—' });
-      if (c.standby.length) fields.push({ name: `Standby ${c.standby.length}`, value: fieldValue(c.standby.map(name)) });
+      fields.push({ name: `${heading} ${c.picked.length}${entry.size ? `/${entry.size}` : ''}`, lines: c.picked.map((p) => name(p.id)) });
+      if (c.standby.length) fields.push({ name: `Standby ${c.standby.length}`, lines: c.standby.map(name) });
     }
     if (officer) {
-      if (c.pending.length) fields.push({ name: `Available, not picked ${c.pending.length}`, value: fieldValue(c.pending.map(name)) });
+      if (c.pending.length) fields.push({ name: `Available, not picked ${c.pending.length}`, lines: c.pending.map(name) });
     } else if (!entry.published) {
       const counts: Record<string, number> = {};
       for (const id of [...c.picked.map((p) => p.id), ...c.standby, ...c.pending]) counts[c.roleOf(id) || 'any'] = (counts[c.roleOf(id) || 'any'] ?? 0) + 1;
       const summary = Object.entries(counts).map(([role, n]) => `${n} ${(ROLE_WORD[role] ?? [role, role])[n === 1 ? 0 : 1]}`).join(' · ');
-      fields.push({ name: `Available ${entry.waiting}`, value: summary || '—' });
+      fields.push({ name: `Available ${entry.waiting}`, text: summary || '—' });
     }
   }
 
@@ -527,17 +563,32 @@ export function eventPanel(input: PanelInput): DiscordMessage {
             ],
           },
         ];
-  const title = entry.state === 'off' ? `Called off: ${plain(entry.name)}` : plain(entry.name);
-  // A full 40 with notes can pass Discord's 6000 characters for a whole embed: share what's left evenly.
-  const description = entry.state === 'off' ? `~~${lines[0]}~~` : lines.join('\n');
-  const size = () => title.length + description.length + fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
-  if (size() > LIMITS.embed) {
-    const share = Math.floor((LIMITS.embed - title.length - description.length - 100) / fields.length) - 30;
-    for (const f of fields) if (f.value.length > share) f.value = fieldValue(f.value.split('\n').filter((l) => !l.startsWith('…and')), share);
-  }
+  // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
+  const title = (entry.state === 'off' ? `Called off: ${plain(entry.name)}` : plain(entry.name)).slice(0, 256);
+  const description = (entry.state === 'off' ? `~~${lines[0]}~~` : lines.join('\n')).slice(0, 2000);
+  // What is left for the cut fields once the title, description, field names and fixed values are counted,
+  // shared out smallest first so a short field keeps all of its lines and the long ones split the rest.
+  let left =
+    LIMITS.embed - title.length - description.length - fields.reduce((n, f) => n + f.name.length + (f.text?.length ?? 0), 0);
+  const cut = fields.flatMap((f, i) => (f.lines ? [{ i, lines: f.lines, natural: Math.min(LIMITS.field, f.lines.join('\n').length || 1) }] : []));
+  cut.sort((a, b) => a.natural - b.natural);
+  const values = new Map<number, string>();
+  cut.forEach((f, n) => {
+    const value = fitLines(f.lines, Math.max(60, Math.min(LIMITS.field, Math.floor(left / (cut.length - n)))));
+    values.set(f.i, value);
+    left -= value.length;
+  });
   return {
     flags: EPHEMERAL,
-    embeds: [{ title, url, description, color: LAMP, fields }],
+    embeds: [
+      {
+        title,
+        url,
+        description,
+        color: LAMP,
+        fields: fields.map((f, i) => ({ name: f.name, value: f.text ?? values.get(i)!, ...(f.inline ? { inline: true } : {}) })),
+      },
+    ],
     components,
     allowed_mentions: { parse: [] },
   };
@@ -553,7 +604,11 @@ export interface DigestInput {
   entries: BoardEntry[];
   tz: string;
   now: number;
-  /** 'YYYY-MM-DD' of the Monday the last digest covered, if any. */
+  /**
+   * The week (`weekOf` key) already announced in this channel. The caller stores the `week` that
+   * `weeklyDigest` returns, and, when a board is switched on, stores `weekOf(tz, now)` so the week it was
+   * switched on in counts as done.
+   */
   lastWeek?: string;
   /** The board message, to link to. */
   boardUrl: string;
@@ -566,18 +621,43 @@ export function weekOf(tz: string, now: number): string {
   return dateKey(addDays(t, -((wd + 6) % 7)));
 }
 
+/** The heads-up goes out on Monday from this many minutes after the guild's midnight (09:00). */
+export const DIGEST_MINUTES = 9 * 60;
+
 /**
- * The week's one heads-up, or null: no roles to ping, already sent this week, or nothing new this week.
- * It mentions roles only and links to the board, so it is two lines, not a roster.
+ * The week's one heads-up, or null. Contract, for the caller that runs on every alarm:
+ *
+ * - Only on a Monday, at or after 09:00 in the guild's zone (`tz`); every other moment returns null. A
+ *   Monday the bot was down is skipped, not made up on Tuesday.
+ * - Once a week: null when `lastWeek` equals this week's key. The caller stores the returned `week` as
+ *   `lastWeek` after it sends. To keep a board switched on mid-week from announcing at once, it stores
+ *   `weekOf(tz, now)` when it switches the board on (a switch-on on a Monday after 09:00 does announce
+ *   unless it does the same).
+ * - Null with no roles to mention, or no night this week still to come that isn't called off.
+ * - It counts the nights from now to the end of the Monday-to-Sunday week. The board's lead time plays no part.
+ * - It mentions roles only, as many as fit around the text. The text and board link are never cut, and
+ *   `allowed_mentions.roles` lists exactly the roles written in the content.
  */
-export function weeklyDigest(input: DigestInput): DiscordMessage | null {
+export function weeklyDigest(input: DigestInput): { message: DiscordMessage; week: string } | null {
   const week = weekOf(input.tz, input.now);
-  if (!input.roles.length || input.lastWeek === week) return null;
+  const t = localTime(input.now, input.tz);
+  if (t.weekday !== 1 || t.minutes < DIGEST_MINUTES || input.lastWeek === week) return null;
   const end = zonedInstant(addDays(parseDate(week)!, 7), 0, input.tz);
   const nights = input.entries.filter((e) => e.state !== 'off' && e.end > input.now && e.start < end);
   if (!nights.length) return null;
-  const roles = [...new Set(input.roles)].slice(0, 100);
   const open = nights.filter((e) => needsText(e).startsWith('needs') || (e.selection === 'curated' && !e.published)).length;
   const text = `${nights.length === 1 ? 'One night' : `${nights.length} nights`} this week${open ? `, ${open} still looking for people` : ''}: ${input.boardUrl}`;
-  return { content: `${roles.map((r) => `<@&${r}>`).join(' ')}\n${text}`.slice(0, LIMITS.content), allowed_mentions: { roles } };
+  // The mentions get whatever room the text leaves, up to Discord's 100 roles: only ids written are allowed.
+  const room = LIMITS.content - text.length - 1;
+  const roles: string[] = [];
+  let mentions = '';
+  for (const id of input.roles) {
+    const mention = `<@&${id}>`;
+    if (roles.length >= 100 || roles.includes(id) || !SNOWFLAKE.test(id)) continue;
+    if (mentions.length + mention.length + (mentions ? 1 : 0) > room) break;
+    roles.push(id);
+    mentions += (mentions ? ' ' : '') + mention;
+  }
+  if (!roles.length) return null;
+  return { message: { content: `${mentions}\n${text}`, allowed_mentions: { roles } }, week };
 }

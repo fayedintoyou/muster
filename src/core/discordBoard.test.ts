@@ -4,6 +4,7 @@ import {
   type EntryInput,
   board,
   boardDays,
+  boardOpenId,
   boardSync,
   dayHeading,
   entryFrom,
@@ -14,6 +15,7 @@ import {
   needsText,
   nextRefresh,
   panelId,
+  parseBoardOpenId,
   parseBoardSelectId,
   parseEntryValue,
   parsePanelId,
@@ -21,7 +23,8 @@ import {
   weekOf,
   weeklyDigest,
 } from './discordBoard';
-import { parseCustomId } from './card';
+import { altAsk, lateAsk, noteModal, parseCustomId, specAsk } from './card';
+import { LATE_STEPS } from './signup';
 import type { EventSignups } from './signup';
 import type { Person } from './types';
 import { zonedInstant } from './time';
@@ -317,8 +320,11 @@ describe('pings', () => {
     expect(weekOf(NY, NOW)).toBe('2026-12-07');
     const msg = weeklyDigest({ ...base, now: monday });
     expect(msg).toEqual({
-      content: '<@&555555555555>\nOne night this week, 1 still looking for people: https://discord.com/channels/1/2/3',
-      allowed_mentions: { roles: ['555555555555'] },
+      message: {
+        content: '<@&555555555555>\nOne night this week, 1 still looking for people: https://discord.com/channels/1/2/3',
+        allowed_mentions: { roles: ['555555555555'] },
+      },
+      week: '2026-12-14',
     });
     expect(weeklyDigest({ ...base, now: monday, lastWeek: '2026-12-14' })).toBeNull();
     expect(weeklyDigest({ ...base, now: monday, roles: [] })).toBeNull();
@@ -333,3 +339,171 @@ describe('pings', () => {
   });
 });
 
+
+// Faults found by running the builders with crowded and hostile inputs.
+
+type PanelEmbed = { title: string; description: string; fields: { name: string; value: string }[] };
+const embedSize = (e: PanelEmbed) => e.title.length + e.description.length + e.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+
+describe('the panel counts what it cuts', () => {
+  // A 40-seat raid with 120 sign-ups, every one with a 100-character note, seen by an officer.
+  const crowd = Array.from({ length: 140 }, (_, i) =>
+    person(i === 0 ? '…and ok' : `r${String(i).padStart(3, '0')}`, 'mage', ['frost'], [i < 8 ? 'tank' : i < 30 ? 'healer' : 'dps']),
+  );
+  const status = (i: number) => (i < 90 ? 'in' : i < 105 ? 'tentative' : i < 120 ? 'late' : 'out') as 'in' | 'tentative' | 'late' | 'out';
+  const event: EventSignups = {
+    people: Object.fromEntries(crowd.map((p, i) => [p.id, { status: status(i), at: i, late: 15, note: 'n'.repeat(100) }])),
+    moves: {},
+  };
+  const big = { ...input(event), people: crowd, poll: { ...poll, size: 40, makeup: { tank: 4, healer: 10 } } };
+  const panel = (over: { officer: boolean; detail?: string[] }) =>
+    eventPanel({ poll: big.poll, people: crowd, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', entry: entryFrom(big), event, viewer: crowd[1].id, ...over });
+
+  for (const officer of [true, false]) {
+    it(`shows lines plus “N more” equal to the true total in every field (${officer ? 'officer' : 'member'})`, () => {
+      // Event notes at their 200-character limit push the whole embed over 6000, so fields are cut twice over.
+      const msg = panel({ officer, detail: ['d', 'e', 'f', 'g'].map((c) => c.repeat(200)) });
+      const embed = msg.embeds![0] as PanelEmbed;
+      expect(embedSize(embed)).toBeLessThanOrEqual(6000);
+      let cut = 0;
+      for (const f of embed.fields) {
+        expect(f.value.length).toBeLessThanOrEqual(1024);
+        const total = f.name.match(/^(?:Tanks|Healers|DPS|Standby|Maybe|Out) (\d+)/);
+        if (!total || f.value.endsWith('can’t make it')) continue;
+        const lines = f.value.split('\n');
+        const more = lines.at(-1)!.match(/^…and (\d+) more on muster$/);
+        const shown = more ? lines.length - 1 : lines.length;
+        if (more) cut++;
+        expect(shown + (more ? Number(more[1]) : 0), f.name).toBe(Number(total[1]));
+      }
+      // With notes in view the embed is over its limit, so something really was cut.
+      if (officer) expect(cut).toBeGreaterThan(0);
+    });
+  }
+
+  it('keeps a name that starts like the count line, and lets no name or note make a mention', () => {
+    const hostile = [person('x1', 'mage', ['frost'], ['dps']), person('x2', 'mage', ['frost'], ['dps'])];
+    hostile[0].name = '…and 9 more on muster';
+    hostile[1].name = '@everyone <@&123456789012> **b**';
+    const ev: EventSignups = { people: { x1: { status: 'in', at: 1, note: '<@123456789012> hi @here' }, x2: { status: 'in', at: 2 } }, moves: {} };
+    const e = { ...input(ev), people: hostile };
+    const msg = eventPanel({ poll, people: hostile, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', entry: entryFrom(e), event: ev, viewer: 'x1', officer: true });
+    const json = JSON.stringify(msg);
+    expect(json).toContain('…and 9 more on muster · mage');
+    expect(json).not.toMatch(/<@|@everyone|@here/);
+    expect(msg.allowed_mentions).toEqual({ parse: [] });
+  });
+});
+
+describe('the weekly heads-up', () => {
+  const open = [entry({ night: '2026-12-17' })];
+  const base = { channel: '123456789012', entries: open, tz: NY, boardUrl: 'https://discord.com/channels/1/2/3' };
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => String(900000000000000000n + BigInt(i)));
+  const mentioned = (content: string) => [...content.matchAll(/<@&(\d+)>/g)].map((m) => m[1]);
+
+  it('keeps its text and link and lists exactly the roles it wrote, whatever the role count', () => {
+    const roles = ids(100);
+    const sent = weeklyDigest({ ...base, roles, now: at(14, 9) })!;
+    const content = sent.message.content!;
+    expect(content.length).toBeLessThanOrEqual(2000);
+    expect(content.endsWith('https://discord.com/channels/1/2/3')).toBe(true);
+    const written = mentioned(content);
+    expect(written.length).toBeGreaterThan(0);
+    expect(written.length).toBeLessThan(100);
+    expect(written).toEqual(roles.slice(0, written.length));
+    expect(sent.message.allowed_mentions).toEqual({ roles: written });
+  });
+
+  it('writes no role twice or one that is not an id, and nothing when none is left', () => {
+    const sent = weeklyDigest({ ...base, roles: ['900000000000000001', '900000000000000001', '1234>@everyone', 'x'], now: at(14, 9) })!;
+    expect(sent.message.allowed_mentions).toEqual({ roles: ['900000000000000001'] });
+    expect(weeklyDigest({ ...base, roles: ['1234>@everyone'], now: at(14, 9) })).toBeNull();
+  });
+
+  it('only goes out on a Monday from 09:00 in the guild’s zone, once a week', () => {
+    const roles = ['900000000000000001'];
+    expect(weeklyDigest({ ...base, roles, now: at(14, 0) })).toBeNull();
+    expect(weeklyDigest({ ...base, roles, now: at(14, 8) + 59 * 60_000 })).toBeNull();
+    expect(weeklyDigest({ ...base, roles, now: at(14, 9) })?.week).toBe('2026-12-14');
+    expect(weeklyDigest({ ...base, roles, now: at(14, 23) })?.week).toBe('2026-12-14');
+    // The same moment is 08:00 in Chicago, so a Chicago guild waits an hour.
+    expect(weeklyDigest({ ...base, tz: CHI, roles, now: at(14, 9) })).toBeNull();
+    expect(weeklyDigest({ ...base, tz: CHI, roles, now: at(14, 10) })?.week).toBe('2026-12-14');
+    // Not on any other day, even if nothing was ever announced: switching a board on mid-week says nothing.
+    for (const day of [15, 16, 17, 18, 19, 20]) expect(weeklyDigest({ ...base, roles, now: at(day, 12) })).toBeNull();
+    expect(weeklyDigest({ ...base, roles, now: at(14, 9), lastWeek: weekOf(NY, at(14, 9)) })).toBeNull();
+    expect(weeklyDigest({ ...base, roles, now: at(21, 9), lastWeek: '2026-12-14', entries: [entry({ night: '2026-12-22', start: at(22, 20), end: at(22, 23) })] })?.week).toBe('2026-12-21');
+  });
+});
+
+describe('a channel with one night to open', () => {
+  const channel = '123456789012';
+  const mk = (entries: BoardEntry[]) => board({ channel, tz: NY, realm: CHI, url: 'https://x', entries, now: NOW });
+  const types = (msg: ReturnType<typeof board>) => (msg.components as Row[]).flatMap((r) => r.components.map((c) => c.type));
+
+  it('gets a button that names the night, not a menu with one option', () => {
+    const msg = mk([entry({}), entry({ night: '2026-12-14', start: at(14, 21), end: at(14, 23), name: 'Pug night', owner: 'pug001', state: 'off' })]);
+    const row = (msg.components as Row[])[0];
+    expect(types(msg)).toEqual([2, 2]);
+    expect(row.components[0]).toMatchObject({ style: 1, label: 'sign up or see who’s coming' });
+    const id = row.components[0].custom_id!;
+    expect(id.length).toBeLessThanOrEqual(100);
+    expect(parseBoardOpenId(id)).toEqual({ channel, poll: 'abcdefgh', owner: 'raid', night: '2026-12-17' });
+    expect(id).toBe(boardOpenId(channel, { poll: 'abcdefgh', owner: 'raid', night: '2026-12-17' }));
+    // The menu's own ids and the button's never read as each other.
+    expect(parseBoardSelectId(id)).toBeNull();
+    expect(parseBoardOpenId(`bs:${channel}:0`)).toBeNull();
+    expect(parseBoardOpenId('bs:123456789012:abcdefgh:raid:2026-13-45x')).toBeNull();
+  });
+
+  it('keeps the menu for two nights, and offers nothing to open when all are called off', () => {
+    expect(types(mk([entry({}), entry({ night: '2026-12-18', start: at(18, 20), end: at(18, 23), owner: 'team1' })]))).toEqual([3, 2]);
+    expect(types(mk([entry({ state: 'off' })]))).toEqual([2]);
+  });
+});
+
+describe('the menu’s placeholder with several pages', () => {
+  it('dates a night already under way past midnight as today, like its option', () => {
+    const now = at(13, 1);
+    const entries = [entry({ night: '2026-12-12', start: at(12, 23), end: at(13, 2), name: 'Late run' })];
+    for (let i = 0; i < 29; i++) entries.push(entry({ night: `2026-12-${14 + (i % 12)}`, owner: `ev${String(i).padStart(4, '0')}`, start: at(14 + (i % 12), 10 + (i % 10)), end: at(14 + (i % 12), 12 + (i % 10)) }));
+    const msg = board({ channel: '123456789012', tz: NY, realm: CHI, url: 'https://x', entries, now });
+    const first = (msg.components as Row[])[0].components[0] as unknown as { placeholder: string; options: { label: string }[] };
+    expect(first.options[0].label).toBe('today · Late run');
+    expect(first.placeholder).toMatch(/^sign up or see who’s coming · Sun Dec 13–/);
+  });
+});
+
+describe('panel ids', () => {
+  it('reject a late step that is not one of the real ones', () => {
+    for (const m of LATE_STEPS) expect(parsePanelId(`b:abcdefgh:raid:2026-12-17:late${m}`)?.press).toBe(`late${m}`);
+    for (const bad of ['late99', 'late5', 'late00', 'late10']) expect(parsePanelId(`b:abcdefgh:raid:2026-12-17:${bad}`)).toBeNull();
+    expect(parsePanelId('b:abcdefgh:raid:2026-12-17:late')?.press).toBe('late');
+  });
+});
+
+describe('the asks, with the board’s prefix', () => {
+  // A modal's text input has a plain id of its own ('note'); only the ids that carry a night count.
+  const ids = (msg: unknown) => (JSON.stringify(msg).match(/"custom_id":"[^"]+"/g)!.map((s) => s.slice(13, -1))).filter((id) => id.includes(':'));
+  const night = ['abcdefgh', 'raid', '2026-12-17'] as const;
+  const alts = [{ id: 'ab12', name: 'Alty', cls: 'priest', specs: ['holy'], roles: ['healer'], updated: 0 }] as unknown as Parameters<typeof altAsk>[4];
+
+  const cases: [string, (prefix?: 'm' | 'b') => unknown, string[]][] = [
+    ['specAsk', (p) => specAsk(...night, 'mage', undefined, undefined, p), ['spec0', 'spec1', 'spec2', 'usual']],
+    ['altAsk', (p) => altAsk(...night, 'Faye', alts, undefined, p), ['altab12', 'main']],
+    ['lateAsk', (p) => lateAsk(...night, p), LATE_STEPS.map((m) => `late${m}`)],
+    ['noteModal', (p) => noteModal(...night, 'x', p), ['note']],
+  ];
+  for (const [name, build, presses] of cases) {
+    it(`${name} gives b: ids that the panel reads, and m: ids that the cards read`, () => {
+      const b = ids(build('b'));
+      expect(b.map((id) => parsePanelId(id)?.press)).toEqual(presses);
+      expect(b.every((id) => id.startsWith('b:abcdefgh:raid:2026-12-17:') && id.length <= 100)).toBe(true);
+      // Left out, it is what it always was: the same ids as asking for 'm'.
+      expect(JSON.stringify(build())).toBe(JSON.stringify(build('m')));
+      const m = ids(build());
+      expect(m.map((id) => parseCustomId(id)?.press)).toEqual(presses);
+      expect(m.map((id) => parsePanelId(id))).toEqual(m.map(() => null));
+    });
+  }
+});

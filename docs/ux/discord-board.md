@@ -20,7 +20,7 @@ Each night of each raid or event gets its own card in #signups. A busy two weeks
 
 Each channel gets **one message**, which the bot edits instead of posting new ones. It shows the next
 **14 days**, grouped by day in the guild's zone. Each night takes one line with counts and needs, and no
-names. Below the days, a menu opens any night. Opening a night replies **privately** (an ephemeral
+names. Below the days, a menu opens any night (a channel with just one night to open gets a button instead, because a menu keeps its one option checked and can't be picked twice; its id is `bs:<channel>:<poll>:<owner>:<night>`). Opening a night replies **privately** (an ephemeral
 message only the opener sees) with its details, where the opener stands, the roster and the same
 sign-up buttons as before.
 
@@ -92,7 +92,7 @@ out or none. The panel and any future direct message use the same words.
 
 | Today | On the board |
 |---|---|
-| A card per night, posted the lead time ahead | The night joins the board's next edit; the 14-day window replaces lead time on the board. Lead time still decides when the heads-up counts the night as new. |
+| A card per night, posted the lead time ahead | The night joins the board's next edit; the 14-day window replaces lead time on the board. The weekly heads-up doesn't use lead time either: it counts the nights left in the current Monday-to-Sunday week. |
 | Card edited on every sign-up | Board edited when what it shows changes (`boardSync` compares a fingerprint that leaves out the timestamp), batched with the same 5-per-5-seconds care as now |
 | in / late (+ how late) / maybe / out | Same presses on the panel, `b:` ids, same `Press` grammar |
 | role / spec, on my alt, add note | Same, on the panel; the asks (`specAsk`, `altAsk`, `lateAsk`, `noteModal`) get a prefix argument so their presses come back as `b:` |
@@ -102,7 +102,7 @@ out or none. The panel and any future direct message use the same words.
 | Reminder before the night | **A direct message to those coming**, not a channel post naming them |
 | Nudge to those who haven't answered | Unchanged (already a direct message) |
 | Call-off / move notice naming everyone signed up | A direct message to each person signed up. The board line is struck through or marked "new time" |
-| Ping on each new card (role or `members`) | **One weekly heads-up** (`weeklyDigest`), roles only: "3 nights this week, 2 still looking for people: <board link>". `members` and `none` post nothing in the channel |
+| Ping on each new card (role or `members`) | **One weekly heads-up** (`weeklyDigest`), roles only, on Monday from 09:00 in the guild's zone: "3 nights this week, 2 still looking for people: <board link>". `members` and `none` post nothing in the channel |
 | Per-team channel override | Each channel gets its own board, listing the nights routed to it by `channelOf` |
 | Calendar feed, page sign-up | Unchanged |
 
@@ -177,10 +177,11 @@ What the review changed:
   an old message are rate limited (30046), so board edits are gathered over several seconds.
 - **The setting is per channel**, as raid-board.md says, not per poll. Turning it off removes the board
   and re-renders the upcoming cards; removing a team's channel override removes that channel's board.
-- **Builder faults found by running them**: the panel recounts wrongly when the embed is cut twice; the
-  weekly heads-up can lose its link behind 100 role mentions and would fire at midnight or mid-week on
-  switch-on; a one-night board's menu can't be picked twice (use a button); a night under way past
-  midnight gets yesterday's date in a multi-page placeholder.
+- **Builder faults found by running them** (fixed in pull request 1): the panel recounted wrongly when the
+  embed was cut twice; the weekly heads-up could lose its link behind 100 role mentions and would fire at
+  midnight or mid-week on switch-on; a one-night board's menu couldn't be picked twice (it is a button
+  now); a night under way past midnight got yesterday's date in a multi-page placeholder; `parsePanelId`
+  accepted late steps that aren't real ones.
 - **Panels are short-lived.** The review says a press on a panel older than 15 minutes fails. That is
   unverified here (a press is a new interaction), so don't promise either way: build panels to rebuild
   from current state on every press, and try an old panel in real Discord during the pilot.
@@ -191,15 +192,18 @@ The pull requests, in order:
 
 1. **Builder fixes and the setting's shape.** The faults above in `discordBoard.ts`, a prefix argument on
    the asks in `card.ts`, and a per-channel `boards` list in `BotSettings` with its validation. No Worker
-   behaviour changes.
+   behaviour changes. `boards` lists Discord channel ids, each the poll's connected channel or a team's
+   override. A change that leaves `boards` out keeps the stored list (the page doesn't know the field);
+   `[]` clears it; removing an override, or moving the poll to another channel, drops boards that no longer
+   match. `weeklyDigest` returns `{ message, week }`; the caller stores `week` as `lastWeek`.
 2. **Sending.** `DiscordError` keeps Discord's `code` and `retry_after`; the DM channel cache; the durable
    queue with a subrequest budget per alarm, replacing `bot-outbox` for everything; the generation check.
    Today's cards use it too, so it is tested before any board exists.
 3. **Interactions.** The menu (`bs:`), panel presses (`b:`) and the note form, in panel mode. `m:` presses
    on old cards keep working.
 4. **The alarm.** Post, edit and remove boards per channel; per-night records; reminders and call-off or
-   move notices as queued direct messages; the weekly heads-up (a weekday morning in the guild's zone, not
-   on switch-on); switch-over of upcoming cards and the way back.
+   move notices as queued direct messages; the weekly heads-up (Monday from 09:00 in the guild's zone;
+   switching a board on stores the current week as already announced, so it says nothing that week); switch-over of upcoming cards and the way back.
 5. **The organizer's switch** in `DiscordPanel.tsx`, with screenshots, and the pilot in one channel.
 
 `e2e/bot.mjs` (mock Discord) cases the output review will look for: nothing changes with the setting off;
