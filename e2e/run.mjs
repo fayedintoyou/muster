@@ -1082,6 +1082,15 @@ try {
     await page.locator('.team[aria-label="Pug night"]').waitFor();
     assert.deepEqual(await openNames(page), [(await cardNames(page))[0]], 'only the soonest raid starts open');
     await page.evaluate(() => document.fonts.ready);
+    // The calendar above the cards has every coming night; picking one opens its raid's card.
+    const names = await cardNames(page);
+    const onCal = await page.$$eval('.cal-entry', (els) => els.map((e) => e.getAttribute('aria-label')));
+    for (const n of names) assert.ok(onCal.some((l) => l.startsWith(`${n}, `)), `${n} is on the calendar`);
+    assert.equal(await page.locator('.cal-week:not(.cal-head) .cal-day').count() % 7, 0, 'whole weeks');
+    assert.equal(await page.locator('.cal-day[data-today]').count(), 1, 'today is marked');
+    await page.locator(`.cal-entry[aria-label^="${names.at(-1)}, "]`).first().click();
+    assert.deepEqual(await openNames(page), [names[0], names.at(-1)].sort(), 'the night picked opens its card');
+    await page.locator(`.raid-card[aria-label="${names.at(-1)}"] .raid-toggle`).click();
     console.log(`raids tab: ${await page.evaluate(() => document.documentElement.scrollHeight)}px tall at ${width}`);
     await shot(page, name);
   }

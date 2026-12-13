@@ -3,6 +3,7 @@ import type { Poll, PollState } from '../core/types';
 import { attendanceForWindow, bestWindows } from '../core/best';
 import { buildGrid } from '../core/grid';
 import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../core/event';
+import { RaidCalendar } from './RaidCalendar';
 import { orderedTeams, teamMembers } from '../core/team';
 import { type RaidNight, raidCalendar } from '../core/raid';
 import { POLL_RAID, eventKey } from '../core/signup';
@@ -205,6 +206,19 @@ export function EventsPanel({
         ) : (
           <p className="empty">No raids scheduled yet.</p>
         ))}
+
+      <RaidCalendar
+        poll={poll}
+        state={state}
+        raids={coming.map((c) => c.raid)}
+        zone={zone}
+        meId={meId}
+        now={now}
+        onPick={(owner) => {
+          setOpened((o) => ({ ...o, [owner]: true }));
+          requestAnimationFrame(() => document.getElementById(`raid-${owner}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+        }}
+      />
 
       {coming.map(({ raid: r, next }) =>
         r.kind === 'event' ? (
