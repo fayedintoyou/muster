@@ -681,8 +681,17 @@ try {
   // A second team sharing Bo, locked in at the same time, is flagged.
   await p1.click('.teams button:text("new team")');
   await p1.fill('.team-form input[id^="team-name"]', 'Alt run');
+  // The picker is in role columns, and people on another team stay out of the way until asked for.
+  assert.deepEqual(await p1.$$eval('.team-pick-col', (els) => els.map((e) => e.getAttribute('aria-label'))), ['Tanks', 'Healers', 'DPS']);
+  assert.equal(await p1.locator('.team-pick li', { hasText: 'Bo' }).count(), 0, 'Bo, on Thursday 10, isn’t listed');
+  assert.equal(await p1.locator('.team-pick li', { hasText: 'Faye' }).count(), 1, 'Faye, on no team, is');
+  await p1.click('.team-form button:text-is("3 people on other teams")');
   for (const name of ['Bo', 'Cy']) await p1.locator('.team-pick li', { hasText: name }).locator('input').check();
   assert.match(await p1.locator('.team-pick li', { hasText: 'Bo' }).innerText(), /on Thursday 10/, 'the picker shows who is already on a team');
+  await p1.click('.team-form button:text-is("1 person on other teams")');
+  assert.equal(await p1.locator('.team-pick li', { hasText: 'Bo' }).count(), 1, 'someone picked stays listed');
+  assert.equal(await p1.locator('.team-pick li', { hasText: 'Dee' }).count(), 0);
+  await shot(p1, '06c-team-form-roles-phone');
   await p1.click('.team-form button:text("make the team")');
   const alt = p1.locator('.team[aria-label="Alt run"]');
   await alt.locator('button:text("find a time")').click();
@@ -701,6 +710,7 @@ try {
   await hyjal.waitFor();
   await hyjal.locator('button:text("+ sub-group")').click();
   await hyjal.locator('.team-form input[id^="team-name"]').fill('Murky 10');
+  await hyjal.locator('.team-form .team-pick-others').click();
   for (const name of ['Bo', 'Cy']) await hyjal.locator('.team-form .team-pick li', { hasText: name }).locator('input').check();
   await hyjal.locator('.team-form button:text("add sub-group")').click();
   await hyjal.locator('.team-subgroups .team[aria-label="Murky 10"]').waitFor();
