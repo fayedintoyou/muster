@@ -9,7 +9,7 @@ import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
 import { addDays, dateKey, today } from '../src/core/time';
 import { type Absence, currentAbsences, validateAbsences } from '../src/core/absence';
-import { TEAM_LIMITS, type Team, validateTeam } from '../src/core/team';
+import { TEAM_LIMITS, type Team, teamMembers, validateTeam } from '../src/core/team';
 import { REALM_TIME, ROLES, WOW_CLASSES, rolesFor } from '../src/core/classes';
 import {
   LIMITS,
@@ -1571,16 +1571,24 @@ export class PollObject extends DurableObject<Env> {
               if (n.off || (!immediate && !due(n.start - link.settings.lead * DAY))) return;
               const card = this.card(owner, n.night, undefined, emojis);
               if (!card) return;
-              // An event pings and routes to its team's channel/ping, or the guild's default.
-              const targetOwner = r.kind === 'event' ? (r.team?.id ?? POLL_RAID) : owner;
-              const channel = channelOf(link, targetOwner);
-              const ping = pingOf(link.settings, targetOwner);
-              const users =
-                ping === 'members'
-                  ? (r.seats ? r.seats.members : this.people().map((p) => p.id)).map((id) => this.discordIdOf(id)).filter((u): u is string => Boolean(u))
-                  : [];
-              const mention = ping === 'none' ? { allowed_mentions: { parse: [] } } : pingFor(ping === 'members' ? '' : ping, users);
-              const sent = await discord.post(env, channel, { ...card, ...mention });
+              // An event goes to its first team's channel and pings each of its teams the way that team is
+              // set to be pinged; with no team it's the guild's, and so is the guild's ping.
+              const targets: { owner: string; members: string[] }[] =
+                r.kind !== 'event'
+                  ? [{ owner, members: r.seats ? r.seats.members : this.people().map((p) => p.id) }]
+                  : r.teams && r.teams.length > 0
+                    ? r.teams.map((t) => ({ owner: t.id, members: teamMembers(t, this.teams()) }))
+                    : [{ owner: POLL_RAID, members: this.people().map((p) => p.id) }];
+              const channel = channelOf(link, targets[0].owner);
+              const roles: string[] = [];
+              const users: string[] = [];
+              for (const t of targets) {
+                const ping = pingOf(link.settings, t.owner);
+                if (ping === 'none') continue;
+                if (ping !== 'members') roles.push(ping);
+                else users.push(...t.members.map((id) => this.discordIdOf(id)).filter((u): u is string => Boolean(u)));
+              }
+              const sent = await discord.post(env, channel, { ...card, ...pingFor(roles, users) });
               put(key, { channel, message: sent.id, start: n.start, title: title(r, n) });
               return;
             }

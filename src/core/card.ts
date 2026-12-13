@@ -498,12 +498,15 @@ export function lateAsk(poll: string, owner: string, night: string): DiscordMess
   };
 }
 
-/** The ping that goes with a new card: the team's role, or each of its people linked to Discord. */
-export function pingFor(role: string, users: string[]): Pick<DiscordMessage, 'content' | 'allowed_mentions'> {
-  if (role) return { content: `<@&${role}>`, allowed_mentions: { roles: [role] } };
-  if (!users.length) return { allowed_mentions: { parse: [] } };
-  const capped = users.slice(0, 100);
-  return { content: capped.map((u) => `<@${u}>`).join(' '), allowed_mentions: { users: capped } };
+/** The ping that goes with a new card: its teams' roles, and each person to mention by name. */
+export function pingFor(roles: string[], users: string[]): Pick<DiscordMessage, 'content' | 'allowed_mentions'> {
+  const r = [...new Set(roles)].slice(0, 100);
+  const u = [...new Set(users)].slice(0, 100);
+  if (!r.length && !u.length) return { allowed_mentions: { parse: [] } };
+  return {
+    content: [...r.map((id) => `<@&${id}>`), ...u.map((id) => `<@${id}>`)].join(' '),
+    allowed_mentions: { ...(r.length ? { roles: r } : {}), ...(u.length ? { users: u } : {}) },
+  };
 }
 
 /** A short line pinging people, for reminders and changes. Empty when there's no one to tell. */

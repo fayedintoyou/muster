@@ -184,6 +184,7 @@ export function EventsPanel({
             state={state}
             zone={makeZone}
             viewerZone={zone}
+            mine={me ? state.teams.filter((t) => t.members.includes(me.id)).map((t) => t.id) : []}
             submitLabel="make the event"
             onCancel={() => {
               setMaking(false);
@@ -562,6 +563,7 @@ function EventCard({
     makeup: o.makeup,
     team: o.team,
     teams: eventTeamIds(o),
+    closed: o.closed,
     repeat: o.repeat,
     skips: o.skips ?? [],
     note: o.note,
@@ -727,11 +729,14 @@ function EventForm({
   state,
   zone,
   viewerZone,
+  mine,
   submitLabel,
   onCancel,
   onSubmit,
 }: {
   initial: Draft;
+  /** For a new event: the teams the organizer is on. Left out when changing one, whose choice is made. */
+  mine?: string[];
   poll: Poll;
   state: PollState;
   zone: string;
@@ -748,14 +753,27 @@ function EventForm({
   const [repeat, setRepeat] = useState<'weekly' | undefined>(initial.repeat);
   const [size, setSize] = useState(initial.size);
   const [makeup, setMakeup] = useState(initial.makeup);
-  const [teams, setTeams] = useState<string[]>(() => eventTeamIds(initial));
+  // Who gets pinged: teams, or none of them for the whole guild. A new event doesn't start on the guild:
+  // it starts on the organizer's own team if they're on just one, and otherwise waits to be told.
+  const [teams, setTeams] = useState<string[]>(() => (mine ? (mine.length === 1 ? mine : []) : eventTeamIds(initial)));
+  const [chosen, setChosen] = useState(() => !mine || mine.length === 1 || state.teams.length === 0);
+  // Who can sign up. Until it's set here, the teams picked decide: team only if every one of them is.
+  const [only, setOnly] = useState<boolean | undefined>(initial.closed);
+  const closed = only ?? (teams.length > 0 && teams.every((tid) => state.teams.find((t) => t.id === tid)?.closed));
   const [note, setNote] = useState(initial.note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const day = parseDate(date);
-  const toggleTeam = (teamId: string) =>
-    setTeams((list) => (list.includes(teamId) ? list.filter((x) => x !== teamId) : [...list, teamId]));
+  const toggleTeam = (teamId: string) => {
+    const next = teams.includes(teamId) ? teams.filter((x) => x !== teamId) : [...teams, teamId];
+    setTeams(next);
+    setError('');
+    // Taking the last team off leaves nothing picked, not the whole guild.
+    setChosen(next.length > 0);
+  };
+  const teamNames = teams.map((tid) => state.teams.find((t) => t.id === tid)?.name).filter((x): x is string => Boolean(x));
+  const teamList = teamNames.length > 1 ? `${teamNames.slice(0, -1).join(', ')} & ${teamNames[teamNames.length - 1]}` : (teamNames[0] ?? '');
 
   const grid = useMemo(() => buildGrid(poll, zone), [poll, zone]);
   const targetPeople = useMemo(() => {
@@ -822,6 +840,7 @@ function EventForm({
       onSubmit={async (e) => {
         e.preventDefault();
         if (!day) return setError('Pick a date.');
+        if (!chosen) return setError('Pick who gets pinged: a team, or the whole guild.');
         setBusy(true);
         setError('');
         try {
@@ -836,6 +855,7 @@ function EventForm({
             makeup: size ? makeup : {},
             team: teams[0] ?? null,
             teams,
+            closed: teams.length > 0 ? closed : undefined,
             note,
           });
         } catch (err) {
@@ -963,11 +983,8 @@ function EventForm({
       </fieldset>
       {state.teams.length > 0 && (
         <fieldset className="field">
-          <legend>Who’s it for?</legend>
+          <legend>Who gets pinged?</legend>
           <div className="day-chips team-chips">
-            <button type="button" className="chip small" aria-pressed={teams.length === 0} onClick={() => setTeams([])}>
-              the guild (anyone)
-            </button>
             {orderedTeams(state.teams).map(({ team: t, depth }) => (
               <button
                 key={t.id}
@@ -977,19 +994,35 @@ function EventForm({
                 onClick={() => toggleTeam(t.id)}
               >
                 {depth > 0 ? `${'↳ '.repeat(depth)}${t.name}` : t.name}
-                {t.closed ? ' (team only)' : ''}
               </button>
             ))}
+            <button
+              type="button"
+              className="chip small"
+              aria-pressed={chosen && teams.length === 0}
+              onClick={() => {
+                setTeams([]);
+                setChosen(true);
+                setError('');
+              }}
+            >
+              the whole guild
+            </button>
           </div>
-          {teams.length > 0 && (
-            <p className="hint">
-              {teams.length > 1
-                ? 'Members of these teams are seated first; pick as many teams as you like.'
-                : state.teams.find((t) => t.id === teams[0])?.closed
-                  ? 'Only members of this team can sign up.'
-                  : 'Team members are seated first, then the rest of the guild.'}
-            </p>
-          )}
+        </fieldset>
+      )}
+      {teams.length > 0 && (
+        <fieldset className="field">
+          <legend>Who can sign up?</legend>
+          <div className="segmented" role="radiogroup" aria-label="Who can sign up">
+            <button type="button" role="radio" aria-checked={!closed} onClick={() => setOnly(false)}>
+              anyone
+            </button>
+            <button type="button" role="radio" aria-checked={closed} onClick={() => setOnly(true)}>
+              only {teamList}
+            </button>
+          </div>
+          {!closed && <p className="hint">{teamList} {teamNames.length > 1 ? 'are' : 'is'} seated first.</p>}
         </fieldset>
       )}
       <div className="field">

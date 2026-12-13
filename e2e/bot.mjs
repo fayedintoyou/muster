@@ -614,6 +614,25 @@ try {
   const pugOff = await waitFor('the event’s called-off notice', (m) => m.method === 'POST' && /Pug night.*is called off/.test(m.body?.content ?? ''), mark);
   assert.deepEqual(pugOff.body.allowed_mentions, { users: [CY] });
 
+  // ---- An event for two teams pings each the way that team is set, and says itself who can sign up ----
+  const bothAt = new Date(now + 2 * 86_400_000);
+  bothAt.setUTCSeconds(0, 0);
+  const both = { name: 'Both teams night', at: bothAt.getTime(), minutes: 120, size: 20, makeup: {}, teams: [team.id, closed.id], closed: true, note: '' };
+  mark = sent.length;
+  state = await api('POST', `/api/polls/${pollId}/events`, both, adminHeaders);
+  const bothId = state.events.find((o) => o.name === 'Both teams night').id;
+  const bothPost = await waitFor('the both-teams night’s post', (m) => m.method === 'POST' && embedText(m).includes('Both teams night'), mark);
+  assert.equal(bothPost.body.content, `<@&${ROLE}> <@${ANA}>`, 'Thursday 10’s role and Closed run’s people, not just the first team’s');
+  assert.deepEqual(bothPost.body.allowed_mentions, { roles: [ROLE], users: [ANA] });
+  assert.match(embedText(bothPost), /For Thursday 10 & Closed run only/);
+  const bothIn = buttonsOf(bothPost.body).find((b) => b.label === 'in').custom_id;
+  assert.match((await press(CY, bothIn)).body.data.content, /team only/, 'only its teams, though Thursday 10 is open to anyone');
+  // Opened up on the event alone: Closed run stays team only for its own raid.
+  await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, closed: false }, adminHeaders);
+  assert.equal((await press(CY, bothIn)).body.type, 7, 'now anyone signs up');
+  assert.equal((await api('GET', `/api/polls/${pollId}`)).teams.find((t) => t.id === closed.id).closed, true);
+  await api('DELETE', `/api/polls/${pollId}/events/${bothId}`, undefined, adminHeaders);
+
   // ---- A night under way, or over, isn't "no longer on" when it leaves the coming nights ----
   state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Late run', members: [ana.person.id], size: 10, makeup: {} }, adminHeaders);
   const lateRun = state.teams.find((t) => t.name === 'Late run');
