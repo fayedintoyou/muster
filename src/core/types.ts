@@ -53,7 +53,7 @@ export interface Person {
   roles: string[];
   /** One of the poll's classes, or empty. */
   cls: string;
-  /** Up to two specs of their class. */
+  /** Up to two specs of their class, their main first. */
   specs: string[];
   /** Free text from before there were spec buttons, such as "Resto shaman". Empty for anyone since. */
   spec: string;

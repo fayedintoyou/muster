@@ -393,7 +393,24 @@ function TeamCard({
                                     {s.name}
                                   </span>
                                 ))}
-                                {flex.length > 0 && <span className="flex-tag">flex {flex.join('/')}</span>}
+                                {flex.length > 0 &&
+                                  (admin && p.specs.length === 2 && rolesFor(p.cls, [p.specs[1]]).some((r) => flex.includes(r)) ? (
+                                    // An organizer makes the other spec their main, which moves them to its column.
+                                    <button
+                                      type="button"
+                                      className="flex-tag flex-swap"
+                                      aria-label={`make ${p.specs[1]} ${p.name}’s main spec`}
+                                      onClick={async () => {
+                                        await api.save(poll.id, p.id, { admin }, { specs: [p.specs[1], p.specs[0]] });
+                                        const next = await api.read(poll.id);
+                                        if (next) onState(next);
+                                      }}
+                                    >
+                                      flex {flex.join('/')} ⇄
+                                    </button>
+                                  ) : (
+                                    <span className="flex-tag">flex {flex.join('/')}</span>
+                                  ))}
                               </span>
                               <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                             </span>
