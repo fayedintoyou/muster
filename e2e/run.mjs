@@ -1037,8 +1037,12 @@ try {
   assert.match(await signUp.locator('.hint').innerText(), /Thursday 10 is seated first/);
   assert.equal(await signUp.locator('[role="radio"]').nth(1).innerText(), 'only Thursday 10');
   await shot(p1, '06l-event-form-who-phone');
+  await signUp.locator('[role="radio"]').nth(1).click();
   await pingFor.locator('.chip:text-is("the whole guild")').click();
   assert.equal(await signUp.count(), 0, 'the whole guild is anyone');
+  await pingFor.locator('.chip:text-is("Thursday 10")').click();
+  assert.equal(await signUp.locator('[role="radio"][aria-checked="true"]').innerText(), 'anyone', 'a team picked afresh starts from its own setting');
+  await pingFor.locator('.chip:text-is("the whole guild")').click();
   await p1.click('.events button:text("make the event")');
   const pug = p1.locator('.team[aria-label="Pug night"]');
   await pug.waitFor();

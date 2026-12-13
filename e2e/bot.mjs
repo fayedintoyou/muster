@@ -627,8 +627,11 @@ try {
   assert.match(embedText(bothPost), /For Thursday 10 & Closed run only/);
   const bothIn = buttonsOf(bothPost.body).find((b) => b.label === 'in').custom_id;
   assert.match((await press(CY, bothIn)).body.data.content, /team only/, 'only its teams, though Thursday 10 is open to anyone');
-  // Opened up on the event alone: Closed run stays team only for its own raid.
-  await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, closed: false }, adminHeaders);
+  assert.match((await press(CY, bothIn)).body.data.content, /isn’t on Thursday 10 or Closed run/, 'and both are named');
+  // Opened up on the event alone, for a team that is team only: Closed run stays so for its own raid.
+  await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id] }, adminHeaders);
+  assert.match((await press(CY, bothIn)).body.data.content, /team only/, 'Closed run’s own event is team only');
+  await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id], closed: false }, adminHeaders);
   assert.equal((await press(CY, bothIn)).body.type, 7, 'now anyone signs up');
   assert.equal((await api('GET', `/api/polls/${pollId}`)).teams.find((t) => t.id === closed.id).closed, true);
   await api('DELETE', `/api/polls/${pollId}/events/${bothId}`, undefined, adminHeaders);

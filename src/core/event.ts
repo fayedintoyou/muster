@@ -129,6 +129,12 @@ export interface RaidOf {
   event: OneOff | null;
 }
 
+/** The names of the teams a raid is for, as "A", "A or B", "A, B or C"; empty for the guild's. */
+export function teamNamesOf(r: Pick<RaidOf, 'team' | 'teams'>, last: string): string {
+  const names = (r.teams && r.teams.length > 0 ? r.teams : r.team ? [r.team] : []).map((t) => t.name);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} ${last} ${names[names.length - 1]}` : (names[0] ?? '');
+}
+
 /** An event's schedule as a Raid in the poll's zone (weekly weekday slot when recurring, dated slot otherwise). */
 export function eventRaid(o: OneOff, tz: string): Raid {
   const t = localTime(o.at, tz);

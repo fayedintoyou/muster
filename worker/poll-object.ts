@@ -4,7 +4,7 @@ import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
 import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
-import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseWhen, raidsOf, validateEvent } from '../src/core/event';
+import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
 import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
 import { addDays, dateKey, today } from '../src/core/time';
@@ -276,7 +276,7 @@ export class PollObject extends DurableObject<Env> {
   /** Team only: someone not on the team can't sign up. */
   private shutOut(r: RaidOf, personId: string, name: string): Failure | null {
     if (!r.seats?.closed || r.seats.members.includes(personId)) return null;
-    return fail(403, `${r.kind === 'event' ? r.name : `${r.name}’s raid`} is team only, and ${name} isn’t on ${r.team?.name ?? 'the team'}.`);
+    return fail(403, `${r.kind === 'event' ? r.name : `${r.name}’s raid`} is team only, and ${name} isn’t on ${teamNamesOf(r, 'or') || 'the team'}.`);
   }
 
   private bump(): number {
@@ -778,6 +778,8 @@ export class PollObject extends DurableObject<Env> {
           const next: OneOff = { ...o, team: ids[0] ?? null };
           if (ids.length > 1) next.teams = ids;
           else delete next.teams;
+          // With no team left it's the guild's, and who can sign up goes with the teams.
+          if (ids.length === 0) delete next.closed;
           return next;
         }),
       );

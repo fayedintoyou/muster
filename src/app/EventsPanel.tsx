@@ -768,6 +768,8 @@ function EventForm({
   const toggleTeam = (teamId: string) => {
     const next = teams.includes(teamId) ? teams.filter((x) => x !== teamId) : [...teams, teamId];
     setTeams(next);
+    // With no team left, who can sign up starts over from the next team picked.
+    if (next.length === 0) setOnly(undefined);
     setError('');
     // Taking the last team off leaves nothing picked, not the whole guild.
     setChosen(next.length > 0);
@@ -840,7 +842,7 @@ function EventForm({
       onSubmit={async (e) => {
         e.preventDefault();
         if (!day) return setError('Pick a date.');
-        if (!chosen) return setError('Pick who gets pinged: a team, or the whole guild.');
+        if (!chosen && state.teams.length > 0) return setError('Pick who gets pinged: a team, or the whole guild.');
         setBusy(true);
         setError('');
         try {
@@ -1002,6 +1004,7 @@ function EventForm({
               aria-pressed={chosen && teams.length === 0}
               onClick={() => {
                 setTeams([]);
+                setOnly(undefined);
                 setChosen(true);
                 setError('');
               }}
