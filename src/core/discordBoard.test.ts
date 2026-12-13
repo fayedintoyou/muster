@@ -381,6 +381,48 @@ describe('the panel counts what it cuts', () => {
     });
   }
 
+  it('counts the newline before “N more”, so a field lands on its limit and not one over', () => {
+    // Found by review: ten sign-ups whose lines came to exactly one character more than a field holds.
+    for (let pad = 80; pad <= 95; pad++) {
+      const ten = Array.from({ length: 10 }, (_, i) => ({ ...person(`q${i}`, 'mage', ['frost'], ['dps']), name: `Raider000${i}` }));
+      const ev: EventSignups = { people: Object.fromEntries(ten.map((p, i) => [p.id, { status: 'in' as const, at: i, note: 'n'.repeat(i < 8 ? pad + 4 : pad) }])), moves: {} };
+      const e = { ...input(ev), people: ten, poll: { ...poll, size: 40, makeup: { tank: 4, healer: 10 } } };
+      const msg = eventPanel({ poll: e.poll, people: ten, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', entry: entryFrom(e), event: ev, viewer: 'q0', officer: true });
+      for (const f of (msg.embeds![0] as PanelEmbed).fields) expect(f.value.length, `${f.name} at ${pad}`).toBeLessThanOrEqual(1024);
+    }
+    for (let d = 1790; d <= 1830; d++) {
+      const embed = panel({ officer: true, detail: ['d'.repeat(d)] }).embeds![0] as PanelEmbed;
+      expect(embedSize(embed), `detail ${d}`).toBeLessThanOrEqual(6000);
+    }
+  });
+
+  it('keeps a name that starts like the count line when its field is cut', () => {
+    const embed = panel({ officer: true, detail: ['d', 'e', 'f', 'g'].map((c) => c.repeat(200)) }).embeds![0] as PanelEmbed;
+    const tanks = embed.fields.find((f) => f.name.startsWith('Tanks'))!;
+    expect(tanks.value.split('\n')[0]).toMatch(/^…and ok/);
+  });
+
+  it('keeps a long title and long event notes inside Discord’s limits', () => {
+    const long = { ...entryFrom(big), name: 'T'.repeat(300) };
+    const msg = eventPanel({ poll: big.poll, people: crowd, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', entry: long, event, viewer: crowd[1].id, officer: true, detail: ['d'.repeat(3000)] });
+    const embed = msg.embeds![0] as PanelEmbed;
+    expect(embed.title.length).toBeLessThanOrEqual(256);
+    expect(embed.description.length).toBeLessThanOrEqual(2000);
+    const b = board({ channel: '123456789012', tz: NY, realm: CHI, url: 'https://x', entries: [], now: NOW, title: 'B'.repeat(300) });
+    expect((b.embeds![0] as { title: string }).title.length).toBeLessThanOrEqual(256);
+  });
+
+  it('refuses ids naming a date that isn’t one, and never cuts a label through an emoji', () => {
+    expect(parseEntryValue('abcdefgh:raid:2026-13-45')).toBeNull();
+    expect(parseEntryValue('abcdefgh:raid:2026-02-30')).toBeNull();
+    expect(parsePanelId('b:abcdefgh:raid:2026-13-45:in')).toBeNull();
+    const e = { ...entryFrom(big), name: '🔥'.repeat(60) };
+    const two = board({ channel: '123456789012', tz: NY, realm: CHI, url: 'https://x', entries: [e, { ...e, owner: 'other1' }], now: NOW });
+    const label = (two.components![0] as { components: { options: { label: string }[] }[] }).components[0].options[0].label;
+    expect(label.length).toBeLessThanOrEqual(100);
+    expect(label.isWellFormed()).toBe(true);
+  });
+
   it('keeps a name that starts like the count line, and lets no name or note make a mention', () => {
     const hostile = [person('x1', 'mage', ['frost'], ['dps']), person('x2', 'mage', ['frost'], ['dps'])];
     hostile[0].name = '…and 9 more on muster';

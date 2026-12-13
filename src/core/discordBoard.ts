@@ -230,6 +230,12 @@ export function dayHeading(date: string, tz: string, now: number): string {
   return label;
 }
 
+/** Cut to `max` characters without leaving half an emoji at the end. */
+function clip(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  return cut.isWellFormed() ? cut : cut.slice(0, -1);
+}
+
 /**
  * A field's lines in at most `max` characters. Whatever doesn't fit is counted, so the lines shown plus the
  * count in "…and N more on muster" always equal the number of lines given. It is the only place a field is
@@ -244,7 +250,8 @@ function fitLines(lines: string[], max: number): string {
   let used = 0;
   for (let k = 0; k < lines.length; k++) {
     // k lines shown, so far `used` characters (with their newlines).
-    if (used + more(k).length <= max) best = k;
+    // The count line sits under them on a line of its own, which costs a newline.
+    if (used + (k ? 1 : 0) + more(k).length <= max) best = k;
     used += (k ? 1 : 0) + lines[k].length;
     if (used > max) break;
   }
@@ -285,7 +292,7 @@ export function entryValue(e: Pick<BoardEntry, 'poll' | 'owner' | 'night'>): str
 
 export function parseEntryValue(value: string): { poll: string; owner: string; night: string } | null {
   const m = value.match(/^([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2})$/);
-  return m ? { poll: m[1], owner: m[2], night: m[3] } : null;
+  return m && parseDate(m[3]) ? { poll: m[1], owner: m[2], night: m[3] } : null;
 }
 
 export function panelId(poll: string, owner: string, night: string, press: Press | 'refresh'): string {
@@ -294,7 +301,7 @@ export function panelId(poll: string, owner: string, night: string, press: Press
 
 export function parsePanelId(id: string): { poll: string; owner: string; night: string; press: Press | 'refresh' } | null {
   const m = id.match(/^b:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main|note|refresh)$/);
-  if (!m) return null;
+  if (!m || !parseDate(m[3])) return null;
   const press = m[4] as Press | 'refresh';
   // Only the real "how late" steps, as parseCustomId in card.ts does.
   if (press.startsWith('late') && press !== 'late' && !LATE_STEPS.includes(Number(press.slice(4)))) return null;
@@ -322,7 +329,7 @@ export function board(input: BoardInput): DiscordMessage {
   const { tz, realm, url, now } = input;
   const days = boardDays(input.entries, tz, now, input.days ?? BOARD_DAYS);
   // Discord caps a whole embed at 6000 characters: days fill in order, and whatever doesn't fit is counted.
-  const title = plain(input.title ?? 'Raids and events').slice(0, 256);
+  const title = clip(plain(input.title ?? 'Raids and events'), 256);
   let budget = LIMITS.embed - title.length - 40;
   let hidden = 0;
   const fields: { name: string; value: string }[] = [];
@@ -363,9 +370,9 @@ export function board(input: BoardInput): DiscordMessage {
           custom_id: boardSelectId(input.channel, i),
           placeholder: (pages.length > 1 ? `sign up or see who’s coming · ${dates[0]}–${dates[1]}` : 'sign up or see who’s coming').slice(0, 150),
           options: page.map((e) => ({
-            label: `${shortDay(e.start)} · ${plain(e.name)}`.slice(0, LIMITS.label),
+            label: clip(`${shortDay(e.start)} · ${plain(e.name)}`, LIMITS.label),
             value: entryValue(e),
-            description: `${optionTime(e)} · ${needsText(e)}`.slice(0, LIMITS.label),
+            description: clip(`${optionTime(e)} · ${needsText(e)}`, LIMITS.label),
           })),
         },
       ],
@@ -564,8 +571,8 @@ export function eventPanel(input: PanelInput): DiscordMessage {
           },
         ];
   // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
-  const title = (entry.state === 'off' ? `Called off: ${plain(entry.name)}` : plain(entry.name)).slice(0, 256);
-  const description = (entry.state === 'off' ? `~~${lines[0]}~~` : lines.join('\n')).slice(0, 2000);
+  const title = clip(entry.state === 'off' ? `Called off: ${plain(entry.name)}` : plain(entry.name), 256);
+  const description = clip(entry.state === 'off' ? `~~${lines[0]}~~` : lines.join('\n'), 2000);
   // What is left for the cut fields once the title, description, field names and fixed values are counted,
   // shared out smallest first so a short field keeps all of its lines and the long ones split the rest.
   let left =

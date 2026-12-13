@@ -206,6 +206,15 @@ The pull requests, in order:
    switching a board on stores the current week as already announced, so it says nothing that week); switch-over of upcoming cards and the way back.
 5. **The organizer's switch** in `DiscordPanel.tsx`, with screenshots, and the pilot in one channel.
 
+Left for the later pull requests by the review of the first:
+
+- The claim and join asks (`onboardAsk`, `joinSpecAsk`) carry `c:` and `j:` ids with no panel form yet, so
+  pull request 3 has to say how a claim made from a panel comes back to the panel.
+- The spec, alt and late asks carry no `embeds`, so answering a panel press with one must clear the roster
+  embed explicitly.
+- Deleting a team leaves its channel in `boards` until the next settings save; pull request 4 prunes it.
+- `nextRefresh` doesn't know about Monday 09:00; the alarm has to wake for the heads-up itself.
+
 `e2e/bot.mjs` (mock Discord) cases the output review will look for: nothing changes with the setting off;
 switch-over posts one board with no mentions and edits upcoming cards; the whole panel flow including
 late, spec, alt and note; an unlinked account is not signed up by looking; a member's panel hides others'

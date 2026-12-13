@@ -599,8 +599,8 @@ describe('discord cards and bot settings', () => {
     });
 
     it('caps how many a request may carry', () => {
-      const many = Array.from({ length: MAX_BOARDS + 1 }, (_, i) => String(900000000000001000 + i));
-      expect(check({ boards: many }).ok).toBe(false);
+      // Known channels, so only the cap can be what refuses them.
+      expect(check({ boards: Array(MAX_BOARDS + 1).fill(MAIN) })).toMatchObject({ ok: false, error: expect.stringMatching(/up to 25/) });
       expect(check({ boards: Array(MAX_BOARDS).fill(MAIN) }).ok).toBe(true);
     });
 
