@@ -1,0 +1,124 @@
+/* ---------- The raids calendar as a board ----------
+
+   Weeks are the unit: each has its own line ("this week · Dec 13 – 19") so the eye finds a week before a
+   date. Wide, a week is a row of seven days and a night is its time, the viewer's answer in words, and its
+   name under them, edged on the left in the answer's colour. On a phone the same weeks become lists of
+   only the days with something on, a night to a full-width row: time, name, answer. Nothing is told by
+   colour alone. Scoped under .board so the older .cal rules in styles.css and raids.css don't reach in. */
+
+.board .cal { margin-bottom: 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--floor); overflow: hidden; }
+
+.board .cal-block { border-top: 1px solid var(--line-strong); }
+.board .cal-head + .cal-block { border-top-color: var(--line); }
+.board .cal-week-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  margin: 0;
+  padding: 0.45rem 0.6rem 0.3rem;
+  font-size: var(--text-s);
+  color: var(--ink);
+}
+.board .cal-block[data-now] .cal-week-label { color: var(--lamp); }
+.board .cal-range { color: var(--muted); }
+.board .cal-week-label[data-dates] .cal-range { color: var(--ink); }
+.board .cal-none { display: none; margin: 0; padding: 0 0.6rem 0.6rem; font-size: var(--text-s); color: var(--muted); }
+
+.board .cal-week + .cal-week { border-top: 0; }
+.board .cal-block .cal-week { border-top: 1px solid var(--line); }
+.board .cal-day { gap: 0.3rem; min-height: 4.75rem; padding: 0.35rem 0.3rem 0.45rem; }
+.board .cal-day[data-past]:not([data-today]) { background: rgba(0, 0, 0, 0.18); }
+.board .cal-wd { display: none; }
+.board .cal-entries { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+
+.board .cal-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.35rem;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0.2rem 0.3rem 0.25rem 0.45rem;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 2px 4px 4px 2px;
+  font-size: var(--text-s);
+  line-height: 1.3;
+}
+.board .cal-entry::before { content: none; }
+.board .cal-entry > span { display: inline; }
+.board .cal-entry:hover { background: var(--wall-2); }
+.board .cal-entry:focus-visible { outline: 2px solid var(--lamp); outline-offset: 1px; }
+.board .cal-time { order: 1; white-space: nowrap; color: var(--muted); }
+.board .cal-state { order: 2; margin-left: auto; white-space: nowrap; color: var(--muted); }
+.board .cal-name { order: 3; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+
+.board .cal-entry[data-mine='in'], .board .cal-entry[data-mine='late'] { border-left-color: var(--lamp); }
+.board .cal-entry[data-mine='in'] .cal-state, .board .cal-entry[data-mine='late'] .cal-state { color: var(--lamp); }
+.board .cal-entry[data-mine='in'] .cal-name, .board .cal-entry[data-mine='late'] .cal-name { color: var(--ink); }
+.board .cal-entry[data-seat='standby'] { border-left-color: var(--moon); }
+.board .cal-entry[data-seat='standby'] .cal-state { color: var(--moon); }
+.board .cal-entry[data-mine='tentative'] { border-left-color: var(--moon); }
+.board .cal-entry[data-mine='tentative'] .cal-state { color: var(--moon); }
+.board .cal-entry[data-mine='out'] { border-left-color: transparent; }
+.board .cal-entry[data-mine='out'] .cal-name { color: var(--muted); }
+.board .cal-entry[data-off] { border-left-color: transparent; }
+.board .cal-entry[data-off] .cal-name { color: var(--muted); text-decoration: line-through; }
+.board .cal-entry[data-off] .cal-state { color: var(--muted); }
+
+.board .cal-more { align-self: flex-start; padding: 0.1rem 0.45rem; font-size: var(--text-s); }
+
+@media (min-width: 721px) {
+  /* A busy day shows its first two nights and how many more; the rest open in place. */
+  .board .cal-entry[data-extra] { display: none; }
+  /* Past next week the dates in the cells say which week it is. */
+  .board .cal-week-label[data-dates] { display: none; }
+}
+
+@media (max-width: 720px) {
+  .board .cal-head { display: none; }
+  .board .cal-none { display: block; }
+  .board .cal-block .cal-week { display: block; border-top: 0; }
+  .board .cal-day {
+    display: grid;
+    grid-template-columns: 4.25rem minmax(0, 1fr);
+    align-items: start;
+    justify-content: stretch;
+    gap: 0 0.5rem;
+    min-height: 0;
+    padding: 0.15rem 0.6rem 0.35rem 0.6rem;
+  }
+  .board .cal-day + .cal-day { border-left: 0; }
+  .board .cal-day[data-empty] { display: none; }
+  .board .cal-day[data-past]:not([data-today]) { background: none; }
+  .board .cal-date { width: auto; padding: 0.85rem 0 0; text-align: left; }
+  .board .cal-day[data-today] .cal-date { color: var(--lamp); }
+  .board .cal-wd { display: inline; }
+  .board .cal-entries { gap: 0; }
+
+  .board .cal-entry {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    justify-items: start;
+    gap: 0 0.6rem;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.35rem 0.4rem 0.35rem 0.55rem;
+    font-size: var(--text-m);
+  }
+  .board .cal-entry + .cal-entry { margin-top: 0.15rem; }
+  .board .cal-time, .board .cal-name, .board .cal-state { order: 0; grid-row: 1; }
+  .board .cal-time { grid-column: 1; min-width: 3.25rem; font-size: var(--text-s); }
+  .board .cal-name { grid-column: 2; flex-basis: auto; }
+  .board .cal-state { grid-column: 3; margin-left: 0; font-size: var(--text-s); }
+  .board .cal-more { display: none; }
+}
+
+/* Nights past the six weeks drawn still get a word, and the soonest of them a way in. */
+.board .cal-beyond { margin: 0 0 0.5rem; font-size: var(--text-s); color: var(--muted); }
+.board .cal-beyond .text-button { font-size: inherit; }
+@media (max-width: 720px) { .board .cal-beyond .text-button { min-height: 2.75rem; } }

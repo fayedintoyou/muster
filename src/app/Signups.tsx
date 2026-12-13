@@ -336,6 +336,16 @@ export function SignupButtons({
   );
 }
 
+export function StandbyNote({ benched }: { benched: boolean }) {
+  return (
+    <p className="muted standby-note">
+      {benched
+        ? 'A raid lead put you on standby.'
+        : 'You’re signed up. There’s no open seat for your roles right now, so you’re on standby. Nobody benched you.'}
+    </p>
+  );
+}
+
 /** A raid's coming nights: pick one, say who you'll play, and see its roster. */
 export function EventPanel({
   poll,
@@ -520,6 +530,7 @@ export function EventPanel({
         (meAway || signup(me.id) || (me.cls && me.specs.length > 1)) && (
           <div className="event-me">
             <span className="muted">You, {nightLabel(night.start, zone)}:</span>{' '}
+            {r.standby.includes(me.id) && <StandbyNote benched={moves[me.id] === 'bench'} />}
             {meAway && <span className="event-away">away{meAway.note && ` (${meAway.note})`}, unless you sign up</span>}
             <SignupButtons
               key={night.night}

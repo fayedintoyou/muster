@@ -1509,9 +1509,7 @@ button.flex-swap:hover { color: var(--night); background: var(--moon); }
 
 .events { gap: 0.75rem; }
 
-/* The coming weeks as a calendar above the cards. Wide, each night reads as its time and name; on a
-   phone a column is too narrow for words, so a night is a dot, lit when you're in. */
-.cal { border: 1px solid var(--line); border-radius: 6px; background: var(--floor); overflow: hidden; margin-bottom: 0.5rem; }
+/* Shared calendar grid and day labels. */
 .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .cal-week + .cal-week { border-top: 1px solid var(--line); }
 .cal-head span { padding: 0.4rem 0.5rem; font-family: var(--mono); font-size: var(--axis); color: var(--muted); }
@@ -1539,17 +1537,6 @@ button.flex-swap:hover { color: var(--night); background: var(--moon); }
 .cal-entry[data-mine='in'] .cal-name, .cal-entry[data-mine='late'] .cal-name { color: var(--lamp); }
 .cal-entry[data-mine='out'] .cal-name, .cal-entry[data-off] .cal-name { color: var(--muted); }
 .cal-entry[data-off] .cal-name { text-decoration: line-through; }
-@media (max-width: 720px) {
-  .cal-head span { padding-inline: 0; text-align: center; }
-  .cal-day { flex-direction: row; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: 0; min-height: 3.5rem; padding-inline: 0; }
-  .cal-date { width: 100%; padding: 0 0 0.15rem; text-align: center; }
-  .cal-entry { width: 1.5rem; height: 1.6rem; padding: 0; display: grid; place-items: center; }
-  .cal-entry > span { display: none; }
-  .cal-entry::before { content: ''; width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1.5px solid var(--ink); }
-  .cal-entry[data-mine='in']::before, .cal-entry[data-mine='late']::before { background: var(--lamp); border-color: var(--lamp); }
-  .cal-entry[data-mine='tentative']::before { border-color: var(--moon); }
-  .cal-entry[data-mine='out']::before, .cal-entry[data-off]::before { background: none; border-color: var(--muted); opacity: 0.6; }
-}
 .team.raid-card { padding: 0.5rem 0.9rem 0.5rem 0.5rem; }
 .raid-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.25rem 0.6rem; }
 .raid-toggle {
