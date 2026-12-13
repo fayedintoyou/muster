@@ -1502,6 +1502,8 @@ try {
     refused(await via(PIA, `bs:${PANEL_CHANNEL}:zzzzzzzz:${POLL_RAID}:${tomorrow}`), 'a poll that does not exist');
     // The poll the earlier sections connected, in this server but to another channel: its night can't be opened from this channel.
     refused(await via(PIA, `bs:${PANEL_CHANNEL}:${pollId}:${POLL_RAID}:${tomorrow}`), 'another connected poll’s night, from a channel it doesn’t post to');
+    // A team's nights are posted in the team's own channel, so they can't be opened from the poll's main one.
+    refused(await via(PIA, `bs:${CHANNEL}:${pollId}:${alt.id}:${tomorrow}`), 'a team’s night opened from a channel its nights aren’t posted in');
     // A claim begun on a panel and finished from another server links no one.
     const strayClaim = await via(NEO2, `c:${pid}:${POLL_RAID}:${tomorrow}:in:b`, { guild: ELSEWHERE, values: [spare.person.id] });
     assert.equal(strayClaim.body.type, 7, 'the question is replaced by the refusal');

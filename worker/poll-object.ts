@@ -26,7 +26,7 @@ import {
   validateSettings,
 } from '../src/core/validate';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
-import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, postsTo, validateBotSettings, withKnownBoards } from '../src/core/bot';
+import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, validateBotSettings, withKnownBoards } from '../src/core/bot';
 import { entryFrom, eventPanel, goneNightPanel } from '../src/core/discordBoard';
 import {
   DAY,
@@ -1491,13 +1491,13 @@ export class PollObject extends DurableObject<Env> {
   /**
    * Someone chose a night on a board's menu or its one-night button. Whoever it is gets that night's private
    * panel as it stands, and nothing is recorded: looking doesn't sign anyone up or link an account. Only
-   * from the server the bot is linked to, and from a channel this poll posts to.
+   * from the server the bot is linked to, and from the channel this raid's nights are posted in.
    */
   async openNight(actor: { id: string }, where: { guild: string | undefined; channel: string }, owner: string, night: string): Promise<PressReply> {
     // No await.
     const poll = this.poll();
     const link = this.bot();
-    if (!poll || !link || !this.linkedTo(where.guild) || !postsTo(link, where.channel)) {
+    if (!poll || !link || !this.linkedTo(where.guild) || channelOf(link, owner) !== where.channel) {
       return { reply: { flags: EPHEMERAL, content: NOT_HERE, allowed_mentions: { parse: [] } } };
     }
     return { reply: this.panel(poll, owner, night, actor.id) };
@@ -1721,6 +1721,8 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return done('This raid’s poll is gone.');
     if (panel && !this.linkedTo(guild)) return done(NOT_HERE);
     const landed = (intro: string): PressReply => ({ replace: this.onPanel(poll, action.owner, action.night, actor.id, intro) });
+    // On a panel a refusal is said above the panel, so the buttons are still there to try again.
+    const fail = (why: string): PressReply => (panel ? landed(why) : done(why));
 
     const finish = (person: StoredPerson, intro: string): PressReply => {
       let raid: RaidOf;
@@ -1771,10 +1773,10 @@ export class PollObject extends DurableObject<Env> {
     }
 
     if (action.kind === 'claim') {
-      if (!value) return done('Pick your name from the list to link.');
+      if (!value) return fail('Pick your name from the list to link.');
       const target = this.kv.get<StoredPerson>(`p:${value}`);
-      if (!target) return done('That person is no longer on the roster.');
-      if (target.discord || target.pass) return done(`${plain(target.name)} is already locked. Open muster to sign in.`);
+      if (!target) return fail('That person is no longer on the roster.');
+      if (target.discord || target.pass) return fail(`${plain(target.name)} is already locked. Open muster to sign in.`);
       target.discord = { id: actor.id, name: actor.name };
       target.tokens = [];
       target.updated = Date.now();
@@ -1783,9 +1785,9 @@ export class PollObject extends DurableObject<Env> {
     }
 
     const createNew = (cls: string, specs: string[]): PressReply => {
-      if (poll.closed) return done('This hub is closed to new people. Claim your existing name instead, or ask an organizer.');
+      if (poll.closed) return fail('This hub is closed to new people. Claim your existing name instead, or ask an organizer.');
       const people = this.people();
-      if (people.length >= LIMITS.people) return done(`This hub is full (${LIMITS.people} people).`);
+      if (people.length >= LIMITS.people) return fail(`This hub is full (${LIMITS.people} people).`);
       const base = cleanLine(actor.name, LIMITS.name) || 'Raider';
       let chosen = base;
       let suffix = 2;
@@ -1820,8 +1822,8 @@ export class PollObject extends DurableObject<Env> {
 
     if (action.kind === 'joinClass') {
       const cls = value ?? '';
-      if (!poll.classes.includes(cls)) return done('Pick a class from the list.');
-      if (poll.closed) return done('This hub is closed to new people. Claim your existing name instead, or ask an organizer.');
+      if (!poll.classes.includes(cls)) return fail('Pick a class from the list.');
+      if (poll.closed) return fail('This hub is closed to new people. Claim your existing name instead, or ask an organizer.');
       const specs = specsFor(cls);
       if (specs.length > 0) {
         return { replace: joinSpecAsk({ poll: poll.id, owner: action.owner, night: action.night, intent: action.intent, cls, prefix: panel ? 'b' : 'm' }) };
@@ -1831,7 +1833,7 @@ export class PollObject extends DurableObject<Env> {
 
     const specs = specsFor(action.cls);
     const spec = specs[action.specIndex];
-    if (!poll.classes.includes(action.cls) || !spec) return done('That spec isn’t valid. Try again.');
+    if (!poll.classes.includes(action.cls) || !spec) return fail('That spec isn’t valid. Try again.');
     return createNew(action.cls, [spec]);
   }
 
