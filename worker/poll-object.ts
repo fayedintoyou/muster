@@ -26,12 +26,14 @@ import {
   validateSettings,
 } from '../src/core/validate';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
-import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, validateBotSettings, withKnownBoards } from '../src/core/bot';
+import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, postsTo, validateBotSettings, withKnownBoards } from '../src/core/bot';
+import { entryFrom, eventPanel, goneNightPanel } from '../src/core/discordBoard';
 import {
   DAY,
   type DiscordMessage,
   EPHEMERAL,
   type EmojiMap,
+  type IdPrefix,
   type OnboardAction,
   type OnboardIntent,
   type Press,
@@ -132,6 +134,18 @@ interface CardRecord {
 
 /** What to answer a button press with: the card itself, a private reply, a change to the presser's own reply, or a modal. */
 export type PressReply = { card: DiscordMessage } | { reply: DiscordMessage } | { replace: DiscordMessage } | { modal: object };
+
+/**
+ * Where a press came from. A 'card' is a night's public post (`m:` ids): in, maybe and out edit the card
+ * itself. A 'panel' is the private message a board opens (`b:` ids): every answer updates that message, and
+ * marks the night so its public post is drawn again by the alarm.
+ */
+export type PressMode = 'card' | 'panel';
+
+/** A panel's buttons, which add a way to rebuild it from the night as it is now. */
+export type PanelPress = Press | 'refresh';
+
+const NOT_HERE = 'This schedule isn’t connected to this server.';
 
 const CODE_MS = 30 * 60_000;
 
@@ -1427,6 +1441,68 @@ export class PollObject extends DurableObject<Env> {
     return `${this.url()}?raid=${owner}&night=${night}`;
   }
 
+  /** Whether the bot is linked to this Discord server: panels answer only there. */
+  private linkedTo(guild: string | undefined): boolean {
+    const link = this.bot();
+    return Boolean(guild && link && link.guild === guild);
+  }
+
+  /** A raid's night as it stands, called off or not, or null once the raid or the night is gone. */
+  private nightOf(poll: Poll, owner: string, night: string): { r: RaidOf; n: RaidNight } | null {
+    const r = this.raids().find((x) => x.owner === owner);
+    const n = r && nightsOf(poll, r, Date.now(), 8).find((x) => x.night === night);
+    return r && n ? { r, n } : null;
+  }
+
+  /**
+   * One night's private panel for whoever has this Discord account, from the poll as it is now. Who they are,
+   * and whether they're an officer, is looked up here from the poll's own lists, never from a custom id: stand
+   * an officer down and their next press shows the member's panel. An account muster doesn't know sees the
+   * night with no answer of its own.
+   */
+  private panel(poll: Poll, owner: string, night: string, discordId: string): DiscordMessage {
+    const url = this.raidUrl(owner, night);
+    const found = this.nightOf(poll, owner, night);
+    if (!found) return goneNightPanel(url);
+    const { r, n } = found;
+    const person = this.people().find((p) => p.discord?.id === discordId);
+    const people = this.people().map(publicPerson);
+    const event = this.kv.get<EventSignups>(`s:${eventKey(owner, night)}`);
+    const entry = entryFrom({ poll, owner, name: r.name, people, team: r.seats, raid: r.raid, night: n, event });
+    return eventPanel({
+      entry,
+      poll,
+      people,
+      team: r.seats,
+      raid: r.raid,
+      event,
+      detail: this.detail(r, poll),
+      viewer: person?.id ?? null,
+      officer: Boolean(person && this.officers().includes(person.id)),
+      url,
+    });
+  }
+
+  /** The panel as an update to the message that held an ask or an older panel: the ask's words and the old roster don't linger. */
+  private onPanel(poll: Poll, owner: string, night: string, discordId: string, content = ''): DiscordMessage {
+    return { ...this.panel(poll, owner, night, discordId), content };
+  }
+
+  /**
+   * Someone chose a night on a board's menu or its one-night button. Whoever it is gets that night's private
+   * panel as it stands, and nothing is recorded: looking doesn't sign anyone up or link an account. Only
+   * from the server the bot is linked to, and from a channel this poll posts to.
+   */
+  async openNight(actor: { id: string }, where: { guild: string | undefined; channel: string }, owner: string, night: string): Promise<PressReply> {
+    // No await.
+    const poll = this.poll();
+    const link = this.bot();
+    if (!poll || !link || !this.linkedTo(where.guild) || !postsTo(link, where.channel)) {
+      return { reply: { flags: EPHEMERAL, content: NOT_HERE, allowed_mentions: { parse: [] } } };
+    }
+    return { reply: this.panel(poll, owner, night, actor.id) };
+  }
+
   /** One night's card as it stands, or null when that night isn't one of a raid's. */
   private card(owner: string, night: string, gone?: 'off' | 'moved', emojis?: EmojiMap): DiscordMessage | null {
     const state = this.state();
@@ -1450,18 +1526,40 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** Someone pressed a card's button. Unlinked Discord accounts get a quick claim-or-join picker right in Discord. */
-  async press(actor: { id: string; name: string }, owner: string, night: string, press: Press): Promise<PressReply> {
-    const emojis = await discord.emojis(this.env);
+  async press(
+    actor: { id: string; name: string },
+    owner: string,
+    night: string,
+    press: PanelPress,
+    mode: PressMode = 'card',
+    guild?: string,
+  ): Promise<PressReply> {
+    // A panel's answer never waits on the custom emojis (a cold fetch would eat into Discord's three
+    // seconds); asks that show them use the ones already cached, or none.
+    const emojis = mode === 'card' ? await discord.emojis(this.env) : (discord.cachedEmojis(this.env) ?? {});
     // No await from here.
     const poll = this.poll();
+    const prefix: IdPrefix = mode === 'panel' ? 'b' : 'm';
+    // An ask is a new private message under a card, and the panel's own message turned into the question.
+    const ask = (message: DiscordMessage): PressReply => (mode === 'panel' ? { replace: { ...message, embeds: [] } } : { reply: message });
     const say = (content: string, components?: object[]): PressReply => ({
       reply: { flags: EPHEMERAL, content, components, allowed_mentions: { parse: [] } },
     });
     const raidLink = this.raidUrl(owner, night);
     const open = [{ type: 1, components: [{ type: 2, style: 5, label: 'open muster', url: raidLink }] }];
     if (!poll) return say('This guild schedule is gone.');
-    const raid = this.eventRaid(poll, owner, night);
-    if ('ok' in raid) return say(raid.error);
+    if (mode === 'panel' && !this.linkedTo(guild)) return say(NOT_HERE);
+    let raid: RaidOf;
+    if (mode === 'panel') {
+      const found = this.nightOf(poll, owner, night);
+      // A night that's off or gone records nothing: the panel shows it as it is now. So does a refresh.
+      if (!found || found.n.off || press === 'refresh') return { replace: this.onPanel(poll, owner, night, actor.id) };
+      raid = found.r;
+    } else {
+      const found = this.eventRaid(poll, owner, night);
+      if ('ok' in found) return say(found.error);
+      raid = found;
+    }
     const stored = this.people().find((p) => p.discord?.id === actor.id);
     if (!stored) {
       const intent: OnboardIntent = press === 'late' || press === 'tentative' || press === 'out' ? press : 'in';
@@ -1483,8 +1581,8 @@ export class PollObject extends DurableObject<Env> {
         if (raid.seats?.closed) return say(`This raid is team-only for **${plain(raid.seats.name)}**. Open muster to link your account if you’re on the team.`, open);
         return say('muster doesn’t know your Discord account yet. Open muster and link Discord to sign up here.', open);
       }
-      return {
-        reply: onboardAsk({
+      return ask(
+        onboardAsk({
           poll: poll.id,
           owner,
           night,
@@ -1493,8 +1591,9 @@ export class PollObject extends DurableObject<Env> {
           claimable,
           classes,
           emojis,
+          prefix,
         }),
-      };
+      );
     }
     const person = publicPerson(stored);
     const shut = this.shutOut(raid, person.id, person.name);
@@ -1504,18 +1603,18 @@ export class PollObject extends DurableObject<Env> {
     const now = playing(person, before, poll.roles);
 
     // Questions first: how late, which spec, which character, or a short note.
-    if (press === 'late') return { reply: lateAsk(poll.id, owner, night) };
+    if (press === 'late') return ask(lateAsk(poll.id, owner, night, prefix));
     if (press === 'note') {
       if (!before) return say('Tap **in**, **late**, **maybe**, or **out** first, then add a note.');
-      return { modal: noteModal(poll.id, owner, night, before.note) };
+      return { modal: noteModal(poll.id, owner, night, before.note, prefix) };
     }
     if (press === 'spec') {
       if (!specsFor(now.cls).length) return say('Pick your class on muster first, then you can pick a role or spec here.', open);
-      return { reply: specAsk(poll.id, owner, night, now.cls, before?.specs, emojis) };
+      return ask(specAsk(poll.id, owner, night, now.cls, before?.specs, emojis, prefix));
     }
     if (press === 'alt') {
       if (!person.alts.length) return say('You haven’t added an alt yet. Add one on muster (under your class), then pick it here.', open);
-      return { reply: altAsk(poll.id, owner, night, person.name, person.alts, before?.as) };
+      return ask(altAsk(poll.id, owner, night, person.name, person.alts, before?.as, prefix));
     }
 
     // Playing as someone else, or another spec, keeps whether they're coming; it signs them in if they hadn't said.
@@ -1541,6 +1640,12 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put(`s:${key}`, event);
     this.answered(owner, night, person.id);
     this.bump();
+    // On a panel every change marks the night, so its public post is drawn again, and the panel itself is
+    // rebuilt from what is stored now.
+    if (mode === 'panel') {
+      this.touch([key]);
+      return { replace: this.onPanel(poll, owner, night, actor.id) };
+    }
     if (['in', 'tentative', 'out'].includes(press)) {
       const card = this.card(owner, night, undefined, emojis);
       return card ? { card } : say('That night isn’t coming up.');
@@ -1556,17 +1661,34 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** Saves or clears a short optional note submitted from the Discord modal for one night's sign-up. */
-  async saveSignupNote(actor: { id: string; name: string }, owner: string, night: string, noteText: string): Promise<PressReply> {
+  async saveSignupNote(
+    actor: { id: string; name: string },
+    owner: string,
+    night: string,
+    noteText: string,
+    mode: PressMode = 'card',
+    guild?: string,
+  ): Promise<PressReply> {
     const say = (content: string): PressReply => ({
       reply: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } },
     });
     const poll = this.poll();
     if (!poll) return say('This guild schedule is gone.');
+    if (mode === 'panel' && !this.linkedTo(guild)) return say(NOT_HERE);
     const stored = this.people().find((p) => p.discord?.id === actor.id);
     if (!stored) return say('Tap a sign-up button first to link your Discord account.');
     const person = publicPerson(stored);
-    const raid = this.eventRaid(poll, owner, night);
-    if ('ok' in raid) return say(raid.error);
+    let raid: RaidOf;
+    if (mode === 'panel') {
+      const found = this.nightOf(poll, owner, night);
+      // A night that's off or gone keeps no note: the panel shows it as it is now.
+      if (!found || found.n.off) return { replace: this.onPanel(poll, owner, night, actor.id) };
+      raid = found.r;
+    } else {
+      const found = this.eventRaid(poll, owner, night);
+      if ('ok' in found) return say(found.error);
+      raid = found;
+    }
     const shut = this.shutOut(raid, person.id, person.name);
     if (shut) return say(shut.error);
     const key = eventKey(owner, night);
@@ -1583,35 +1705,52 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put(`s:${key}`, event);
     this.bump();
     this.touch([key]);
+    if (mode === 'panel') return { replace: this.onPanel(poll, owner, night, actor.id) };
     const stateWord = next.status === 'tentative' ? 'maybe' : next.status === 'late' ? `${next.late}m late` : next.status;
     return say(next.note ? `Saved your note (${stateWord}): “${plain(next.note)}”.` : `Cleared your note (${stateWord}).`);
   }
 
   /** Completes a walk-up claim or class+spec sign-up directly inside Discord, then applies the original tap. */
-  async onboard(actor: { id: string; name: string }, action: OnboardAction, value?: string): Promise<PressReply> {
+  async onboard(actor: { id: string; name: string }, action: OnboardAction, value?: string, guild?: string): Promise<PressReply> {
+    // Begun on a panel, it ends on that panel: its words come as a line above it.
+    const panel = action.panel === true;
     const done = (content: string): PressReply => ({
-      replace: { content, components: [], allowed_mentions: { parse: [] } },
+      replace: { content, components: [], ...(panel ? { embeds: [] } : {}), allowed_mentions: { parse: [] } },
     });
     const poll = this.poll();
     if (!poll) return done('This raid’s poll is gone.');
+    if (panel && !this.linkedTo(guild)) return done(NOT_HERE);
+    const landed = (intro: string): PressReply => ({ replace: this.onPanel(poll, action.owner, action.night, actor.id, intro) });
 
     const finish = (person: StoredPerson, intro: string): PressReply => {
-      const raid = this.eventRaid(poll, action.owner, action.night);
-      if ('ok' in raid) {
-        this.bump();
-        this.touch();
-        return done(`${intro} (${raid.error})`);
+      let raid: RaidOf;
+      if (panel) {
+        const found = this.nightOf(poll, action.owner, action.night);
+        if (!found || found.n.off) {
+          this.bump();
+          this.touch();
+          return landed(intro);
+        }
+        raid = found.r;
+      } else {
+        const found = this.eventRaid(poll, action.owner, action.night);
+        if ('ok' in found) {
+          this.bump();
+          this.touch();
+          return done(`${intro} (${found.error})`);
+        }
+        raid = found;
       }
       const shut = this.shutOut(raid, person.id, person.name);
       if (shut) {
         this.bump();
         this.touch();
-        return done(`${intro} ${shut.error}`);
+        return panel ? landed(`${intro} ${shut.error}`) : done(`${intro} ${shut.error}`);
       }
       if (action.intent === 'late') {
         this.bump();
         this.touch();
-        return { replace: lateAsk(poll.id, action.owner, action.night) };
+        return { replace: panel ? { ...lateAsk(poll.id, action.owner, action.night, 'b'), embeds: [] } : lateAsk(poll.id, action.owner, action.night) };
       }
       const key = eventKey(action.owner, action.night);
       const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
@@ -1622,7 +1761,8 @@ export class PollObject extends DurableObject<Env> {
       this.bump();
       this.touch([key]);
       const word = action.intent === 'tentative' ? 'as a maybe' : action.intent === 'out' ? 'as out' : 'in';
-      return done(`${intro} and signed you ${word}. Next time these buttons are one tap.`);
+      const said = `${intro} and signed you ${word}. Next time these buttons are one tap.`;
+      return panel ? landed(said) : done(said);
     };
 
     const existing = this.people().find((p) => p.discord?.id === actor.id);
@@ -1684,7 +1824,7 @@ export class PollObject extends DurableObject<Env> {
       if (poll.closed) return done('This hub is closed to new people. Claim your existing name instead, or ask an organizer.');
       const specs = specsFor(cls);
       if (specs.length > 0) {
-        return { replace: joinSpecAsk({ poll: poll.id, owner: action.owner, night: action.night, intent: action.intent, cls }) };
+        return { replace: joinSpecAsk({ poll: poll.id, owner: action.owner, night: action.night, intent: action.intent, cls, prefix: panel ? 'b' : 'm' }) };
       }
       return createNew(cls, []);
     }
