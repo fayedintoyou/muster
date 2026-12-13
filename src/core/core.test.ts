@@ -12,9 +12,9 @@ import { memberSubTeams, orderedTeams, raidsClash, teamClashes, teamMembers, val
 import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
-import { DEFAULT_SETTINGS, MAX_BOARDS, channelOf, validateBotSettings, withKnownBoards } from './bot';
+import { DEFAULT_SETTINGS, MAX_BOARDS, channelOf, postsTo, validateBotSettings, withKnownBoards } from './bot';
 import { currentEvents, eventRaid, nightsOf, parseWhen, raidsOf, validateEvent } from './event';
-import { claimSelectId, joinClassId, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
+import { claimSelectId, joinClassId, joinSpecAsk, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
 
 const NY = 'America/New_York';
@@ -693,6 +693,68 @@ describe('discord cards and bot settings', () => {
       const s3 = nextSignup(s2, { status: 'in', note: null }, 300);
       expect(s3.note).toBeUndefined();
     }
+  });
+});
+
+describe('claim and join ids from a card and from a panel', () => {
+  // Written out, as they stood before panels: buttons already posted in Discord carry them.
+  const before = {
+    claim: 'c:abcdefgh:team1:2026-12-09:in',
+    join: 'j:abcdefgh:raid:2026-12-09:late',
+    spec: 's:abcdefgh:raid:2026-12-09:in:paladin:2',
+  };
+
+  it('reads the ids posted before panels exactly as it did', () => {
+    expect(parseOnboardId(before.claim)).toEqual({ kind: 'claim', poll: 'abcdefgh', owner: 'team1', night: '2026-12-09', intent: 'in' });
+    expect(parseOnboardId(before.join)).toEqual({ kind: 'joinClass', poll: 'abcdefgh', owner: 'raid', night: '2026-12-09', intent: 'late' });
+    expect(parseOnboardId(before.spec)).toEqual({ kind: 'joinSpec', poll: 'abcdefgh', owner: 'raid', night: '2026-12-09', intent: 'in', cls: 'paladin', specIndex: 2 });
+    // And the builders still make them, with or without saying 'm'.
+    expect(claimSelectId('abcdefgh', 'team1', '2026-12-09', 'in')).toBe(before.claim);
+    expect(joinClassId('abcdefgh', 'raid', '2026-12-09', 'late', 'm')).toBe(before.join);
+    expect(joinSpecId('abcdefgh', 'raid', '2026-12-09', 'in', 'paladin', 2)).toBe(before.spec);
+  });
+
+  it('marks a claim or join that began on a panel with a closing :b, within Discord’s 100 characters', () => {
+    expect(parseOnboardId(`${before.claim}:b`)).toEqual({ kind: 'claim', poll: 'abcdefgh', owner: 'team1', night: '2026-12-09', intent: 'in', panel: true });
+    expect(parseOnboardId(`${before.join}:b`)).toMatchObject({ kind: 'joinClass', intent: 'late', panel: true });
+    expect(parseOnboardId(`${before.spec}:b`)).toMatchObject({ kind: 'joinSpec', cls: 'paladin', specIndex: 2, panel: true });
+    expect(claimSelectId('abcdefgh', 'team1', '2026-12-09', 'in', 'b')).toBe(`${before.claim}:b`);
+    expect(joinSpecId('abcdefgh', 'raid', '2026-12-09', 'in', 'paladin', 2, 'b')).toBe(`${before.spec}:b`);
+    const longest = joinSpecId('abcdefgh', 'abcdefgh', '2026-12-09', 'tentative', 'sixteen-chars-ok', 3, 'b');
+    expect(longest.length).toBeLessThanOrEqual(100);
+    expect(parseOnboardId(longest)).toMatchObject({ kind: 'joinSpec', cls: 'sixteen-chars-ok', panel: true });
+  });
+
+  it('refuses ids that are not one of those', () => {
+    for (const id of [`${before.claim}:`, `${before.claim}:b:b`, `${before.claim}:m`, `${before.claim}:B`, `${before.spec}:b:b`, `${before.spec}:x`, `c:abcdefgh:team1:2026-12-09:in${':b'.repeat(60)}`, `c:abcdefgh:team1:2026-13-45x:in:b`, 'c:ABCDEFGH:team1:2026-12-09:in:b']) {
+      expect(parseOnboardId(id), id).toBeNull();
+    }
+  });
+
+  it('puts the panel mark on every id its asks carry, and nothing on the card’s', () => {
+    const args = {
+      poll: 'abcdefgh',
+      owner: 'raid',
+      night: '2026-12-09',
+      intent: 'tentative' as const,
+      url: 'https://muster.fayelore.com/e/abcdefgh',
+      claimable: [{ id: 'p1', name: 'Gwaka', cls: 'warrior', specs: ['protection'] }],
+      classes: ['warrior'],
+    };
+    const ids = (message: { components?: object[] }) =>
+      (message.components as { components: { custom_id?: string }[] }[]).flatMap((row) => row.components.map((c) => c.custom_id).filter((id): id is string => Boolean(id)));
+    expect(ids(onboardAsk(args)).every((id) => !id.endsWith(':b'))).toBe(true);
+    expect(ids(onboardAsk({ ...args, prefix: 'b' }))).toEqual(['c:abcdefgh:raid:2026-12-09:tentative:b', 'j:abcdefgh:raid:2026-12-09:tentative:b']);
+    expect(ids(joinSpecAsk({ ...args, cls: 'warrior', prefix: 'b' })).every((id) => id.endsWith(':b') && parseOnboardId(id)?.panel)).toBe(true);
+    expect(ids(joinSpecAsk({ ...args, cls: 'warrior' })).every((id) => parseOnboardId(id) && !parseOnboardId(id)?.panel)).toBe(true);
+  });
+
+  it('knows which channels a poll posts to', () => {
+    const link = { channel: '900000000000000002', settings: { ...DEFAULT_SETTINGS, channels: { team1: '900000000000000008' } } };
+    expect(postsTo(link, '900000000000000002')).toBe(true);
+    expect(postsTo(link, '900000000000000008')).toBe(true);
+    expect(postsTo(link, '900000000000000009')).toBe(false);
+    expect(postsTo(link, '')).toBe(false);
   });
 });
 

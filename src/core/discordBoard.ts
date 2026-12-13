@@ -603,6 +603,16 @@ export function eventPanel(input: PanelInput): DiscordMessage {
   };
 }
 
+/** What a panel becomes when its night is no longer one of the raid's: nothing to answer, only the way to muster. */
+export function goneNightPanel(url: string): DiscordMessage {
+  return {
+    flags: EPHEMERAL,
+    embeds: [{ title: 'This night isn’t coming up any more', description: 'It moved or was taken off the schedule. See what’s coming on muster.', color: LAMP }],
+    components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }] }],
+    allowed_mentions: { parse: [] },
+  };
+}
+
 // Pings. The board itself pings no one. A guild that wants a heads-up gets one short message a week with
 // its roles; people named individually hear by direct message, never in the channel.
 
