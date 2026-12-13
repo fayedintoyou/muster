@@ -56,6 +56,11 @@ export function channelOf(link: Pick<BotLink, 'channel' | 'settings'>, owner: st
   return link.settings.channels?.[owner] || link.channel;
 }
 
+/** Whether a channel is one this poll's raids go to: its connected channel or a team's override. */
+export function postsTo(link: Pick<BotLink, 'channel' | 'settings'>, channel: string): boolean {
+  return channel === link.channel || Object.values(link.settings.channels ?? {}).includes(channel);
+}
+
 /** The settings with any board whose channel is no longer the main channel or an override taken out. */
 export function withKnownBoards(settings: BotSettings, mainChannel: string): BotSettings {
   if (!settings.boards) return settings;

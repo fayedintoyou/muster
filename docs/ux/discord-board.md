@@ -1,8 +1,9 @@
 # Discord board · one living schedule per channel
 
 Status: **prototype**. The message builders and their tests are in `src/core/discordBoard.ts` and
-`src/core/discordBoard.test.ts`. Nothing in the Worker calls them yet, and the bot still posts a card per
-night (`raidCard` in `src/core/card.ts`).
+`src/core/discordBoard.test.ts`. The Worker answers a board's menu and button and a panel's buttons and note
+form (`worker/bot.ts`, `PollObject.openNight` and `press`), but nothing posts a board yet, so those ids can't
+arrive from Discord. The bot still posts a card per night (`raidCard` in `src/core/card.ts`).
 
 ## The problem today
 
@@ -204,18 +205,35 @@ The pull requests, in order:
    run stops it writing. Messages about a night are taken back when it is called off, moved or deleted, a move
    is undone, or the person answers. Delivery is at-least-once.
 3. **Interactions.** The menu (`bs:`), panel presses (`b:`) and the note form, in panel mode. `m:` presses
-   on old cards keep working.
+   on old cards keep working. Built as follows (it is tested by sending the interactions directly):
+   - Opening a night (menu value or one-night button) replies with the panel as a new private message, for
+     whoever pressed, from current state. It records nothing: an account muster doesn't know sees the night
+     with no answer, and is asked to claim a name only when it presses a button. It is refused, with a short
+     private note, unless the interaction's server is the one the bot is linked to and the channel in a menu
+     or button id is the poll's connected channel or a team's override (`postsTo`). Panel presses and the
+     note form check the server too.
+   - Officer detail comes only from the poll's officers list, looked up by the pressing Discord account at
+     every press, as the page does (`officers` and a linked Discord account). Whoever connected the bot, or
+     holds the maker's link, is not an officer unless picked.
+   - Panel mode is an argument (`'card' | 'panel'`) to `press`, `saveSignupNote` and, through the `:b` mark
+     below, `onboard`. Every change marks the night (`touch`); the answer is always the panel updated in place
+     (response 7), a late, spec or alt ask replacing it (with `embeds: []` so the roster doesn't stay above the
+     ask), and an answered ask bringing the rebuilt panel back (with `content: ''`).
+   - A night that is off, moved or gone records nothing and updates the panel to the called-off view, or to
+     "This night isn't coming up any more" with only the muster link (`goneNightPanel`). A press that can't
+     be taken (team only, no alt to pick, a form without an answer first) still replies with a separate
+     private message, as on a card.
+   - A claim or join begun on a panel puts `:b` at the end of its `c:`, `j:` and `s:` ids; ids without it
+     read exactly as before. It ends on the panel, with the claim's words above it.
+   - The panel never waits for the custom emojis: its asks use the ones already cached, or none.
 4. **The alarm.** Post, edit and remove boards per channel; per-night records; reminders and call-off or
    move notices as queued direct messages; the weekly heads-up (Monday from 09:00 in the guild's zone;
    switching a board on stores the current week as already announced, so it says nothing that week); switch-over of upcoming cards and the way back.
 5. **The organizer's switch** in `DiscordPanel.tsx`, with screenshots, and the pilot in one channel.
 
-Left for the later pull requests by the review of the first:
+Left for the later pull requests by the review of the first (the first two were settled in pull request 3,
+as written there):
 
-- The claim and join asks (`onboardAsk`, `joinSpecAsk`) carry `c:` and `j:` ids with no panel form yet, so
-  pull request 3 has to say how a claim made from a panel comes back to the panel.
-- The spec, alt and late asks carry no `embeds`, so answering a panel press with one must clear the roster
-  embed explicitly.
 - Deleting a team leaves its channel in `boards` until the next settings save; pull request 4 prunes it.
 - `nextRefresh` doesn't know about Monday 09:00; the alarm has to wake for the heads-up itself.
 

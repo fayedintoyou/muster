@@ -8,6 +8,18 @@ import { retryAfterMs } from '../src/core/outbox';
 let cachedEmojis: { app: string; origin: string; at: number; map: EmojiMap } | null = null;
 const EMOJI_TTL_MS = 10 * 60_000;
 
+function freshEmojis(env: Env): EmojiMap | null {
+  if (
+    cachedEmojis &&
+    cachedEmojis.app === env.DISCORD_CLIENT_ID &&
+    cachedEmojis.origin === env.DISCORD_ORIGIN &&
+    Date.now() - cachedEmojis.at < EMOJI_TTL_MS
+  ) {
+    return cachedEmojis.map;
+  }
+  return null;
+}
+
 /**
  * Discord said no. `code` is its JSON error code (10003 unknown channel, 10008 unknown message, 50007 cannot
  * send messages to this user, 50001 and 50013 missing access or permissions), and `retryAfter` is a 429's
@@ -130,18 +142,19 @@ export const discord = {
   channels(env: Env, guild: string) {
     return call<{ id: string; name?: string; type: number; position?: number }[]>(env, 'GET', `guilds/${guild}/channels`);
   },
+  /**
+   * The emojis already fetched in this isolate and still fresh, or null. For an answer that must not wait on
+   * Discord (an interaction has three seconds): it renders without custom emojis rather than fetch them.
+   */
+  cachedEmojis(env: Env): EmojiMap | null {
+    return freshEmojis(env);
+  },
   /** Custom Application Emojis named `muster_<class|role>`, cached per Worker isolate. */
   async emojis(env: Env, meter?: Meter, refused = false): Promise<EmojiMap> {
     if (!botReady(env) || !env.DISCORD_CLIENT_ID) return {};
     const now = Date.now();
-    if (
-      cachedEmojis &&
-      cachedEmojis.app === env.DISCORD_CLIENT_ID &&
-      cachedEmojis.origin === env.DISCORD_ORIGIN &&
-      now - cachedEmojis.at < EMOJI_TTL_MS
-    ) {
-      return cachedEmojis.map;
-    }
+    const known = freshEmojis(env);
+    if (known) return known;
     try {
       const res = await call<{ items?: { id: string; name: string }[] }>(
         env,

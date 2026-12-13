@@ -82,6 +82,7 @@ const fake = createServer((req, res) => {
     if (path === `channels/${CHANNEL}`) return reply(200, { id: CHANNEL, name: 'raids', guild_id: GUILD });
     if (path === `channels/${ALT_CHANNEL}`) return reply(200, { id: ALT_CHANNEL, name: 'alt-raids', guild_id: GUILD });
     if (path === `channels/${QUEUE_CHANNEL}`) return reply(200, { id: QUEUE_CHANNEL, name: 'queue-night', guild_id: GUILD });
+    if (path === 'channels/900000000000000031') return reply(200, { id: '900000000000000031', name: 'panel-night', guild_id: GUILD });
     if (path === `guilds/${GUILD}/channels`) {
       return reply(200, [
         { id: CHANNEL, name: 'raids', type: 0, position: 1 },
@@ -1192,6 +1193,394 @@ try {
     for (const run of editRuns) assert.ok(run.length <= BUDGET.allCalls, `no run makes more than ${BUDGET.allCalls} calls (saw ${run.length})`);
     for (let i = 0; i < 30; i++) assert.equal(edited(i), 1, `Budget ${i} is edited once`);
     assert.equal((await botInfo()).problem, null);
+  }
+
+  // ---- The schedule board's private panel: opening a night, answering on it, and what it keeps private ----
+  // Nothing posts a board yet, so these ids can't arrive from Discord; the interactions are sent the way
+  // Discord would send them from a board (`bs:` ids) and from the panel it opens (`b:` ids). A poll of its own,
+  // in a channel of its own, so the cards and sign-ups above are left as they are.
+  {
+    const PANEL_CHANNEL = '900000000000000031';
+    const NOT_A_CHANNEL_OF_THE_POLL = '900000000000000032';
+    const ELSEWHERE = '900000000000000099';
+    const [PIA, QUIN, RUE, SOL, NEO, NEW, GHOST, NEO2] = [41, 42, 43, 44, 45, 46, 47, 48].map((n) => `1000000000000000${n}`);
+    const quiet = () => new Promise((r) => setTimeout(r, 1800)); // longer than the 1.5s the alarm waits before editing
+
+    const created = await api('POST', '/api/polls', {
+      title: 'Panel night',
+      mode: 'dates',
+      days,
+      start: 0,
+      end: 0,
+      slot: 15,
+      tz: TZ,
+      realm: TZ,
+      roles: ['tank', 'healer', 'dps'],
+      classes: ['warrior', 'priest', 'mage', 'rogue'],
+      size: 10,
+      makeup: { tank: 2, healer: 3 },
+    });
+    const pid = created.id;
+    const pApi = `/api/polls/${pid}`;
+    const pAdmin = { 'x-admin-token': created.admin };
+    const pia = await joinLinked(pid, PIA, { name: 'Pia', cls: 'warrior', specs: ['protection'] });
+    const quin = await joinLinked(pid, QUIN, { name: 'Quin', cls: 'priest', specs: ['holy'] });
+    const rue = await joinLinked(pid, RUE, { name: 'Rue', cls: 'mage', specs: ['frost'] });
+    const sol = await joinLinked(pid, SOL, { name: 'Sol', cls: 'rogue', specs: ['combat'] });
+    const tam = await api('POST', `${pApi}/people`, { add: true, name: 'Tam', cls: 'mage', specs: ['frost'] }, pAdmin);
+    const spare = await api('POST', `${pApi}/people`, { add: true, name: 'Una', cls: 'mage', specs: ['frost'] }, pAdmin);
+    const bearer = (who) => ({ authorization: `Bearer ${who.token}` });
+    const code = (await api('POST', `${pApi}/bot/code`, undefined, pAdmin)).code;
+    const connected = await interact({
+      type: 2,
+      guild_id: GUILD,
+      channel_id: PANEL_CHANNEL,
+      member: { user: { id: PIA } },
+      data: { name: 'muster', options: [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: code }] }] },
+    });
+    assert.match(connected.body.data.content, /Connected: raid posts for \*\*Panel night\*\*/);
+    let from = sent.length;
+    await api('PUT', `${pApi}/raid`, { start: `${tomorrow}/1140`, minutes: 120 }, pAdmin);
+    const post = await waitFor('the panel poll’s card', (m) => m.method === 'POST' && m.path === `channels/${PANEL_CHANNEL}/messages` && embedText(m).includes('Panel night'), from);
+    const cardPath = `channels/${PANEL_CHANNEL}/messages/${post.id}`;
+    const cardEdited = (what, since) => waitFor(`the card edited with ${what}`, (m) => m.method === 'PATCH' && m.path === cardPath && what.test(embedText(m)), since);
+    const cardEdits = (since) => sent.slice(since).filter((m) => m.method === 'PATCH' && m.path === cardPath);
+    const signupOf = async (who) => (await api('GET', pApi)).signups[`raid/${tomorrow}`]?.people[who.person.id];
+    const version = async () => (await api('GET', pApi)).version;
+
+    /** An interaction as Discord sends it from a board or a panel. */
+    const via = (user, customId, { values, guild = GUILD, channel = PANEL_CHANNEL, nick } = {}) =>
+      interact({
+        type: 3,
+        guild_id: guild,
+        channel_id: channel,
+        member: { nick, user: { id: user, username: 'raider' } },
+        data: { custom_id: customId, component_type: values ? 3 : 2, ...(values ? { values } : {}) },
+      });
+    const submit = (user, customId, value, { guild = GUILD } = {}) =>
+      interact({
+        type: 5,
+        guild_id: guild,
+        channel_id: PANEL_CHANNEL,
+        member: { user: { id: user, username: 'raider' } },
+        data: { custom_id: customId, components: [{ type: 1, components: [{ type: 4, custom_id: 'note', value }] }] },
+      });
+    const night = `${pid}:${POLL_RAID}:${tomorrow}`;
+    const menu = `bs:${PANEL_CHANNEL}:0`;
+    const openBy = (user, extra) => via(user, menu, { values: [night], ...extra });
+    const panelId = (press) => `b:${pid}:${POLL_RAID}:${tomorrow}:${press}`;
+    const words = (body) => JSON.stringify(body.data.embeds ?? []);
+    const labels = (body) => (body.data.components ?? []).flatMap((row) => row.components).map((c) => c.label);
+    const button = (body, label) => buttonsOf(body.data).find((b) => b.label === label)?.custom_id;
+    /** A reply that updates the panel: no leftover text, one embed, and buttons that are the panel's own. */
+    const assertPanel = (res, what) => {
+      assert.equal(res.status, 200, what);
+      assert.equal(res.body.type, 7, `${what}: updates the panel in place`);
+      assert.equal(res.body.data.content, '', `${what}: no words left from an ask`);
+      assert.equal(res.body.data.embeds.length, 1, `${what}: one embed`);
+      assert.ok(buttonsOf(res.body.data).filter((b) => b.custom_id).every((b) => b.custom_id.startsWith('b:')), `${what}: buttons are the panel’s`);
+    };
+    /** An ask that takes the panel's place: its own words, and the roster embed cleared. */
+    const assertAsk = (res, what) => {
+      assert.equal(res.body.type, 7, `${what}: replaces the panel`);
+      assert.deepEqual(res.body.data.embeds, [], `${what}: the old roster is cleared`);
+      assert.ok(res.body.data.content, `${what}: it asks`);
+      assert.ok(buttonsOf(res.body.data).every((b) => b.custom_id.startsWith('b:')), `${what}: the answers come back as panel presses`);
+    };
+
+    // The officer is picked by the maker; the card for the night is already up.
+    await api('PUT', `${pApi}/officers/${rue.person.id}`, undefined, pAdmin);
+
+    // (a) A press on the card is what it was: the card is edited in place, asks are new private messages, ids stay 'm:'.
+    {
+      const cardButtons = buttonsOf(post.body);
+      const cardIn = await via(QUIN, cardButtons.find((b) => b.label === 'in').custom_id);
+      assert.equal(cardIn.body.type, 7);
+      assert.match(embedText(cardIn.body.data), /Quin · priest/);
+      assert.equal(cardIn.body.data.content, undefined, 'the card carries no panel text');
+      const cardLate = await via(QUIN, cardButtons.find((b) => b.label === 'late').custom_id);
+      assert.equal(cardLate.body.type, 4, 'late is a new private message under the card');
+      assert.equal(cardLate.body.data.embeds, undefined);
+      assert.ok(buttonsOf(cardLate.body.data).every((b) => b.custom_id.startsWith('m:')), 'whose answers are still card presses');
+      const cardNote = await via(QUIN, cardButtons.find((b) => b.label === 'add note').custom_id);
+      assert.equal(cardNote.body.type, 9);
+      assert.match(cardNote.body.data.custom_id, /^m:/);
+      const cardStranger = await via(NEO, cardButtons.find((b) => b.label === 'in').custom_id, { nick: 'Neo' });
+      assert.equal(cardStranger.body.type, 4, 'an unlinked account is asked in a new message');
+      assert.ok(buttonsOf(cardStranger.body.data).filter((c) => c.type === 3).every((c) => /^[cj]:/.test(c.custom_id) && !c.custom_id.endsWith(':b')), 'with the ids it always had');
+      assert.equal((await signupOf(quin)).status, 'in');
+    }
+
+    // (b) Opening a night, from the menu and from the one-night button, shows the panel and records nothing.
+    const before = await version();
+    const people = (await api('GET', pApi)).people.length;
+    const opened = await openBy(PIA);
+    assert.equal(opened.body.type, 4, 'a new private message');
+    assert.equal(opened.body.data.flags, 64, 'only the opener sees it');
+    assert.match(words(opened.body), /Panel night/);
+    assert.match(words(opened.body), /You haven’t answered yet/);
+    assert.deepEqual(labels(opened.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'muster']);
+    assert.ok(buttonsOf(opened.body.data).filter((b) => b.custom_id).every((b) => /^b:[a-z0-9]{8}:raid:\d{4}-\d{2}-\d{2}:/.test(b.custom_id)), 'whose buttons are panel presses');
+    const oneNight = await via(PIA, `bs:${PANEL_CHANNEL}:${night}`);
+    assert.equal(oneNight.body.type, 4);
+    assert.equal(oneNight.body.data.flags, 64);
+    assert.equal(words(oneNight.body), words(opened.body), 'the one-night button opens the same panel');
+    assert.equal(await signupOf(pia), undefined, 'looking signs no one up');
+    assert.equal(await version(), before, 'and changes nothing');
+
+    // (c) In, maybe and out on the panel: the panel updates with the viewer's answer, it is stored, and the card follows.
+    from = sent.length;
+    let res = await via(PIA, panelId('in'));
+    assertPanel(res, 'in');
+    assert.match(words(res.body), /You’re in, with a seat/);
+    assert.match(words(res.body), /Pia · warrior/);
+    assert.equal((await signupOf(pia)).status, 'in', 'stored');
+    await cardEdited(/Pia · warrior/, from);
+    from = sent.length;
+    res = await via(PIA, panelId('tentative'));
+    assertPanel(res, 'maybe');
+    assert.match(words(res.body), /You said maybe/);
+    assert.equal((await signupOf(pia)).status, 'tentative');
+    await cardEdited(/Maybe 1/, from);
+    from = sent.length;
+    res = await via(PIA, panelId('out'));
+    assertPanel(res, 'out');
+    assert.match(words(res.body), /You said you’re out/);
+    assert.equal((await signupOf(pia)).status, 'out');
+    await cardEdited(/Out 1/, from);
+    res = await via(PIA, panelId('in'));
+    assert.match(words(res.body), /You’re in, with a seat/);
+    res = await via(PIA, panelId('refresh'));
+    assertPanel(res, 'refresh');
+    assert.match(words(res.body), /You’re in, with a seat/, 'refresh rebuilds from what is stored');
+
+    // (d) Late, then a spec, then an alt: each ask takes the panel's place and its answer returns to the panel.
+    from = sent.length;
+    res = await via(PIA, panelId('late'));
+    assertAsk(res, 'late');
+    assert.deepEqual(labels(res.body), ['15 min', '30 min', '45 min', '1 hour', '1.5 hours']);
+    res = await via(PIA, button(res.body, '30 min'));
+    assertPanel(res, 'late30');
+    assert.match(words(res.body), /Pia · warrior \(30m late\)/, 'the panel shows the lateness');
+    assert.deepEqual(await signupOf(pia).then((s) => [s.status, s.late]), ['late', 30]);
+    await cardEdited(/Pia · warrior \(30m late\)/, from);
+    from = sent.length;
+    res = await via(PIA, panelId('spec'));
+    assertAsk(res, 'spec');
+    assert.ok(labels(res.body).includes('fury (dps)'));
+    res = await via(PIA, button(res.body, 'fury (dps)'));
+    assertPanel(res, 'spec1');
+    assert.match(words(res.body), /Pia · fury warrior/);
+    assert.deepEqual((await signupOf(pia)).specs, ['fury']);
+    await cardEdited(/Pia · fury warrior/, from);
+    res = await via(PIA, panelId('spec'));
+    res = await via(PIA, button(res.body, 'my usual'));
+    assertPanel(res, 'usual');
+    assert.doesNotMatch(words(res.body), /fury/);
+    assert.ok(!(await signupOf(pia)).specs?.length, 'back to the usual spec');
+    res = await via(PIA, panelId('alt'));
+    assert.equal(res.body.type, 4, 'with no alt there is nothing to pick: a note says so');
+    assert.match(res.body.data.content, /haven’t added an alt/);
+    const savedAlts = await api('PUT', `${pApi}/people/${pia.person.id}`, { alts: [{ name: 'Piabel', cls: 'priest', specs: ['holy'] }] }, bearer(pia));
+    assert.equal(savedAlts.person.alts.length, 1);
+    res = await via(PIA, panelId('alt'));
+    assertAsk(res, 'alt');
+    assert.deepEqual(labels(res.body), ['Piabel · priest', 'Pia (main)']);
+    from = sent.length;
+    res = await via(PIA, button(res.body, 'Piabel · priest'));
+    assertPanel(res, 'alt');
+    assert.match(words(res.body), /Piabel \(Pia\)/);
+    await cardEdited(/Piabel \(Pia\)/, from);
+    res = await via(PIA, panelId('alt'));
+    res = await via(PIA, button(res.body, 'Pia (main)'));
+    assertPanel(res, 'main');
+    assert.doesNotMatch(words(res.body), /Piabel/);
+    res = await via(PIA, panelId('in'));
+    assert.match(words(res.body), /You’re in, with a seat/);
+
+    // (e) The note: a form with a panel id; submitting it answers by updating the panel with the viewer's own note.
+    from = sent.length;
+    res = await via(PIA, panelId('note'));
+    assert.equal(res.body.type, 9, 'a form');
+    assert.equal(res.body.data.custom_id, panelId('note'), 'with a panel id');
+    res = await submit(PIA, res.body.data.custom_id, 'can tank');
+    assertPanel(res, 'the note');
+    assert.match(words(res.body), /can tank/, 'the viewer sees their own note');
+    assert.equal((await signupOf(pia)).note, 'can tank');
+    await cardEdited(/can tank/, from);
+    assert.equal((await submit(QUIN, panelId('note'), 'x'.repeat(5))).body.type, 7);
+    assert.equal((await signupOf(quin)).note, 'xxxxx');
+
+    // (f) A member's panel keeps others' notes and who is out to themselves; an officer's shows them; standing the officer down shows on their next press.
+    await api('PUT', `${pApi}/signups/${POLL_RAID}/${tomorrow}/${sol.person.id}`, { status: 'out', note: 'family thing' }, bearer(sol));
+    const memberPanel = words((await openBy(QUIN)).body);
+    assert.doesNotMatch(memberPanel, /family thing|Sol|can tank/, 'a member sees neither others’ notes nor who is out');
+    assert.match(memberPanel, /1 can’t make it/, 'only how many');
+    assert.match(memberPanel, /xxxxx/, 'but their own note');
+    assert.match(memberPanel, /Pia · warrior/, 'names and classes of who is coming are shown');
+    const officerPanel = words((await openBy(RUE)).body);
+    assert.match(officerPanel, /Sol · rogue — \*family thing\*/, 'an officer sees who is out, with their note');
+    assert.match(officerPanel, /can tank/, 'and the others’ notes');
+    assert.match(words((await via(RUE, panelId('refresh'))).body), /family thing/, 'a panel already open stays an officer’s until their next press');
+    await api('DELETE', `${pApi}/officers/${rue.person.id}`, undefined, pAdmin);
+    res = await via(RUE, panelId('refresh'));
+    assertPanel(res, 'refresh after standing down');
+    assert.doesNotMatch(words(res.body), /family thing|Sol|can tank/, 'stood down: the next press shows the member’s panel');
+    assert.doesNotMatch(words((await openBy(RUE)).body), /family thing/);
+    assert.match(words((await via(SOL, panelId('refresh'))).body), /family thing/, 'someone’s own note is always theirs to see');
+
+    // (h) An account muster doesn't know: opening just shows the night; pressing starts claim-or-join, and ends on the panel.
+    const peopleBefore = (await api('GET', pApi)).people.length;
+    const versionBefore = await version();
+    from = sent.length;
+    res = await openBy(NEO, { nick: 'Neo' });
+    assert.equal(res.body.type, 4);
+    assert.match(words(res.body), /You haven’t answered yet/, 'sees the night, with no answer of their own');
+    assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'muster']);
+    assert.doesNotMatch(words(res.body), /family thing|Sol/);
+    assert.equal(await version(), versionBefore, 'looking changes nothing');
+    assert.equal((await api('GET', pApi)).people.length, peopleBefore, 'and links no one');
+    res = await via(NEO, panelId('in'), { nick: 'Neo' });
+    assert.equal(res.body.type, 7, 'the panel becomes the question');
+    assert.deepEqual(res.body.data.embeds, []);
+    assert.match(res.body.data.content, /doesn’t know your Discord account/);
+    const asks = buttonsOf(res.body.data).filter((c) => c.type === 3);
+    const claim = asks.find((c) => c.custom_id.startsWith('c:'));
+    const join = asks.find((c) => c.custom_id.startsWith('j:'));
+    assert.ok(claim.custom_id.endsWith(':in:b') && join.custom_id.endsWith(':in:b') && claim.custom_id.length <= 100, 'both say they came from a panel');
+    assert.ok(claim.options.some((o) => o.value === tam.person.id));
+    assert.equal(await signupOf(tam), undefined, 'asking signs no one up');
+    res = await via(NEO, claim.custom_id, { values: [tam.person.id], nick: 'Neo' });
+    assert.equal(res.body.type, 7);
+    assert.match(res.body.data.content, /Linked as \*\*Tam\*\* and signed you in/);
+    assert.match(words(res.body), /You’re in/, 'back on the panel, signed in');
+    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.custom_id).map((b) => b.custom_id.slice(0, 2)), ['b:', 'b:', 'b:', 'b:', 'b:', 'b:', 'b:']);
+    assert.equal((await signupOf(tam)).status, 'in', 'recorded as the button they pressed');
+    await cardEdited(/Tam · mage/, from);
+    // Joining with a class, from a panel, as "maybe".
+    res = await via(NEW, panelId('tentative'), { nick: 'Wren' });
+    const joinAsk = buttonsOf(res.body.data).find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
+    assert.ok(joinAsk, 'a class to pick');
+    assert.deepEqual(buttonsOf(res.body.data).find((c) => c.custom_id?.startsWith('c:')).options.map((o) => o.value), [spare.person.id], 'and the names still unclaimed: Tam, taken, is gone from the list');
+    res = await via(NEW, joinAsk.custom_id, { values: ['warrior'], nick: 'Wren' });
+    assert.equal(res.body.type, 7);
+    assert.match(res.body.data.content, /Which spec on your warrior/);
+    const spec = buttonsOf(res.body.data).find((b) => b.label === 'fury');
+    assert.ok(spec.custom_id.endsWith(':b'), 'which spec still knows it came from a panel');
+    res = await via(NEW, spec.custom_id, { nick: 'Wren' });
+    assert.equal(res.body.type, 7);
+    assert.match(res.body.data.content, /Added \*\*Wren\*\* \(fury warrior\) and signed you as a maybe/);
+    assert.match(words(res.body), /You said maybe/);
+    const wren = (await api('GET', pApi)).people.find((p) => p.name === 'Wren');
+    assert.equal((await signupOf({ person: wren })).status, 'tentative');
+    await cardEdited(/Wren · warrior/, from);
+    // Late from an unlinked account: linked first, then asked how late on the panel's own message.
+    res = await via(NEO, panelId('late'));
+    assert.equal(res.body.type, 7, 'now linked: how late, on the panel');
+    assertAsk(res, 'late after linking');
+
+    // (i) Refused without a trace: the wrong server, a channel the poll doesn't post to, ids that aren't ours, and polls that aren't this one.
+    const other = await api('POST', '/api/polls', { title: 'Not connected', mode: 'dates', days, start: 0, end: 0, slot: 15, tz: TZ, realm: TZ, roles: ['tank', 'healer', 'dps'], classes: ['warrior'], size: 10, makeup: {} });
+    const otherState = await api('GET', `/api/polls/${other.id}`);
+    const refusedState = async () => JSON.stringify([(await api('GET', pApi)).signups, await version()]);
+    const stateBefore = await refusedState();
+    from = sent.length;
+    const refused = (res, what) => {
+      assert.equal(res.status, 200, `${what}: answered, not a 500`);
+      assert.equal(res.body.type, 4, `${what}: a new private message`);
+      assert.equal(res.body.data.flags, 64, `${what}: only for them`);
+      assert.equal(res.body.data.embeds, undefined, `${what}: no panel`);
+    };
+    refused(await openBy(PIA, { guild: ELSEWHERE }), 'a night opened from another server');
+    refused(await via(PIA, panelId('out'), { guild: ELSEWHERE }), 'a panel pressed in another server');
+    refused(await via(NEO, panelId('in'), { guild: ELSEWHERE }), 'an unlinked account in another server');
+    refused(await submit(PIA, panelId('note'), 'elsewhere', { guild: ELSEWHERE }), 'a note from another server');
+    refused(await via(PIA, `bs:${NOT_A_CHANNEL_OF_THE_POLL}:0`, { values: [night] }), 'a board in a channel the poll doesn’t post to');
+    refused(await via(PIA, `bs:${NOT_A_CHANNEL_OF_THE_POLL}:${night}`), 'a one-night button in such a channel');
+    refused(await via(PIA, `bs:${PANEL_CHANNEL}:${other.id}:${POLL_RAID}:${tomorrow}`), 'a night of a poll that is not connected');
+    refused(await via(PIA, `b:${other.id}:${POLL_RAID}:${tomorrow}:in`), 'a panel press for a poll that is not connected');
+    refused(await via(PIA, `bs:${PANEL_CHANNEL}:zzzzzzzz:${POLL_RAID}:${tomorrow}`), 'a poll that does not exist');
+    // The poll the earlier sections connected, in this server but to another channel: its night can't be opened from this channel.
+    refused(await via(PIA, `bs:${PANEL_CHANNEL}:${pollId}:${POLL_RAID}:${tomorrow}`), 'another connected poll’s night, from a channel it doesn’t post to');
+    // A team's nights are posted in the team's own channel, so they can't be opened from the poll's main one.
+    refused(await via(PIA, `bs:${CHANNEL}:${pollId}:${alt.id}:${tomorrow}`), 'a team’s night opened from a channel its nights aren’t posted in');
+    // A claim begun on a panel and finished from another server links no one.
+    const strayClaim = await via(NEO2, `c:${pid}:${POLL_RAID}:${tomorrow}:in:b`, { guild: ELSEWHERE, values: [spare.person.id] });
+    assert.equal(strayClaim.body.type, 7, 'the question is replaced by the refusal');
+    assert.match(strayClaim.body.data.content, /isn’t connected to this server/);
+    assert.deepEqual(strayClaim.body.data.components, []);
+    assert.equal(await refusedState(), stateBefore, 'none of it was recorded');
+    assert.ok(!(await api('GET', pApi)).people.find((p) => p.id === spare.person.id).discord, 'and no name was claimed');
+    assert.equal(JSON.stringify((await api('GET', `/api/polls/${other.id}`)).signups), JSON.stringify(otherState.signups), 'in the other poll either');
+    for (const [id, values] of [
+      ['bs:', undefined],
+      ['bs:abc', ['x']],
+      [`bs:${PANEL_CHANNEL}:0`, undefined],
+      [`bs:${PANEL_CHANNEL}:0`, []],
+      [`bs:${PANEL_CHANNEL}:0`, ['nonsense']],
+      [`bs:${PANEL_CHANNEL}:0`, [`${pid}:${POLL_RAID}:2026-02-31`]],
+      [`bs:${PANEL_CHANNEL}:0`, [5]],
+      [`bs:${PANEL_CHANNEL}:0`, [`${night}:extra`]],
+      [`bs:${PANEL_CHANNEL}:${'1'.repeat(300)}`, undefined],
+      [`bs:${'1'.repeat(300)}:0`, [night]],
+      [`bs:${PANEL_CHANNEL}:${pid}:${POLL_RAID}:${tomorrow};drop`, undefined],
+      ['b:', undefined],
+      [`b:${pid}:${POLL_RAID}:${tomorrow}`, undefined],
+      [`b:${pid}:${POLL_RAID}:${tomorrow}:in:extra`, undefined],
+      [`b:${pid}:${POLL_RAID}:${tomorrow}:late7`, undefined],
+      [`b:${pid}:${POLL_RAID}:${tomorrow}:late99`, undefined],
+      [`b:${pid}:${POLL_RAID}:${tomorrow}:IN`, undefined],
+      [`b:${pid}:${POLL_RAID}:2026-02-31:in`, undefined],
+      [`b:${pid}:${POLL_RAID}:2026-12-9:in`, undefined],
+      [`b:${pid.toUpperCase()}:${POLL_RAID}:${tomorrow}:in`, undefined],
+      [`b:${pid}:${'x'.repeat(40)}:${tomorrow}:in`, undefined],
+      [`b:${'a'.repeat(500)}`, undefined],
+      [`b:${pid}:${POLL_RAID}:${tomorrow}:in${':b'.repeat(80)}`, undefined],
+      [`b:${pid}:${POLL_RAID}:${tomorrow}:in\n`, undefined],
+      [`c:${pid}:${POLL_RAID}:${tomorrow}:in:b:b`, [tam.person.id]],
+      [`s:${pid}:${POLL_RAID}:${tomorrow}:in:${'x'.repeat(30)}:1:b`, undefined],
+    ]) {
+      refused(await via(PIA, id, { values }), id.slice(0, 60));
+    }
+    for (const id of ['b:', `b:${pid}:${POLL_RAID}:${tomorrow}:in`, `b:${pid}:${POLL_RAID}:${tomorrow}:late30`, `b:${'a'.repeat(500)}`, `bs:${PANEL_CHANNEL}:0`]) {
+      const form = await submit(PIA, id, 'sneaky');
+      assert.equal(form.status, 200, `a form with ${id.slice(0, 40)}: not a 500`);
+      assert.equal(form.body.type, 4);
+      assert.match(form.body.data.content, /older muster/);
+    }
+    assert.equal(await refusedState(), stateBefore, 'and none of those recorded anything');
+    await quiet();
+    assert.equal(cardEdits(from).length, 0, 'nor marked the night to be drawn again');
+
+    // (g) A night called off, then taken off the schedule, while a panel for it is open: nothing is recorded and the panel says so.
+    const answerBefore = await signupOf(pia);
+    from = sent.length;
+    await api('PUT', `${pApi}/raid`, { start: `${tomorrow}/1140`, minutes: 120, skips: [tomorrow] }, pAdmin);
+    await cardEdited(/Called off/, from);
+    const calledOffVersion = await version();
+    for (const press of ['out', 'tentative', 'late30', 'spec', 'alt', 'refresh']) {
+      res = await via(PIA, panelId(press));
+      assert.equal(res.body.type, 7, `${press} after the night was called off: updates the panel`);
+      assert.match(words(res.body), /Called off: Panel night/, `${press}: the called-off view`);
+      assert.deepEqual(buttonsOf(res.body.data).map((b) => b.label), ['open muster'], `${press}: only the way to muster`);
+      assert.equal(await version(), calledOffVersion, `${press}: nothing recorded`);
+    }
+    assert.equal((await submit(PIA, panelId('note'), 'late news')).body.type, 7);
+    res = await via(GHOST, panelId('in'));
+    assert.match(words(res.body), /Called off/, 'an unlinked account is not asked to claim a name for a night that is off');
+    assert.equal(await version(), calledOffVersion, 'nothing was recorded');
+    assert.deepEqual(await signupOf(pia), answerBefore, 'Pia’s answer is as it was');
+    from = sent.length;
+    await api('DELETE', `${pApi}/raid`, undefined, pAdmin);
+    for (const press of ['in', 'refresh']) {
+      res = await via(PIA, panelId(press));
+      assert.equal(res.body.type, 7, `${press} after the night was taken off the schedule`);
+      assert.match(words(res.body), /This night isn’t coming up any more/);
+      assert.deepEqual(buttonsOf(res.body.data).map((b) => b.label), ['open muster']);
+    }
+    assert.equal((await submit(PIA, panelId('note'), 'late news')).body.type, 7);
+    assert.deepEqual(await signupOf(pia), answerBefore, 'still nothing recorded');
+    assert.equal((await (await openBy(PIA)).body.data.embeds[0].title), 'This night isn’t coming up any more', 'opening it from an old board says the same');
   }
 
   // ---- The organizer tab, connected and not, on a phone and a desktop ----

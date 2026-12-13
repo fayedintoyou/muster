@@ -2,6 +2,8 @@ import { ID_PATTERN } from './crypto';
 import { auth, error, fromFailure, json } from './http';
 import { botReady, discord } from './discord-api';
 import { parseCustomId, parseOnboardId } from '../src/core/card';
+import { parseBoardOpenId, parseBoardSelectId, parseEntryValue, parsePanelId } from '../src/core/discordBoard';
+import type { PressReply } from './poll-object';
 
 // Discord sends slash commands and button presses here as web requests (POST /discord/interactions), so no
 // bot program has to keep running. Each request is signed with the app's Ed25519 key, checked against the
@@ -67,6 +69,28 @@ function actorOf(i: Interaction): { id: string; name: string } | null {
   return { id: u.id, name };
 }
 
+/** What the Durable Object answered, in Discord's words: a modal, an update of the message pressed, or a new private message. */
+function answer(result: PressReply): Response {
+  if ('modal' in result) return json({ type: MODAL, data: result.modal });
+  if ('card' in result) return json({ type: UPDATE, data: result.card });
+  // A press on someone's own "how late?", "which spec?" or "which character?" row replaces that row.
+  if ('replace' in result) return json({ type: UPDATE, data: result.replace });
+  return json({ type: REPLY, data: result.reply });
+}
+
+/** Discord keeps a custom id to 100 characters; anything longer didn't come from a muster button. */
+const MAX_ID = 100;
+
+/** The night a board's menu choice or one-night button names, with the channel the board is in. */
+function boardChoice(id: string, values: string[] | undefined): { channel: string; owner: string; night: string; poll: string } | null {
+  const menu = parseBoardSelectId(id);
+  if (menu) {
+    const night = typeof values?.[0] === 'string' ? parseEntryValue(values[0]) : null;
+    return night && { channel: menu.channel, ...night };
+  }
+  return parseBoardOpenId(id);
+}
+
 function origin(env: Env, url: URL): string {
   return env.SITE_ORIGIN ?? url.origin;
 }
@@ -122,29 +146,39 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
   }
 
   if (i.type === COMPONENT && i.data?.custom_id) {
-    const onboard = parseOnboardId(i.data.custom_id);
+    const id = i.data.custom_id;
+    const onboard = parseOnboardId(id);
     if (onboard) {
-      const result = await env.POLLS.getByName(onboard.poll).onboard(actor, onboard, i.data.values?.[0]);
-      if ('modal' in result) return json({ type: MODAL, data: result.modal });
-      if ('card' in result) return json({ type: UPDATE, data: result.card });
-      if ('replace' in result) return json({ type: UPDATE, data: result.replace });
-      return json({ type: REPLY, data: result.reply });
+      return answer(await env.POLLS.getByName(onboard.poll).onboard(actor, onboard, i.data.values?.[0], i.guild_id));
     }
-    const parsed = parseCustomId(i.data.custom_id);
+    // The schedule board: its menu or one-night button opens a night as a private panel.
+    if (id.startsWith('bs:')) {
+      const choice = id.length <= MAX_ID ? boardChoice(id, i.data.values) : null;
+      if (!choice) return say('That menu is from an older muster. Open the guild hub instead.');
+      return answer(await env.POLLS.getByName(choice.poll).openNight(actor, { guild: i.guild_id, channel: choice.channel }, choice.owner, choice.night));
+    }
+    // A press on a private panel.
+    if (id.startsWith('b:')) {
+      const panel = id.length <= MAX_ID ? parsePanelId(id) : null;
+      if (!panel) return say('That button is from an older muster. Open the guild hub instead.');
+      return answer(await env.POLLS.getByName(panel.poll).press(actor, panel.owner, panel.night, panel.press, 'panel', i.guild_id));
+    }
+    const parsed = parseCustomId(id);
     if (!parsed) return say('That button is from an older muster. Open the guild hub instead.');
-    const result = await env.POLLS.getByName(parsed.poll).press(actor, parsed.owner, parsed.night, parsed.press);
-    if ('modal' in result) return json({ type: MODAL, data: result.modal });
-    if ('card' in result) return json({ type: UPDATE, data: result.card });
-    // A press on someone's own "how late?", "which spec?" or "which character?" row replaces that row.
-    if ('replace' in result) return json({ type: UPDATE, data: result.replace });
-    return json({ type: REPLY, data: result.reply });
+    return answer(await env.POLLS.getByName(parsed.poll).press(actor, parsed.owner, parsed.night, parsed.press));
   }
 
   if (i.type === MODAL_SUBMIT && i.data?.custom_id) {
-    const parsed = parseCustomId(i.data.custom_id);
+    const id = i.data.custom_id;
+    const note = () => i.data?.components?.flatMap((row) => row.components ?? []).find((c) => c.custom_id === 'note')?.value ?? '';
+    // The note form a panel opened is answered on the panel (an update is valid for a form opened from a component).
+    const panel = id.startsWith('b:') && id.length <= MAX_ID ? parsePanelId(id) : null;
+    if (panel && panel.press === 'note') {
+      return answer(await env.POLLS.getByName(panel.poll).saveSignupNote(actor, panel.owner, panel.night, note(), 'panel', i.guild_id));
+    }
+    const parsed = parseCustomId(id);
     if (!parsed || parsed.press !== 'note') return say('That form is from an older muster. Try again.');
-    const note = i.data.components?.flatMap((row) => row.components ?? []).find((c) => c.custom_id === 'note')?.value ?? '';
-    const result = await env.POLLS.getByName(parsed.poll).saveSignupNote(actor, parsed.owner, parsed.night, note);
+    const result = await env.POLLS.getByName(parsed.poll).saveSignupNote(actor, parsed.owner, parsed.night, note());
     if ('reply' in result) return json({ type: REPLY, data: result.reply });
     return say('Saved.');
   }

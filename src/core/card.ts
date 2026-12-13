@@ -94,25 +94,39 @@ export function parseCustomId(id: string): { poll: string; owner: string; night:
   return { poll: m[1], owner: m[2], night: m[3], press };
 }
 
-export function claimSelectId(poll: string, owner: string, night: string, intent: OnboardIntent): string {
-  return `c:${poll}:${owner}:${night}:${intent}`;
+// A claim or join started from a private panel ends back on that panel. Its ids are the card's with a
+// closing ':b', so every id posted before this existed still reads as it did, and none is longer than 62
+// characters (Discord allows 100).
+const FROM_PANEL = ':b';
+
+export function claimSelectId(poll: string, owner: string, night: string, intent: OnboardIntent, prefix: IdPrefix = 'm'): string {
+  return `c:${poll}:${owner}:${night}:${intent}${prefix === 'b' ? FROM_PANEL : ''}`;
 }
 
-export function joinClassId(poll: string, owner: string, night: string, intent: OnboardIntent): string {
-  return `j:${poll}:${owner}:${night}:${intent}`;
+export function joinClassId(poll: string, owner: string, night: string, intent: OnboardIntent, prefix: IdPrefix = 'm'): string {
+  return `j:${poll}:${owner}:${night}:${intent}${prefix === 'b' ? FROM_PANEL : ''}`;
 }
 
-export function joinSpecId(poll: string, owner: string, night: string, intent: OnboardIntent, cls: string, specIndex: number): string {
-  return `s:${poll}:${owner}:${night}:${intent}:${cls}:${specIndex}`;
+export function joinSpecId(
+  poll: string,
+  owner: string,
+  night: string,
+  intent: OnboardIntent,
+  cls: string,
+  specIndex: number,
+  prefix: IdPrefix = 'm',
+): string {
+  return `s:${poll}:${owner}:${night}:${intent}:${cls}:${specIndex}${prefix === 'b' ? FROM_PANEL : ''}`;
 }
 
+/** `panel` is set only for a claim or join that began on a private panel, so ids from cards parse exactly as they always did. */
 export type OnboardAction =
-  | { kind: 'claim'; poll: string; owner: string; night: string; intent: OnboardIntent }
-  | { kind: 'joinClass'; poll: string; owner: string; night: string; intent: OnboardIntent }
-  | { kind: 'joinSpec'; poll: string; owner: string; night: string; intent: OnboardIntent; cls: string; specIndex: number };
+  | { kind: 'claim'; poll: string; owner: string; night: string; intent: OnboardIntent; panel?: true }
+  | { kind: 'joinClass'; poll: string; owner: string; night: string; intent: OnboardIntent; panel?: true }
+  | { kind: 'joinSpec'; poll: string; owner: string; night: string; intent: OnboardIntent; cls: string; specIndex: number; panel?: true };
 
 export function parseOnboardId(id: string): OnboardAction | null {
-  const cj = id.match(/^([cj]):([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out)$/);
+  const cj = id.match(/^([cj]):([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out)(:b)?$/);
   if (cj) {
     return {
       kind: cj[1] === 'c' ? 'claim' : 'joinClass',
@@ -120,9 +134,10 @@ export function parseOnboardId(id: string): OnboardAction | null {
       owner: cj[3],
       night: cj[4],
       intent: cj[5] as OnboardIntent,
+      ...(cj[6] ? { panel: true as const } : {}),
     };
   }
-  const s = id.match(/^s:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out):([a-z0-9 -]{1,16}):(\d)$/);
+  const s = id.match(/^s:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out):([a-z0-9 -]{1,16}):(\d)(:b)?$/);
   if (s) {
     return {
       kind: 'joinSpec',
@@ -132,6 +147,7 @@ export function parseOnboardId(id: string): OnboardAction | null {
       intent: s[4] as OnboardIntent,
       cls: s[5],
       specIndex: Number(s[6]),
+      ...(s[7] ? { panel: true as const } : {}),
     };
   }
   return null;
@@ -309,8 +325,10 @@ export function onboardAsk(opts: {
   claimable: Pick<Person, 'id' | 'name' | 'cls' | 'specs'>[];
   classes: string[];
   emojis?: EmojiMap;
+  /** 'b' when it follows a press on a private panel, so the claim comes back to the panel. */
+  prefix?: IdPrefix;
 }): DiscordMessage {
-  const { poll, owner, night, intent, url, claimable, classes, emojis } = opts;
+  const { poll, owner, night, intent, url, claimable, classes, emojis, prefix } = opts;
   const components: object[] = [];
   if (claimable.length > 0) {
     components.push({
@@ -318,7 +336,7 @@ export function onboardAsk(opts: {
       components: [
         {
           type: SELECT,
-          custom_id: claimSelectId(poll, owner, night, intent),
+          custom_id: claimSelectId(poll, owner, night, intent, prefix),
           placeholder: 'Already on the chart? Claim your name…',
           options: claimable.slice(0, 25).map((p) => {
             const desc = p.cls ? classLabel(p.cls, p.specs) : '';
@@ -340,7 +358,7 @@ export function onboardAsk(opts: {
       components: [
         {
           type: SELECT,
-          custom_id: joinClassId(poll, owner, night, intent),
+          custom_id: joinClassId(poll, owner, night, intent, prefix),
           placeholder: claimable.length ? 'New here? Pick your class to sign up…' : 'Pick your class to sign up…',
           options: classes.slice(0, 25).map((cls) => {
             const emoji = componentEmoji(emojis, cls, CLASS_FALLBACK[cls] ?? '');
@@ -380,8 +398,9 @@ export function joinSpecAsk(opts: {
   night: string;
   intent: OnboardIntent;
   cls: string;
+  prefix?: IdPrefix;
 }): DiscordMessage {
-  const { poll, owner, night, intent, cls } = opts;
+  const { poll, owner, night, intent, cls, prefix } = opts;
   return {
     flags: EPHEMERAL,
     content: `Which spec on your ${cls}?`,
@@ -392,7 +411,7 @@ export function joinSpecAsk(opts: {
           type: BUTTON,
           style: STYLE.primary,
           label: spec,
-          custom_id: joinSpecId(poll, owner, night, intent, cls, i),
+          custom_id: joinSpecId(poll, owner, night, intent, cls, i, prefix),
         })),
       },
     ],
