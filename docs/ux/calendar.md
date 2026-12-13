@@ -15,10 +15,10 @@ and list as two views of the same nights, "Your next raid" first) is in [raid-bo
 - **Phone (720px and under):** the same weeks as lists of only the days that have something on. Each day
   is labelled "Thu 17", and each night is a full-width row at least 44px tall with its time, name and
   answer. A week with nothing on says "nothing planned". No dots, no legend.
-- **Answers in words and colour.** in or late: lamp edge and lamp name. maybe: moon edge. out: muted name,
+- **Answers in words and colour.** in or late: lamp edge and a lamp "in". Unanswered: no edge. maybe: moon edge. out: muted name,
   no edge. called off: struck-through name and the words "called off". Colour is never the only signal.
-- **Next night.** The soonest night that's still on gets a slightly raised background, unless the viewer
-  said out.
+- **Standby.** A night the viewer said in for but has no seat on reads "standby" with a moon edge, as
+  the card above it does.
 - **Past the horizon.** Nights after the six weeks drawn aren't dropped. A line under the board names the
   soonest one as a link to its exact night and counts the rest ("Later: Far run, Feb 10 and 1 more").
 - **Unchanged contract.** Same props. Picking a night calls `onPick(owner, night)` with the raid's owner

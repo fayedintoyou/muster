@@ -26,7 +26,7 @@ const render = (args: ReturnType<typeof setup>, meId?: string) =>
 const count = (html: string, pattern: RegExp) => html.match(new RegExp(pattern, 'g'))?.length ?? 0;
 
 describe('raid calendar board', () => {
-  it('groups the coming weeks from this Sunday, named and dated, and finds the next night', () => {
+  it('groups the coming weeks from this Sunday, named and dated', () => {
     const board = calendarBoard(setup([team('ember', 'Ember', 'w4/1200', ['2026-12-17'])]))!;
     expect(board.weeks.map((w) => w.label)).toEqual(['this week', 'next week', '', '']);
     expect(board.weeks[0].range).toBe('Dec 13 – 19');
@@ -34,8 +34,6 @@ describe('raid calendar board', () => {
     expect(board.weeks.every((w) => w.days.length === 7 && w.days[0].weekday === 0)).toBe(true);
     expect(board.weeks[0].days.filter((d) => d.today).map((d) => d.key)).toEqual(['2026-12-13']);
     expect(board.total).toBe(4);
-    // The 17th is called off, so the next night is the 24th.
-    expect(board.next?.night).toBe('2026-12-24');
   });
 
   it('shows two weeks at least, and nothing when no night is coming', () => {

@@ -28,7 +28,6 @@
 .board .cal-week + .cal-week { border-top: 0; }
 .board .cal-block .cal-week { border-top: 1px solid var(--line); }
 .board .cal-day { gap: 0.3rem; min-height: 4.75rem; padding: 0.35rem 0.3rem 0.45rem; }
-.board .cal-day[data-today] { box-shadow: inset 0 2px 0 var(--lamp); }
 .board .cal-day[data-past]:not([data-today]) { background: rgba(0, 0, 0, 0.18); }
 .board .cal-wd { display: none; }
 .board .cal-entries { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
@@ -44,7 +43,7 @@
   margin: 0;
   padding: 0.2rem 0.3rem 0.25rem 0.45rem;
   border: 0;
-  border-left: 3px solid var(--line-strong);
+  border-left: 3px solid transparent;
   border-radius: 2px 4px 4px 2px;
   font-size: var(--text-s);
   line-height: 1.3;
@@ -57,11 +56,11 @@
 .board .cal-state { order: 2; margin-left: auto; white-space: nowrap; color: var(--muted); }
 .board .cal-name { order: 3; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
 
-.board .cal-entry[data-next]:not([data-mine='out']) { background: var(--wall); }
-.board .cal-entry[data-next]:not([data-mine='out']):hover { background: var(--wall-2); }
 .board .cal-entry[data-mine='in'], .board .cal-entry[data-mine='late'] { border-left-color: var(--lamp); }
-.board .cal-entry[data-mine='in'] .cal-state, .board .cal-entry[data-mine='late'] .cal-state,
-.board .cal-entry[data-mine='in'] .cal-name, .board .cal-entry[data-mine='late'] .cal-name { color: var(--lamp); }
+.board .cal-entry[data-mine='in'] .cal-state, .board .cal-entry[data-mine='late'] .cal-state { color: var(--lamp); }
+.board .cal-entry[data-mine='in'] .cal-name, .board .cal-entry[data-mine='late'] .cal-name { color: var(--ink); }
+.board .cal-entry[data-seat='standby'] { border-left-color: var(--moon); }
+.board .cal-entry[data-seat='standby'] .cal-state { color: var(--moon); }
 .board .cal-entry[data-mine='tentative'] { border-left-color: var(--moon); }
 .board .cal-entry[data-mine='tentative'] .cal-state { color: var(--moon); }
 .board .cal-entry[data-mine='out'] { border-left-color: transparent; }
@@ -74,6 +73,8 @@
 @media (min-width: 721px) {
   /* A busy day shows its first two nights and how many more; the rest open in place. */
   .board .cal-entry[data-extra] { display: none; }
+  /* Past next week the dates in the cells say which week it is. */
+  .board .cal-week-label[data-dates] { display: none; }
 }
 
 @media (max-width: 720px) {
@@ -92,7 +93,6 @@
   .board .cal-day + .cal-day { border-left: 0; }
   .board .cal-day[data-empty] { display: none; }
   .board .cal-day[data-past]:not([data-today]) { background: none; }
-  .board .cal-day[data-today] { box-shadow: none; }
   .board .cal-date { width: auto; padding: 0.85rem 0 0; text-align: left; }
   .board .cal-day[data-today] .cal-date { color: var(--lamp); }
   .board .cal-wd { display: inline; }

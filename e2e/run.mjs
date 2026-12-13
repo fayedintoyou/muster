@@ -810,6 +810,8 @@ try {
   await t10Maker.locator('.event-line:has-text("standby") :text("Faye")').waitFor();
   await p1.evaluate(() => window.scrollTo(0, 0));
   assert.match(await t10Maker.locator('.standby-note').innerText(), /raid lead put you on standby/);
+  // The board says standby on that night too, not a plain "in".
+  assert.equal(await p1.locator('.cal-entry[data-seat="standby"]').first().locator('.cal-state').innerText(), 'standby');
   await shot(p1, '06e-signups-phone');
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("undo bench")').click();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();

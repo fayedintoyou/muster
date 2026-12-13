@@ -1,9 +1,12 @@
-import { useId, useState } from 'react';
+import { useContext, useId, useState } from 'react';
+import type { Absence } from '../core/absence';
 import { type RaidOf, nightsOf } from '../core/event';
 import { formatDate, formatTime, weekdayName } from '../core/format';
-import { eventKey } from '../core/signup';
+import { placeOf } from '../core/readiness';
+import { eventKey, roster } from '../core/signup';
 import { type YMD, addDays, compareDates, dateKey, localTime, today, weekdayOf } from '../core/time';
 import type { Poll, PollState } from '../core/types';
+import { AbsencesContext } from './Absences';
 import './board.css';
 
 const WEEK = [0, 1, 2, 3, 4, 5, 6];
@@ -19,6 +22,8 @@ export interface CalendarEntry {
   off: boolean;
   /** The viewer's own answer for that night, if they've given one. */
   mine?: string;
+  /** They said in or late, and have no seat yet. */
+  standby?: boolean;
 }
 
 export interface CalendarDay {
@@ -44,22 +49,26 @@ export interface CalendarBoard {
   weeks: CalendarWeek[];
   /** Nights shown, called-off ones included. */
   total: number;
-  /** The soonest night still to come or under way that isn't called off. */
-  next?: CalendarEntry;
   /** Nights past the six weeks shown, and the first of them, so the grid never hides them silently. */
   beyond: { count: number; first?: CalendarEntry; date?: YMD };
 }
 
 /** The word a night's row shows for the viewer: their answer, or that it's called off. */
-export function entryState(e: Pick<CalendarEntry, 'off' | 'mine'>): string | undefined {
+export function entryState(e: Pick<CalendarEntry, 'off' | 'mine' | 'standby'>): string | undefined {
   if (e.off) return 'called off';
+  if (e.standby) return 'standby';
   if (e.mine === 'tentative') return 'maybe';
   return e.mine;
 }
 
+const RANGE = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const utc = (d: YMD) => new Date(Date.UTC(d.y, d.m - 1, d.d));
+
+/** "Dec 13 – 19" or "13 – 19 Dec", as the viewer's language orders a date. */
 function weekRange(sunday: YMD): string {
   const saturday = addDays(sunday, 6);
-  return `${formatDate(sunday)} – ${saturday.m === sunday.m ? saturday.d : formatDate(saturday)}`;
+  if (saturday.m !== sunday.m) return `${formatDate(sunday)} – ${formatDate(saturday)}`;
+  return RANGE.formatRange(utc(sunday), utc(saturday)).replace(/\s*–\s*/, ' – ');
 }
 
 function weekLabel(offset: number): string {
@@ -80,6 +89,7 @@ export function calendarBoard({
   zone,
   meId,
   now,
+  absences = {},
 }: {
   poll: Poll;
   state: PollState;
@@ -87,15 +97,20 @@ export function calendarBoard({
   zone: string;
   meId?: string;
   now: number;
+  absences?: Record<string, readonly Absence[]>;
 }): CalendarBoard | null {
   const days = new Map<string, CalendarEntry[]>();
   for (const r of raids) {
     for (const n of nightsOf(poll, r, now, r.mode === 'weekly' ? 4 : 1)) {
       const key = dateKey(localTime(n.start, zone));
-      const mine = meId ? state.signups[eventKey(r.owner, n.night)]?.people[meId]?.status : undefined;
+      const event = state.signups[eventKey(r.owner, n.night)];
+      const mine = meId ? event?.people[meId]?.status : undefined;
+      const standby =
+        Boolean(meId && !n.off && (mine === 'in' || mine === 'late')) &&
+        placeOf(roster(state.people, event, r.raid, r.seats, poll, { night: n.night, of: absences }), meId!).kind === 'standby';
       days.set(key, [
         ...(days.get(key) ?? []),
-        { owner: r.owner, night: n.night, name: r.name, start: n.start, end: n.end, off: n.off, mine },
+        { owner: r.owner, night: n.night, name: r.name, start: n.start, end: n.end, off: n.off, mine, standby },
       ]);
     }
   }
@@ -121,7 +136,6 @@ export function calendarBoard({
   const todayKey = dateKey(first);
   const weeks: CalendarWeek[] = [];
   let total = 0;
-  let next: CalendarEntry | undefined;
   for (let w = 0; w < 6; w++) {
     const start = addDays(sunday, w * 7);
     if (w >= 2 && dateKey(start) > last) break;
@@ -129,14 +143,13 @@ export function calendarBoard({
       const date = addDays(start, d);
       const key = dateKey(date);
       const entries = [...(days.get(key) ?? [])].sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
-      for (const e of entries) if (!e.off && e.end > now && (!next || e.start < next.start)) next = e;
       return { key, date, weekday: d, today: key === todayKey, past: compareDates(date, first) < 0, entries };
     });
     const count = week.reduce((n, d) => n + d.entries.length, 0);
     total += count;
     weeks.push({ key: dateKey(start), label: weekLabel(w + offset), range: weekRange(start), days: week, count });
   }
-  return { weeks, total, next, beyond };
+  return { weeks, total, beyond };
 }
 
 /**
@@ -164,7 +177,8 @@ export function RaidCalendar({
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const id = useId();
-  const board = calendarBoard({ poll, state, raids, zone, meId, now });
+  const absences = useContext(AbsencesContext);
+  const board = calendarBoard({ poll, state, raids, zone, meId, now, absences });
   if (!board) return null;
 
   const toggleDay = (key: string) =>
@@ -225,9 +239,9 @@ export function RaidCalendar({
                               key={`${e.owner}/${e.start}`}
                               data-mine={e.mine}
                               data-off={e.off || undefined}
-                              data-next={e === board.next || undefined}
+                              data-seat={e.standby ? 'standby' : undefined}
                               data-extra={(hidden > 0 && j >= DAY_LIMIT - 1) || undefined}
-                              aria-label={`${e.name}, ${when}, ${formatTime(e.start, zone)}${e.off ? ', called off' : e.mine ? `, you’re ${e.mine === 'tentative' ? 'a maybe' : e.mine}` : ''}`}
+                              aria-label={`${e.name}, ${when}, ${formatTime(e.start, zone)}${e.off ? ', called off' : e.mine ? `, you’re ${e.mine === 'tentative' ? 'a maybe' : e.mine}${e.standby ? ', on standby' : ''}` : ''}`}
                               onClick={() => onPick(e.owner, e.night)}
                             >
                               <span className="cal-time">{formatTime(e.start, zone)}</span>{' '}
