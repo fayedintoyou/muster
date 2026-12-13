@@ -139,14 +139,14 @@ export function noteFresh(at: number, now: number): boolean {
 }
 
 /**
- * Whether a queued message about a night no longer fits it: the night is gone, called off, or now starts or
- * ends at another time than when the message was queued (a nudge lasts until the start, a move notice until
- * the end). `night` is the night as it is now, or none.
+ * Whether a queued message about a night no longer fits it: the night is gone or called off, or, for a nudge,
+ * now starts at another time than when it was queued (its words count down to the start). A seat or bench
+ * notice names only the date, so a changed time leaves it true. `night` is the night as it is now, or none.
  */
 export function aboutOldNight(row: Pick<Notice, 'kind' | 'until'>, night: { off: boolean; start: number; end: number } | undefined): boolean {
   if (row.kind !== 'nudge' && row.kind !== 'seat' && row.kind !== 'bench') return false;
   if (!night || night.off) return true;
-  return row.until !== (row.kind === 'nudge' ? night.start : night.end);
+  return row.kind === 'nudge' && row.until !== night.start;
 }
 
 /** A rate limit's wait, in milliseconds: at least half a second, and an hour at most. */

@@ -223,7 +223,9 @@ describe('messages about a night that has changed', () => {
     expect(aboutOldNight(nudge, undefined)).toBe(true);
     expect(aboutOldNight(nudge, { off: true, start: 1000, end: 2000 })).toBe(true);
     expect(aboutOldNight(nudge, { off: false, start: 1500, end: 2500 })).toBe(true);
-    expect(aboutOldNight(seat, { off: false, start: 1000, end: 2500 })).toBe(true);
+    // A seat notice names the date only, so a longer night leaves it true.
+    expect(aboutOldNight(seat, { off: false, start: 1000, end: 2500 })).toBe(false);
+    expect(aboutOldNight(seat, { off: true, start: 1000, end: 2500 })).toBe(true);
     expect(aboutOldNight({ kind: 'bench', until: 2000 }, undefined)).toBe(true);
   });
   it('never takes back a message that isn’t about one night', () => {

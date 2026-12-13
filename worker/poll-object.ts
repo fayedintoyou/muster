@@ -1262,7 +1262,7 @@ export class PollObject extends DurableObject<Env> {
   /** How much faster than real time the bot's own waits run: 1, except in the end-to-end run. */
   private speed(): number {
     const n = Number(this.env.BOT_WAIT_SPEED);
-    return Number.isFinite(n) && n >= 1 ? n : 1;
+    return Number.isFinite(n) && n >= 1 ? Math.min(100, n) : 1;
   }
 
   /** A person's Discord account goes (unlinked, unlocked, removed): the DM channel kept for it and what's queued for it go too. */
@@ -1977,6 +1977,9 @@ export class PollObject extends DurableObject<Env> {
     // Messages still waiting: soon if they can go now, else when the first is due or the rate limit ends.
     const waiting = [...this.kv.list<Notice>({ prefix: 'q:' })].map(([, row]) => row);
     next = Math.min(next, queueWake(waiting, Date.now(), this.kv.get<number>('bot-dm-hold') ?? 0));
+    // A post asked for ahead of its lead time that this run had no room for is asked for again.
+    if (short && postNow) this.kv.put('bot-post-now', Math.max(postNowAt, this.kv.get<number>('bot-post-now') ?? 0));
+    if (short && postOwners.size) this.kv.put('bot-post-owners', [...new Set([...(this.kv.get<string[]>('bot-post-owners') ?? []), ...postOwners])]);
     if (failed.size || deferred.size) this.kv.put('bot-dirty', [...new Set([...(this.kv.get<string[]>('bot-dirty') ?? []), ...failed, ...deferred])]);
     await this.ctx.storage.setAlarm(next);
   }
@@ -2038,13 +2041,17 @@ export class PollObject extends DurableObject<Env> {
       if ((this.kv.get<number>('bot-dm-hold') ?? 0) > now || failures >= 3) break;
       if (dmRoom(meter.n, meter.n - start) < dmWorstCost(Boolean(channels.get(row.user)))) break;
       try {
-        await discord.dm(env, row.user, { content: row.text, allowed_mentions: { parse: [] } }, channels, here, meter);
+        // Checked again between opening the channel and posting: the person may have unlinked, or the row been taken back.
+        await discord.dm(env, row.user, { content: row.text, allowed_mentions: { parse: [] } }, channels, () => here() && same(), meter);
         // Discord has it: the very next statements, no await before them.
-        if (same()) this.kv.delete(key);
+        if (here() && same()) this.kv.delete(key);
         if (here() && this.kv.get<{ user: string }>('bot-dm-error')?.user === row.user) this.kv.delete('bot-dm-error');
         failures = 0;
       } catch (e) {
-        if (e instanceof Abandoned) throw new Unlinked();
+        if (e instanceof Abandoned) {
+          if (!here()) throw new Unlinked();
+          continue;
+        }
         const outcome = classify({ status: e instanceof DiscordError ? e.status : undefined, code: e instanceof DiscordError ? e.code : undefined });
         if (outcome === 'halt') throw new BadToken(e instanceof Error ? e.message : String(e));
         if (outcome === 'wait') {
