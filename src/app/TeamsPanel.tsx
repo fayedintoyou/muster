@@ -206,6 +206,7 @@ function TeamCard({
   const [finding, setFinding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [length, setLength] = useState(poll.length);
+  const [swapping, setSwapping] = useState(false);
   const [error, setError] = useState('');
   const children = childTeams(team.id, state.teams);
   const hasChildren = children.length > 0;
@@ -400,10 +401,22 @@ function TeamCard({
                                       type="button"
                                       className="flex-tag flex-swap"
                                       aria-label={`make ${p.specs[1]} ${p.name}’s main spec`}
+                                      disabled={swapping}
                                       onClick={async () => {
-                                        await api.save(poll.id, p.id, { admin }, { specs: [p.specs[1], p.specs[0]] });
-                                        const next = await api.read(poll.id);
-                                        if (next) onState(next);
+                                        setSwapping(true);
+                                        setError('');
+                                        try {
+                                          const saved = await api.save(poll.id, p.id, { admin }, { specs: [p.specs[1], p.specs[0]] });
+                                          onState({
+                                            ...state,
+                                            people: state.people.map((x) => (x.id === saved.person.id ? saved.person : x)),
+                                            version: saved.version,
+                                          });
+                                        } catch (err) {
+                                          setError(err instanceof Error ? err.message : String(err));
+                                        } finally {
+                                          setSwapping(false);
+                                        }
                                       }}
                                     >
                                       flex {flex.join('/')} ⇄
