@@ -88,6 +88,82 @@ export function dmRoom(used: number, dmUsed: number): number {
   return Math.max(0, Math.min(DM_CALLS - dmUsed, SUBREQUEST_CAP - used));
 }
 
+// ---- The schedule board's share ----
+//
+// Board work (posting, editing, pinning and taking down a channel's one message) draws on the same meter and
+// inside the cards' CARD_CAP. It goes first in a run, and may use at most BOARD_CALLS of the run's calls, so
+// a long queue of boards can't take every card's room, and a long queue of cards can't hold a board back: each
+// side is left at least CARD_CAP - BOARD_CALLS - 1 (the emojis) or BOARD_CALLS. Like a card, a piece of board
+// work starts only when its worst case still fits, and what doesn't fit waits for the next run.
+
+/** The most calls the boards may use in a run. */
+export const BOARD_CALLS = 10;
+/** Posting a board: the post with one 429 retry, then the pin. */
+export const BOARD_POST_WORST = 3;
+/** Editing a board: the edit with one 429 retry, then, when Discord says the message is gone, posting a new one and pinning it. */
+export const BOARD_EDIT_WORST = 5;
+/** Taking one message down: the delete with one 429 retry. */
+export const BOARD_REMOVE_WORST = 2;
+/** Pinning a board that was posted earlier: one call, no retry. */
+export const BOARD_PIN_WORST = 1;
+
+/**
+ * Whether board work whose worst case is `worst` calls still fits: `used` is the meter's count now, `start`
+ * what it was when the boards began, so the boards use at most BOARD_CALLS, and the run at most CARD_CAP.
+ */
+export function boardFits(used: number, start: number, worst: number): boolean {
+  return used - start + worst <= BOARD_CALLS && cardFits(used, worst);
+}
+
+/** How often one board message may be edited: presses in between are gathered into the next edit. */
+export const BOARD_EDIT_GAP_MS = 5_000;
+
+/** When a board's edit that was just made lets the next one go: `at` is when it was made. */
+export function nextBoardEdit(at: number | undefined, now: number): number {
+  return at === undefined ? now : Math.max(now, at + BOARD_EDIT_GAP_MS);
+}
+
+/** What the board does after a call on its message or channel fails. */
+export type BoardOutcome = 'halt' | 'wait' | 'gone' | 'later' | 'access' | 'retry';
+
+/**
+ * Discord's answers to a board call, by what they mean for it:
+ * - 'halt': 401, the token is refused; the run stops and every call waits (the existing halt path).
+ * - 'wait': 429 after the one retry; the boards stop until Discord's `retryAfter`.
+ * - 'gone': 10008, unknown message: the one board message was deleted, so a new one is posted. Only this.
+ * - 'later': 30046, too many edits to an old message: back off and edit again later; the board isn't lost.
+ * - 'access': 10003 (unknown channel), 50001 / 50013 or any 403: keep the record, tell the organizer, back off.
+ *   Never a second board: when access returns the old message is edited if it is still there.
+ * - 'retry': anything else (Discord's own trouble, a network error, a refusal that isn't about access): back off.
+ */
+export function boardOutcome(error: SendFailure): BoardOutcome {
+  if (error.status === 401) return 'halt';
+  if (error.status === 429) return 'wait';
+  if (error.code === 10008) return 'gone';
+  if (error.code === 30046) return 'later';
+  if (error.code === 10003 || error.code === 50001 || error.code === 50013 || error.status === 403) return 'access';
+  return 'retry';
+}
+
+/**
+ * How long a board waits after its `tries`-th failure in a row: 30 seconds, 2 minutes, 8, 32, then an hour.
+ * `speed` shortens it, as `backoff` does; only the end-to-end run sets it above 1.
+ */
+export function boardBackoff(tries: number, speed = 1): number {
+  return Math.min(3_600_000, 30_000 * 4 ** Math.max(0, tries - 1)) / speed;
+}
+
+/** Pin permission Discord asks for (PIN_MESSAGES, 1 << 51); Manage Messages no longer pins. */
+export const PIN_MESSAGES_PERMISSION = 2n ** 51n;
+
+/** Whether a failed pin means "don't ask again": no permission (403), or the channel's 250 pins are used (30003). */
+export function pinRefused(error: SendFailure): boolean {
+  return error.status === 403 || error.code === 30003 || error.code === 50013 || error.code === 50001;
+}
+
+/** Pin tries that fail for another reason (Discord's own trouble) before the bot stops asking. */
+export const PIN_TRIES = 3;
+
 // ---- Errors ----
 
 /** What the queue does with a row after a send fails. */
