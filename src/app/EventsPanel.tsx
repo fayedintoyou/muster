@@ -297,9 +297,9 @@ export function EventsPanel({
       )}
 
       {later.length > 0 && (
-        <div className="segmented raid-view" role="group" aria-label="Upcoming raids">
-          <button type="button" aria-pressed={!preferList} onClick={() => chooseList(false)}>calendar</button>
-          <button type="button" aria-pressed={preferList} onClick={() => chooseList(true)}>list</button>
+        <div className="segmented raid-view" role="radiogroup" onKeyDown={moveChoice} aria-label="Upcoming raids">
+          <button type="button" role="radio" tabIndex={preferList ? -1 : 0} aria-checked={!preferList} onClick={() => chooseList(false)}>calendar</button>
+          <button type="button" role="radio" tabIndex={preferList ? 0 : -1} aria-checked={preferList} onClick={() => chooseList(true)}>list</button>
         </div>
       )}
       {(!preferList || !later.length) && (

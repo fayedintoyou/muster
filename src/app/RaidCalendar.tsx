@@ -124,7 +124,7 @@ export function calendarBoard({
   // A night past the six weeks shown doesn't stretch the calendar out to reach it.
   const horizon = dateKey(addDays(sunday, 41));
   const shown = keys.filter((k) => k <= horizon);
-  if (shown.length === 0) return null;
+  if (keys.length === 0) return null;
   const past = keys.filter((k) => k > horizon);
   const soonest = past.length > 0 ? [...days.get(past[0])!].sort((a, b) => a.start - b.start)[0] : undefined;
   const beyond = {
@@ -132,6 +132,8 @@ export function calendarBoard({
     first: soonest,
     date: soonest && localTime(soonest.start, zone),
   };
+  // Everything is further off than the weeks drawn: no grid, only the line that leads to the soonest.
+  if (shown.length === 0) return { weeks: [], total: 0, beyond };
   const last = shown.at(-1)!;
   const todayKey = dateKey(first);
   const weeks: CalendarWeek[] = [];
@@ -190,6 +192,7 @@ export function RaidCalendar({
 
   return (
     <div className="cal-details board">
+      {board.weeks.length > 0 && (
       <div className="cal" role="group" aria-label="Calendar of coming raids">
         <div className="cal-week cal-head" aria-hidden="true">
           {WEEK.map((d) => (
@@ -270,6 +273,7 @@ export function RaidCalendar({
           </div>
         ))}
       </div>
+      )}
       {board.beyond.first && board.beyond.date && (
         <p className="cal-beyond">
           Later:{' '}

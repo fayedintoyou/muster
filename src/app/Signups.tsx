@@ -338,10 +338,10 @@ export function SignupButtons({
 
 export function StandbyNote({ benched }: { benched: boolean }) {
   return (
-    <p className="muted standby-note" role="status">
+    <p className="muted standby-note">
       {benched
         ? 'A raid lead put you on standby.'
-        : 'You’re signed up. Every seat for your roles is taken, so you’re on standby for now. Nobody benched you.'}
+        : 'You’re signed up. There’s no open seat for your roles right now, so you’re on standby. Nobody benched you.'}
     </p>
   );
 }

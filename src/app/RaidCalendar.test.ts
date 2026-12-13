@@ -91,6 +91,33 @@ describe('raid calendar board', () => {
     expect(count(html, /class="cal-entry"/)).toBe(1);
   });
 
+  it('shows the way to nights that are all past the six weeks, with no empty grid', () => {
+    const at = (d: number, h: number) => ({ name: 'Far run', at: Date.UTC(2027, 1, d, h), minutes: 120, size: 10, makeup: {}, team: null });
+    const events = [{ id: 'far2', ...at(10, 22) }, { id: 'far1', ...at(10, 19) }, { id: 'far3', ...at(12, 20) }];
+    const args = setup([]);
+    const state = { ...args.state, events } as unknown as PollState;
+    const board = calendarBoard({ ...args, state, raids: raidsOf(state, []) })!;
+    expect(board.weeks).toHaveLength(0);
+    expect(board.beyond.count).toBe(3);
+    expect(board.beyond.first?.owner).toBe('far1');
+    const html = render({ ...args, state, raids: raidsOf(state, []) });
+    expect(html).toContain('Far run, Feb 10</button>');
+    expect(html).not.toContain('class="cal"');
+  });
+
+  it('says standby, not in, on a night the viewer has no seat for', () => {
+    // A raid of one: the first to sign up is seated, the second waits.
+    const one = { ...team('solo', 'Solo', 'w4/1200'), size: 1 } as unknown as Team;
+    const people = ['a', 'me'].map((id) => ({ id, name: id, cls: 'mage', specs: ['frost'], roles: ['dps'], level60: true }));
+    const signups = { [eventKey('solo', '2026-12-17')]: { people: { a: { status: 'in', at: 1 }, me: { status: 'in', at: 2 } }, moves: {} } } as unknown as PollState['signups'];
+    const args = setup([one], signups);
+    const state = { ...args.state, people } as unknown as PollState;
+    const html = render({ ...args, state, raids: raidsOf(state, []) }, 'me');
+    expect(html).toMatch(/data-mine="in"[^>]*data-seat="standby"[^>]*aria-label="Solo, Thursday Dec 17, [^"]+, you’re in, on standby"/);
+    expect(html).toContain('<span class="cal-state">standby</span>');
+    expect(render({ ...args, state, raids: raidsOf(state, []) }, 'a')).toContain('<span class="cal-state">in</span>');
+  });
+
   it('never drops a night past the six weeks drawn: it names the soonest one and counts the rest', () => {
     const at = (d: number) => ({ name: 'Far run', at: Date.UTC(2027, 1, d, 20), minutes: 120, size: 10, makeup: {}, team: null });
     const events = [{ id: 'far1', ...at(10) }, { id: 'far2', ...at(17) }];

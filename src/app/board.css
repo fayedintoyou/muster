@@ -67,6 +67,7 @@
 .board .cal-entry[data-mine='out'] .cal-name { color: var(--muted); }
 .board .cal-entry[data-off] { border-left-color: transparent; }
 .board .cal-entry[data-off] .cal-name { color: var(--muted); text-decoration: line-through; }
+.board .cal-entry[data-off] .cal-state { color: var(--muted); }
 
 .board .cal-more { align-self: flex-start; padding: 0.1rem 0.45rem; font-size: var(--text-s); }
 
