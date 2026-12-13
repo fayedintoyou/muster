@@ -198,7 +198,11 @@ The pull requests, in order:
    match. `weeklyDigest` returns `{ message, week }`; the caller stores `week` as `lastWeek`.
 2. **Sending.** `DiscordError` keeps Discord's `code` and `retry_after`; the DM channel cache; the durable
    queue with a subrequest budget per alarm, replacing `bot-outbox` for everything; the generation check.
-   Today's cards use it too, so it is tested before any board exists.
+   Today's cards use it too, so it is tested before any board exists. One meter counts every Discord call of an
+   alarm run: cards may use 32 of its 44, messages keep at least 12, and what doesn't fit waits for the next run.
+   A 401 keeps every row, stops the run and holds all calls for five minutes. A disconnect or reconnect during a
+   run stops it writing. Messages about a night are taken back when it is called off, moved or deleted, a move
+   is undone, or the person answers. Delivery is at-least-once.
 3. **Interactions.** The menu (`bs:`), panel presses (`b:`) and the note form, in panel mode. `m:` presses
    on old cards keep working.
 4. **The alarm.** Post, edit and remove boards per channel; per-night records; reminders and call-off or
