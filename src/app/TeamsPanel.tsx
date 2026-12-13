@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import type { Grid } from '../core/grid';
 import type { Person, Poll, PollState } from '../core/types';
-import { type Team, childTeams, memberSubTeams, orderedTeams, teamClashes, teamDescendants, teamMembers } from '../core/team';
+import { type Team, childTeams, memberSubTeams, orderedTeams, teamAncestors, teamClashes, teamDescendants, teamMembers } from '../core/team';
 import { ROLES, rolesFor } from '../core/classes';
 import { seatsFor } from '../core/seating';
 import { formatDate, formatDuration, formatRange, plural, weekdayName } from '../core/format';
@@ -532,11 +532,11 @@ function TeamForm({
   const [closed, setClosed] = useState(initial.closed);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [showOthers, setShowOthers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const forbiddenParents = editingId ? new Set([editingId, ...teamDescendants(editingId, teams)]) : new Set<string>();
   const parentOptions = orderedTeams(teams).filter((o) => !forbiddenParents.has(o.team.id));
-  const otherTeams = teams.filter((t) => t.id !== editingId);
   const inherited = inheritedIds ?? new Set<string>();
   const combinedCount = new Set([...inherited, ...members]).size;
   const picked = people.filter((p) => inherited.has(p.id) || members.includes(p.id));
@@ -549,6 +549,22 @@ function TeamForm({
     if (!needle) return true;
     return `${p.name} ${p.cls} ${p.specs.join(' ')} ${p.spec}`.toLowerCase().includes(needle);
   });
+  // Teams that aren't this one's own: not it, not its sub-groups, and not the teams it sits inside.
+  const family = new Set<string>([
+    ...(editingId ? [editingId, ...teamDescendants(editingId, teams)] : []),
+    ...(parent ? [parent, ...teamAncestors(parent, teams)] : []),
+  ]);
+  const elsewhereOf = (id: string) => teams.filter((t) => !family.has(t.id) && t.members.includes(id)).map((t) => t.name);
+  const isPicked = (id: string) => inherited.has(id) || members.includes(id);
+  // People on another team stay out of the way until asked for, or looked up by name. The count is of
+  // those the toggle would bring in under the role being looked at; a name looked up finds them anyway.
+  const hiddenCount = needle ? 0 : visible.filter((p) => !isPicked(p.id) && elsewhereOf(p.id).length > 0).length;
+  const shown = visible
+    .filter((p) => showOthers || needle || isPicked(p.id) || elsewhereOf(p.id).length === 0)
+    // Those on the team first, in each role.
+    .sort((a, b) => Number(isPicked(b.id)) - Number(isPicked(a.id)));
+  const want = size ? seatsFor(size, makeup) : null;
+  const pickCols = [...ROLES, ...(people.some((p) => primaryRole(p) === 'other') ? ['other'] : [])];
   const baseId = useId().replace(/[^a-zA-Z0-9]/g, '');
   const nameId = `team-name-${baseId}`;
   const parentId = `team-parent-${baseId}`;
@@ -642,34 +658,57 @@ function TeamForm({
             </div>
           </div>
         )}
-        <ul className="team-pick">
-          {visible.map((p) => {
-            const viaSub = editingId ? memberSubTeams(p.id, editingId, teams).map((s) => s.name) : [];
-            const elsewhere = otherTeams
-              .filter((t) => t.members.includes(p.id) && !viaSub.includes(t.name))
-              .map((t) => t.name);
+        {hiddenCount > 0 && (
+          <button type="button" className="toggle team-pick-others" aria-pressed={showOthers} onClick={() => setShowOthers(!showOthers)}>
+            {plural(hiddenCount, 'person', 'people')} on other teams
+          </button>
+        )}
+        <div className="team-pick-roles">
+          {pickCols.map((role) => {
+            const rows = shown.filter((p) => primaryRole(p) === role);
+            const have = picked.filter((p) => primaryRole(p) === role).length;
+            const target = want && role in want ? want[role as keyof typeof want] : undefined;
+            const short = target !== undefined && have < target;
             return (
-              <li key={p.id}>
-                <label className="person-count">
-                  <input
-                    type="checkbox"
-                    checked={members.includes(p.id)}
-                    onChange={(e) =>
-                      setMembers((list) => (e.target.checked ? [...list, p.id] : list.filter((id) => id !== p.id)))
-                    }
-                  />
-                  <span className="person-name">{p.name}</span>
-                </label>
-                <span className="person-meta">
-                  <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
-                  <span className="muted">{freeHours(p, slot)}</span>
-                  {viaSub.length > 0 && <span className="subgroup-tag">via {viaSub.join(', ')}</span>}
-                  {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
-                </span>
-              </li>
+              <section key={role} className="team-pick-col" data-role={role} aria-label={ROLE_TITLES[role] ?? role}>
+                <h4 className="team-role-head">
+                  <RoleIcon role={role} />
+                  <span>{ROLE_TITLES[role] ?? role}</span>
+                  <span className={short ? 'team-role-count team-role-short' : 'team-role-count'}>
+                    {have}
+                    {target !== undefined && target > 0 ? `/${target}` : ''}
+                  </span>
+                </h4>
+                <ul className="team-pick">
+                  {rows.map((p) => {
+                    const viaSub = editingId ? memberSubTeams(p.id, editingId, teams).map((t) => t.name) : [];
+                    const elsewhere = elsewhereOf(p.id);
+                    return (
+                      <li key={p.id}>
+                        <label className="person-count">
+                          <input
+                            type="checkbox"
+                            checked={members.includes(p.id)}
+                            onChange={(e) =>
+                              setMembers((list) => (e.target.checked ? [...list, p.id] : list.filter((id) => id !== p.id)))
+                            }
+                          />
+                          <span className="person-name">{p.name}</span>
+                        </label>
+                        <span className="person-meta">
+                          <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
+                          <span className="muted">{freeHours(p, slot)}</span>
+                          {viaSub.length > 0 && <span className="subgroup-tag">via {viaSub.join(', ')}</span>}
+                          {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             );
           })}
-        </ul>
+        </div>
         {people.length === 0 ? (
           <p className="empty">No one on the roster yet.</p>
         ) : (
