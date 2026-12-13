@@ -498,12 +498,21 @@ export function lateAsk(poll: string, owner: string, night: string): DiscordMess
   };
 }
 
-/** The ping that goes with a new card: the team's role, or each of its people linked to Discord. */
-export function pingFor(role: string, users: string[]): Pick<DiscordMessage, 'content' | 'allowed_mentions'> {
-  if (role) return { content: `<@&${role}>`, allowed_mentions: { roles: [role] } };
-  if (!users.length) return { allowed_mentions: { parse: [] } };
-  const capped = users.slice(0, 100);
-  return { content: capped.map((u) => `<@${u}>`).join(' '), allowed_mentions: { users: capped } };
+/** The ping that goes with a new card: its teams' roles, and each person to mention by name. */
+export function pingFor(roles: string[], users: string[]): Pick<DiscordMessage, 'content' | 'allowed_mentions'> {
+  // Discord takes 100 of each and 2000 characters: roles first, then as many people as fit.
+  const r: string[] = [];
+  const u: string[] = [];
+  let content = '';
+  const add = (into: string[], id: string, mention: string) => {
+    if (into.length >= 100 || into.includes(id) || content.length + mention.length + 1 > 2000) return;
+    into.push(id);
+    content += content ? ` ${mention}` : mention;
+  };
+  for (const id of roles) add(r, id, `<@&${id}>`);
+  for (const id of users) add(u, id, `<@${id}>`);
+  if (!content) return { allowed_mentions: { parse: [] } };
+  return { content, allowed_mentions: { ...(r.length ? { roles: r } : {}), ...(u.length ? { users: u } : {}) } };
 }
 
 /** A short line pinging people, for reminders and changes. Empty when there's no one to tell. */

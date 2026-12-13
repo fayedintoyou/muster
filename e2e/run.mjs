@@ -1024,6 +1024,25 @@ try {
   await eventForm.getByLabel('How long').selectOption('120');
   await eventForm.locator('.segmented[aria-label="Raid size"] button:text("10 players")').click();
   await eventForm.locator('input[id^="event-note"]').fill('Bring fire resistance');
+  // Who gets pinged is asked, never assumed to be the whole guild: Faye is on no one team, so nothing is picked.
+  const pingFor = eventForm.locator('fieldset:has(legend:text-is("Who gets pinged?"))');
+  const signUp = eventForm.locator('fieldset:has(legend:text-is("Who can sign up?"))');
+  assert.equal(await pingFor.locator('.chip[aria-pressed="true"]').count(), 0, 'nothing is picked to begin with');
+  await p1.click('.events button:text("make the event")');
+  assert.match(await eventForm.locator('.error').innerText(), /Pick who gets pinged/, 'and it won’t be made until something is');
+  assert.equal(await p1.locator('.team[aria-label="Pug night"]').count(), 0);
+  // A team picked brings up who can sign up, starting where the team's own setting is.
+  await pingFor.locator('.chip:text-is("Thursday 10")').click();
+  assert.equal(await signUp.locator('[role="radio"][aria-checked="true"]').innerText(), 'anyone');
+  assert.match(await signUp.locator('.hint').innerText(), /Thursday 10 is seated first/);
+  assert.equal(await signUp.locator('[role="radio"]').nth(1).innerText(), 'only Thursday 10');
+  await shot(p1, '06l-event-form-who-phone');
+  await signUp.locator('[role="radio"]').nth(1).click();
+  await pingFor.locator('.chip:text-is("the whole guild")').click();
+  assert.equal(await signUp.count(), 0, 'the whole guild is anyone');
+  await pingFor.locator('.chip:text-is("Thursday 10")').click();
+  assert.equal(await signUp.locator('[role="radio"][aria-checked="true"]').innerText(), 'anyone', 'a team picked afresh starts from its own setting');
+  await pingFor.locator('.chip:text-is("the whole guild")').click();
   await p1.click('.events button:text("make the event")');
   const pug = p1.locator('.team[aria-label="Pug night"]');
   await pug.waitFor();
@@ -1605,6 +1624,25 @@ try {
     await p2.locator('.org-status').waitFor();
     await p2.click('.org-closed button:text("open to new people")');
     await p2.locator('.org-closed button:text("close to new people")').waitFor();
+    // An officer on one team starts a new event on that team, not on the whole guild.
+    // Bo is on two teams here, so for this check the second lets Bo go, and takes Bo back after.
+    const boTeams = (await stateNow()).teams.filter((t) => t.members.includes(bo.id));
+    assert.equal(boTeams.length, 2);
+    const saveTeam = (t) =>
+      fetch(`${BASE}/api/polls/${pollId}/teams/${t.id}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-admin-token': adminToken },
+        body: JSON.stringify({ name: t.name, parent: t.parent ?? null, members: t.members, size: t.size, makeup: t.makeup, closed: t.closed }),
+      }).then((r) => assert.equal(r.status, 200));
+    await saveTeam({ ...boTeams[1], members: boTeams[1].members.filter((id) => id !== bo.id) });
+    await p2.reload();
+    await p2.waitForSelector('.tabs');
+    await goTab(p2, 'raids');
+    await p2.click('.events button:text("new event")');
+    const boPicked = p2.locator('.events .team-form fieldset:has(legend:text-is("Who gets pinged?")) .chip[aria-pressed="true"]');
+    assert.deepEqual(await boPicked.allInnerTexts(), [boTeams[0].name]);
+    await p2.click('.events .team-form button:text("cancel")');
+    await saveTeam(boTeams[1]);
     const officerToken = await p2.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
     const asOfficer = (method, path, body) =>
       fetch(`${BASE}/api/polls/${pollId}${path}`, {

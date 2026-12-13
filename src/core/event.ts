@@ -26,6 +26,11 @@ export interface OneOff {
   team: string | null;
   /** Optional list of teams when an event is scoped to one or more teams (e.g. joint 20-man). */
   teams?: string[];
+  /**
+   * Who can sign up, for an event with teams: true is only their members, false is anyone once they're
+   * seated. Left out, the teams' own team-only setting decides, as it did before events had their own.
+   */
+  closed?: boolean;
   /** When 'weekly', repeats every week on `at`'s weekday & time of day in the poll's zone. */
   repeat?: 'weekly';
   /** Nights called off for a weekly recurring event ('YYYY-MM-DD' in the poll's zone). */
@@ -55,7 +60,7 @@ export function validateEvent(
   now = Date.now(),
   /** When it starts now, for a change: an event under way can still get a new note or be called off. */
   was?: number,
-): Result<Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'repeat' | 'skips' | 'note' | 'off'>> {
+): Result<Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'closed' | 'repeat' | 'skips' | 'note' | 'off'>> {
   if (!input || typeof input !== 'object') return fail('Missing the event’s details.');
   const raw = input as Record<string, unknown>;
   const name = cleanLine(raw.name, EVENT_LIMITS.name);
@@ -90,7 +95,7 @@ export function validateEvent(
     return fail('Unknown night to call off.');
   }
   const skips = repeat === 'weekly' && rawSkips.length > 0 ? [...new Set(rawSkips as string[])].sort() : undefined;
-  const out: Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'repeat' | 'skips' | 'note' | 'off'> = {
+  const out: Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'closed' | 'repeat' | 'skips' | 'note' | 'off'> = {
     name,
     at,
     minutes,
@@ -100,6 +105,7 @@ export function validateEvent(
     off: raw.off === true,
   };
   if (teams.length > 1) out.teams = teams;
+  if (teams.length > 0 && typeof raw.closed === 'boolean') out.closed = raw.closed;
   if (repeat) out.repeat = repeat;
   if (skips) out.skips = skips;
   return { ok: true, value: out };
@@ -121,6 +127,12 @@ export interface RaidOf {
   /** All teams linked to this event (length >= 0). */
   teams?: Team[];
   event: OneOff | null;
+}
+
+/** The names of the teams a raid is for, as "A", "A or B", "A, B or C"; empty for the guild's. */
+export function teamNamesOf(r: Pick<RaidOf, 'team' | 'teams'>, last: string): string {
+  const names = (r.teams && r.teams.length > 0 ? r.teams : r.team ? [r.team] : []).map((t) => t.name);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} ${last} ${names[names.length - 1]}` : (names[0] ?? '');
 }
 
 /** An event's schedule as a Raid in the poll's zone (weekly weekday slot when recurring, dated slot otherwise). */
@@ -152,7 +164,7 @@ export function raidsOf(
       .filter((t): t is Team => Boolean(t));
     const team = linked[0] ?? null;
     const members = linked.length > 0 ? [...new Set(linked.flatMap((t) => teamMembers(t, state.teams)))] : personIds;
-    const closed = linked.length > 0 && linked.every((t) => t.closed);
+    const closed = linked.length > 0 && (o.closed ?? linked.every((t) => t.closed));
     out.push({
       owner: o.id,
       kind: 'event',

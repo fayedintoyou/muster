@@ -1,6 +1,6 @@
 import { type ReactNode, useContext, useState } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
-import type { RaidOf } from '../core/event';
+import { type RaidOf, teamNamesOf } from '../core/event';
 import type { RaidNight } from '../core/raid';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
@@ -387,7 +387,7 @@ export function EventPanel({
           <span className="raid-off">called off</span> for {nightLabel(night.start, zone)}.
         </p>
       ) : me && team?.closed && !members.has(me.id) ? (
-        <p className="event-me muted">Team only: for the people on {of.team?.name ?? 'the team'}.</p>
+        <p className="event-me muted">Team only: for the people on {teamNamesOf(of, '&') || 'the team'}.</p>
       ) : me ? (
         (meAway || signup(me.id) || (me.cls && me.specs.length > 1)) && (
           <div className="event-me">
