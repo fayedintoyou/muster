@@ -33,12 +33,16 @@ const BO = '100000000000000002';
 const CY = '100000000000000003';
 const STRANGER = '100000000000000009';
 const NEWCOMER = '100000000000000010';
+const QUEUE_CHANNEL = '900000000000000021';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const PUBLIC_HEX = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
 
 // ---- The stand-in for Discord ----
-const sent = []; // { method, path, body }
+const sent = []; // { method, path, body, at, status }: every call the bot makes, with when it arrived and how it was answered
+// Answers set by a test, tried in order before the usual ones: { test(call), times, respond(call) }. A respond
+// that returns nothing lets the usual answer through, after any wait of its own.
+const rules = [];
 let discordUser = null;
 let nextMessage = 1;
 const deleted = new Set(); // posts someone deleted in Discord: editing them is a 404
@@ -47,7 +51,11 @@ const fake = createServer((req, res) => {
   let raw = '';
   req.on('data', (d) => (raw += d));
   req.on('end', () => {
-    const reply = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    let call = null;
+    const reply = (status, body, headers = {}) => {
+      if (call) call.status = status;
+      res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(body));
+    };
     const path = url.pathname.replace('/api/v10/', '');
     // OAuth2, for linking people the way the page does.
     if (url.pathname === '/oauth2/authorize') {
@@ -61,10 +69,19 @@ const fake = createServer((req, res) => {
     // The bot's own calls.
     assert.equal(req.headers.authorization, 'Bot e2e-bot-token', `the bot uses its token for ${path}`);
     const body = raw ? JSON.parse(raw) : undefined;
-    sent.push({ method: req.method, path, body });
+    call = { method: req.method, path, body, at: Date.now(), status: 0 };
+    sent.push(call);
+    const rule = rules.find((r) => r.times > 0 && r.test(call));
+    if (rule) {
+      rule.times -= 1;
+      return Promise.resolve(rule.respond(call)).then((answer) => (answer ? reply(answer.status, answer.body, answer.headers) : answerUsually()));
+    }
+    return answerUsually();
+    function answerUsually() {
     if (path === `guilds/${GUILD}`) return reply(200, { id: GUILD, name: 'Lamplight' });
     if (path === `channels/${CHANNEL}`) return reply(200, { id: CHANNEL, name: 'raids', guild_id: GUILD });
     if (path === `channels/${ALT_CHANNEL}`) return reply(200, { id: ALT_CHANNEL, name: 'alt-raids', guild_id: GUILD });
+    if (path === `channels/${QUEUE_CHANNEL}`) return reply(200, { id: QUEUE_CHANNEL, name: 'queue-night', guild_id: GUILD });
     if (path === `guilds/${GUILD}/channels`) {
       return reply(200, [
         { id: CHANNEL, name: 'raids', type: 0, position: 1 },
@@ -88,7 +105,10 @@ const fake = createServer((req, res) => {
       ]);
     }
     if (path === 'users/@me/channels') return reply(200, { id: `dm-${body.recipient_id}` });
-    if (req.method === 'POST' && /^channels\/[\w-]+\/messages$/.test(path)) return reply(200, { id: `m${nextMessage++}` });
+    if (req.method === 'POST' && /^channels\/[\w-]+\/messages$/.test(path)) {
+      call.id = `m${nextMessage++}`;
+      return reply(200, { id: call.id });
+    }
     if (req.method === 'DELETE' && /^channels\/[\w-]+\/messages\/[\w-]+$/.test(path)) {
       const id = path.split('/').pop();
       if (deleted.has(id)) return reply(404, { message: 'Unknown Message', code: 10008 });
@@ -98,6 +118,7 @@ const fake = createServer((req, res) => {
     if (req.method === 'PATCH' && deleted.has(path.split('/').pop())) return reply(404, { message: 'Unknown Message', code: 10008 });
     if (req.method === 'PATCH') return reply(200, { id: path.split('/').pop() });
     reply(404, { message: 'Unknown' });
+    }
   });
 });
 await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
@@ -682,6 +703,263 @@ try {
   await new Promise((r) => setTimeout(r, 1000));
   assert.equal(sent.slice(mark).filter((m) => m.path.endsWith(`/${teamMessage}`)).length, 0, 'the deleted post isn’t tried again');
   assert.equal((await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders)).problem, null, 'and the bot isn’t stuck on it');
+
+  // ---- Private messages go through a queue that survives failures ----
+  // A second poll with 45 people linked to Discord, in a channel of its own. What the bot sends is read
+  // from the stand-in's record: `at` says when each call arrived, `status` how it was answered. One alarm
+  // run makes its calls back to back and the next starts about 1.5 s later, so calls less than a second
+  // apart are one run.
+  const BUDGET = { dmCalls: 30, allCalls: 44 }; // src/core/outbox.ts: DM_CALLS and SUBREQUEST_CAP, pinned by its unit tests
+  const isDmCall = (m) => m.path === 'users/@me/channels' || m.path.startsWith('channels/dm-');
+  const dmTo = (user, from, test = () => true) => sent.slice(from).filter((m) => m.path === `channels/dm-${user}/messages` && test(m));
+  const arrived = (user, from, test) => dmTo(user, from, test).filter((m) => m.status === 200);
+  const runsOf = (calls) => {
+    const runs = [];
+    for (const m of calls) {
+      const last = runs.at(-1);
+      if (last && m.at - last.at(-1).at < 1000) last.push(m);
+      else runs.push([m]);
+    }
+    return runs;
+  };
+  const until = async (what, test, ms = 30_000) => {
+    const stop = Date.now() + ms;
+    while (Date.now() < stop) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    throw new Error(`gave up waiting for ${what}.\nSent: ${JSON.stringify(sent.slice(-40).map((s) => `${s.method} ${s.path} ${s.status}`))}\n${logs.slice(-2000)}`);
+  };
+  /** A call the stand-in holds until `release()`, so a test can change things while the bot waits on Discord. */
+  const holdCall = (test) => {
+    let release;
+    const gate = new Promise((r) => (release = r));
+    let seen;
+    const arrivedAt = new Promise((r) => (seen = r));
+    rules.push({
+      test,
+      times: 1,
+      respond: async () => {
+        seen();
+        await gate;
+      },
+    });
+    return { arrivedAt, release };
+  };
+  const failCalls = (user, status, body, { times = 1, headers } = {}) =>
+    rules.push({ test: (m) => m.method === 'POST' && m.path === `channels/dm-${user}/messages`, times, respond: () => ({ status, body, headers }) });
+  const answerNudge = /Coming\?/;
+  const connectIn = async (code) =>
+    (
+      await interact({
+        type: 2,
+        guild_id: GUILD,
+        channel_id: QUEUE_CHANNEL,
+        member: { user: { id: ANA } },
+        data: { name: 'muster', options: [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: code }] }] },
+      })
+    ).body.data.content;
+
+  const q = await api('POST', '/api/polls', {
+    title: 'Queue night',
+    mode: 'dates',
+    days,
+    start: 0,
+    end: 0,
+    slot: 15,
+    tz: TZ,
+    realm: TZ,
+    roles: ['tank', 'healer', 'dps'],
+    classes: ['warrior', 'priest', 'mage', 'rogue'],
+    size: 10,
+    makeup: {},
+  });
+  const qApi = `/api/polls/${q.id}`;
+  const qAdmin = { 'x-admin-token': q.admin };
+  const raiders = [];
+  for (let i = 0; i < 45; i++) {
+    const user = `2000000000000000${String(10 + i).padStart(2, '0')}`;
+    const made = await joinLinked(q.id, user, { name: `Raider ${i}`, cls: 'warrior', specs: ['protection'] });
+    raiders.push({ user, id: made.person.id, token: made.token });
+  }
+  assert.match(await connectIn((await api('POST', `${qApi}/bot/code`, undefined, qAdmin)).code), /Connected: raid posts for \*\*Queue night\*\*/);
+  const qSettings = (change) => api('PUT', `${qApi}/bot`, change, qAdmin);
+  const night = soon.date;
+  const qIn = (who, owner = POLL_RAID, status = 'in') => api('PUT', `${qApi}/signups/${owner}/${night}/${who.id}`, { status }, { authorization: `Bearer ${who.token}` });
+  // Makes the bot run its alarm once more and shows that it did: a changed answer edits the night's card.
+  let flip = 0;
+  const alarmOnce = async () => {
+    const edits = sent.length;
+    await qIn(raiders[0], POLL_RAID, ['tentative', 'in', 'out'][flip++ % 3]);
+    await waitFor('the card edited by another alarm', (m) => m.method === 'PATCH' && m.path.startsWith(`channels/${QUEUE_CHANNEL}/messages/`), edits);
+  };
+
+  // The poll's own raid, soon: its card goes up, and nobody is nudged yet (nudging is off).
+  mark = sent.length;
+  await api('PUT', `${qApi}/raid`, { start: soonSlot, minutes: 60 }, qAdmin);
+  await waitFor('the queue poll’s raid post', (m) => m.method === 'POST' && m.path === `channels/${QUEUE_CHANNEL}/messages`, mark);
+  assert.equal(sent.slice(mark).filter(isDmCall).length, 0, 'no nudges with nudging off');
+
+  // 45 people haven’t answered. Each hears once, over several alarm runs that each stay inside the budget.
+  mark = sent.length;
+  await qSettings({ nudge: 12 });
+  await until('all 45 nudges', () => raiders.every((r) => arrived(r.user, mark, (m) => answerNudge.test(m.body.content)).length >= 1), 60_000);
+  for (const r of raiders) assert.equal(arrived(r.user, mark).length, 1, 'each person is nudged exactly once');
+  const nudgeRuns = runsOf(sent.slice(mark).filter((m) => isDmCall(m) || m.path.includes(QUEUE_CHANNEL)));
+  assert.ok(nudgeRuns.length >= 3, `45 people with no DM channel yet take at least three runs (saw ${nudgeRuns.length})`);
+  for (const run of nudgeRuns) {
+    assert.ok(run.filter(isDmCall).length <= BUDGET.dmCalls, `a run makes at most ${BUDGET.dmCalls} DM calls (saw ${run.filter(isDmCall).length})`);
+    assert.ok(run.length <= BUDGET.allCalls, `and at most ${BUDGET.allCalls} calls in all (saw ${run.length})`);
+  }
+  assert.equal(sent.slice(mark).filter((m) => m.path === 'users/@me/channels').length, 45, 'each person’s DM channel is opened once');
+  assert.match(arrived(raiders[0].user, mark)[0].body.content, /^\*\*Queue night[^*]*\*\* is <t:\d+:R>\. Coming\? Tap a button on the raid post, or answer here: .*\/e\/\w+\?raid=raid&night=\d{4}-\d\d-\d\d$/, 'the nudge reads as before');
+  assert.deepEqual(arrived(raiders[0].user, mark)[0].body.allowed_mentions, { parse: [] });
+  // Two more alarms with nothing left to send.
+  mark = sent.length;
+  await alarmOnce();
+  await alarmOnce();
+  assert.equal(sent.slice(mark).filter(isDmCall).length, 0, 'later alarms send nothing more');
+
+  // A second message to someone already messaged is one call, not two. (Seat and bench notices.)
+  mark = sent.length;
+  await qIn(raiders[2]);
+  await api('PUT', `${qApi}/moves/${POLL_RAID}/${night}/${raiders[2].id}`, { move: 'bench' }, qAdmin);
+  await until('the standby notice', () => arrived(raiders[2].user, mark).length === 1);
+  assert.match(arrived(raiders[2].user, mark)[0].body.content, /^You’re on standby for \*\*Queue night.*\*\*\. You’ll hear if a seat opens up\.$/, 'the notice reads as before');
+  await waitFor('the card edited', (m) => m.method === 'PATCH' && m.path.startsWith(`channels/${QUEUE_CHANNEL}/messages/`), mark);
+  assert.equal(sent.slice(mark).filter(isDmCall).length, 1, 'one call, since the channel is known');
+  // Seated again right away: the newer notice goes out as its own message.
+  mark = sent.length;
+  await api('PUT', `${qApi}/moves/${POLL_RAID}/${night}/${raiders[2].id}`, { move: 'seat' }, qAdmin);
+  await until('the seat notice', () => arrived(raiders[2].user, mark).length === 1);
+  assert.match(arrived(raiders[2].user, mark)[0].body.content, /^You’re seated for /);
+
+  // Discord has forgotten a channel the bot kept: the bot opens a fresh one, once, and the message arrives once.
+  mark = sent.length;
+  failCalls(raiders[3].user, 404, { code: 10003, message: 'Unknown Channel' });
+  await qIn(raiders[3]);
+  await api('PUT', `${qApi}/moves/${POLL_RAID}/${night}/${raiders[3].id}`, { move: 'bench' }, qAdmin);
+  await until('the notice after the channel was reopened', () => arrived(raiders[3].user, mark).length === 1);
+  const recovered = sent.slice(mark).filter((m) => isDmCall(m) && (m.path === 'users/@me/channels' ? m.body.recipient_id === raiders[3].user : m.path === `channels/dm-${raiders[3].user}/messages`));
+  assert.deepEqual(recovered.map((m) => `${m.method} ${m.path} ${m.status}`), [`POST channels/dm-${raiders[3].user}/messages 404`, 'POST users/@me/channels 200', `POST channels/dm-${raiders[3].user}/messages 200`]);
+
+  // Teams of raiders, each with a raid soon: the night's card goes up, then the test says what goes wrong.
+  let teamNo = 0;
+  let nextMember = 10;
+  const teamRaid = async (size) => {
+    const members = raiders.slice(nextMember, nextMember + size);
+    nextMember += size;
+    const name = `Queue team ${++teamNo}`;
+    const made = await api('POST', `${qApi}/teams`, { name, members: members.map((m) => m.id), size: 10, makeup: {} }, qAdmin);
+    const team = made.teams.find((t) => t.name === name);
+    const at = sent.length;
+    await api('PUT', `${qApi}/teams/${team.id}/raid`, { start: soonSlot, minutes: 60 }, qAdmin);
+    const post = await waitFor(`${name}’s post`, (m) => m.method === 'POST' && m.path === `channels/${QUEUE_CHANNEL}/messages` && embedText(m).includes(name), at);
+    return { team, members, name, cardId: post.id };
+  };
+  const nudged = (who, from, name) => arrived(who.user, from, (m) => answerNudge.test(m.body.content) && m.body.content.includes(name));
+  const nudgeAll = (from, { members, name }) => members.every((m) => nudged(m, from, name).length >= 1);
+
+  // A person who doesn’t take messages from server members (50007) is skipped for good; the others still hear.
+  {
+    const run = await teamRaid(5);
+    const blocked = run.members[2];
+    failCalls(blocked.user, 403, { code: 50007, message: 'Cannot send messages to this user' }, { times: 99 });
+    mark = sent.length;
+    await qSettings({ nudge: 12 });
+    await until('the others’ nudges', () => run.members.filter((m) => m !== blocked).every((m) => nudged(m, mark, run.name).length === 1));
+    await alarmOnce();
+    await alarmOnce();
+    assert.equal(dmTo(blocked.user, mark, (m) => m.body.content.includes(run.name)).length, 1, 'tried once, never again');
+    assert.equal((await api('GET', `${qApi}/bot`, undefined, qAdmin)).problem, null, 'and not a problem to show the organizer');
+    for (const m of run.members.filter((x) => x !== blocked)) assert.equal(nudged(m, mark, run.name).length, 1, 'each of the others hears once');
+  }
+
+  // A 429 in the middle of a batch: those already sent aren’t sent again, the rest wait as long as Discord says.
+  {
+    const run = await teamRaid(6);
+    const limited = run.members[3];
+    failCalls(limited.user, 429, { message: 'You are being rate limited.', retry_after: 2.5, global: false }, { headers: { 'retry-after': '3' } });
+    mark = sent.length;
+    await qSettings({ nudge: 12 });
+    await until('every nudge, after the wait', () => nudgeAll(mark, run), 40_000);
+    for (const m of run.members) assert.equal(nudged(m, mark, run.name).length, 1, 'each hears exactly once');
+    const limitedAt = dmTo(limited.user, mark, (m) => m.status === 429)[0].at;
+    const after = sent.slice(mark).filter((m) => isDmCall(m) && m.at > limitedAt);
+    assert.ok(after.length > 0 && after[0].at - limitedAt >= 2900, `nothing is sent for the 3 seconds Discord asked (the next call came ${after[0].at - limitedAt} ms later)`);
+    assert.equal(dmTo(limited.user, mark).length, 2, 'the limited person was tried twice: the 429, then the message');
+    for (const m of run.members.slice(0, 3)) assert.equal(dmTo(m.user, mark, (x) => x.body.content.includes(run.name)).length, 1, 'those sent before the 429 are not sent again');
+  }
+
+  // A 500 on one send: tried again after a short wait, and it arrives once.
+  {
+    const run = await teamRaid(5);
+    const unlucky = run.members[1];
+    failCalls(unlucky.user, 500, { message: 'Internal Server Error' });
+    mark = sent.length;
+    await qSettings({ nudge: 12 });
+    await until('every nudge, the unlucky one after a retry', () => nudgeAll(mark, run), 40_000);
+    await alarmOnce();
+    assert.deepEqual(dmTo(unlucky.user, mark, (m) => m.body.content.includes(run.name)).map((m) => m.status), [500, 200], 'one failure, then delivered');
+    for (const m of run.members) assert.equal(nudged(m, mark, run.name).length, 1, 'everyone hears exactly once');
+    assert.equal((await api('GET', `${qApi}/bot`, undefined, qAdmin)).problem, null, 'a retry that works leaves no problem');
+  }
+
+  // Settings saved while a drain waits on Discord: the person being sent to hears once, the rest after, none twice.
+  {
+    const run = await teamRaid(5);
+    const slow = run.members[1];
+    const held = holdCall((m) => m.method === 'POST' && m.path === `channels/dm-${slow.user}/messages`);
+    mark = sent.length;
+    await qSettings({ nudge: 12 });
+    await held.arrivedAt;
+    await qSettings({ lead: 5 });
+    held.release();
+    await until('every nudge', () => nudgeAll(mark, run));
+    await alarmOnce();
+    for (const m of run.members) assert.equal(dmTo(m.user, mark, (x) => x.body.content.includes(run.name)).length, 1, 'each sent to once, the one in flight too');
+    await qSettings({ lead: 6 });
+  }
+
+  // Nudging turned off while the alarm waits on a card edit: nobody is nudged, because the alarm that began
+  // under the old settings does not carry on with them.
+  {
+    const run = await teamRaid(5);
+    const held = holdCall((m) => m.method === 'PATCH' && m.path === `channels/${QUEUE_CHANNEL}/messages/${run.cardId}`);
+    mark = sent.length;
+    await qIn(run.members[0], run.team.id); // dirties the team's card; the alarm will edit it
+    await qSettings({ nudge: 12 }); // wakes the alarm now, with nudging on
+    await held.arrivedAt;
+    await qSettings({ nudge: 0 }); // organizer changes their mind while the edit is out
+    held.release();
+    await alarmOnce();
+    await alarmOnce();
+    assert.equal(sent.slice(mark).filter((m) => isDmCall(m) && /Coming\?/.test(m.body?.content ?? '') && m.body.content.includes(run.name)).length, 0, 'nobody is nudged under settings that were taken back');
+    await qSettings({ nudge: 12 }); // and nudging later still works, since nothing was marked done
+    await until('the nudges once it is on again', () => nudgeAll(mark, { ...run, members: run.members.slice(1) })); // the first answered
+    assert.equal(nudged(run.members[0], mark, run.name).length, 0, 'and not the one who answered');
+  }
+
+  // Disconnected while a drain waits on Discord: the one being sent still arrives, the rest are dropped, nothing else is sent.
+  {
+    const run = await teamRaid(5);
+    const slow = run.members[1];
+    const held = holdCall((m) => m.method === 'POST' && m.path === `channels/dm-${slow.user}/messages`);
+    mark = sent.length;
+    await qSettings({ nudge: 12 });
+    await held.arrivedAt;
+    await api('DELETE', `${qApi}/bot`, undefined, qAdmin);
+    held.release();
+    await until('the message already on its way', () => nudged(slow, mark, run.name).length === 1);
+    await new Promise((r) => setTimeout(r, 2500));
+    for (const m of run.members) assert.ok(dmTo(m.user, mark, (x) => x.body.content.includes(run.name)).length <= 1, 'nobody is sent to twice');
+    assert.deepEqual(
+      run.members.filter((m) => nudged(m, mark, run.name).length > 0).map((m) => m.user),
+      run.members.slice(0, 2).map((m) => m.user),
+      'only those sent before the disconnect, and the one in flight, heard',
+    );
+    assert.equal((await api('GET', `${qApi}/bot`, undefined, qAdmin)).link, null);
+  }
 
   // ---- The organizer tab, connected and not, on a phone and a desktop ----
   for (const [name, viewport] of [
