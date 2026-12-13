@@ -518,6 +518,52 @@ export class PollObject extends DurableObject<Env> {
     return { ok: true, person: publicPerson(person), token, state: this.state()! };
   }
 
+  /**
+   * An organizer adds someone who hasn't answered: a recruit, or a raider who never opens the page. No
+   * one is signed in as them, so whoever they are claims the name later, on the page or from a raid
+   * post in Discord. Open to organizers on a closed hub and on one that asks for Discord.
+   */
+  async addPerson(admin: string | undefined, input: JoinInput): Promise<Outcome<{ person: Person; state: PollState }>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can add someone.');
+    // No await from here on.
+    const name = validateName(input.name);
+    if (!name.ok) return fail(400, name.error);
+    const key = nameKey(name.value);
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
+    const people = this.people();
+    if (people.some((p) => p.key === key)) return fail(409, `${name.value} is here already.`);
+    if (people.length >= LIMITS.people) return fail(400, `This hub is full (${LIMITS.people} people).`);
+    let who = { cls: '', specs: [] as string[], roles: cleanPersonRoles(input.roles, poll.roles) };
+    if (poll.classes.length) {
+      const picked = validateClass(input.cls, input.specs, poll.classes);
+      if (!picked.ok) return fail(400, picked.error);
+      who = { ...picked.value, roles: rolesFor(picked.value.cls, picked.value.specs).filter((r) => poll.roles.includes(r)) };
+    }
+    let id = randomId();
+    while (this.kv.get(`p:${id}`)) id = randomId();
+    const now = Date.now();
+    const person: StoredPerson = {
+      id,
+      name: name.value,
+      key,
+      roles: who.roles,
+      cls: who.cls,
+      specs: who.specs,
+      spec: '',
+      note: cleanNote(input.note),
+      level60: typeof input.level60 === 'boolean' ? input.level60 : undefined,
+      marks: {},
+      tokens: [],
+      created: now,
+      updated: now,
+    };
+    this.kv.put(`p:${id}`, person);
+    this.bump();
+    this.touch();
+    return { ok: true, person: publicPerson(person), state: this.state()! };
+  }
+
   async save(personId: string, auth: Auth, input: SaveInput): Promise<Outcome<{ person: Person; version: number }>> {
     const tokenHash = auth.token ? await sha256(auth.token) : undefined;
     const isAdmin = await this.adminOk(auth.admin);

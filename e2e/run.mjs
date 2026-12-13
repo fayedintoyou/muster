@@ -1623,11 +1623,46 @@ try {
   });
   assert.equal(halSaves.status, 403, 'unlocking signs them out everywhere');
   assert.equal((await joinPoll({ name: 'Hal', claim: true })).status, 201, 'then they sign back in by name');
-  await halRow.locator('button:text("rename")').click();
-  await halRow.locator('.org-do input').fill('Halric');
-  await typeCheck(p1, 'organizer-rename');
-  await halRow.locator('.org-do button:text("rename")').click();
+  // The organizer changes what someone answered: their name, their specs, whether they're 60.
+  await halRow.locator('button:text("change")').click();
+  await halRow.locator('.org-change input[id^="org-name"]').fill('Halric');
+  await halRow.locator('.org-change button:text-is("fire")').click();
+  await halRow.locator('.org-change .check input').check();
+  await typeCheck(p1, 'organizer-change');
+  await shot(p1, '12-organizer-change-phone');
+  await halRow.locator('.org-change button:text("save")').click();
   await p1.locator('.org-name', { hasText: 'Halric' }).waitFor();
+  const halricRow = p1.locator('.org-people li', { hasText: 'Halric' });
+  assert.match(await halricRow.locator('.org-meta').innerText(), /frost.*fire/i, 'the second spec is saved, the main still first');
+  const afterChange = (await (await fetch(`${BASE}/api/polls/${pollId}`)).json()).people.find((x) => x.id === hal.person.id);
+  assert.equal(afterChange.level60, true, 'and they count as 60');
+  assert.equal(afterChange.note, '', 'what the organizer left alone stays as it was');
+  // And adds someone who hasn't answered, for them to take over later.
+  assert.equal(
+    (await joinPoll({ add: true, name: 'Sneak', cls: 'rogue', specs: ['combat'] })).status,
+    403,
+    'only organizers add people',
+  );
+  await p1.click('.org-add button:text("add someone")');
+  const addForm = p1.locator('.organizer > section .org-change');
+  await addForm.locator('input[id^="org-name"]').fill('Jun');
+  await addForm.locator('button:text("add")').click();
+  await addForm.locator('[aria-invalid="true"]').first().waitFor();
+  assert.equal(await p1.locator('.org-name', { hasText: 'Jun' }).count(), 0, 'a class and spec are asked for first');
+  await addForm.locator('button:text-is("priest")').click();
+  await addForm.locator('button:text-is("holy")').click();
+  await addForm.locator('button:text("add")').click();
+  const junRow = p1.locator('.org-people li', { hasText: 'Jun' });
+  await junRow.waitFor();
+  assert.match(await junRow.locator('.org-meta').innerText(), /levelling/, 'left unticked, they’re levelling');
+  assert.doesNotMatch(await junRow.locator('.org-meta').innerText(), /discord|password/, 'and no one holds the name yet');
+  const junTaken = await joinPoll({ name: 'jun', cls: 'priest', specs: ['holy'] });
+  assert.equal(junTaken.status, 409, 'the name is taken');
+  const junClaims = await joinPoll({ name: 'jun', claim: true });
+  assert.equal(junClaims.status, 201, 'until Jun signs in by name and takes it over');
+  const jun = await junClaims.json();
+  assert.equal(jun.person.cls, 'priest', 'with what the organizer set');
+  await fetch(`${BASE}/api/polls/${pollId}/people/${jun.person.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${jun.token}` } });
   // Closed: no one new, but people who've answered still sign in.
   await p1.click('.org-closed button:text("close to new people")');
   await p1.locator('.org-status').waitFor();

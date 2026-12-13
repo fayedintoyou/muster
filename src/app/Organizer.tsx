@@ -1,17 +1,17 @@
 import { useState } from 'react';
-import type { Person, PollState } from '../core/types';
+import type { Person, Poll, PollState } from '../core/types';
 import { LIMITS } from '../core/validate';
 import { plural } from '../core/format';
 import { api } from './api';
 import { navigate } from './App';
-import { ClassName } from './ClassPicker';
+import { ClassName, ClassPicker } from './ClassPicker';
 import { DiscordPanel } from './DiscordPanel';
 import { PollForm } from './PollForm';
 import { useCopied } from './copy';
 import { store } from './store';
 
 // The organizer's tab, for a browser holding the poll's private link or an officer signed in with
-// Discord: who's answered and who hasn't, helping someone who's locked out, renaming or removing people,
+// Discord: who's answered and who hasn't, helping someone who's locked out, adding, changing or removing people,
 // closing the poll to new answers, sharing, and changing the poll. Only the maker's link picks officers
 // and deletes the poll.
 
@@ -39,6 +39,7 @@ export function Organizer({
   const [title, setTitle] = useState(poll.title);
   const [savedTitle, setSavedTitle] = useState(false);
   const [copied, copy] = useCopied();
+  const [adding, setAdding] = useState(false);
   const quiet = people.filter((p) => Object.keys(p.marks).length === 0);
   const pollLink = `${location.origin}/e/${poll.id}`;
   const adminLink = `${pollLink}#admin=${admin}`;
@@ -128,6 +129,24 @@ export function Organizer({
         <h3 className="org-title" id="org-people">
           People
         </h3>
+        {adding ? (
+          <PersonForm
+            poll={poll}
+            submitLabel="add"
+            onCancel={() => setAdding(false)}
+            onSubmit={async (input) => {
+              onState((await api.addPerson(poll.id, admin, input)).state);
+              setAdding(false);
+            }}
+          />
+        ) : (
+          <p className="org-add">
+            <button type="button" className="button small" onClick={() => setAdding(true)}>
+              add someone
+            </button>
+            <span className="hint">For a raider who hasn’t answered. They take the name over when they sign in.</span>
+          </p>
+        )}
         {people.length === 0 ? (
           <p className="hint">Share the link to invite people.</p>
         ) : (
@@ -135,7 +154,7 @@ export function Organizer({
             {people.map((p) => (
               <OrgPerson
                 key={p.id}
-                pollId={poll.id}
+                poll={poll}
                 admin={admin}
                 person={p}
                 isMe={p.id === meId}
@@ -192,7 +211,7 @@ export function Organizer({
 }
 
 function OrgPerson({
-  pollId,
+  poll,
   admin,
   person: p,
   isMe,
@@ -201,7 +220,7 @@ function OrgPerson({
   onState,
   onRemove,
 }: {
-  pollId: string;
+  poll: Poll;
   admin: string;
   person: Person;
   isMe: boolean;
@@ -210,8 +229,8 @@ function OrgPerson({
   onState: (s: PollState) => void;
   onRemove: (id: string) => Promise<void>;
 }) {
-  const [doing, setDoing] = useState<'rename' | 'unlock' | 'remove' | null>(null);
-  const [name, setName] = useState(p.name);
+  const pollId = poll.id;
+  const [doing, setDoing] = useState<'change' | 'unlock' | 'remove' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // Your own lock you change under your times; unlocking yourself here would sign you out.
@@ -244,28 +263,14 @@ function OrgPerson({
         {p.discord && <span>discord</span>}
         {p.hasPassword && <span>password</span>}
       </span>
-      {doing === 'rename' ? (
-        <form
-          className="org-do"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(async () => onPerson((await api.save(pollId, p.id, { admin }, { name })).person));
-          }}
-        >
-          <input
-            aria-label={`New name for ${p.name}`}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={LIMITS.name}
-            autoFocus
-          />
-          <button type="submit" className="button small primary" disabled={busy || !name.trim()}>
-            rename
-          </button>
-          <button type="button" className="text-button" onClick={() => setDoing(null)}>
-            cancel
-          </button>
-        </form>
+      {doing === 'change' ? (
+        <PersonForm
+          poll={poll}
+          person={p}
+          submitLabel="save"
+          onCancel={() => setDoing(null)}
+          onSubmit={(input) => run(async () => onPerson((await api.save(pollId, p.id, { admin }, input)).person))}
+        />
       ) : doing === 'unlock' ? (
         <p className="org-do">
           Take off {p.name}’s {p.hasPassword && p.discord ? 'password and Discord link' : p.hasPassword ? 'password' : 'Discord link'}{' '}
@@ -297,12 +302,10 @@ function OrgPerson({
           <button
             type="button"
             className="text-button"
-            onClick={() => {
-              setName(p.name);
-              setDoing('rename');
-            }}
+            onClick={() => setDoing('change')}
+            aria-label={`change ${p.name}`}
           >
-            rename
+            change
           </button>
           {locked && (
             <button type="button" className="text-button" onClick={() => setDoing('unlock')}>
@@ -320,6 +323,101 @@ function OrgPerson({
         </p>
       )}
     </li>
+  );
+}
+
+type PersonInput = { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean };
+
+/**
+ * Someone's name, class, level and note, as an organizer sets them: for a new person, or over what one
+ * has answered. Changing someone sends only what changed, so an answer from before classes keeps saving.
+ */
+function PersonForm({
+  poll,
+  person,
+  submitLabel,
+  onSubmit,
+  onCancel,
+}: {
+  poll: Poll;
+  person?: Person;
+  submitLabel: string;
+  onSubmit: (input: PersonInput) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(person?.name ?? '');
+  const [cls, setCls] = useState(person?.cls ?? '');
+  const [specs, setSpecs] = useState<string[]>(person?.specs ?? []);
+  const [level60, setLevel60] = useState(person?.level60 === true);
+  const [note, setNote] = useState(person?.note ?? '');
+  const [missing, setMissing] = useState<'class' | 'spec' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const id = person?.id ?? 'new';
+  const picked = cls !== (person?.cls ?? '') || specs.join('/') !== (person?.specs ?? []).join('/');
+
+  return (
+    <form
+      className="org-change"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim()) return;
+        if (poll.classes.length && (picked || !person)) {
+          const gap = !cls ? 'class' : specs.length === 0 ? 'spec' : null;
+          setMissing(gap);
+          if (gap) return;
+        }
+        const input: PersonInput = { name };
+        if (poll.classes.length && (picked || !person)) Object.assign(input, { cls, specs });
+        if (level60 !== (person?.level60 === true) || !person) input.level60 = level60;
+        if (note !== (person?.note ?? '')) input.note = note;
+        setBusy(true);
+        setError('');
+        onSubmit(input)
+          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+          .finally(() => setBusy(false));
+      }}
+    >
+      <div className="field">
+        <label htmlFor={`org-name-${id}`}>Character name</label>
+        <input id={`org-name-${id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={LIMITS.name} autoComplete="off" autoFocus />
+      </div>
+      {poll.classes.length > 0 && (
+        <ClassPicker
+          classes={poll.classes}
+          cls={cls}
+          specs={specs}
+          idPrefix={`org-${id}`}
+          missing={missing && (missing === 'class' ? (cls ? null : 'class') : specs.length ? null : 'spec')}
+          onChange={(c, s) => {
+            setCls(c);
+            setSpecs(s);
+          }}
+        />
+      )}
+      <label className="check">
+        <input type="checkbox" checked={level60} onChange={(e) => setLevel60(e.target.checked)} />
+        <span>level 60</span>
+      </label>
+      <div className="field">
+        <label htmlFor={`org-note-${id}`}>Note</label>
+        <textarea id={`org-note-${id}`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={LIMITS.note} rows={2} />
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="team-actions">
+        <button type="submit" className="button small primary" disabled={busy || !name.trim()}>
+          {busy ? 'saving…' : submitLabel}
+        </button>
+        <button type="button" className="text-button" onClick={onCancel}>
+          cancel
+        </button>
+      </div>
+    </form>
   );
 }
 

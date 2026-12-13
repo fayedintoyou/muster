@@ -111,6 +111,18 @@ export const api = {
       body: JSON.stringify(input),
     });
   },
+  /** An organizer adds someone who hasn't answered, for them to claim later. */
+  addPerson(
+    id: string,
+    admin: string,
+    input: { name: string; roles?: string[]; cls?: string; specs?: string[]; note?: string; level60?: boolean },
+  ) {
+    return call<{ person: Person; state: PollState }>(`/api/polls/${id}/people`, {
+      method: 'POST',
+      admin,
+      body: JSON.stringify({ ...input, add: true }),
+    });
+  },
   save(
     id: string,
     personId: string,
