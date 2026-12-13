@@ -302,7 +302,7 @@ function TeamCard({
         {admin && (
           <div className="team-actions">
             <button type="button" className="button small" onClick={() => setEditing(true)}>
-              change team
+              edit team
             </button>
             <button type="button" className="button small" onClick={() => setAddingSub((a) => !a)}>
               {addingSub ? 'cancel sub-group' : '+ sub-group'}

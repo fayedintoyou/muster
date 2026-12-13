@@ -249,6 +249,11 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     if (method !== 'POST') return error(405, 'Method not allowed.');
     const body = await readJson(request);
     if (body instanceof Response) return body;
+    // An organizer adding someone else: no one is signed in as them, and no Discord account is linked.
+    if (body.add === true) {
+      const added = await poll.addPerson(auth(request).admin, body);
+      return added.ok ? json({ person: added.person, state: added.state }, 201) : fromFailure(added);
+    }
     // Signed in with Discord (via ticket or app-wide session): automatically links their Discord account.
     let discord: { id: string; name: string } | undefined;
     if (typeof body.discordTicket === 'string') {

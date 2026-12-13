@@ -776,7 +776,7 @@ try {
   await p2.locator('.team[aria-label="Thursday 10"]').waitFor();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is default once a team raid is locked');
   await p2.click('.tabs button:text("teams")');
-  assert.equal(await p2.locator('.team button:text("change team")').count(), 0, 'only the maker changes teams');
+  assert.equal(await p2.locator('.team button:text("edit team")').count(), 0, 'only the maker changes teams');
   await shot(p2, '06d-teams-desk');
   // Clicking a linked raid pill on Teams jumps straight to Raids.
   await p2.locator('.team[aria-label="Thursday 10"] .team-event-pill').click();
@@ -1014,7 +1014,7 @@ try {
 
   // ---- Team only: the maker closes Thursday 10, and Faye, not on it, comes off ----
   await p1.click('.tabs button:text("teams")');
-  await t10Maker.locator('button:text("change team")').click();
+  await t10Maker.locator('button:text("edit team")').click();
   await p1.locator('.team-form label.check', { hasText: 'Team only' }).locator('input').check();
   await p1.click('.team-form button:text("save the team")');
   await t10Maker.locator('.team-only').waitFor();
@@ -1026,7 +1026,7 @@ try {
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06i-team-only-phone');
   await p1.click('.tabs button:text("teams")');
-  await t10Maker.locator('button:text("change team")').click();
+  await t10Maker.locator('button:text("edit team")').click();
   await p1.locator('.team-form label.check', { hasText: 'Team only' }).locator('input').uncheck();
   await p1.click('.team-form button:text("save the team")');
   await goTab(p1, 'raids');
@@ -1623,11 +1623,56 @@ try {
   });
   assert.equal(halSaves.status, 403, 'unlocking signs them out everywhere');
   assert.equal((await joinPoll({ name: 'Hal', claim: true })).status, 201, 'then they sign back in by name');
-  await halRow.locator('button:text("rename")').click();
-  await halRow.locator('.org-do input').fill('Halric');
-  await typeCheck(p1, 'organizer-rename');
-  await halRow.locator('.org-do button:text("rename")').click();
+  // The organizer changes what someone answered: their name, their specs, whether they're 60.
+  await halRow.locator('button:text("edit")').click();
+  await halRow.locator('.org-change input[id^="org-name"]').fill('Halric');
+  await halRow.locator('.org-change button:text-is("fire")').click();
+  await halRow.locator('.org-change .check input').check();
+  await typeCheck(p1, 'organizer-change');
+  await shot(p1, '12-organizer-change-phone');
+  await halRow.locator('.org-change button:text("save")').click();
   await p1.locator('.org-name', { hasText: 'Halric' }).waitFor();
+  const halricRow = p1.locator('.org-people li', { hasText: 'Halric' });
+  assert.match(await halricRow.locator('.org-meta').innerText(), /frost.*fire/i, 'the second spec is saved, the main still first');
+  const afterChange = (await (await fetch(`${BASE}/api/polls/${pollId}`)).json()).people.find((x) => x.id === hal.person.id);
+  assert.equal(afterChange.level60, true, 'and they count as 60');
+  assert.equal(afterChange.note, '', 'what the organizer left alone stays as it was');
+  // A name someone else has is refused in the form, and cancelling leaves nothing behind on the row.
+  const beforeRefusal = errors.length;
+  await halricRow.locator('button:text("edit")').click();
+  await halricRow.locator('.org-change input[id^="org-name"]').fill('Bo');
+  await halricRow.locator('.org-change button:text("save")').click();
+  await halricRow.locator('.org-change .error').waitFor();
+  errors.splice(beforeRefusal); // Chrome logs the refused request; that one is meant.
+  await halricRow.locator('.org-change button:text("cancel")').click();
+  await halricRow.locator('.org-person-actions').waitFor();
+  assert.equal(await halricRow.locator('.error').count(), 0, 'the refusal goes with the form');
+  // And adds someone who hasn't answered, for them to take over later.
+  assert.equal(
+    (await joinPoll({ add: true, name: 'Sneak', cls: 'rogue', specs: ['combat'] })).status,
+    403,
+    'only organizers add people',
+  );
+  await p1.click('.org-add button:text("add someone")');
+  const addForm = p1.locator('.organizer > section .org-change');
+  await addForm.locator('input[id^="org-name"]').fill('Jun');
+  await addForm.locator('button:text("add")').click();
+  await addForm.locator('[aria-invalid="true"]').first().waitFor();
+  assert.equal(await p1.locator('.org-name', { hasText: 'Jun' }).count(), 0, 'a class and spec are asked for first');
+  await addForm.locator('button:text-is("priest")').click();
+  await addForm.locator('button:text-is("holy")').click();
+  await addForm.locator('button:text("add")').click();
+  const junRow = p1.locator('.org-people li', { hasText: 'Jun' });
+  await junRow.waitFor();
+  assert.match(await junRow.locator('.org-meta').innerText(), /levelling/, 'left unticked, they’re levelling');
+  assert.doesNotMatch(await junRow.locator('.org-meta').innerText(), /discord|password/, 'and no one holds the name yet');
+  const junTaken = await joinPoll({ name: 'jun', cls: 'priest', specs: ['holy'] });
+  assert.equal(junTaken.status, 409, 'the name is taken');
+  const junClaims = await joinPoll({ name: 'jun', claim: true });
+  assert.equal(junClaims.status, 201, 'until Jun signs in by name and takes it over');
+  const jun = await junClaims.json();
+  assert.equal(jun.person.cls, 'priest', 'with what the organizer set');
+  await fetch(`${BASE}/api/polls/${pollId}/people/${jun.person.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${jun.token}` } });
   // Closed: no one new, but people who've answered still sign in.
   await p1.click('.org-closed button:text("close to new people")');
   await p1.locator('.org-status').waitFor();
@@ -1635,6 +1680,19 @@ try {
   assert.equal(ivy.status, 403, 'a closed poll takes no new answers');
   assert.equal((await ivy.json()).closed, true);
   assert.equal((await joinPoll({ name: 'Halric', claim: true })).status, 201, 'but someone who answered can still sign in');
+  // The organizer still adds someone, who then takes the name over though the hub is closed.
+  await p1.click('.org-add button:text("add someone")');
+  const lateForm = p1.locator('.organizer > section .org-change');
+  await lateForm.locator('input[id^="org-name"]').fill('Kit');
+  await lateForm.locator('button:text-is("rogue")').click();
+  await lateForm.locator('button:text-is("combat")').click();
+  await lateForm.locator('.check input').check();
+  await lateForm.locator('button:text("add")').click();
+  await p1.locator('.org-people li', { hasText: 'Kit' }).waitFor();
+  const kit = await (await joinPoll({ name: 'Kit', claim: true })).json();
+  assert.equal(kit.person.level60, true, 'Kit claims the name on the closed hub, 60 as the organizer said');
+  await fetch(`${BASE}/api/polls/${pollId}/people/${kit.person.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${kit.token}` } });
+  await p1.locator('.org-people li', { hasText: 'Kit' }).waitFor({ state: 'detached', timeout: 30000 });
   await shot(p1, '12-organizer-phone');
   await p1.click('.org-closed button:text("open to new people")');
   await p1.locator('.org-closed button:text("close to new people")').waitFor();

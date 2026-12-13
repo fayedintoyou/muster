@@ -1179,6 +1179,9 @@ button.row-head:hover { color: var(--lamp); }
 .org-do { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.4rem 0 0; font-size: var(--text-m); }
 .org-do input { flex: 1 1 10rem; min-width: 0; }
 .org-people .error { grid-column: 1 / -1; margin: 0.3rem 0 0; }
+.org-change { grid-column: 1 / -1; margin: 0.6rem 0 0.4rem; max-width: 34rem; }
+.org-add { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 0.9rem; margin: 0 0 0.5rem; }
+.org-add .hint { margin: 0; }
 .org-steps { margin: 0.6rem 0 0; padding-left: 1.25rem; display: grid; gap: 0.9rem; }
 .org-steps li { padding-left: 0.25rem; }
 .org-steps .button.discord { display: inline-flex; gap: 0.5rem; align-items: center; text-decoration: none; }

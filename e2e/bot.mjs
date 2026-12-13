@@ -310,6 +310,8 @@ try {
   const edited = await waitFor('the card edited for Bo', (m) => m.method === 'PATCH' && m.path === `channels/${CHANNEL}/messages/${teamMessage}` && embedText(m).includes('Bo'), mark);
   assert.match(embedText(edited), /Bo · priest \(30m late\)/, 'the card shows Bo, late');
 
+  // Someone the organizer added, who has never opened the page, is there to claim too.
+  const pim = await api('POST', `/api/polls/${pollId}/people`, { add: true, name: 'Pim', cls: 'mage', specs: ['frost'] }, adminHeaders);
   const stranger = await press(STRANGER, button('in'), { nick: 'Dee' });
   assert.equal(stranger.body.data.flags, 64);
   assert.match(stranger.body.data.content, /doesn’t know your Discord account/, 'someone not linked is offered claim or join');
@@ -317,6 +319,8 @@ try {
   const claimMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('c:'));
   const joinMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
   assert.ok(claimMenu && joinMenu, 'shows both claim-existing-name and pick-class menus');
+  assert.ok(claimMenu.options.some((o) => o.value === pim.person.id), 'with the person the organizer added among the names');
+  await api('DELETE', `/api/polls/${pollId}/people/${pim.person.id}`, undefined, adminHeaders);
   assert.equal(strangerControls.find((c) => c.url)?.url, `${BASE}/e/${pollId}?raid=${team.id}&night=${tomorrow}`);
   // Walk-up claim: someone already on the poll links their Discord account and signs up right in Discord.
   mark = sent.length;
