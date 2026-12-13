@@ -1,16 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTH_HOLD_MS,
+  CARD_CAP,
+  CARD_WORST,
+  DELIVERY_NOTE_MS,
   DM_CALLS,
+  DM_RESERVE,
   MAX_TRIES,
   SUBREQUEST_CAP,
   SUBREQUEST_LIMIT,
+  aboutOldNight,
   backoff,
+  cardFits,
   classify,
   dmRoom,
   dmWorstCost,
   fromOutbox,
   holdFor,
   inOrder,
+  noteFresh,
   noticeKey,
   queueWake,
   retryAfterMs,
@@ -62,6 +70,38 @@ describe('the subrequest budget', () => {
   });
 });
 
+describe('the budget split between cards and messages', () => {
+  it('leaves the messages their reserve however much the cards did', () => {
+    expect(CARD_CAP + DM_RESERVE).toBe(SUBREQUEST_CAP);
+    expect(dmRoom(CARD_CAP, 0)).toBeGreaterThanOrEqual(DM_RESERVE);
+    expect(dmRoom(CARD_CAP, 0)).toBeGreaterThanOrEqual(dmWorstCost(true));
+  });
+  it('fits a night’s worst case in a fresh run, so a run always makes progress', () => {
+    expect(cardFits(1, CARD_WORST)).toBe(true);
+    expect(cardFits(0, CARD_WORST)).toBe(true);
+  });
+  it('lets work start only while its worst case fits', () => {
+    expect(cardFits(CARD_CAP - 2, 2)).toBe(true);
+    expect(cardFits(CARD_CAP - 1, 2)).toBe(false);
+    expect(cardFits(CARD_CAP, 2)).toBe(false);
+  });
+  it('finishes 55 card edits over a few runs, none over the cap', () => {
+    let left = 55;
+    let runs = 0;
+    while (left > 0) {
+      let used = 1; // the emojis
+      while (left > 0 && cardFits(used, 2)) {
+        used += 1;
+        left -= 1;
+      }
+      expect(used).toBeLessThanOrEqual(CARD_CAP);
+      runs += 1;
+      expect(runs).toBeLessThan(10);
+    }
+    expect(runs).toBe(2);
+  });
+});
+
 describe('what an error means for a row', () => {
   it('skips for good a person who doesn’t take messages, whatever the status', () => {
     expect(classify({ status: 403, code: 50007 })).toBe('drop');
@@ -80,10 +120,15 @@ describe('what an error means for a row', () => {
     expect(classify({ status: 403, code: 50013 })).toBe('drop-and-note');
     expect(classify({ status: 404, code: 10003 })).toBe('drop-and-note');
     expect(classify({ status: 400 })).toBe('drop-and-note');
-    expect(classify({ status: 401 })).toBe('drop-and-note');
+  });
+  it('halts on a 401, which is no row’s fault and would fail every call the same way', () => {
+    expect(classify({ status: 401 })).toBe('halt');
+    expect(classify({ status: 401, code: 0 })).toBe('halt');
+    expect(AUTH_HOLD_MS).toBeGreaterThanOrEqual(60_000);
   });
   it('backs off, then gives up after a few tries', () => {
-    expect([1, 2, 3, 4].map(backoff)).toEqual([5_000, 20_000, 80_000, 320_000]);
+    expect([1, 2, 3, 4].map((tries) => backoff(tries))).toEqual([5_000, 20_000, 80_000, 320_000]);
+    expect(backoff(4, 100)).toBe(3_200);
     expect(MAX_TRIES).toBe(5);
   });
 });
@@ -164,5 +209,31 @@ describe('the old outbox', () => {
     expect(fromOutbox([{ user: 1, text: 'x' }, null, { user: '', text: 'x' }, { user: '3', text: 'ok' }], 'c', 0).map(([, r]) => r.user)).toEqual(['3']);
     expect(fromOutbox(undefined, 'c', 0)).toEqual([]);
     expect(fromOutbox({ user: '1', text: 'x' }, 'c', 0)).toEqual([]);
+  });
+});
+
+describe('messages about a night that has changed', () => {
+  const nudge = { kind: 'nudge' as const, until: 1000 };
+  const seat = { kind: 'seat' as const, until: 2000 };
+  it('stay while the night is as it was', () => {
+    expect(aboutOldNight(nudge, { off: false, start: 1000, end: 2000 })).toBe(false);
+    expect(aboutOldNight(seat, { off: false, start: 1000, end: 2000 })).toBe(false);
+  });
+  it('go when the night is gone, called off, or starts or ends at another time', () => {
+    expect(aboutOldNight(nudge, undefined)).toBe(true);
+    expect(aboutOldNight(nudge, { off: true, start: 1000, end: 2000 })).toBe(true);
+    expect(aboutOldNight(nudge, { off: false, start: 1500, end: 2500 })).toBe(true);
+    expect(aboutOldNight(seat, { off: false, start: 1000, end: 2500 })).toBe(true);
+    expect(aboutOldNight({ kind: 'bench', until: 2000 }, undefined)).toBe(true);
+  });
+  it('never takes back a message that isn’t about one night', () => {
+    expect(aboutOldNight({ kind: 'old', until: 5 }, undefined)).toBe(false);
+  });
+});
+
+describe('the note about an undelivered message', () => {
+  it('is shown for a day', () => {
+    expect(noteFresh(1000, 1000 + DELIVERY_NOTE_MS - 1)).toBe(true);
+    expect(noteFresh(1000, 1000 + DELIVERY_NOTE_MS)).toBe(false);
   });
 });

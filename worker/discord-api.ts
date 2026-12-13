@@ -24,10 +24,18 @@ export class DiscordError extends Error {
   }
 }
 
-/** Counts the fetches one alarm makes, since the Workers Free plan allows 50 in an invocation. */
+/**
+ * Counts the fetches one alarm makes, since the Workers Free plan allows 50 in an invocation. Every Discord
+ * call of one run takes this one meter. `run` names the run: it goes out as the `x-muster-run` header, which
+ * Discord ignores, so the end-to-end run's stand-in can tell which calls belong to one alarm.
+ */
 export interface Meter {
   n: number;
+  run?: string;
 }
+
+/** The connection changed (Discord was disconnected or reconnected) while a call waited: nothing more is written or sent. */
+export class Abandoned extends Error {}
 
 /** Where the bot keeps the channel it opened to each person, so the next message to them costs one call. */
 export interface DmChannels {
@@ -40,7 +48,7 @@ export function botReady(env: Env): boolean {
   return Boolean(env.DISCORD_BOT_TOKEN);
 }
 
-async function call<T>(env: Env, method: string, path: string, body?: unknown, retry = true, meter?: Meter): Promise<T> {
+async function call<T>(env: Env, method: string, path: string, body?: unknown, retry = true, meter?: Meter, read = true): Promise<T> {
   const url = new URL(`/api/v10/${path}`, env.DISCORD_ORIGIN);
   if (meter) meter.n++;
   const response = await fetch(url, {
@@ -49,6 +57,7 @@ async function call<T>(env: Env, method: string, path: string, body?: unknown, r
       authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
       'content-type': 'application/json',
       'user-agent': 'DiscordBot (https://muster.fayelore.com, 1)',
+      ...(meter?.run ? { 'x-muster-run': meter.run } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -57,7 +66,7 @@ async function call<T>(env: Env, method: string, path: string, body?: unknown, r
     const retryAfter = response.status === 429 ? retryAfterMs(detail, response.headers.get('retry-after')) : undefined;
     if (response.status === 429 && retry) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, Math.max(200, retryAfter ?? 1_000))));
-      return call(env, method, path, body, false, meter);
+      return call(env, method, path, body, false, meter, read);
     }
     throw new DiscordError(
       response.status,
@@ -65,6 +74,11 @@ async function call<T>(env: Env, method: string, path: string, body?: unknown, r
       typeof detail.code === 'number' ? detail.code : undefined,
       retryAfter,
     );
+  }
+  // A caller that doesn't need the answer isn't kept waiting for it to be read.
+  if (!read) {
+    void response.body?.cancel();
+    return undefined as T;
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
@@ -82,21 +96,27 @@ export const discord = {
   /**
    * A private message: one call to a person whose channel is cached, two to open it first. A cached channel
    * Discord no longer knows (10003) is forgotten and opened afresh once. A 429 isn't waited out here: it
-   * comes back as an error for the queue to hold on.
+   * comes back as an error for the queue to hold on. `proceed` says whether the connection is still the one
+   * the caller began under; it is asked after each wait on Discord and before anything is written or sent,
+   * and when it says no the call stops with `Abandoned`. The message's own POST doesn't read Discord's reply,
+   * so the caller can mark it delivered the moment Discord has taken it.
    */
-  async dm(env: Env, user: string, message: DiscordMessage, channels: DmChannels, meter?: Meter) {
+  async dm(env: Env, user: string, message: DiscordMessage, channels: DmChannels, proceed: () => boolean, meter?: Meter): Promise<void> {
     const cached = channels.get(user);
     if (cached) {
       try {
-        return await call<{ id: string }>(env, 'POST', `channels/${cached}/messages`, message, false, meter);
+        await call<void>(env, 'POST', `channels/${cached}/messages`, message, false, meter, false);
+        return;
       } catch (e) {
         if (!(e instanceof DiscordError && e.code === 10003)) throw e;
+        if (!proceed()) throw new Abandoned();
         channels.delete(user);
       }
     }
     const opened = await call<{ id: string }>(env, 'POST', 'users/@me/channels', { recipient_id: user }, false, meter);
+    if (!proceed()) throw new Abandoned();
     channels.set(user, opened.id);
-    return call<{ id: string }>(env, 'POST', `channels/${opened.id}/messages`, message, false, meter);
+    await call<void>(env, 'POST', `channels/${opened.id}/messages`, message, false, meter, false);
   },
   channel(env: Env, channel: string) {
     return call<{ id: string; name?: string; guild_id?: string }>(env, 'GET', `channels/${channel}`);
@@ -111,7 +131,7 @@ export const discord = {
     return call<{ id: string; name?: string; type: number; position?: number }[]>(env, 'GET', `guilds/${guild}/channels`);
   },
   /** Custom Application Emojis named `muster_<class|role>`, cached per Worker isolate. */
-  async emojis(env: Env, meter?: Meter): Promise<EmojiMap> {
+  async emojis(env: Env, meter?: Meter, refused = false): Promise<EmojiMap> {
     if (!botReady(env) || !env.DISCORD_CLIENT_ID) return {};
     const now = Date.now();
     if (
@@ -137,7 +157,10 @@ export const discord = {
       }
       cachedEmojis = { app: env.DISCORD_CLIENT_ID, origin: env.DISCORD_ORIGIN, at: now, map };
       return map;
-    } catch {
+    } catch (e) {
+      // A caller that asks (`refused`) hears of a refused token, since it must stop; any other trouble, and a
+      // refusal nobody asked about, just means no custom emojis.
+      if (refused && e instanceof DiscordError && e.status === 401) throw e;
       return {};
     }
   },
