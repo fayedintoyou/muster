@@ -79,8 +79,11 @@ export type Press =
   | 'main'
   | 'note';
 
-export function customId(poll: string, owner: string, night: string, press: Press): string {
-  return `m:${poll}:${owner}:${night}:${press}`;
+/** Which family of custom ids a button belongs to: 'm' presses update a night's card, 'b' presses update the board's private panel. */
+export type IdPrefix = 'm' | 'b';
+
+export function customId(poll: string, owner: string, night: string, press: Press, prefix: IdPrefix = 'm'): string {
+  return `${prefix}:${poll}:${owner}:${night}:${press}`;
 }
 
 export function parseCustomId(id: string): { poll: string; owner: string; night: string; press: Press } | null {
@@ -405,6 +408,7 @@ export function specAsk(
   cls: string,
   current: string[] | undefined,
   emojis?: EmojiMap,
+  prefix: IdPrefix = 'm',
 ): DiscordMessage {
   return {
     flags: EPHEMERAL,
@@ -422,10 +426,10 @@ export function specAsk(
               style: current?.length === 1 && current[0] === spec ? STYLE.success : STYLE.primary,
               label: roles.length ? `${spec} (${roles.join('/')})` : spec,
               ...(emoji ? { emoji } : {}),
-              custom_id: customId(poll, owner, night, `spec${i}`),
+              custom_id: customId(poll, owner, night, `spec${i}`, prefix),
             };
           }),
-          { type: BUTTON, style: current?.length ? STYLE.secondary : STYLE.success, label: 'my usual', custom_id: customId(poll, owner, night, 'usual') },
+          { type: BUTTON, style: current?.length ? STYLE.secondary : STYLE.success, label: 'my usual', custom_id: customId(poll, owner, night, 'usual', prefix) },
         ],
       },
     ],
@@ -433,7 +437,15 @@ export function specAsk(
 }
 
 /** "Which character?": their alts and their main. */
-export function altAsk(poll: string, owner: string, night: string, main: string, alts: Alt[], current: string | undefined): DiscordMessage {
+export function altAsk(
+  poll: string,
+  owner: string,
+  night: string,
+  main: string,
+  alts: Alt[],
+  current: string | undefined,
+  prefix: IdPrefix = 'm',
+): DiscordMessage {
   return {
     flags: EPHEMERAL,
     content: 'Which character this night?',
@@ -445,9 +457,9 @@ export function altAsk(poll: string, owner: string, night: string, main: string,
             type: BUTTON,
             style: current === a.id ? STYLE.success : STYLE.primary,
             label: `${a.name} · ${a.cls || 'alt'}`.slice(0, 80),
-            custom_id: customId(poll, owner, night, `alt${a.id}`),
+            custom_id: customId(poll, owner, night, `alt${a.id}`, prefix),
           })),
-          { type: BUTTON, style: current ? STYLE.secondary : STYLE.success, label: `${main} (main)`.slice(0, 80), custom_id: customId(poll, owner, night, 'main') },
+          { type: BUTTON, style: current ? STYLE.secondary : STYLE.success, label: `${main} (main)`.slice(0, 80), custom_id: customId(poll, owner, night, 'main', prefix) },
         ],
       },
     ],
@@ -455,9 +467,9 @@ export function altAsk(poll: string, owner: string, night: string, main: string,
 }
 
 /** Discord modal (type 9) for an optional short note on a night's sign-up. */
-export function noteModal(poll: string, owner: string, night: string, current?: string): object {
+export function noteModal(poll: string, owner: string, night: string, current?: string, prefix: IdPrefix = 'm'): object {
   return {
-    custom_id: customId(poll, owner, night, 'note'),
+    custom_id: customId(poll, owner, night, 'note', prefix),
     title: 'Sign-up note',
     components: [
       {
@@ -480,7 +492,7 @@ export function noteModal(poll: string, owner: string, night: string, current?: 
 }
 
 /** "How late?", for whoever pressed late: their own, ephemeral, row of steps. */
-export function lateAsk(poll: string, owner: string, night: string): DiscordMessage {
+export function lateAsk(poll: string, owner: string, night: string, prefix: IdPrefix = 'm'): DiscordMessage {
   return {
     flags: EPHEMERAL,
     content: 'How late will you be?',
@@ -491,7 +503,7 @@ export function lateAsk(poll: string, owner: string, night: string): DiscordMess
           type: BUTTON,
           style: STYLE.primary,
           label: m < 60 ? `${m} min` : m === 60 ? '1 hour' : `${m / 60} hours`,
-          custom_id: customId(poll, owner, night, `late${m}`),
+          custom_id: customId(poll, owner, night, `late${m}`, prefix),
         })),
       },
     ],
