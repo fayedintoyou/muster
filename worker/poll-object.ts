@@ -47,7 +47,8 @@ import {
   raidCard,
   specAsk,
 } from '../src/core/card';
-import { DiscordError, discord, botReady } from './discord-api';
+import { DiscordError, type DmChannels, type Meter, discord, botReady } from './discord-api';
+import { MAX_TRIES as MAX_SEND_TRIES, type Notice, backoff, classify, dmRoom, dmWorstCost, fromOutbox, holdFor, inOrder, noticeKey, queueWake, stale } from '../src/core/outbox';
 
 // One object per poll. Its storage holds the poll ('poll'), the admin token's hash ('admin'), a version
 // that every change bumps ('version'), and one record per person ('p:<id>'). Each raid night keeps its
@@ -1206,6 +1207,42 @@ export class PollObject extends DurableObject<Env> {
     void this.ctx.storage.setAlarm(at);
   }
 
+  /**
+   * Counts every change to how the bot is connected: connecting, saving settings, disconnecting. An alarm
+   * remembers the number it started under and stops writing once it changes. Never reset, so an old number
+   * can't come round again.
+   */
+  private gen(): number {
+    return this.kv.get<number>('bot-gen') ?? 0;
+  }
+
+  private bumpGen(): void {
+    this.kv.put('bot-gen', this.gen() + 1);
+  }
+
+  /** The DM channels the bot has opened, by Discord user id. */
+  private dmChannels(): DmChannels {
+    return {
+      get: (user) => this.kv.get<string>(`dm:${user}`),
+      set: (user, channel) => this.kv.put(`dm:${user}`, channel),
+      delete: (user) => this.kv.delete(`dm:${user}`),
+    };
+  }
+
+  /**
+   * Queues a private message, in the same step (no await) as the change that causes it. The same notice
+   * twice is one row; for a seat or bench notice a newer text replaces an older unsent one.
+   */
+  private enqueue(kind: Notice['kind'], night: string, user: string, text: string, until: number): void {
+    const link = this.bot();
+    if (!link) return;
+    const key = noticeKey(kind, night, user);
+    const old = this.kv.get<Notice>(key);
+    if (old && old.kind === kind && old.text === text) return;
+    const now = Date.now();
+    this.kv.put(key, { user, text, kind, channel: link.channel, until, at: now, tries: 0, notBefore: 0 } satisfies Notice);
+  }
+
   private discordIdOf(personId: string): string | undefined {
     return this.kv.get<StoredPerson>(`p:${personId}`)?.discord?.id;
   }
@@ -1237,8 +1274,14 @@ export class PollObject extends DurableObject<Env> {
     }
     this.kv.delete('bot-code');
     const before = this.bot();
-    // Moving to another channel starts its posts afresh there; the old channel's cards are left as they are.
-    if (before && before.channel !== where.channel) for (const [k] of this.kv.list({ prefix: 'c:' })) this.kv.delete(k);
+    // Moving to another channel starts its posts afresh there; the old channel's cards are left as they are,
+    // and what was queued for people about them is dropped, not sent late.
+    if (before && before.channel !== where.channel) {
+      for (const [k] of this.kv.list({ prefix: 'c:' })) this.kv.delete(k);
+      for (const [k] of this.kv.list({ prefix: 'q:' })) this.kv.delete(k);
+      this.kv.delete('bot-dm-hold');
+    }
+    this.bumpGen();
     this.kv.put('bot', { ...where, at: Date.now(), settings: withKnownBoards(before?.settings ?? DEFAULT_SETTINGS, where.channel) } satisfies BotLink);
     this.kv.put('bot-origin', origin);
     this.kv.delete('bot-error');
@@ -1262,6 +1305,7 @@ export class PollObject extends DurableObject<Env> {
     if (!checked.ok) return fail(400, checked.error);
     const next = { ...link, settings: checked.value };
     this.kv.put('bot', next);
+    this.bumpGen();
     this.bump();
     // A shorter lead may mean posts are due now.
     this.wake(Date.now());
@@ -1271,8 +1315,9 @@ export class PollObject extends DurableObject<Env> {
   async botDisconnect(admin: string | undefined): Promise<Outcome<{ guild: string | null }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can disconnect Discord.');
     const guild = this.bot()?.guild ?? null;
-    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now']) this.kv.delete(k);
-    for (const [k] of this.kv.list({ prefix: 'c:' })) this.kv.delete(k);
+    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-dm-hold']) this.kv.delete(k);
+    for (const prefix of ['c:', 'q:', 'dm:']) for (const [k] of this.kv.list({ prefix })) this.kv.delete(k);
+    this.bumpGen();
     this.bump();
     return { ok: true, guild };
   }
@@ -1587,15 +1632,22 @@ export class PollObject extends DurableObject<Env> {
    * card that exists is never posted again.
    */
   async alarm(): Promise<void> {
+    if (!this.bot() || !this.poll() || !botReady(this.env)) return;
+    const env = this.env;
+    // Everything this run does is counted: the Workers Free plan stops an invocation at 50 fetches.
+    const meter: Meter = { n: 0 };
+    const emojis = await discord.emojis(env, meter);
+    // The link, the generation and what the run takes off its lists are read together, with no await between.
     const link = this.bot();
     const poll = this.poll();
-    if (!link || !poll || !botReady(this.env)) return;
-    const env = this.env;
-    const emojis = await discord.emojis(env);
+    if (!link || !poll) return;
+    const gen = this.gen();
+    this.moveOldOutbox(link.channel);
     const now = Date.now();
     const dirty = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
     this.kv.delete('bot-dirty');
-    const postNow = (this.kv.get<number>('bot-post-now') ?? 0) > now;
+    const postNowAt = this.kv.get<number>('bot-post-now') ?? 0;
+    const postNow = postNowAt > now;
     this.kv.delete('bot-post-now');
     const postOwners = new Set(this.kv.get<string[]>('bot-post-owners') ?? []);
     this.kv.delete('bot-post-owners');
@@ -1608,17 +1660,34 @@ export class PollObject extends DurableObject<Env> {
     const seen = new Set<string>();
     const activeOwners = new Set<string>();
     const title = (r: RaidOf, night: RaidNight) => cardTitle({ poll, team: r.seats, night });
-    // Each wait on Discord lets other changes in. If Discord was disconnected or moved to another channel
-    // meanwhile, this run stops without writing: the new link has its own alarm.
-    const live = () => this.bot()?.channel === link.channel;
+    // Each wait on Discord lets other changes in. `live` is whether the connection is still the one this
+    // run began under: same channel and no connect, settings save or disconnect since. Anything this run
+    // decides from its copy of the settings is checked with it first, and a run that finds it false stops.
+    // `here` is weaker: a record of something already sent (a card posted, a reminder made, a message
+    // delivered) is still written after a settings save, or the next run would send it again, but not
+    // after a disconnect or a move to another channel.
+    const here = () => this.bot()?.channel === link.channel;
+    const live = () => here() && this.gen() === gen;
     const put = (key: string, record: CardRecord) => {
-      if (!live()) throw new Unlinked();
+      if (!here()) throw new Unlinked();
       this.kv.put(`c:${key}`, record);
+    };
+    // Stopped by a change to the connection: what this run took off the lists and didn't do goes back,
+    // so the next alarm does it.
+    const giveBack = () => {
+      if (!this.bot()) return;
+      const dirtyNow = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
+      for (const k of [...dirty, ...failed]) dirtyNow.add(k);
+      this.kv.put('bot-dirty', [...dirtyNow]);
+      if (postNow && !this.kv.get('bot-post-now')) this.kv.put('bot-post-now', postNowAt);
+      if (postOwners.size) this.kv.put('bot-post-owners', [...new Set([...(this.kv.get<string[]>('bot-post-owners') ?? []), ...postOwners])]);
+      this.wake(Date.now() + 500);
     };
     // One card's trouble doesn't hold up the others: it's noted, and its edit is tried again later.
     const failed = new Set<string>();
     let problem: unknown = null;
     const attempt = async (key: string, record: CardRecord | undefined, work: () => Promise<void>) => {
+      if (!live()) throw new Unlinked();
       try {
         await work();
       } catch (e) {
@@ -1666,21 +1735,21 @@ export class PollObject extends DurableObject<Env> {
                 if (ping !== 'members') roles.push(ping);
                 else users.push(...t.members.map((id) => this.discordIdOf(id)).filter((u): u is string => Boolean(u)));
               }
-              const sent = await discord.post(env, channel, { ...card, ...pingFor(roles, users) });
+              const sent = await discord.post(env, channel, { ...card, ...pingFor(roles, users) }, meter);
               put(key, { channel, message: sent.id, start: n.start, title: title(r, n) });
               return;
             }
             if (n.off !== (record.gone === 'off') || (record.gone && !n.off) || record.start !== n.start || all || dirty.has(key)) {
               const card = this.card(owner, n.night, undefined, emojis);
-              if (card) await discord.edit(env, record.channel, record.message, card);
+              if (card) await discord.edit(env, record.channel, record.message, card, meter);
               const t = title(r, n);
               if (n.off && record.gone !== 'off') {
                 const msg = notice(`**${t}** is called off.`, this.comingUsers(owner, n.night));
-                if (msg) await discord.post(env, record.channel, msg);
+                if (msg) await discord.post(env, record.channel, msg, meter);
               } else if (!n.off && record.start !== n.start) {
                 const s = Math.floor(n.start / 1000);
                 const msg = notice(`**${t}** has moved: it now starts <t:${s}:F> (<t:${s}:R>).`, this.comingUsers(owner, n.night));
-                if (msg) await discord.post(env, record.channel, msg);
+                if (msg) await discord.post(env, record.channel, msg, meter);
               }
               record.gone = n.off ? 'off' : undefined;
               record.start = n.start;
@@ -1688,14 +1757,18 @@ export class PollObject extends DurableObject<Env> {
               put(key, record);
             }
             if (n.off || n.start <= now) return;
+            if (!live()) throw new Unlinked();
             if (link.settings.remind && !record.reminded && due(n.start - link.settings.remind * 60_000)) {
               const s = Math.floor(n.start / 1000);
               const msg = notice(`**${title(r, n)}** starts <t:${s}:R>.`, this.comingUsers(owner, n.night));
-              if (msg) await discord.post(env, record.channel, msg);
+              if (msg) await discord.post(env, record.channel, msg, meter);
               record.reminded = true;
               put(key, record);
             }
             if (link.settings.nudge && !record.nudged && due(n.start - link.settings.nudge * 3_600_000)) {
+              // The people to ask, their messages and the night's `nudged` flag are written in one step, with
+              // no await in it: a crash can't lose them or send them twice.
+              if (!live()) throw new Unlinked();
               const state = this.state()!;
               // Someone away on dated absence isn't asked.
               const absences = Object.fromEntries(this.people().flatMap((p) => (p.absences ? [[p.id, p.absences]] : [])));
@@ -1704,13 +1777,8 @@ export class PollObject extends DurableObject<Env> {
               for (const { id } of list.unanswered) {
                 const user = this.discordIdOf(id);
                 if (!user) continue;
-                await discord
-                  .dm(env, user, {
-                    content: `**${title(r, n)}** is <t:${s}:R>. Coming? Tap a button on the raid post, or answer here: ${this.raidUrl(owner, n.night)}`,
-                    allowed_mentions: { parse: [] },
-                  })
-                  // Someone who doesn't take messages from server members just isn't nudged.
-                  .catch(() => undefined);
+                const text = `**${title(r, n)}** is <t:${s}:R>. Coming? Tap a button on the raid post, or answer here: ${this.raidUrl(owner, n.night)}`;
+                this.enqueue('nudge', key, user, text, n.start);
               }
               record.nudged = true;
               put(key, record);
@@ -1730,7 +1798,7 @@ export class PollObject extends DurableObject<Env> {
         const owner = key.slice(0, key.indexOf('/'));
         await attempt(key, record, async () => {
           try {
-            await discord.remove(env, record.channel, record.message);
+            await discord.remove(env, record.channel, record.message, meter);
           } catch (e) {
             if (!(e instanceof DiscordError && e.status === 404)) throw e;
           }
@@ -1739,29 +1807,106 @@ export class PollObject extends DurableObject<Env> {
               record.title ??
               cardTitle({ poll, team: this.teams().find((x) => x.id === owner) ?? null, night: { night, start: record.start, end: record.start, off: true } });
             const msg = notice(`**${t}** is no longer on: the raid was taken down. See muster for what’s next.`, this.comingUsers(owner, night));
-            if (msg) await discord.post(env, record.channel, msg);
+            if (msg) await discord.post(env, record.channel, msg, meter);
           }
-          if (!live()) throw new Unlinked();
+          if (!here()) throw new Unlinked();
           this.kv.delete(k);
         });
       }
 
-      const outbox = this.kv.get<{ user: string; text: string }[]>('bot-outbox') ?? [];
-      this.kv.delete('bot-outbox');
-      for (const m of outbox) await discord.dm(env, m.user, { content: m.text, allowed_mentions: { parse: [] } }).catch(() => undefined);
+      const sendProblem = await this.sendNotices(link, env, meter, live, here);
+      problem ??= sendProblem;
     } catch (e) {
-      if (e instanceof Unlinked) return;
+      if (e instanceof Unlinked) {
+        giveBack();
+        return;
+      }
       problem = e;
     }
-    if (!live()) return;
+    if (!live()) {
+      giveBack();
+      return;
+    }
     if (problem) this.note(problem);
     else this.kv.delete('bot-error');
     // Try what failed again in a few minutes, and look again at least every few hours as the weeks roll on.
     if (problem) next = Math.min(next, now + 5 * 60_000);
     next = Math.min(next, now + 6 * 3_600_000);
-    if (this.kv.get('bot-dirty') || this.kv.get('bot-outbox')) next = Math.min(next, Date.now() + 1500);
+    if (this.kv.get('bot-dirty')) next = Math.min(next, Date.now() + 1500);
+    // Messages still waiting: soon if they can go now, else when the first is due or the rate limit ends.
+    const waiting = [...this.kv.list<Notice>({ prefix: 'q:' })].map(([, row]) => row);
+    next = Math.min(next, queueWake(waiting, Date.now(), this.kv.get<number>('bot-dm-hold') ?? 0));
     if (failed.size) this.kv.put('bot-dirty', [...new Set([...(this.kv.get<string[]>('bot-dirty') ?? []), ...failed])]);
     await this.ctx.storage.setAlarm(next);
+  }
+
+  /** Notices the old code left in 'bot-outbox' become queue rows, in the same step that clears it. */
+  private moveOldOutbox(channel: string): void {
+    const old = this.kv.get('bot-outbox');
+    if (old === undefined) return;
+    for (const [key, row] of fromOutbox(old, channel, Date.now())) this.kv.put(key, row);
+    this.kv.delete('bot-outbox');
+  }
+
+  /**
+   * Sends queued private messages, oldest first, within the run's budget of calls (see src/core/outbox.ts),
+   * and returns the problem to note, if one. Each row is deleted as its send succeeds, with no await between
+   * the result and the delete. What a failure means for a row is `classify`'s call: a person who doesn't
+   * take messages is skipped for good, a 429 holds the whole queue until Discord says, trouble on Discord's
+   * side is tried again with backoff and then given up, and any other refusal drops the row and is noted.
+   */
+  private async sendNotices(link: BotLink, env: Env, meter: Meter, live: () => boolean, here: () => boolean): Promise<unknown> {
+    const channels = this.dmChannels();
+    const start = meter.n;
+    let problem: unknown = null;
+    let failures = 0;
+    const rows = inOrder([...this.kv.list<Notice>({ prefix: 'q:' })].map(([key, row]) => ({ key, row })));
+    for (const { key, row } of rows) {
+      const now = Date.now();
+      if (stale(row, link.channel, now)) {
+        this.kv.delete(key);
+        continue;
+      }
+      if (row.notBefore > now) continue;
+      if ((this.kv.get<number>('bot-dm-hold') ?? 0) > now || failures >= 3) break;
+      if (dmRoom(meter.n, meter.n - start) < dmWorstCost(Boolean(channels.get(row.user)))) break;
+      if (!live()) throw new Unlinked();
+      // Still this row, unchanged: it may have been cleared, or replaced by a newer notice, while Discord answered.
+      const same = () => {
+        const cur = this.kv.get<Notice>(key);
+        return cur !== undefined && cur.at === row.at && cur.text === row.text;
+      };
+      if (!same()) continue;
+      try {
+        await discord.dm(env, row.user, { content: row.text, allowed_mentions: { parse: [] } }, channels, meter);
+        if (same()) this.kv.delete(key);
+        failures = 0;
+      } catch (e) {
+        const status = e instanceof DiscordError ? e.status : undefined;
+        const outcome = classify({ status, code: e instanceof DiscordError ? e.code : undefined });
+        if (outcome === 'wait') {
+          if (here()) this.kv.put('bot-dm-hold', Date.now() + holdFor(e instanceof DiscordError ? e.retryAfter : undefined));
+          break;
+        }
+        if (!same()) continue;
+        if (outcome === 'drop') {
+          this.kv.delete(key);
+        } else if (outcome === 'drop-and-note') {
+          this.kv.delete(key);
+          problem = new Error(`A private message couldn’t be sent: ${e instanceof Error ? e.message : String(e)}`);
+        } else {
+          failures++;
+          const tries = row.tries + 1;
+          if (tries >= MAX_SEND_TRIES) {
+            this.kv.delete(key);
+            problem = new Error(`A private message was given up on after ${tries} tries: ${e instanceof Error ? e.message : String(e)}`);
+          } else {
+            this.kv.put(key, { ...row, tries, notBefore: Date.now() + backoff(tries) } satisfies Notice);
+          }
+        }
+      }
+    }
+    return problem;
   }
 
   /** An organizer's seat or bench, told privately to whoever it moved. */
@@ -1774,7 +1919,8 @@ export class PollObject extends DurableObject<Env> {
     if (!r || !n) return;
     const t = cardTitle({ poll, team: r.seats, night: n });
     const text = move === 'seat' ? `You’re seated for **${t}**.` : `You’re on standby for **${t}**. You’ll hear if a seat opens up.`;
-    this.kv.put('bot-outbox', [...(this.kv.get<{ user: string; text: string }[]>('bot-outbox') ?? []), { user, text }]);
+    this.enqueue(move, eventKey(owner, night), user, text, n.end);
+    this.wake(Date.now() + 1500);
   }
 
   async destroy(admin: string | undefined): Promise<Outcome<object>> {
