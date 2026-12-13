@@ -135,7 +135,7 @@ export function Organizer({
             submitLabel="add"
             onCancel={() => setAdding(false)}
             onSubmit={async (input) => {
-              onState((await api.addPerson(poll.id, admin, input)).state);
+              onState((await api.addPerson(poll.id, admin, { ...input, name: input.name ?? '' })).state);
               setAdding(false);
             }}
           />
@@ -269,7 +269,10 @@ function OrgPerson({
           person={p}
           submitLabel="save"
           onCancel={() => setDoing(null)}
-          onSubmit={(input) => run(async () => onPerson((await api.save(pollId, p.id, { admin }, input)).person))}
+          onSubmit={async (input) => {
+            onPerson((await api.save(pollId, p.id, { admin }, input)).person);
+            setDoing(null);
+          }}
         />
       ) : doing === 'unlock' ? (
         <p className="org-do">
@@ -342,7 +345,8 @@ function PersonForm({
   poll: Poll;
   person?: Person;
   submitLabel: string;
-  onSubmit: (input: PersonInput) => Promise<void>;
+  /** For a new person, with a name; for a change, only what changed. */
+  onSubmit: (input: Partial<PersonInput>) => Promise<void>;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(person?.name ?? '');
@@ -354,7 +358,10 @@ function PersonForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const id = person?.id ?? 'new';
-  const picked = cls !== (person?.cls ?? '') || specs.join('/') !== (person?.specs ?? []).join('/');
+  // Compared with them as they were when the form opened: the page refreshes under it, and what they
+  // changed themselves meanwhile mustn't count as the organizer's change.
+  const [was] = useState(person);
+  const picked = cls !== (was?.cls ?? '') || specs.join('/') !== (was?.specs ?? []).join('/');
 
   return (
     <form
@@ -362,16 +369,18 @@ function PersonForm({
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        if (!name.trim()) return;
-        if (poll.classes.length && (picked || !person)) {
+        if (busy || !name.trim()) return;
+        if (poll.classes.length && (picked || !was)) {
           const gap = !cls ? 'class' : specs.length === 0 ? 'spec' : null;
           setMissing(gap);
           if (gap) return;
         }
-        const input: PersonInput = { name };
-        if (poll.classes.length && (picked || !person)) Object.assign(input, { cls, specs });
-        if (level60 !== (person?.level60 === true) || !person) input.level60 = level60;
-        if (note !== (person?.note ?? '')) input.note = note;
+        const input: Partial<PersonInput> = {};
+        if (!was || name.trim() !== was.name) input.name = name;
+        if (poll.classes.length && (picked || !was)) Object.assign(input, { cls, specs });
+        if (level60 !== (was?.level60 === true) || !was) input.level60 = level60;
+        if (note !== (was?.note ?? '')) input.note = note;
+        if (was && Object.keys(input).length === 0) return onCancel();
         setBusy(true);
         setError('');
         onSubmit(input)
@@ -413,7 +422,7 @@ function PersonForm({
         <button type="submit" className="button small primary" disabled={busy || !name.trim()}>
           {busy ? 'saving…' : submitLabel}
         </button>
-        <button type="button" className="text-button" onClick={onCancel}>
+        <button type="button" className="text-button" disabled={busy} onClick={onCancel}>
           cancel
         </button>
       </div>

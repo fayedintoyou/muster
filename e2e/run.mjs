@@ -1637,6 +1637,16 @@ try {
   const afterChange = (await (await fetch(`${BASE}/api/polls/${pollId}`)).json()).people.find((x) => x.id === hal.person.id);
   assert.equal(afterChange.level60, true, 'and they count as 60');
   assert.equal(afterChange.note, '', 'what the organizer left alone stays as it was');
+  // A name someone else has is refused in the form, and cancelling leaves nothing behind on the row.
+  const beforeRefusal = errors.length;
+  await halricRow.locator('button:text("edit")').click();
+  await halricRow.locator('.org-change input[id^="org-name"]').fill('Bo');
+  await halricRow.locator('.org-change button:text("save")').click();
+  await halricRow.locator('.org-change .error').waitFor();
+  errors.splice(beforeRefusal); // Chrome logs the refused request; that one is meant.
+  await halricRow.locator('.org-change button:text("cancel")').click();
+  await halricRow.locator('.org-person-actions').waitFor();
+  assert.equal(await halricRow.locator('.error').count(), 0, 'the refusal goes with the form');
   // And adds someone who hasn't answered, for them to take over later.
   assert.equal(
     (await joinPoll({ add: true, name: 'Sneak', cls: 'rogue', specs: ['combat'] })).status,
@@ -1670,6 +1680,19 @@ try {
   assert.equal(ivy.status, 403, 'a closed poll takes no new answers');
   assert.equal((await ivy.json()).closed, true);
   assert.equal((await joinPoll({ name: 'Halric', claim: true })).status, 201, 'but someone who answered can still sign in');
+  // The organizer still adds someone, who then takes the name over though the hub is closed.
+  await p1.click('.org-add button:text("add someone")');
+  const lateForm = p1.locator('.organizer > section .org-change');
+  await lateForm.locator('input[id^="org-name"]').fill('Kit');
+  await lateForm.locator('button:text-is("rogue")').click();
+  await lateForm.locator('button:text-is("combat")').click();
+  await lateForm.locator('.check input').check();
+  await lateForm.locator('button:text("add")').click();
+  await p1.locator('.org-people li', { hasText: 'Kit' }).waitFor();
+  const kit = await (await joinPoll({ name: 'Kit', claim: true })).json();
+  assert.equal(kit.person.level60, true, 'Kit claims the name on the closed hub, 60 as the organizer said');
+  await fetch(`${BASE}/api/polls/${pollId}/people/${kit.person.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${kit.token}` } });
+  await p1.locator('.org-people li', { hasText: 'Kit' }).waitFor({ state: 'detached', timeout: 30000 });
   await shot(p1, '12-organizer-phone');
   await p1.click('.org-closed button:text("open to new people")');
   await p1.locator('.org-closed button:text("close to new people")').waitFor();
