@@ -62,6 +62,7 @@ export function TeamsPanel({
   meId,
   nameOf,
   onState,
+  onPerson,
   onOpenRaid,
 }: {
   poll: Poll;
@@ -72,6 +73,8 @@ export function TeamsPanel({
   meId?: string;
   nameOf: (id: string) => string;
   onState: (state: PollState) => void;
+  /** One person changed: the rest of what's on the page stays as it is. */
+  onPerson: (person: Person) => void;
   onOpenRaid?: (owner: string) => void;
 }) {
   const [making, setMaking] = useState(false);
@@ -143,6 +146,7 @@ export function TeamsPanel({
           nameOf={nameOf}
           clashes={clashes}
           onState={onState}
+          onPerson={onPerson}
           onOpenRaid={onOpenRaid}
         />
       ))}
@@ -185,6 +189,7 @@ function TeamCard({
   nameOf,
   clashes,
   onState,
+  onPerson,
   onOpenRaid,
 }: {
   team: Team;
@@ -199,6 +204,8 @@ function TeamCard({
   nameOf: (id: string) => string;
   clashes: Map<string, { person: string; team: Team }[]>;
   onState: (state: PollState) => void;
+  /** One person changed: the rest of what's on the page stays as it is. */
+  onPerson: (person: Person) => void;
   onOpenRaid?: (owner: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -407,11 +414,7 @@ function TeamCard({
                                         setError('');
                                         try {
                                           const saved = await api.save(poll.id, p.id, { admin }, { specs: [p.specs[1], p.specs[0]] });
-                                          onState({
-                                            ...state,
-                                            people: state.people.map((x) => (x.id === saved.person.id ? saved.person : x)),
-                                            version: saved.version,
-                                          });
+                                          onPerson(saved.person);
                                         } catch (err) {
                                           setError(err instanceof Error ? err.message : String(err));
                                         } finally {
@@ -520,6 +523,7 @@ function TeamCard({
               nameOf={nameOf}
               clashes={clashes}
               onState={onState}
+              onPerson={onPerson}
               onOpenRaid={onOpenRaid}
             />
           ))}
