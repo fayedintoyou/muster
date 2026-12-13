@@ -233,6 +233,14 @@ try {
   await p1.click('.join .class-chip:text-is("protection")');
   await p1.click('.join .class-chip:text-is("retribution")');
   assert.equal(await p1.locator('.join .class-chip:text-is("holy")').isDisabled(), true, 'at most two specs');
+  // With two specs, the first picked is the main until they say otherwise.
+  const mainSpec = p1.locator('.join [role="radiogroup"][aria-label="Main spec"] [role="radio"]');
+  assert.deepEqual(await mainSpec.allInnerTexts(), ['protection', 'retribution']);
+  await mainSpec.nth(1).click();
+  assert.deepEqual(await mainSpec.allInnerTexts(), ['retribution', 'protection'], 'the main moves to the front');
+  assert.equal(await mainSpec.first().getAttribute('aria-checked'), 'true');
+  await mainSpec.nth(1).click();
+  assert.deepEqual(await mainSpec.allInnerTexts(), ['protection', 'retribution']);
   await p1.fill('#join-note', 'Fridays I might be late');
   await p1.check('.join-level input');
   await p1.locator('.join').screenshot({ path: `${SHOTS}02c-join-level-phone.png` });
@@ -699,6 +707,16 @@ try {
   await alt.locator('.best-item').first().locator('.best-lock button:text-is("Thu")').click();
   await alt.locator('.team-event-pill', { hasText: 'Alt run' }).waitFor();
   assert.match(await alt.locator('.team-clash').innerText(), /Bo and Cy are also on Thursday 10, which raids at the same time\./, 'a clash is flagged');
+  // The organizer makes Dee's other spec her main: she's counted under dps, with healing as her flex.
+  const t10Roster = p1.locator('.team[aria-label="Thursday 10"]');
+  await t10Roster.locator('button[aria-label="make shadow Dee’s main spec"]').click();
+  const deeDps = t10Roster.locator('.team-role-col[data-role="dps"] li', { hasText: 'Dee' });
+  await deeDps.waitFor();
+  assert.match(await deeDps.innerText(), /flex healer[\s\S]*shadow \/ holy priest/, 'her main reads first');
+  assert.equal(await t10Roster.locator('.team-role-col[data-role="healer"] li', { hasText: 'Dee' }).count(), 0);
+  await shot(p1, '06c-team-main-spec-phone');
+  await t10Roster.locator('button[aria-label="make holy Dee’s main spec"]').click();
+  await t10Roster.locator('.team-role-col[data-role="healer"] li', { hasText: 'Dee' }).waitFor();
 
   // Flexible team hierarchy: create a 20-man parent team, add a 10-man sub-group inside it, verify roll-up, then clean up.
   await p1.click('.teams button:text("new team")');

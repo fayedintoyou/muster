@@ -62,6 +62,7 @@ export function TeamsPanel({
   meId,
   nameOf,
   onState,
+  onPerson,
   onOpenRaid,
 }: {
   poll: Poll;
@@ -72,6 +73,8 @@ export function TeamsPanel({
   meId?: string;
   nameOf: (id: string) => string;
   onState: (state: PollState) => void;
+  /** One person changed: the rest of what's on the page stays as it is. */
+  onPerson: (person: Person) => void;
   onOpenRaid?: (owner: string) => void;
 }) {
   const [making, setMaking] = useState(false);
@@ -143,6 +146,7 @@ export function TeamsPanel({
           nameOf={nameOf}
           clashes={clashes}
           onState={onState}
+          onPerson={onPerson}
           onOpenRaid={onOpenRaid}
         />
       ))}
@@ -185,6 +189,7 @@ function TeamCard({
   nameOf,
   clashes,
   onState,
+  onPerson,
   onOpenRaid,
 }: {
   team: Team;
@@ -199,6 +204,8 @@ function TeamCard({
   nameOf: (id: string) => string;
   clashes: Map<string, { person: string; team: Team }[]>;
   onState: (state: PollState) => void;
+  /** One person changed: the rest of what's on the page stays as it is. */
+  onPerson: (person: Person) => void;
   onOpenRaid?: (owner: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -206,6 +213,7 @@ function TeamCard({
   const [finding, setFinding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [length, setLength] = useState(poll.length);
+  const [swapping, setSwapping] = useState(false);
   const [error, setError] = useState('');
   const children = childTeams(team.id, state.teams);
   const hasChildren = children.length > 0;
@@ -393,7 +401,32 @@ function TeamCard({
                                     {s.name}
                                   </span>
                                 ))}
-                                {flex.length > 0 && <span className="flex-tag">flex {flex.join('/')}</span>}
+                                {flex.length > 0 &&
+                                  (admin && p.specs.length === 2 && rolesFor(p.cls, [p.specs[1]]).some((r) => flex.includes(r)) ? (
+                                    // An organizer makes the other spec their main, which moves them to its column.
+                                    <button
+                                      type="button"
+                                      className="flex-tag flex-swap"
+                                      aria-label={`make ${p.specs[1]} ${p.name}’s main spec`}
+                                      disabled={swapping}
+                                      onClick={async () => {
+                                        setSwapping(true);
+                                        setError('');
+                                        try {
+                                          const saved = await api.save(poll.id, p.id, { admin }, { specs: [p.specs[1], p.specs[0]] });
+                                          onPerson(saved.person);
+                                        } catch (err) {
+                                          setError(err instanceof Error ? err.message : String(err));
+                                        } finally {
+                                          setSwapping(false);
+                                        }
+                                      }}
+                                    >
+                                      flex {flex.join('/')} ⇄
+                                    </button>
+                                  ) : (
+                                    <span className="flex-tag">flex {flex.join('/')}</span>
+                                  ))}
                               </span>
                               <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                             </span>
@@ -490,6 +523,7 @@ function TeamCard({
               nameOf={nameOf}
               clashes={clashes}
               onState={onState}
+              onPerson={onPerson}
               onOpenRaid={onOpenRaid}
             />
           ))}

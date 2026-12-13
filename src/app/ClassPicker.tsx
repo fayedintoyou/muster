@@ -95,7 +95,7 @@ export function ClassPicker({
                   style={classStyle(cls)}
                   aria-pressed={on}
                   disabled={!on && full}
-                  onClick={() => onChange(cls, on ? specs.filter((x) => x !== sp) : known.filter((x) => x === sp || specs.includes(x)))}
+                  onClick={() => onChange(cls, on ? specs.filter((x) => x !== sp) : [...specs, sp])}
                 >
                   {sp}
                 </button>
@@ -107,6 +107,24 @@ export function ClassPicker({
               Pick your spec.
             </p>
           )}
+        </fieldset>
+      )}
+      {cls && known.length > 0 && specs.length > 1 && (
+        <fieldset className="field">
+          <legend>Which is your main?</legend>
+          <div className="segmented" role="radiogroup" aria-label="Main spec">
+            {specs.map((sp, i) => (
+              <button
+                type="button"
+                role="radio"
+                key={sp}
+                aria-checked={i === 0}
+                onClick={() => i > 0 && onChange(cls, [sp, ...specs.filter((x) => x !== sp)])}
+              >
+                {sp}
+              </button>
+            ))}
+          </div>
         </fieldset>
       )}
       {cls && known.length === 0 && (

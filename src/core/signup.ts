@@ -146,7 +146,8 @@ export function playing(person: Person, signup: Pick<Signup, 'as' | 'specs'> | u
   // A night's specs from before a class change are dropped: they'd be another class's.
   const night = signup?.specs?.filter((x) => specsFor(base.cls).includes(x)) ?? [];
   const specs = night.length ? night : base.specs;
-  const changed = night.length > 0 && specs.join() !== base.specs.join();
+  // Both of their specs, in either order, is their usual.
+  const changed = night.length > 0 && [...specs].sort().join() !== [...base.specs].sort().join();
   return {
     name: base.name,
     cls: base.cls,

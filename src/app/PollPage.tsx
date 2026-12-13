@@ -1192,6 +1192,9 @@ export function PollPage({ id }: { id: string }) {
                 setTab('raids');
               }}
               onState={applyState}
+              onPerson={(person) =>
+                setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) })
+              }
             />
           </section>
         )}

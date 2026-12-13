@@ -230,7 +230,8 @@ export function cleanNote(input: unknown): string {
 
 /**
  * A class and its specs as someone answers them: a class from the poll's list, and one or two of that
- * class's specs (any short name, for a class muster has no specs for). Both are required.
+ * class's specs (any short name, for a class muster has no specs for). Both are required. The specs keep
+ * the order given: the first is their main, which decides the role they're counted under on a team.
  */
 export function validateClass(cls: unknown, specs: unknown, pollClasses: string[]): Result<{ cls: string; specs: string[] }> {
   const c = cleanPersonClass(cls, pollClasses);
@@ -246,7 +247,7 @@ export function validateClass(cls: unknown, specs: unknown, pollClasses: string[
   }
   if (out.length === 0) return fail('Pick your spec.');
   if (out.length > LIMITS.specs) return fail(`Pick at most ${LIMITS.specs} specs.`);
-  return ok({ cls: c, specs: known.length ? known.filter((s) => out.includes(s)) : out });
+  return ok({ cls: c, specs: out });
 }
 
 /** The class a person picked, if it's one of the poll's; otherwise none. */
