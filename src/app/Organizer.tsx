@@ -303,9 +303,9 @@ function OrgPerson({
             type="button"
             className="text-button"
             onClick={() => setDoing('change')}
-            aria-label={`change ${p.name}`}
+            aria-label={`edit ${p.name}`}
           >
-            change
+            edit
           </button>
           {locked && (
             <button type="button" className="text-button" onClick={() => setDoing('unlock')}>

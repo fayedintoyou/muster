@@ -776,7 +776,7 @@ try {
   await p2.locator('.team[aria-label="Thursday 10"]').waitFor();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is default once a team raid is locked');
   await p2.click('.tabs button:text("teams")');
-  assert.equal(await p2.locator('.team button:text("change team")').count(), 0, 'only the maker changes teams');
+  assert.equal(await p2.locator('.team button:text("edit team")').count(), 0, 'only the maker changes teams');
   await shot(p2, '06d-teams-desk');
   // Clicking a linked raid pill on Teams jumps straight to Raids.
   await p2.locator('.team[aria-label="Thursday 10"] .team-event-pill').click();
@@ -1014,7 +1014,7 @@ try {
 
   // ---- Team only: the maker closes Thursday 10, and Faye, not on it, comes off ----
   await p1.click('.tabs button:text("teams")');
-  await t10Maker.locator('button:text("change team")').click();
+  await t10Maker.locator('button:text("edit team")').click();
   await p1.locator('.team-form label.check', { hasText: 'Team only' }).locator('input').check();
   await p1.click('.team-form button:text("save the team")');
   await t10Maker.locator('.team-only').waitFor();
@@ -1026,7 +1026,7 @@ try {
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06i-team-only-phone');
   await p1.click('.tabs button:text("teams")');
-  await t10Maker.locator('button:text("change team")').click();
+  await t10Maker.locator('button:text("edit team")').click();
   await p1.locator('.team-form label.check', { hasText: 'Team only' }).locator('input').uncheck();
   await p1.click('.team-form button:text("save the team")');
   await goTab(p1, 'raids');
@@ -1624,7 +1624,7 @@ try {
   assert.equal(halSaves.status, 403, 'unlocking signs them out everywhere');
   assert.equal((await joinPoll({ name: 'Hal', claim: true })).status, 201, 'then they sign back in by name');
   // The organizer changes what someone answered: their name, their specs, whether they're 60.
-  await halRow.locator('button:text("change")').click();
+  await halRow.locator('button:text("edit")').click();
   await halRow.locator('.org-change input[id^="org-name"]').fill('Halric');
   await halRow.locator('.org-change button:text-is("fire")').click();
   await halRow.locator('.org-change .check input').check();
