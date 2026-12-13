@@ -397,9 +397,16 @@ describe('the panel counts what it cuts', () => {
   });
 
   it('keeps a name that starts like the count line when its field is cut', () => {
-    const embed = panel({ officer: true, detail: ['d', 'e', 'f', 'g'].map((c) => c.repeat(200)) }).embeds![0] as PanelEmbed;
-    const tanks = embed.fields.find((f) => f.name.startsWith('Tanks'))!;
-    expect(tanks.value.split('\n')[0]).toMatch(/^…and ok/);
+    // Thirty dps with long notes: the field is cut, and its first line is a name that looks like the count.
+    const thirty = Array.from({ length: 30 }, (_, i) => ({ ...person(`d${i}`, 'mage', ['frost'], ['dps']), name: i === 0 ? '…and ok' : `Dps${i}` }));
+    const ev: EventSignups = { people: Object.fromEntries(thirty.map((p, i) => [p.id, { status: 'in' as const, at: i, note: 'n'.repeat(100) }])), moves: {} };
+    const e = { ...input(ev), people: thirty, poll: { ...poll, size: 40, makeup: { tank: 4, healer: 10 } } };
+    const msg = eventPanel({ poll: e.poll, people: thirty, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', entry: entryFrom(e), event: ev, viewer: 'd1', officer: true });
+    const dps = (msg.embeds![0] as PanelEmbed).fields.find((f) => f.name.startsWith('DPS'))!;
+    const lines = dps.value.split('\n');
+    expect(lines.at(-1)).toMatch(/^…and \d+ more on muster$/);
+    expect(lines[0]).toMatch(/^…and ok/);
+    expect(lines.length - 1 + Number(lines.at(-1)!.match(/\d+/)![0])).toBe(Number(dps.name.match(/^DPS (\d+)/)![1]));
   });
 
   it('keeps a long title and long event notes inside Discord’s limits', () => {
@@ -421,6 +428,9 @@ describe('the panel counts what it cuts', () => {
     const label = (two.components![0] as { components: { options: { label: string }[] }[] }).components[0].options[0].label;
     expect(label.length).toBeLessThanOrEqual(100);
     expect(label.isWellFormed()).toBe(true);
+    // An odd character earlier in a title that isn’t cut is left alone, emoji after it and all.
+    const odd = board({ channel: '123456789012', tz: NY, realm: CHI, url: 'https://x', entries: [], now: NOW, title: '\uD800🔥' });
+    expect((odd.embeds![0] as { title: string }).title.endsWith('🔥')).toBe(true);
   });
 
   it('keeps a name that starts like the count line, and lets no name or note make a mention', () => {

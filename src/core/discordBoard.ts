@@ -233,7 +233,9 @@ export function dayHeading(date: string, tz: string, now: number): string {
 /** Cut to `max` characters without leaving half an emoji at the end. */
 function clip(text: string, max: number): string {
   const cut = text.slice(0, max);
-  return cut.isWellFormed() ? cut : cut.slice(0, -1);
+  const last = cut.charCodeAt(cut.length - 1);
+  // Only a cut can leave the first half of a pair at the end; anything odd earlier in the text is left as written.
+  return cut.length < text.length && last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 /**
