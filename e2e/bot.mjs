@@ -359,6 +359,19 @@ try {
   await api('PUT', `/api/polls/${pollId}/people/${cy.person.id}/absences`, { absences: [{ from: days[0], to: days[2], note: '' }] }, { authorization: `Bearer ${cy.token}` });
   const alt = state.teams.find((t) => t.name === 'Alt run');
   await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [alt.id]: 'none' }, channels: { [alt.id]: ALT_CHANNEL } }, adminHeaders);
+  // ---- The per-channel boards setting is kept and checked by the Worker; nothing reads it yet ----
+  const botPath = `/api/polls/${pollId}/bot`;
+  const settingsNow = async () => (await api('GET', botPath, undefined, adminHeaders)).link.settings;
+  assert.equal((await settingsNow()).boards, undefined, 'no boards unless asked for');
+  await assert.rejects(api('PUT', botPath, { boards: ['900000000000000777'] }, adminHeaders), /400/, 'a board only in a channel the poll uses');
+  await assert.rejects(api('PUT', botPath, { boards: 'nope' }, adminHeaders), /400/, 'a board list is a list');
+  await api('PUT', botPath, { boards: [CHANNEL, ALT_CHANNEL, CHANNEL] }, adminHeaders);
+  assert.deepEqual((await settingsNow()).boards, [CHANNEL, ALT_CHANNEL], 'kept once each');
+  // What the organizer page sends: another setting, never boards. The stored list stays.
+  await api('PUT', botPath, { lead: (await settingsNow()).lead }, adminHeaders);
+  assert.deepEqual((await settingsNow()).boards, [CHANNEL, ALT_CHANNEL], 'saving another setting keeps the boards');
+  await api('PUT', botPath, { boards: [] }, adminHeaders);
+  assert.equal((await settingsNow()).boards, undefined, 'an empty list clears it');
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/teams/${alt.id}/raid`, { start: soonSlot, minutes: 60 }, adminHeaders);
   const altPost = await waitFor('the alt run’s post in its own channel', (m) => m.method === 'POST' && m.path === `channels/${ALT_CHANNEL}/messages` && embedText(m).includes('Alt run'), mark);

@@ -1,0 +1,235 @@
+# Discord board · one living schedule per channel
+
+Status: **prototype**. The message builders and their tests are in `src/core/discordBoard.ts` and
+`src/core/discordBoard.test.ts`. Nothing in the Worker calls them yet, and the bot still posts a card per
+night (`raidCard` in `src/core/card.ts`).
+
+## The problem today
+
+Each night of each raid or event gets its own card in #signups. A busy two weeks therefore means:
+
+- **A mass mention with every new card.** With the default `members` ping, every linked person on the
+  raid is named in the channel each time a card goes up. A guild running three teams and a pug night
+  gets four of these a week. Call-offs and moves name everyone signed up again.
+- **The full roster in public.** Every card lists everyone by role, plus standby, maybe and out.
+- **Out notes in public.** "Out ❌ · Rowan — *family thing*" can be read by the whole channel.
+- **Eight buttons on every card**: in, late, maybe, out, muster, role / spec, on my alt, add note. Ten
+  cards make eighty buttons, and the next raid is somewhere up the scrollback.
+
+## The design
+
+Each channel gets **one message**, which the bot edits instead of posting new ones. It shows the next
+**14 days**, grouped by day in the guild's zone. Each night takes one line with counts and needs, and no
+names. Below the days, a menu opens any night (a channel with just one night to open gets a button instead, because a menu keeps its one option checked and can't be picked twice; its id is `bs:<channel>:<poll>:<owner>:<night>`). Opening a night replies **privately** (an ephemeral
+message only the opener sees) with its details, where the opener stands, the roster and the same
+sign-up buttons as before.
+
+### Example: the board in #signups
+
+Rendered from the builder for Sunday 13 December, guild zone Eastern, server time Central. Discord shows
+each `<t:…:t>` in the viewer's own zone; times below are as an Eastern viewer sees them.
+
+    ┌ Raids and events ─────────────────────────────────────────── (link: muster)
+    │ Tue Dec 15
+    │ 8:00 PM (7–10pm server) **Ember Hall** · 8/10 · needs 1 healer, 1 dps · 1 maybe
+    │ Wed Dec 16
+    │ ~~9:00 PM Pug night~~ · called off
+    │ Thu Dec 17
+    │ 8:00 PM (7–10pm server) **Barrow Deeps** · 10/10 · full
+    │ Sat Dec 19
+    │ 7:00 PM (6–9pm server) **Onyxia** · roster in 5 days · 31 available for 40 · 3 maybe
+    │ Tue Dec 22
+    │ 8:00 PM (7–10pm server) **Ember Hall** · 4/10 · needs 1 tank, 2 healers, 3 dps
+    │                                                     updated today at 12:00 PM
+    └
+    [ sign up or see who’s coming                 ▾ ]
+        Tue Dec 15 · Ember Hall      7–10pm server · needs 1 healer, 1 dps
+        Thu Dec 17 · Barrow Deeps    7–10pm server · full
+        Sat Dec 19 · Onyxia          6–9pm server · 31 available for 40
+        Tue Dec 22 · Ember Hall      7–10pm server · needs 1 tank, 2 healers, 3 dps
+    [ open muster ]
+
+Today's and tomorrow's headings read "today · Sun Dec 13" and "tomorrow · Mon Dec 14". A called-off
+night stays on the board, struck through, until it passes, but leaves the menu. The roster time "in 5
+days" is a Discord relative timestamp, so it counts down without any edits.
+
+### Example: the private panel after choosing "Thu Dec 17 · Barrow Deeps"
+
+    Barrow Deeps                                     (only you can see this)
+    Thursday, December 17, 2026 8:00 PM – 11:00 PM (in 4 days) · 7–10pm server time
+    Bring fire resistance
+    Your answer   You’re in, with a seat.
+    Tanks 2/2      Healers 3/3                 DPS 5/5
+    Rowan · warrior   Ash · priest (30m late)   …
+    Standby 2 · Maybe 1 · Out 1 — 1 can’t make it
+    [in] [late] [maybe] [out]
+    [role / spec] [on my alt] [add note] [muster]
+
+The viewer's current answer is the green button. A member sees each person's name, class and lateness,
+but only their own note. An officer sees every note and who is out by name.
+
+### Curated nights: signing up is not being picked
+
+Some nights (Onyxia with 31 people for 40 seats, or a progression team's bench) shouldn't seat whoever
+answers first. A night can be **curated**:
+
+- The buttons read **available · late · maybe · can’t**. Answering says "I can come", not "I have a
+  seat".
+- Officers pick from the available people on the page. Picks are stored the way seat and bench moves are
+  stored now (`moves[id] = 'seat' | 'bench'`), so the existing organizer tools and the roster code still
+  apply.
+- Until the roster is **published**, the board line reads "roster to come" (or "roster in 5 days" once an
+  officer sets a date) with "31 available for 40". Members see role counts only ("4 tanks · 9 healers ·
+  18 dps"). Officers see "Picked so far (only officers see this)" and "Available, not picked".
+- Once it's published, the line reads "roster posted · 40/40". The panel shows the roster and standby,
+  and tells the viewer "You’re on the roster", "You’re on standby" or "you’re not on this roster".
+- Open nights work as they do now and stay the default.
+
+`standing()` returns the viewer's place as one of: seated, standby, picked, not picked, pending, maybe,
+out or none. The panel and any future direct message use the same words.
+
+### What the bot keeps doing
+
+| Today | On the board |
+|---|---|
+| A card per night, posted the lead time ahead | The night joins the board's next edit; the 14-day window replaces lead time on the board. The weekly heads-up doesn't use lead time either: it counts the nights left in the current Monday-to-Sunday week. |
+| Card edited on every sign-up | Board edited when what it shows changes (`boardSync` compares a fingerprint that leaves out the timestamp), batched with the same 5-per-5-seconds care as now |
+| in / late (+ how late) / maybe / out | Same presses on the panel, `b:` ids, same `Press` grammar |
+| role / spec, on my alt, add note | Same, on the panel; the asks (`specAsk`, `altAsk`, `lateAsk`, `noteModal`) get a prefix argument so their presses come back as `b:` |
+| Claim your name / join with a class for unlinked accounts | Unchanged: opening a night as an unknown account shows `onboardAsk` first |
+| Roster by role, standby, maybe, out | On the panel. Members see counts for out; officers see names and notes |
+| Seat / bench by officers, with a private message to the person | Unchanged |
+| Reminder before the night | **A direct message to those coming**, not a channel post naming them |
+| Nudge to those who haven't answered | Unchanged (already a direct message) |
+| Call-off / move notice naming everyone signed up | A direct message to each person signed up. The board line is struck through or marked "new time" |
+| Ping on each new card (role or `members`) | **One weekly heads-up** (`weeklyDigest`), roles only, on Monday from 09:00 in the guild's zone: "3 nights this week, 2 still looking for people: <board link>". `members` and `none` post nothing in the channel |
+| Per-team channel override | Each channel gets its own board, listing the nights routed to it by `channelOf` |
+| Calendar feed, page sign-up | Unchanged |
+
+## Permissions
+
+The bot needs these in each board channel:
+
+- **View Channel, Send Messages, Embed Links**: post the board.
+- **Read Message History**: edit its own message after a restart (it is addressed by id; no reads
+  needed otherwise).
+- **Mention @everyone, @here, and All Roles** only if a guild picks a role for the heads-up that isn't
+  mentionable. The board itself sends `allowed_mentions: { parse: [] }` always, and the heads-up allows
+  only the listed role ids.
+- **Manage Messages** (optional): pin the board. Without it, officers pin it by hand. The bot never
+  deletes anyone else's messages.
+
+No new OAuth scopes. Ephemeral replies and direct messages already work with the interaction
+token and the bot's existing DM path.
+
+Who can do what stays the same: anyone can open the menu. The Worker checks every press against the
+poll, as `validateSignup` / `checkPlaying` do now. Whether a panel shows officer detail comes from
+the poll's officers list, looked up at press time, never from the custom id.
+
+## Lifecycle
+
+1. **Created** when a channel first has a night within 14 days: `boardSync(undefined, msg) → 'post'`.
+   The message id is stored per channel (`BoardRecord { channel, message, fingerprint }`) in the poll's
+   Durable Object, beside today's `CardRecord`s.
+2. **Edited** when a sign-up, move, call-off or new event changes what the board shows. The edit is
+   skipped when the fingerprint is unchanged. All of a channel's changes in one alarm run become one
+   edit.
+3. **Refreshed on its own** at `nextRefresh`: the next night's end (it drops off) or the guild's
+   midnight (headings shift; day 14 comes into view). A night's start needs no edit, because Discord
+   renders the relative timestamps.
+4. **Reposted** if the message was deleted (a 404 marks the record `lost`, and the next run posts a new
+   one). Unlike today's lost cards, a board is never abandoned, because it's the channel's only way in.
+5. **Emptied, not deleted**, when nothing is planned: "Nothing planned in the next two weeks." and just
+   the muster link. It's removed only when Discord is disconnected or the channel unlinked.
+6. **Overflow**: past 4 menus of 25 nights, or Discord's 6000 characters for an embed, the extra nights
+   are counted in "N more on muster." Both limits are tested with 126 nights in a fortnight.
+
+Presses on a panel answer by **updating that panel** (interaction response 7 on the ephemeral
+message) and mark the board dirty. A press never trusts what the panel showed: its ids name the poll, owner
+and night, and the Worker rebuilds the panel from current state.
+
+## Rollout
+
+Revised after an independent plan review (Gemini 4 Neon, 2026-12-13), which found the first version not
+ready. Its findings, checked against the code, are folded in below. Every pull request is safe to deploy
+with the setting off, and none of them passes `curation` to the builders: curated nights wait for officer
+selection (raid-board.md §3–4), because the prototype reads public seat and bench moves.
+
+What the review changed:
+
+- **Direct messages need a queue.** `discord.dm` makes two calls a person, and the Workers Free plan allows
+  50 subrequests an invocation, so a reminder to 25 people already fails; today's `bot-outbox` is deleted
+  before it is sent, and `reminded` would be set after the loop, so a failure repeats messages to the first
+  people. Messages go into a durable per-recipient queue written in the same step as the night's flag,
+  drained a bounded number per alarm, with the DM channel id cached.
+- **A night still needs its own record.** The board record alone can't tell that a night moved, was called
+  off or was already reminded. Keep the per-night record (today's `c:` record, with the message optional)
+  and carry `reminded`, `nudged`, `gone` and `start` over at switch-over.
+- **The panel is its own mode.** Presses from a panel always mark the board dirty, answer by updating the
+  panel (late, spec and alt asks included, and the note form), and a press on a called-off night shows the
+  called-off panel rather than an error. Opening a night as an unlinked account only shows it; claiming a
+  name happens on the first press.
+- **Settings can change under a running alarm.** A generation number bumped by connect, settings and
+  disconnect is checked before every write that follows an `await`.
+- **Discord's errors by code.** Repost the board only on "unknown message" (10008). A missing channel
+  (10003) or lost permission (403) keeps the record and shows the problem to the organizer. A person who
+  doesn't take messages (50007) is skipped for good; a 429 stops the batch until `retry_after`. Edits to
+  an old message are rate limited (30046), so board edits are gathered over several seconds.
+- **The setting is per channel**, as raid-board.md says, not per poll. Turning it off removes the board
+  and re-renders the upcoming cards; removing a team's channel override removes that channel's board.
+- **Builder faults found by running them** (fixed in pull request 1): the panel recounted wrongly when the
+  embed was cut twice; the weekly heads-up could lose its link behind 100 role mentions and would fire at
+  midnight or mid-week on switch-on; a one-night board's menu couldn't be picked twice (it is a button
+  now); a night under way past midnight got yesterday's date in a multi-page placeholder; `parsePanelId`
+  accepted late steps that aren't real ones.
+- **Panels are short-lived.** The review says a press on a panel older than 15 minutes fails. That is
+  unverified here (a press is a new interaction), so don't promise either way: build panels to rebuild
+  from current state on every press, and try an old panel in real Discord during the pilot.
+- **Privacy is Discord-only for now.** The page's public state still carries notes and who is out. The
+  panel's member view hides them, but the link beside it does not, until the page's state is filtered.
+
+The pull requests, in order:
+
+1. **Builder fixes and the setting's shape.** The faults above in `discordBoard.ts`, a prefix argument on
+   the asks in `card.ts`, and a per-channel `boards` list in `BotSettings` with its validation. No Worker
+   behaviour changes. `boards` lists Discord channel ids, each the poll's connected channel or a team's
+   override. A change that leaves `boards` out keeps the stored list (the page doesn't know the field);
+   `[]` clears it; removing an override, or moving the poll to another channel, drops boards that no longer
+   match. `weeklyDigest` returns `{ message, week }`; the caller stores `week` as `lastWeek`.
+2. **Sending.** `DiscordError` keeps Discord's `code` and `retry_after`; the DM channel cache; the durable
+   queue with a subrequest budget per alarm, replacing `bot-outbox` for everything; the generation check.
+   Today's cards use it too, so it is tested before any board exists.
+3. **Interactions.** The menu (`bs:`), panel presses (`b:`) and the note form, in panel mode. `m:` presses
+   on old cards keep working.
+4. **The alarm.** Post, edit and remove boards per channel; per-night records; reminders and call-off or
+   move notices as queued direct messages; the weekly heads-up (Monday from 09:00 in the guild's zone;
+   switching a board on stores the current week as already announced, so it says nothing that week); switch-over of upcoming cards and the way back.
+5. **The organizer's switch** in `DiscordPanel.tsx`, with screenshots, and the pilot in one channel.
+
+Left for the later pull requests by the review of the first:
+
+- The claim and join asks (`onboardAsk`, `joinSpecAsk`) carry `c:` and `j:` ids with no panel form yet, so
+  pull request 3 has to say how a claim made from a panel comes back to the panel.
+- The spec, alt and late asks carry no `embeds`, so answering a panel press with one must clear the roster
+  embed explicitly.
+- Deleting a team leaves its channel in `boards` until the next settings save; pull request 4 prunes it.
+- `nextRefresh` doesn't know about Monday 09:00; the alarm has to wake for the heads-up itself.
+
+`e2e/bot.mjs` (mock Discord) cases the output review will look for: nothing changes with the setting off;
+switch-over posts one board with no mentions and edits upcoming cards; the whole panel flow including
+late, spec, alt and note; an unlinked account is not signed up by looking; a member's panel hides others'
+notes and who is out, an officer's shows them, and standing an officer down takes effect on the next
+press; a press on a called-off night; reminders, call-offs and moves to 40 or more people across several
+alarms with no duplicates, one blocked person, and a 429; the heads-up once a week; a deleted board, a
+deleted channel and a lost permission; a channel override added and removed; and turning the setting off
+with every answer kept and no second reminder.
+
+## Decisions left for Faye
+
+Built with the first option unless she says otherwise.
+
+- **Heads-up cadence**: once a week on Monday morning, or only when a night is short of people.
+- **Who sees names in the panel**: everyone sees names and lateness, and only officers see others' notes
+  and who is out. A stricter option shows members counts only.
+- **Board title**: the guild's name from the poll, or a fixed "Raids and events".
+- **Pinning**: officers pin the board by hand, or the bot asks for the Pin Messages permission and pins it.

@@ -26,11 +26,20 @@ export interface BotSettings {
   pings: Record<string, string>;
   /** Optional channel override per raid ('raid' or a team's id); omitted uses the poll's connected channel. */
   channels?: Record<string, string>;
+  /**
+   * Channels whose posts are one living board message instead of a card per night (see
+   * docs/ux/discord-board.md). Each is the poll's connected channel or one of the `channels` overrides.
+   * Left out or empty: every channel gets cards, as before. Nothing reads this yet.
+   */
+  boards?: string[];
 }
 
 export const LEAD_DAYS = [1, 2, 3, 4, 5, 6, 7];
 export const REMIND_MINUTES = [0, 15, 30, 60, 120];
 export const NUDGE_HOURS = [0, 12, 24, 48];
+
+/** The most board channels one poll can name; it also bounds the list a request may carry. */
+export const MAX_BOARDS = 25;
 
 export const DEFAULT_SETTINGS: BotSettings = { lead: 6, remind: 0, nudge: 0, pings: {}, channels: {} };
 
@@ -47,7 +56,31 @@ export function channelOf(link: Pick<BotLink, 'channel' | 'settings'>, owner: st
   return link.settings.channels?.[owner] || link.channel;
 }
 
-export function validateBotSettings(input: unknown, owners: ReadonlySet<string>, before: BotSettings): Result<BotSettings> {
+/** The settings with any board whose channel is no longer the main channel or an override taken out. */
+export function withKnownBoards(settings: BotSettings, mainChannel: string): BotSettings {
+  if (!settings.boards) return settings;
+  const known = new Set([mainChannel, ...Object.values(settings.channels ?? {})]);
+  const { boards: _before, ...rest } = settings;
+  const boards = settings.boards.filter((ch) => known.has(ch));
+  return boards.length ? { ...rest, boards } : rest;
+}
+
+/**
+ * Checks and merges a settings change into the stored settings; a field the change leaves out keeps its stored
+ * value. `mainChannel` is the poll's connected channel, which a board may be in beside the overrides; left out,
+ * only an override channel can be a board.
+ *
+ * `boards` follows the same rule as `pings` and `channels`: absent keeps what is stored (so the page, which
+ * doesn't know the field, can't erase it by saving another setting), and `[]` clears it. A board is dropped
+ * when its channel is no longer the main channel or an override, so removing an override removes its board;
+ * a request that names a channel that isn't one is refused.
+ */
+export function validateBotSettings(
+  input: unknown,
+  owners: ReadonlySet<string>,
+  before: BotSettings,
+  mainChannel?: string,
+): Result<BotSettings> {
   if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the settings.' };
   const raw = input as Record<string, unknown>;
   const pick = (value: unknown, fallback: number) => (value === undefined ? fallback : Number(value));
@@ -77,5 +110,18 @@ export function validateBotSettings(input: unknown, owners: ReadonlySet<string>,
     }
     channels[owner] = ch;
   }
-  return { ok: true, value: { lead, remind, nudge, pings, channels } };
+  const known = new Set([...(mainChannel ? [mainChannel] : []), ...Object.values(channels)]);
+  let boards: string[] = [];
+  if (raw.boards === undefined) {
+    boards = (before.boards ?? []).filter((ch) => known.has(ch));
+  } else {
+    if (!Array.isArray(raw.boards) || raw.boards.length > MAX_BOARDS) return { ok: false, error: 'Pick up to 25 Discord channels for a schedule board.' };
+    for (const ch of raw.boards) {
+      if (!(typeof ch === 'string' && SNOWFLAKE.test(ch))) return { ok: false, error: 'Pick Discord channels for a schedule board.' };
+      if (!known.has(ch)) return { ok: false, error: 'A schedule board goes in the connected channel or a team’s own channel.' };
+      if (!boards.includes(ch)) boards.push(ch);
+    }
+  }
+  // An absent or empty list is left out, so settings stored before the field existed come back unchanged.
+  return { ok: true, value: { lead, remind, nudge, pings, channels, ...(boards.length ? { boards } : {}) } };
 }

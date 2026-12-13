@@ -12,7 +12,7 @@ import { memberSubTeams, orderedTeams, raidsClash, teamClashes, teamMembers, val
 import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
-import { DEFAULT_SETTINGS, channelOf, validateBotSettings } from './bot';
+import { DEFAULT_SETTINGS, MAX_BOARDS, channelOf, validateBotSettings, withKnownBoards } from './bot';
 import { currentEvents, eventRaid, nightsOf, parseWhen, raidsOf, validateEvent } from './event';
 import { claimSelectId, joinClassId, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
@@ -565,6 +565,63 @@ describe('discord cards and bot settings', () => {
     expect(validateBotSettings({ channels: { team1: 'bad' } }, owners, DEFAULT_SETTINGS).ok).toBe(false);
     const cleared = validateBotSettings({ channels: { team1: 'default' } }, owners, { ...DEFAULT_SETTINGS, channels: { team1: '900000000000000099' } });
     expect(cleared.ok && cleared.value.channels).toEqual({});
+  });
+
+  describe('the per-channel boards setting', () => {
+    const owners = new Set(['raid', 'team1', 'team2']);
+    const MAIN = '900000000000000002';
+    const TEAM = '900000000000000099';
+    const stored = { ...DEFAULT_SETTINGS, channels: { team1: TEAM } };
+    const check = (input: unknown, before = stored) => validateBotSettings(input, owners, before, MAIN);
+
+    it('leaves settings stored before the field existed exactly as they were, and adds nothing', () => {
+      const old = { lead: 3, remind: 30, nudge: 12, pings: { team1: '900000000000000007' }, channels: { team1: TEAM } };
+      expect(check({}, old)).toEqual({ ok: true, value: old });
+      expect(check({ lead: 5 }, old)).toEqual({ ok: true, value: { ...old, lead: 5 } });
+      expect(JSON.stringify(check({ lead: 5 }, old))).not.toContain('boards');
+      expect(check({ boards: [] }, old)).toEqual({ ok: true, value: old });
+    });
+
+    it('takes the main channel and team channels, once each', () => {
+      expect(check({ boards: [MAIN, TEAM, MAIN] })).toMatchObject({ ok: true, value: { boards: [MAIN, TEAM] } });
+      // A team channel can be named in the same change that sets it.
+      const r = check({ channels: { team2: '900000000000000055' }, boards: ['900000000000000055'] });
+      expect(r).toMatchObject({ ok: true, value: { boards: ['900000000000000055'] } });
+    });
+
+    it('refuses what is not a channel the settings know, or not a list', () => {
+      for (const bad of [['abc'], [123], [null], ['900000000000000777'], MAIN, { 0: MAIN }, [`${MAIN}\n`], ['9'.repeat(26)]]) {
+        expect(check({ boards: bad }).ok, JSON.stringify(bad)).toBe(false);
+      }
+      // Without the connected channel to compare with, only an override can be a board.
+      expect(validateBotSettings({ boards: [MAIN] }, owners, stored).ok).toBe(false);
+      expect(validateBotSettings({ boards: [TEAM] }, owners, stored)).toMatchObject({ ok: true, value: { boards: [TEAM] } });
+    });
+
+    it('caps how many a request may carry', () => {
+      // Known channels, so only the cap can be what refuses them.
+      expect(check({ boards: Array(MAX_BOARDS + 1).fill(MAIN) })).toMatchObject({ ok: false, error: expect.stringMatching(/up to 25/) });
+      expect(check({ boards: Array(MAX_BOARDS).fill(MAIN) }).ok).toBe(true);
+    });
+
+    it('keeps a stored list when the page saves another setting, and clears it only when told to', () => {
+      const withBoards = { ...stored, boards: [MAIN, TEAM] };
+      // What the page sends today: a few fields, never boards.
+      expect(check({ lead: 2 }, withBoards)).toMatchObject({ ok: true, value: { lead: 2, boards: [MAIN, TEAM] } });
+      expect(check({ pings: { raid: 'none' } }, withBoards)).toMatchObject({ ok: true, value: { boards: [MAIN, TEAM] } });
+      expect(check({ boards: [MAIN] }, withBoards)).toMatchObject({ ok: true, value: { boards: [MAIN] } });
+      const cleared = check({ boards: [] }, withBoards);
+      expect(cleared.ok && 'boards' in cleared.value).toBe(false);
+    });
+
+    it('drops a board when its team channel is removed, and when the poll moves to another channel', () => {
+      const withBoards = { ...stored, boards: [MAIN, TEAM] };
+      expect(check({ channels: { team1: 'default' } }, withBoards)).toMatchObject({ ok: true, value: { channels: {}, boards: [MAIN] } });
+      expect(withKnownBoards(withBoards, MAIN)).toEqual(withBoards);
+      expect(withKnownBoards(withBoards, '900000000000000003')).toEqual({ ...stored, boards: [TEAM] });
+      expect(withKnownBoards({ ...stored, boards: [MAIN] }, '900000000000000003')).toEqual(stored);
+      expect(withKnownBoards(stored, MAIN)).toBe(stored);
+    });
   });
 
   it('round-trips walk-up onboarding custom ids and renders emojis on cards', () => {
