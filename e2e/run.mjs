@@ -233,6 +233,14 @@ try {
   await p1.click('.join .class-chip:text-is("protection")');
   await p1.click('.join .class-chip:text-is("retribution")');
   assert.equal(await p1.locator('.join .class-chip:text-is("holy")').isDisabled(), true, 'at most two specs');
+  // With two specs, the first picked is the main until they say otherwise.
+  const mainSpec = p1.locator('.join [role="radiogroup"][aria-label="Main spec"] [role="radio"]');
+  assert.deepEqual(await mainSpec.allInnerTexts(), ['protection', 'retribution']);
+  await mainSpec.nth(1).click();
+  assert.deepEqual(await mainSpec.allInnerTexts(), ['retribution', 'protection'], 'the main moves to the front');
+  assert.equal(await mainSpec.first().getAttribute('aria-checked'), 'true');
+  await mainSpec.nth(1).click();
+  assert.deepEqual(await mainSpec.allInnerTexts(), ['protection', 'retribution']);
   await p1.fill('#join-note', 'Fridays I might be late');
   await p1.check('.join-level input');
   await p1.locator('.join').screenshot({ path: `${SHOTS}02c-join-level-phone.png` });
