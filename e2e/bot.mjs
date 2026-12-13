@@ -1561,6 +1561,7 @@ try {
       assert.equal(res.body.type, 7, `${press} after the night was called off: updates the panel`);
       assert.match(words(res.body), /Called off: Panel night/, `${press}: the called-off view`);
       assert.deepEqual(buttonsOf(res.body.data).map((b) => b.label), ['open muster'], `${press}: only the way to muster`);
+      assert.equal(await version(), calledOffVersion, `${press}: nothing recorded`);
     }
     assert.equal((await submit(PIA, panelId('note'), 'late news')).body.type, 7);
     res = await via(GHOST, panelId('in'));
