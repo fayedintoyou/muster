@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Officer selection · Muster prototype</title>
+<style>
+@font-face{font-family:Fraunces;src:url('../../node_modules/@fontsource-variable/fraunces/files/fraunces-latin-full-normal.woff2')}
+*{box-sizing:border-box}body{background:#07060b;color:#e9e2d6;font:17px/1.5 Fraunces,Georgia,serif;margin:0 auto;padding:24px 16px;max-width:880px;color-scheme:dark}
+header,footer,nav,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header,footer,.row{justify-content:space-between;border-bottom:1px solid #302939;padding:10px 0}
+h1,h2,p{margin:8px 0}h1{font-size:clamp(28px,5vw,44px);line-height:1.15}h2{font-size:22px;font-weight:500}small,span{font-size:15px;color:#b4aabe}b{color:#ffb35c;font-weight:500}main{margin-top:30px}section{margin:24px 0}button,select{background:#262030;color:inherit;border:0;border-radius:4px;font:inherit;min-height:44px;padding:6px 12px;cursor:pointer}
+button[aria-pressed]{border-radius:28px;background:#16121c}button[aria-pressed=true]{color:#c9d4ff;background:#302f49}.primary{background:#ffb35c;color:#100b14}button:disabled{opacity:.55;cursor:default}
+aside{border-left:3px solid #ffb35c;padding:12px 16px;background:#121019;margin:20px 0}
+dialog{background:#121019;color:inherit;max-width:min(420px,94vw);border:1px solid #46384d}dialog::backdrop{background:#07060bd9}select{width:134px}.row div{flex:1;min-width:118px}.row span{display:block}footer{border:0}
+</style>
+<header><b>muster · prototype</b><nav><button id="lead" aria-pressed="true">raid lead</button><button id="player" aria-pressed="false">player · Lark</button></nav></header>
+<main><small>Sunday, Dec 20 · 5:30–8:30 pm Eastern</small><h1>Lantern Company · Hyjal Summit</h1>
+<span>10 players · officer selection · roster due Friday at 8 pm Eastern</span>
+<div id="view"></div></main>
+<footer><small>Sample roster only. No messages are sent.</small><button onclick="location.reload()">reset</button></footer>
+<dialog id="check"><h2>Publish this roster?</h2><div id="changes"></div><p>Each changed player gets their own result privately.</p><nav><button id="cancel">keep editing</button><button id="publish" class="primary">publish roster</button></nav></dialog>
+<script>
+const people=['Rowan','Iris','Lark','Briar','Moss','Ash','Finn','Luna','Reed','Pip','Wren']
+const roles=['tank','tank','healer','healer','healer','DPS','DPS','DPS','DPS','DPS','DPS']
+const limits={tank:2,healer:2,DPS:6}
+const suggestion=roles.map((r,i)=>i===4?'reserve':r)
+let draft=people.map(()=>''),live=[],officer=true
+const result=r=>r==='reserve'?'Reserve':r?'Confirmed · '+r:'Signed up · roster pending'
+const changed=()=>people.flatMap((name,i)=>draft[i]!==live[i]?[name+' — '+result(draft[i])]:[])
+function render(){
+ lead.setAttribute('aria-pressed',officer); player.setAttribute('aria-pressed',!officer)
+ if(!officer){
+ view.innerHTML='<aside><small>Your signup · Lark · priest · healer</small><h2>'+result(live[2])+'</h2>'+(live[2]==='reserve'?'You’re on reserve. The lead will contact you if a spot opens.':live[2]?'You’re on the roster. Let the lead know if your plans change.':'You’re in the pool. The raid lead will choose the roster by Friday.')+'</aside><p>11 signed up · '+(live.length?'roster published':'awaiting selection')+'</p>'
+ return
+ }
+ const counts=Object.entries(limits).map(([role,max])=>[role,draft.filter(x=>x===role).length,max])
+ const over=counts.some(([,n,max])=>n>max),left=draft.filter(x=>!x).length
+ view.innerHTML='<aside><b>Private draft</b> · '+(live.length?'players still see the published roster':'players see “roster pending”')+'<h2>'+counts.map(([role,n,max])=>n+'/'+max+' '+role).join(' · ')+'</h2><span aria-live="polite">'+(over?'Too many players in one role':left?left+' still to assign':changed().length+' players to notify')+'</span></aside><nav><button id="suggest">suggest lineup</button><button class="primary" id="review" '+(over||left||!changed().length?'disabled':'')+'>review changes</button></nav><section><h2>Signup pool · 11</h2>'+people.map((name,i)=>'<div class="row"><div>'+name+'<span>'+roles[i]+(live.length?' · '+result(live[i]):'')+'</span></div><select aria-label="Assign '+name+'">'+['',roles[i],'reserve'].map(r=>'<option value="'+r+'" '+(r===draft[i]?'selected':'')+'>'+(r||'undecided')+'</option>').join('')+'</select></div>').join('')+'</section>'
+ document.querySelectorAll('select').forEach((el,i)=>el.onchange=()=>{draft[i]=el.value;render();document.querySelectorAll('select')[i].focus()})
+ suggest.disabled=draft.some(Boolean)
+ suggest.onclick=()=>{draft=suggestion.slice();render();review.focus()}
+ review.onclick=()=>{changes.innerText=counts.reduce((s,[,n,max])=>s+max-n,0)+' open seats\n'+changed().join('\n');check.showModal()}
+}
+lead.onclick=()=>{officer=true;render()};player.onclick=()=>{officer=false;render()}
+cancel.onclick=()=>check.close();publish.onclick=()=>{live=draft.slice();check.close();render();player.focus()}
+render()
+</script></html>
