@@ -1491,6 +1491,48 @@ button.row-head:hover { color: var(--lamp); }
 /* ---------- One card per raid: a head that's always there, a body that opens ---------- */
 
 .events { gap: 0.75rem; }
+
+/* The coming weeks as a calendar above the cards. Wide, each night reads as its time and name; on a
+   phone a column is too narrow for words, so a night is a dot, lit when you're in. */
+.cal { border: 1px solid var(--line); border-radius: 6px; background: var(--floor); overflow: hidden; margin-bottom: 0.5rem; }
+.cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-week + .cal-week { border-top: 1px solid var(--line); }
+.cal-head span { padding: 0.4rem 0.5rem; font-family: var(--mono); font-size: var(--axis); color: var(--muted); }
+.cal-day { display: flex; flex-direction: column; align-items: stretch; gap: 0.15rem; min-height: 5.25rem; padding: 0.4rem 0.3rem 0.5rem; }
+.cal-day + .cal-day { border-left: 1px solid var(--line); }
+.cal-date { padding: 0 0.2rem; font-family: var(--mono); font-size: var(--axis); color: var(--ink); }
+.cal-day[data-past] .cal-date { color: var(--muted); }
+.cal-day[data-today] .cal-date { color: var(--lamp); }
+.cal-entry {
+  display: block;
+  padding: 0.2rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-s);
+  line-height: 1.3;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.cal-entry:hover { background: var(--wall-2); }
+.cal-time { color: var(--muted); }
+.cal-entry[data-mine='in'] .cal-name, .cal-entry[data-mine='late'] .cal-name { color: var(--lamp); }
+.cal-entry[data-mine='out'] .cal-name, .cal-entry[data-off] .cal-name { color: var(--muted); }
+.cal-entry[data-off] .cal-name { text-decoration: line-through; }
+@media (max-width: 720px) {
+  .cal-head span { padding-inline: 0; text-align: center; }
+  .cal-day { flex-direction: row; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: 0; min-height: 3.5rem; padding-inline: 0; }
+  .cal-date { width: 100%; padding: 0 0 0.15rem; text-align: center; }
+  .cal-entry { width: 1.5rem; height: 1.6rem; padding: 0; display: grid; place-items: center; }
+  .cal-entry > span { display: none; }
+  .cal-entry::before { content: ''; width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1.5px solid var(--ink); }
+  .cal-entry[data-mine='in']::before, .cal-entry[data-mine='late']::before { background: var(--lamp); border-color: var(--lamp); }
+  .cal-entry[data-mine='maybe']::before { border-color: var(--moon); }
+  .cal-entry[data-mine='out']::before, .cal-entry[data-off]::before { border-color: var(--muted); opacity: 0.6; }
+}
 .team.raid-card { padding: 0.5rem 0.9rem 0.5rem 0.5rem; }
 .raid-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.25rem 0.6rem; }
 .raid-toggle {
