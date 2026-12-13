@@ -809,6 +809,7 @@ try {
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("bench")').click();
   await t10Maker.locator('.event-line:has-text("standby") :text("Faye")').waitFor();
   await p1.evaluate(() => window.scrollTo(0, 0));
+  assert.match(await t10Maker.locator('.standby-note').innerText(), /raid lead put you on standby/);
   await shot(p1, '06e-signups-phone');
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("undo bench")').click();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
@@ -1106,9 +1107,13 @@ try {
     await page.locator('.team[aria-label="Pug night"]').waitFor();
     assert.deepEqual(await openNames(page), [(await cardNames(page))[0]], 'only the soonest raid starts open');
     await page.evaluate(() => document.fonts.ready);
-    // The agenda comes first. The calendar can be opened for a particular date.
-    const calendar = page.locator('.cal-details');
-    if (!(await calendar.evaluate((el) => el.open))) await calendar.locator('summary').click();
+    const views = page.locator('.raid-view');
+    await views.getByText('list', { exact: true }).click();
+    await page.reload();
+    await page.locator('.agenda-row').first().waitFor();
+    assert.equal(await page.locator('.cal-entry').count(), 0);
+    await views.getByText('calendar', { exact: true }).click();
+    await page.locator('.cal-entry').first().waitFor();
     const names = await cardNames(page);
     const onCal = await page.$$eval('.cal-entry', (els) => els.map((e) => e.getAttribute('aria-label')));
     for (const n of names) assert.ok(onCal.some((l) => l.startsWith(`${n}, `)), `${n} is on the calendar`);
@@ -1894,7 +1899,10 @@ try {
 
       await page.locator('.next-raid .next-standing').waitFor();
       assert.match(await page.locator('.next-standing').innerText(), /seated as tank/i);
+      await page.locator('.raid-view').getByText('list', { exact: true }).click();
       assert.ok(await page.locator('.agenda-row').count() > 0);
+      await page.locator('.raid-view').getByText('calendar', { exact: true }).click();
+      await page.locator('.cal-entry').first().waitFor();
       // The head says how many, and what's missing only when something is.
       assert.match(await spaced(card.locator('.raid-summary')), /· 10\/10$/, 'a full raid is just the count');
       assert.match(await spaced(page.locator(`#raid-${barrow} .raid-summary`)), /· 5\/10 · needs 1 tank, 2 healers, 2 dps$/, 'a short one says what it needs');

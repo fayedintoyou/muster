@@ -1,4 +1,4 @@
-/* The raids tab: your next raid, the coming nights, the calendar folded under them, and each raid's card.
+/* The raids tab: your next raid, calendar or list, and each raid's card.
    Loaded after styles.css, so where a rule here names the same thing as one there, this one is current
    (the raid head and the calendar's phone layout moved here). Same families as everywhere: a row that opens
    something is a quiet full-width target, an action is a .button, a choice a pill. */
@@ -99,43 +99,7 @@
   .raids-go .text-button { min-height: 2.75rem; }
 }
 
-/* ---------- The calendar, folded ---------- */
-
 .cal-details { margin: 0 0 1rem; }
-.cal-details > summary {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  width: fit-content;
-  min-height: 2.75rem;
-  font-size: var(--text-m);
-  cursor: pointer;
-}
-.cal-details > summary:hover { color: var(--lamp); }
-.cal-weeks { color: var(--muted); }
-.cal-details[open] > summary { margin-bottom: 0.25rem; }
-.cal-dot {
-  display: inline-block;
-  flex: none;
-  width: 0.55rem;
-  height: 0.55rem;
-  margin-right: 0.3rem;
-  border: 1.5px solid var(--ink);
-  border-radius: 50%;
-  vertical-align: 0.05em;
-}
-.cal-entry[data-mine='in'] .cal-dot, .cal-entry[data-mine='late'] .cal-dot, .cal-dot[data-mine='in'] { background: var(--lamp); border-color: var(--lamp); }
-.cal-entry[data-mine='tentative'] .cal-dot, .cal-dot[data-mine='tentative'] { border-color: var(--moon); }
-.cal-entry[data-mine='out'] .cal-dot, .cal-entry[data-off] .cal-dot, .cal-dot[data-mine='out'] { background: none; border-color: var(--muted); opacity: 0.6; }
-.cal-legend { display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; margin: 0.5rem 0 0; font-size: var(--text-s); color: var(--muted); }
-.cal-legend > span { white-space: nowrap; }
-@media (max-width: 720px) {
-  /* A night is a dot a finger's height, the whole width of its day; several stack. What it is, is in its
-     label and the legend. */
-  .cal-entry { width: 100%; height: auto; min-height: 2.75rem; padding: 0; display: grid; place-items: center; }
-  .cal-entry::before { content: none; }
-  .cal-entry .cal-dot { width: 0.7rem; height: 0.7rem; margin: 0; }
-}
 
 /* ---------- A raid's card: the head ---------- */
 
@@ -225,4 +189,20 @@
   .agenda-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: .2rem .6rem; }
   .agenda-state { min-width: 0; }
   .agenda-what { display: grid; }
+}
+
+.raid-view { width: fit-content; margin-bottom: 0.25rem; }
+.raid-view button { min-height: 2.75rem; }
+.raid-view button[aria-pressed='true'] {
+  background: var(--wall-3);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+.standby-note { margin: 0; flex-basis: 100%; }
+@media (max-width: 420px) {
+  .board .cal-entries .cal-entry {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.1rem 0.35rem;
+  }
+  .board .cal-entries .cal-name { grid-area: 2 / 1 / 3 / -1; }
+  .board .cal-entries .cal-state { grid-column: 2; }
 }

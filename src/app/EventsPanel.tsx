@@ -18,14 +18,13 @@ import { discordTimestamps, nextOccurrence } from '../core/occurrence';
 import { api } from './api';
 import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
-import { EventPanel, SignupButtons, needs, rosterOf, shortWords, useRoster } from './Signups';
+import { EventPanel, SignupButtons, StandbyNote, needs, rosterOf, shortWords, useRoster } from './Signups';
 import { AbsencesContext } from './Absences';
 import './raids.css';
 
 // The guild's upcoming raids: recurring weekly raids (for teams or the whole guild) and one-off events
 // (pug nights, attunement runs), sorted by what's coming next. It opens on you: your next raid, your answer
-// and your seat said apart, and the answer buttons under it. Then the other coming nights as a list, the
-// calendar folded under that, and one card per raid: a head with its next night and your answer, and a
+// and your seat said apart, and the answer buttons under it. Then upcoming nights as a calendar or list, and one card per raid: a head with its next night and your answer, and a
 // body that opens. The soonest starts open.
 
 type Draft = Omit<OneOff, 'id' | 'version'>;
@@ -190,6 +189,17 @@ export function EventsPanel({
     })),
   );
   const next = me ? nextFor(nights, now) : null;
+  const [preferList, setPreferList] = useState(() => {
+    try {
+      const view = localStorage.getItem('muster:raid-view');
+      return view === 'list' || (!view && localStorage.getItem('muster:raid-calendar') === 'shut');
+    } catch { return false; }
+  });
+  const chooseList = (list: boolean) => {
+    setPreferList(list);
+    try { localStorage.setItem('muster:raid-view', list ? 'list' : 'calendar'); }
+    catch { /* Keep the choice for this visit. */ }
+  };
   const later = agenda(nights, now, { skip: next });
   const onTeam = Boolean(me && state.teams.some((t) => t.members.includes(me.id)));
 
@@ -287,6 +297,23 @@ export function EventsPanel({
       )}
 
       {later.length > 0 && (
+        <div className="segmented raid-view" role="group" aria-label="Upcoming raids">
+          <button type="button" aria-pressed={!preferList} onClick={() => chooseList(false)}>calendar</button>
+          <button type="button" aria-pressed={preferList} onClick={() => chooseList(true)}>list</button>
+        </div>
+      )}
+      {(!preferList || !later.length) && (
+        <RaidCalendar
+          poll={poll}
+          state={state}
+          raids={coming.map((c) => c.raid)}
+          zone={zone}
+          meId={meId}
+          now={now}
+          onPick={show}
+        />
+      )}
+      {preferList && later.length > 0 && (
         <Agenda
           nights={later}
           heading={next ? 'Also coming up' : 'Coming up'}
@@ -306,16 +333,6 @@ export function EventsPanel({
           </button>
         </p>
       )}
-
-      <RaidCalendar
-        poll={poll}
-        state={state}
-        raids={coming.map((c) => c.raid)}
-        zone={zone}
-        meId={meId}
-        now={now}
-        onPick={show}
-      />
 
       {coming.map(({ raid: r, next }) =>
         r.kind === 'event' ? (
@@ -904,6 +921,9 @@ function NextRaid({
           {as && <span className="next-as">{`${as.name}, ${classLabel(as.cls, as.specs)}`}</span>}
         </p>
       </div>
+      {place.kind === 'standby' && (
+        <StandbyNote benched={state.signups[eventKey(of.owner, night.night)]?.moves?.[me.id] === 'bench'} />
+      )}
       <div className="next-buttons">
         <SignupButtons
           key={night.night}
