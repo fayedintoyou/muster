@@ -1,3 +1,4 @@
+import { moveChoice } from './moveChoice';
 import { type FormEvent, useMemo, useState } from 'react';
 import type { Mode, PollSettings, SlotSize } from '../core/types';
 import { SLOT_SIZES, validateSettings } from '../core/validate';
@@ -153,11 +154,11 @@ export function PollForm({
       {!editing && (
         <fieldset className="field">
           <legend>Which days?</legend>
-          <div className="segmented" role="radiogroup" aria-label="Kind of poll">
-            <button type="button" role="radio" aria-checked={mode === 'weekly'} onClick={() => setMode('weekly')}>
+          <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Kind of poll">
+            <button type="button" role="radio" tabIndex={mode === 'weekly' ? 0 : -1} aria-checked={mode === 'weekly'} onClick={() => setMode('weekly')}>
               every week
             </button>
-            <button type="button" role="radio" aria-checked={mode === 'dates'} onClick={() => setMode('dates')}>
+            <button type="button" role="radio" tabIndex={mode === 'dates' ? 0 : -1} aria-checked={mode === 'dates'} onClick={() => setMode('dates')}>
               specific dates
             </button>
           </div>
@@ -317,13 +318,13 @@ export function PollForm({
         </fieldset>
         <fieldset className="field">
           <legend>Slot size</legend>
-          <div className="segmented" role="radiogroup" aria-label="Slot size">
+          <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Slot size">
             {SLOT_SIZES.map((s) => (
               <button
                 type="button"
                 role="radio"
                 key={s}
-                aria-checked={slot === s}
+                tabIndex={slot === s ? 0 : -1} aria-checked={slot === s}
                 disabled={answered && s !== initial.slot}
                 onClick={() => changeSlot(s)}
               >

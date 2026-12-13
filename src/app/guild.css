@@ -1,0 +1,64 @@
+.poll-page {
+  --floor: #14111c;
+  --wall: #1b1724;
+  --wall-2: #241f2f;
+  --wall-3: #31293c;
+  --muted: #b7adbf;
+  --line: rgb(233 226 214 / 13%);
+  min-height: 100vh;
+  background: radial-gradient(ellipse 65% 26rem at 65% 0%, #181320, transparent);
+}
+.guild-skip { position: fixed; z-index: 20; left: 1rem; top: 1rem; clip-path: inset(50%); pointer-events: none; }
+.guild-skip:focus { clip: auto; clip-path: none; pointer-events: auto; width: auto; height: auto; }
+.poll-head {
+  position: relative;
+  isolation: isolate;
+  max-width: none;
+  border-radius: .65rem .65rem 0 0;
+  background: linear-gradient(105deg, #1c1723, #282032);
+  padding: 1.25rem 1.6rem;
+  border-bottom: 1px solid var(--line);
+}
+.poll-head > :not(svg) { max-width: min(65%, 44rem); }
+.poll-head .title { margin-top: 0; }
+.poll-head .poll-when { font-size: var(--text-m); margin-bottom: .9rem; }
+.guild-lights {
+  position: absolute;
+  width: min(48%, 34rem);
+  bottom: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: -1;
+  mask-image: linear-gradient(to right, transparent, black 46%);
+}
+.tabs { background: var(--night); }
+.tabs button { min-height: 2.75rem; }
+.tabs button:focus-visible { outline-offset: -3px; }
+.poll-page .team:not([data-sub]) { border-radius: .55rem; }
+.poll-page :is(.title-row,.poll-notes,.poll-when) { overflow-wrap: anywhere; }
+@media (max-width: 959px) {
+  .poll-head { padding: 1rem; }
+  .poll-head > :not(svg) { max-width: 100%; }
+  .poll-head .title-row { gap: .5rem; }
+  .poll-head .title { font-size: clamp(1.8rem, 7vw, 2.1rem); }
+  .poll-head .poll-when { margin-bottom: .6rem; }
+  .guild-lights { width: min(64%, 16rem); opacity: .78; mask-image: linear-gradient(to top, black, transparent 95%); }
+  .poll-head:has(.share-panel, .poll-notes, .title-edit, .notice) .guild-lights { display: none; }
+  .tabs { padding-block: .475rem; padding-inline: .5rem; gap: 0; }
+  .tabs button { padding-inline: .25rem; }
+  .tabs .nav-count { display: none; }
+  .poll-page :is(.avail-switch, .tool) button { min-height: 2.75rem; }
+  .poll-page :is(.panel, .team, .raid-card, .organizer, .avail-section, .event-nights) { scroll-margin-top: 4.25rem; }
+}
+@media (max-width: 380px) {
+  .tabs { padding-inline: .2rem; }
+  .tabs button { font-size: var(--text-s); padding-inline: .125rem; }
+}
+
+/* Returning raiders reach their guild before the new-hub form. */
+.home-body .recent { margin: 0 0 2rem; }
+.recent-list a { display: flex; align-items: center; min-height: 2.75rem; color: var(--lamp); }
+.recent-list .text-button { min-height: 2.75rem; }
+@media (min-width: 900px) {
+  .home-body:has(.recent) { grid-template-columns: minmax(0, 1fr) minmax(0, 37rem); }
+}

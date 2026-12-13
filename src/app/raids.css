@@ -1,0 +1,228 @@
+/* The raids tab: your next raid, the coming nights, the calendar folded under them, and each raid's card.
+   Loaded after styles.css, so where a rule here names the same thing as one there, this one is current
+   (the raid head and the calendar's phone layout moved here). Same families as everywhere: a row that opens
+   something is a quiet full-width target, an action is a .button, a choice a pill. */
+
+/* ---------- Your next raid ---------- */
+
+/* The one lifted surface on the tab: what you'd come back for. */
+.next-raid {
+  margin: 0.25rem 0 1.25rem;
+  padding: 1rem 1.25rem 0.85rem;
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--lamp);
+  border-radius: 6px;
+  background: var(--wall);
+}
+.next-label { margin: 0 0 0.35rem; font-size: var(--text-m); font-weight: 400; color: var(--lamp); }
+.next-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.5rem 1.5rem; }
+.next-what { min-width: 0; flex: 1 1 16rem; }
+.next-day { margin: 0; font-size: var(--text-m); }
+.next-name { margin: 0.1rem 0 0; font-size: var(--head); line-height: 1.25; overflow-wrap: anywhere; }
+.next-server { margin: 0.2rem 0 0; font-size: var(--text-s); color: var(--muted); }
+.next-standing { display: grid; justify-items: end; margin: 0; font-size: var(--text); text-align: right; }
+.next-standing > :nth-child(2) { display: none; }
+.next-answer { font-weight: 500; }
+.next-standing:not([data-answered]) .next-answer { font-weight: 400; }
+.next-seat { font-size: var(--text-m); }
+.next-standing[data-seat='seated'] .next-seat { color: var(--lamp); }
+.next-standing[data-seat='standby'] .next-seat { color: var(--moon); }
+.next-as { font-size: var(--text-s); color: var(--muted); }
+.next-buttons { margin-top: 0.75rem; }
+.next-buttons .signup { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; }
+.next-buttons .segmented { flex: none; flex-wrap: nowrap; }
+.next-buttons .segmented button { justify-content: center; min-width: 3.25rem; min-height: 2.75rem; }
+.next-buttons select { min-height: 2.75rem; }
+.next-buttons .error { flex-basis: 100%; margin: 0; }
+.next-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin: 0.75rem 0 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-m);
+}
+.next-foot .text-button { min-height: 2.75rem; }
+@media (max-width: 560px) {
+  .next-raid { padding: 0.85rem 0.8rem 0.6rem; }
+  .next-name { font-size: var(--head-s); }
+  /* Under the name, one line: in · seated as healer. */
+  .next-standing { display: block; justify-items: start; text-align: left; }
+  .next-standing > :nth-child(2) { display: inline; }
+  .next-as { display: block; }
+  .next-buttons .segmented button { min-width: 0; flex: 1 1 0; padding-inline: 0.4rem; }
+  .next-buttons .segmented { flex: 1 1 14rem; }
+}
+
+/* ---------- The coming nights ---------- */
+
+.agenda { margin: 0 0 1rem; }
+.agenda-head { margin: 0 0 0.35rem; font-size: var(--text-l); font-weight: 400; }
+.agenda-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.agenda-row {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.15rem 1rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.4rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-m);
+  text-align: left;
+  cursor: pointer;
+}
+.agenda-row:hover { background: var(--floor); }
+.agenda-row:hover .agenda-name { color: var(--lamp); }
+.agenda-what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; min-width: 0; }
+.agenda-name { font-size: var(--text); overflow-wrap: anywhere; }
+.agenda-state { display: grid; justify-items: end; text-align: right; }
+.agenda-mine { color: var(--ink); }
+.agenda-mine:not([data-answered]) { color: var(--muted); }
+.agenda-mine[data-seat] { color: var(--lamp); }
+/* For officers, what a night still needs is the thing to act on. */
+.agenda[data-officer] .agenda-needs { color: var(--lamp); }
+.agenda-row[data-off] .agenda-name, .agenda-row[data-off] .agenda-time { color: var(--muted); text-decoration: line-through; }
+.agenda-off { color: var(--ink); }
+.raids-go { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; margin: 0 0 1rem; font-size: var(--text-m); }
+@media (max-width: 560px) {
+  .agenda-row { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0.25rem; }
+  .agenda-day, .agenda-what { grid-column: 1; }
+  .agenda-state { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .raids-go .text-button { min-height: 2.75rem; }
+}
+
+/* ---------- The calendar, folded ---------- */
+
+.cal-details { margin: 0 0 1rem; }
+.cal-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: fit-content;
+  min-height: 2.75rem;
+  font-size: var(--text-m);
+  cursor: pointer;
+}
+.cal-details > summary:hover { color: var(--lamp); }
+.cal-weeks { color: var(--muted); }
+.cal-details[open] > summary { margin-bottom: 0.25rem; }
+.cal-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.3rem;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  vertical-align: 0.05em;
+}
+.cal-entry[data-mine='in'] .cal-dot, .cal-entry[data-mine='late'] .cal-dot, .cal-dot[data-mine='in'] { background: var(--lamp); border-color: var(--lamp); }
+.cal-entry[data-mine='tentative'] .cal-dot, .cal-dot[data-mine='tentative'] { border-color: var(--moon); }
+.cal-entry[data-mine='out'] .cal-dot, .cal-entry[data-off] .cal-dot, .cal-dot[data-mine='out'] { background: none; border-color: var(--muted); opacity: 0.6; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; margin: 0.5rem 0 0; font-size: var(--text-s); color: var(--muted); }
+.cal-legend > span { white-space: nowrap; }
+@media (max-width: 720px) {
+  /* A night is a dot a finger's height, the whole width of its day; several stack. What it is, is in its
+     label and the legend. */
+  .cal-entry { width: 100%; height: auto; min-height: 2.75rem; padding: 0; display: grid; place-items: center; }
+  .cal-entry::before { content: none; }
+  .cal-entry .cal-dot { width: 0.7rem; height: 0.7rem; margin: 0; }
+}
+
+/* ---------- A raid's card: the head ---------- */
+
+.raid-card { scroll-margin-top: 0.75rem; }
+@media (max-width: 959px) { .raid-card { scroll-margin-top: calc(3.7rem + 0.75rem); } }
+
+.raid-head { grid-template-columns: minmax(0, 1fr) auto; }
+.raid-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; min-width: 0; cursor: pointer; }
+/* The name's line is the row's height; the button inside reaches a finger's height with padding it takes
+   back as margin, so the heading still reads as one line. */
+.raid-title h3 {
+  --raid-pad: max(0px, calc((2.75rem - 1.35em) / 2));
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  padding-block: var(--raid-pad);
+  white-space: normal;
+  align-self: auto;
+}
+.raid-toggle {
+  display: flex;
+  align-items: center;
+  gap: 1.475rem;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  min-height: 2.75rem;
+  margin-block: calc(-1 * var(--raid-pad));
+  padding: var(--raid-pad) 0.25rem var(--raid-pad) 0.875rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.raid-toggle svg { flex: none; color: var(--muted); }
+.raid-toggle:hover svg, .raid-toggle:hover .raid-name { color: var(--lamp); }
+.raid-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.raid-card[data-open] .raid-name { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .raid-head { grid-template-columns: minmax(0, 1fr); }
+  .raid-title { display: block; }
+  .raid-toggle { gap: 0.875rem; width: 100%; }
+  .raid-summary { padding-left: 2.75rem; }
+}
+@media (max-width: 380px) {
+  .raid-title { display: block; }
+  .raid-title h3 { font-size: var(--text); }
+  .raid-summary { padding-left: 0.45rem; }
+}
+
+/* ---------- A raid's card: nights and who could fill ---------- */
+
+.event-nights .chip[data-short]:not([aria-pressed='true']) .night-ready { color: var(--lamp); }
+.event-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
+.event-lineup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; min-width: 0; }
+.fill { display: grid; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--line); min-width: 0; }
+.fill-role { min-width: 0; }
+.fill-head { margin: 0 0 0.2rem; font-size: var(--text-m); font-weight: 500; }
+.fill-count { font-weight: 400; color: var(--muted); }
+.fill-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.fill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  padding: 0.35rem 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-m);
+}
+.fill-who { display: grid; justify-items: start; min-width: 0; }
+.fill-why { font-size: var(--text-s); }
+.fill-who .signup-note { font-size: var(--text-s); }
+.fill-more summary { width: fit-content; min-height: 2.75rem; display: flex; align-items: center; gap: 0.4rem; font-size: var(--text-m); cursor: pointer; }
+.fill-more summary:hover { color: var(--lamp); }
+.fill-none { margin: 0; font-size: var(--text-m); color: var(--muted); }
+.fill-hint { margin: 0; font-size: var(--text-s); color: var(--muted); }
+@media (min-width: 960px) {
+  /* The roster where it was, who could fill beside it across a rule. */
+  .event-split[data-fill] { grid-template-columns: minmax(0, 1fr) minmax(15rem, 21rem); align-items: start; gap: 1.5rem; }
+  .event-split[data-fill] .fill { order: 2; padding: 0 0 0 1.25rem; border-bottom: 0; border-left: 1px solid var(--line); }
+}
+
+/* Keep a long list of short roles from shrinking the title to a single letter. */
+@media (max-width: 560px) {
+  .agenda-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: .2rem .6rem; }
+  .agenda-state { min-width: 0; }
+  .agenda-what { display: grid; }
+}

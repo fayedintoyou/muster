@@ -1,0 +1,43 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Muster · Lantern Company</title>
+<style>
+@font-face{font-family:F;src:url(../../node_modules/@fontsource-variable/fraunces/files/fraunces-latin-full-normal.woff2)}
+*{box-sizing:border-box}body{margin:0;background:#0e0c14;color:#f4eadb;font:16px/1.5 F,Georgia,serif}
+main{max-width:940px;margin:auto;padding:22px 5% 36px}header,nav,.row,footer{display:flex;align-items:center;gap:16px;justify-content:space-between}
+header,footer,small,p{color:#c4bbcf;font-size:15px}strong,b{font-weight:500}strong,summary,.gold{color:#ffbb6d}
+.banner{position:relative;isolation:isolate;margin:22px 0 0;background:linear-gradient(105deg,#211a27,#31263c);overflow:hidden;padding:34px 24px;border-radius:8px 8px 0 0}
+svg{position:absolute;right:0;bottom:0;height:100%;z-index:-1}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,5vw,46px);font-weight:400;line-height:1.2;letter-spacing:-.04em}h2{font-size:26px;font-weight:400;margin:24px 0 12px}h3{font-size:22px;font-weight:400}
+button,summary{cursor:pointer;font:inherit}button{border:0;color:#1c1010;background:#ffb35c;border-radius:5px;min-height:44px;padding:8px 16px}
+nav{justify-content:flex-start;border-bottom:1px solid #47394b;gap:24px}nav button{background:none;color:#c4bbcf;border-radius:0;padding:12px 0}nav [aria-pressed=true]{box-shadow:0 2px #ffb35c;color:#ffbd74}
+article{padding:20px 22px;background:#1b1723;border:1px solid #3b3143;border-radius:8px;margin:12px 0}
+.row{padding:14px 0;border-bottom:1px solid #393041;flex-wrap:wrap}.row:last-child{border:0;padding-bottom:0}.row:first-child{padding-top:0}
+em{color:#abdac1;font-style:normal}summary{padding:10px 0}footer{margin-top:26px;font-size:14px}.bar{display:flex;gap:5px;margin:16px 0}.bar i{flex:1;height:8px;background:#ffb35c;border-radius:2px}.bar i:nth-last-child(-n+2){background:#514251}
+@media(max-width:580px){.banner{padding:28px 12px}svg{opacity:.35;right:-10px;height:68%}article{padding:16px}nav{gap:18px}.row{gap:8px}header,footer{flex-wrap:wrap;gap:4px}body{font-size:15px}}
+</style>
+<main>
+<header><strong>▦ &nbsp; muster</strong><span>Eastern time · Faye</span></header>
+<div class=banner><svg viewBox="0 0 360 160" aria-hidden=true><defs><pattern id="windows" width="15" height="23" patternUnits="userSpaceOnUse"><path fill="#ffc57a" d="M4 4h5v10H4z"/></pattern></defs>
+<circle cx="276" cy="43" r="19" fill="#e3dffd"/><circle cx="284" cy="36" r="18" fill="#30253b"/>
+<path fill="#bba5d0" d="M135 28l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM322 54l1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/>
+<path fill="#493852" d="M0 160L148 68l42 31 39-27 60 38 71-41v91Z"/>
+<path fill="#15111e" d="M0 160l92-40 30 4V99l20-20 20 20v20h14V72l19-45 19 45v32l22-27 24 27v23l25-30 24 30 51-22v55Z"/>
+<path fill="url(#windows)" d="M126 102h29v36h-29zM181 73h28v41h-28zM221 105h29v35h-29zM275 120h20v22h-20z"/></svg>
+<h1>Lantern Company</h1><p>29 raiders · 3 teams</p></div>
+<nav aria-label="Concept screens"><button>overview</button><button>teams</button><button>officer view</button></nav>
+<section><h2>Your next raid</h2><article><div class=row><div><strong>Thursday · Dec 17</strong><h3>Ember Hall</h3>8–11 pm Eastern<p>7–10 pm Central server time</p></div><div><em>✓ Seated · healer</em><p>Faye · Holy priest</p></div></div><details><summary>your signup</summary>In · Seated in group 2. Bring fire resistance gear.</details></article>
+<h2>Also this week</h2><div class=row><div>Night Shift<p>Fri Dec 18 · 10 pm–1 am</p></div>Team only</div><div class=row><div>Sunday Vault<p>Sun Dec 20 · 6–9 pm</p></div><strong>Needs 1 healer</strong></div>
+<div class=row><p>Looking for a regular spot?</p><button onclick="show(1);tabs[1].focus()">browse teams →</button></div></section>
+<section hidden><h2>Raid teams</h2><p>Weekly times in Eastern · recruitment set by team leads</p>
+<article><div class=row><div><h3>Ember Hall</h3>Thursdays · 8–11 pm<p>7–10 pm Central server time</p></div><div><strong>Recruiting 1 healer</strong><p>Ask Rowan · 9 regulars</p></div></div><div class=row><div>Dec 17 · 8/10 seated<p>Needs 1 healer and 1 DPS</p></div><em>✓ Fits your hours</em></div><details><summary>regular roster · 9/10</summary>2/2 tanks · 2/3 healers · 5/5 DPS</details></article>
+<article><h3>Night Shift</h3>Fridays · 10 pm–1 am Saturday<p>Roster full · team only</p></article>
+<article><h3>Sunday Vault</h3>Sundays · 6–9 pm<p>Substitutes welcome · needs 1 healer Dec 20</p></article></section>
+<section hidden><h2>Ember Hall</h2><p>Thu Dec 17 · 8–11 pm Eastern · 7–10 pm server</p><article><h3>8 of 10 seated</h3><div class=bar aria-hidden=true><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><strong>Needs 1 healer and 1 DPS</strong>
+<div class=row><span>Tanks · 2/2</span><em>Full</em></div>
+<details open><summary>Healers · 2/3</summary>Faye · Willow<div class=row><div>Alder · Restoration<p>On standby</p></div><button onclick="this.nextElementSibling.hidden=false;this.hidden=true">review seat</button><p hidden>Seating Alder would bring healers to 3/3. This preview saves nothing.</p></div></details>
+<details><summary>DPS · 4/5</summary>Tamsin · Mage<p>Usually free · no response yet</p></details></article><p>Availability suggests who to ask. Only confirmed players count toward seats.</p></section>
+<footer>Design study · fictional guild · no changes saved</footer></main>
+<script>
+const tabs=[...document.querySelectorAll('nav button')];
+function show(n){document.querySelectorAll('section').forEach((s,i)=>{s.hidden=i!==n;tabs[i].setAttribute('aria-pressed',i===n)})}
+tabs.forEach((b,i)=>b.onclick=()=>show(i));show(0)
+</script></html>

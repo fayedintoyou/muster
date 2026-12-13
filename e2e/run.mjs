@@ -533,7 +533,7 @@ try {
   });
   assert.equal(threeSpecs.status, 400, 'and at most two specs');
 
-  await p2.reload();
+  await p2.goto(pollUrl);
   await p2.waitForSelector('.heat .cell');
   await p2.locator('.heat .cell[data-key="w4/1290"]').hover();
   await p2.waitForSelector('.slot-detail-head');
@@ -662,7 +662,7 @@ try {
   assert.match(ics, /EXDATE;TZID=America\/New_York:/, 'without the night called off');
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06b-raid-phone');
-  await p2.reload();
+  await p2.goto(pollUrl);
   const guildCardDesk = p2.locator('.team[aria-label="Raid nights"]');
   await guildCardDesk.waitFor();
   await openCard(guildCardDesk);
@@ -709,6 +709,7 @@ try {
   assert.match(await alt.locator('.team-clash').innerText(), /Bo and Cy are also on Thursday 10, which raids at the same time\./, 'a clash is flagged');
   // The organizer makes Dee's other spec her main: she's counted under dps, with healing as her flex.
   const t10Roster = p1.locator('.team[aria-label="Thursday 10"]');
+  await t10Roster.locator('> .team-roster-fold > summary').click();
   await t10Roster.locator('button[aria-label="make shadow Dee’s main spec"]').click();
   const deeDps = t10Roster.locator('.team-role-col[data-role="dps"] li', { hasText: 'Dee' });
   await deeDps.waitFor();
@@ -732,15 +733,15 @@ try {
   for (const name of ['Bo', 'Cy']) await hyjal.locator('.team-form .team-pick li', { hasText: name }).locator('input').check();
   await hyjal.locator('.team-form button:text("add sub-group")').click();
   await hyjal.locator('.team-subgroups .team[aria-label="Murky 10"]').waitFor();
-  assert.match(await hyjal.locator('> .team-top .team-size').innerText(), /3 of 20 on team.*1 sub-group/, 'parent rolls up sub-group + direct members');
-  assert.equal(await hyjal.locator('> .team-roles .subgroup-tag', { hasText: 'Murky 10' }).count(), 2, 'parent roster tags sub-group members');
+  assert.match(await hyjal.locator('> .team-glance .team-size').innerText(), /3 of 20.*1 sub-group/, 'parent rolls up sub-group + direct members');
+  assert.equal(await hyjal.locator('> .team-roster-fold .team-roles .subgroup-tag', { hasText: 'Murky 10' }).count(), 2, 'parent roster tags sub-group members');
   await p2.reload();
   await goTab(p2, 'teams');
   await p2.locator('.team[aria-label="Hyjal 20"] .team-subgroups .team[aria-label="Murky 10"]').waitFor();
   await shot(p2, '06d-teams-hierarchy-desk');
   // Deleting the parent team leaves its sub-group intact as a standalone team, then clean up the sub-group too.
-  await hyjal.locator('> .team-top button:text("delete team")').click();
-  await hyjal.locator('> .team-top button:text("delete it")').click();
+  await hyjal.locator('> .team-actions button:text("delete team")').click();
+  await hyjal.locator('> .team-actions button:text("delete it")').click();
   await p1.locator('.team[aria-label="Hyjal 20"]').waitFor({ state: 'detached' });
   const promoted = p1.locator('.team[aria-label="Murky 10"]');
   await promoted.waitFor();
@@ -749,30 +750,17 @@ try {
   await promoted.waitFor({ state: 'detached' });
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06c-teams-phone');
-  // The arrow after a linked raid never wraps onto a line of its own, at any phone width.
+  // Directory links stay readable at each phone width, without unfolding either roster.
+  await t10Roster.locator('> .team-roster-fold > summary').click();
   const phoneSize = p1.viewportSize();
   for (const width of [320, 360, 390, 420]) {
     await p1.setViewportSize({ width, height: phoneSize.height });
-    const alone = await p1.locator('.team-event-pill .muted').evaluateAll((spans) =>
-      spans
-        .filter((span) => {
-          const text = span.firstChild;
-          const arrow = text.data.indexOf('→');
-          const line = (i) => {
-            const range = document.createRange();
-            range.setStart(text, i);
-            range.setEnd(text, i + 1);
-            return Math.round(range.getClientRects()[0].top);
-          };
-          // Two back is the last letter of “up”.
-          return arrow < 0 || line(arrow) !== line(arrow - 2);
-        })
-        .map((span) => span.textContent),
-    );
-    assert.deepEqual(alone, [], `the arrow stays with its words at ${width}px`);
+    assert.equal(await p1.locator('.team-event-pill:visible').count(), 2);
+    assert.equal(await p1.locator('.team-roster-fold[open]').count(), 0);
+    await typeCheck(p1, `team-directory-${width}`);
   }
   await p1.setViewportSize(phoneSize);
-  await p2.reload();
+  await p2.goto(pollUrl);
   await p2.locator('.team[aria-label="Thursday 10"]').waitFor();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is default once a team raid is locked');
   await p2.click('.tabs button:text("teams")');
@@ -781,7 +769,15 @@ try {
   // Clicking a linked raid pill on Teams jumps straight to Raids.
   await p2.locator('.team[aria-label="Thursday 10"] .team-event-pill').click();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'linked raid pill opens raids tab');
-  await p2.click('.tabs button:text("teams")');
+  await p2.goBack();
+  await p2.waitForSelector('#panel-teams');
+  await p2.reload();
+  await p2.waitForSelector('#panel-teams');
+  await p2.locator('#tab-teams').press('Home');
+  await p2.waitForSelector('#panel-raids');
+  await p2.locator('#tab-raids').press('End');
+  await p2.waitForSelector('#panel-teams');
+  assert.equal(await p2.locator('.tabs [tabindex="0"]').count(), 1);
   await p2.locator('.team[aria-label="Alt run"] .team-event-pill').click();
   await p2.locator('.team[aria-label="Alt run"] .raid-toggle[aria-expanded="true"]').waitFor();
 
@@ -1090,7 +1086,7 @@ try {
   assert.equal(await p1.locator('#panel-mine').isVisible(), false, 'the events tab shows only the events');
   await shot(p1, '06j-events-phone');
   // Returning with raids scheduled, Bo lands straight on the raids tab.
-  await p2.reload();
+  await p2.goto(pollUrl);
   await p2.locator('.team[aria-label="Pug night"]').waitFor();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is the default once raids exist');
   await p2.locator('.team[aria-label="Pug night"] .raid-answer button:text-is("in")').click();
@@ -1110,13 +1106,15 @@ try {
     await page.locator('.team[aria-label="Pug night"]').waitFor();
     assert.deepEqual(await openNames(page), [(await cardNames(page))[0]], 'only the soonest raid starts open');
     await page.evaluate(() => document.fonts.ready);
-    // The calendar above the cards has every coming night; picking one opens its raid's card.
+    // The agenda comes first. The calendar can be opened for a particular date.
+    const calendar = page.locator('.cal-details');
+    if (!(await calendar.evaluate((el) => el.open))) await calendar.locator('summary').click();
     const names = await cardNames(page);
     const onCal = await page.$$eval('.cal-entry', (els) => els.map((e) => e.getAttribute('aria-label')));
     for (const n of names) assert.ok(onCal.some((l) => l.startsWith(`${n}, `)), `${n} is on the calendar`);
     assert.equal(await page.locator('.cal-week:not(.cal-head) .cal-day').count() % 7, 0, 'whole weeks');
     assert.equal(await page.locator('.cal-day[data-today]').count(), 1, 'today is marked');
-    await page.locator(`.cal-entry[aria-label^="${names.at(-1)}, "]`).first().click();
+    await page.locator(`.cal-entry:not([data-off])[aria-label^="${names.at(-1)}, "]`).first().click();
     assert.deepEqual(await openNames(page), [names[0], names.at(-1)].sort(), 'the night picked opens its card');
     await page.locator(`.raid-card[aria-label="${names.at(-1)}"] .raid-toggle`).click();
     console.log(`raids tab: ${await page.evaluate(() => document.documentElement.scrollHeight)}px tall at ${width}`);
@@ -1839,6 +1837,27 @@ try {
   // ---- A guild-sized raid night (guild.mjs): every row full, long notes, and a crowd who haven't answered ----
   {
     const guild = await seedGuild(BASE);
+    const teamUrl = `${BASE}/api/polls/${guild.id}/teams/${guild.teams.wick}`;
+    const declaration = { status: 'subs', roles: ['healer'], contact: guild.mine.personId, note: 'Fill in on Thursdays' };
+    const setRecruit = (body, admin = guild.admin) => fetch(`${teamUrl}/recruit`, {
+      method: body ? 'PUT' : 'DELETE',
+      headers: { 'content-type': 'application/json', 'x-admin-token': admin },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    assert.equal((await setRecruit(declaration, guild.mine.token)).status, 403, 'membership cannot change recruiting');
+    assert.equal((await setRecruit({ ...declaration, contact: 'missing' })).status, 400);
+    assert.equal((await setRecruit({ ...declaration, roles: ['unknown'] })).status, 400);
+    const wickOf = async (res) => {
+      assert.equal(res.status, 200);
+      return (await res.json()).teams.find((team) => team.id === guild.teams.wick);
+    };
+    const published = await wickOf(await setRecruit(declaration));
+    assert.equal(published.recruit.contact, guild.mine.personId);
+    assert.deepEqual(published.recruit.roles, ['healer']);
+    assert.equal((await setRecruit(null, guild.mine.token)).status, 403);
+    const withdrawn = await wickOf(await setRecruit(null));
+    assert.equal(withdrawn.recruit, undefined);
+    assert.deepEqual(withdrawn.members, published.members, 'recruiting never changes membership');
     const { vault, barrow } = guild.events;
     const spaced = async (locator) => (await locator.textContent()).replaceAll(' ', ' ');
     // What a write sends. src/app/api.ts is the same as it was before the seat controls went behind a toggle,
@@ -1873,6 +1892,9 @@ try {
       await openCard(card);
       await card.locator('.group[data-group="2"] .group-person').nth(4).waitFor();
 
+      await page.locator('.next-raid .next-standing').waitFor();
+      assert.match(await page.locator('.next-standing').innerText(), /seated as tank/i);
+      assert.ok(await page.locator('.agenda-row').count() > 0);
       // The head says how many, and what's missing only when something is.
       assert.match(await spaced(card.locator('.raid-summary')), /· 10\/10$/, 'a full raid is just the count');
       assert.match(await spaced(page.locator(`#raid-${barrow} .raid-summary`)), /· 5\/10 · needs 1 tank, 2 healers, 2 dps$/, 'a short one says what it needs');
@@ -1955,7 +1977,9 @@ try {
     await p1.locator(`#raid-${vault} .event-seats`).click();
     const person = (who) => card.locator('.event-person', { hasText: who });
     assert.deepEqual(await sends(bigDesk, () => person('Corvane').locator('button:text-is("bench")').click()), moved('Corvane', 'bench'));
-    assert.deepEqual(await sends(bigDesk, () => person('Corvane').locator('button:text-is("undo bench")').click()), moved('Corvane', null));
+    const undoBench = card.locator('.fill').getByRole('button', { name: 'undo bench · Corvane' });
+    assert.deepEqual(await sends(bigDesk, () => undoBench.click()), moved('Corvane', null));
+    await card.locator('.event-split:not([data-fill])').waitFor();
     await person('Corvane').locator('button:text-is("bench")').waitFor();
     assert.deepEqual(await sends(bigDesk, () => person('Mossback').locator('button:text-is("seat")').click()), moved('Mossback', 'seat'));
     await person('Mossback').locator('button:text-is("undo seat")').waitFor();
@@ -2075,12 +2099,23 @@ try {
     const pub = await member.newPage();
     watch(pub, 'dense-public');
     await pub.goto(`${BASE}/e/${guild.id}`);
+    await pub.waitForSelector('#panel-teams');
+    await pub.keyboard.press('Tab');
+    assert.ok(await pub.locator('.guild-skip:focus').isVisible(), 'first tab offers a skip link');
+    await pub.keyboard.press('Enter');
+    await pub.waitForSelector('#panel-teams:focus');
+    await pub.evaluate(() => window.scrollTo(0, 0));
+    assert.match(await pub.locator('#panel-teams').innerText(), /Looking for a regular off-tank/);
+    await shot(pub, '15e-visitor-teams-phone');
+    await pub.locator('.team-filters button:text-is("recruiting")').click();
+    assert.equal(await pub.locator('.teams .team').count(), 1);
+    assert.equal(await pub.locator('.teams .team h3').innerText(), 'Ember');
     await goTab(pub, 'raids');
     for (const id of [vault, barrow]) await openCard(pub.locator(`#raid-${id}`));
     await pub.locator(`#raid-${vault} .group-person`).first().waitFor();
     assert.equal(await pub.locator('.event-me button:text-is("sign in to sign up"):visible').count(), 2, 'a button on each open card');
     assert.doesNotMatch(await pub.locator('.events').innerText(), /Sign in with Discord/, 'the button says it; the panel it opens offers both ways');
-    assert.equal(await pub.locator('.event-seats, .seat-moved').count(), 0);
+    assert.equal(await pub.locator('.event-seats, .seat-moved, .fill, .night-ready, .next-raid').count(), 0);
     const rowHeights = await pub.locator(`#raid-${vault} .group-person`).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
     assert.ok(rowHeights.every((h) => h < 36), `rows nobody can move are closer (${rowHeights})`);
     await shot(pub, '14e-dense-public-phone');
@@ -2200,6 +2235,8 @@ try {
     const ember = p1.locator('.team[aria-label="Ember"]');
     await ember.waitFor();
     assert.equal(await p1.locator('.team-role-summary').count(), 0);
+    assert.equal(await ember.locator('.team-roster-fold[open]').count(), 0);
+    await ember.locator('.team-roster-fold summary').click();
     const tanks = ember.locator('.team-role-col[data-role="tank"]');
     assert.ok(await tanks.isVisible(), 'an empty role that’s short keeps its heading');
     assert.equal(await tanks.locator('.team-role-count').innerText(), '0/2');
@@ -2213,6 +2250,17 @@ try {
     assert.equal(await tanks.locator('.team-role-count').evaluate((e) => getComputedStyle(e).color), lamp, 'in the lamp’s colour');
     assert.notEqual(await ember.locator('.team-role-col[data-role="healer"] .team-role-count').evaluate((e) => getComputedStyle(e).color), lamp);
     await shot(p1, '15c-teams-phone');
+    await ember.locator('.team-actions button:text-is("recruiting")').click();
+    const recruiting = ember.locator('.recruit-form');
+    await recruiting.locator('[role=radio]:text-is("substitutes welcome")').click();
+    await recruiting.locator('input').fill('Friday substitutes');
+    await recruiting.locator('select').selectOption({ label: 'Fenwick' });
+    await shot(p1, '15f-recruiting-phone');
+    await recruiting.locator('button[type=submit]').click();
+    await ember.locator('.team-recruit-note:text("Friday substitutes")').waitFor();
+    await p1.reload();
+    await ember.locator('.team-recruit-note:text("Friday substitutes")').waitFor();
+    assert.match(await ember.innerText(), /Fenwick/);
 
     // ---- The zone map: each name and time stays inside its own zone, even at the longest times ----
     for (const width of [320, 360, 390]) {
@@ -2258,6 +2306,25 @@ try {
       await zones.close();
     }
     console.log(`contrast on screen: ${Object.entries(read).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    // Joining from a team's selected occurrence returns to that same night, without answering for them.
+    const guest = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: 'America/New_York' });
+    watch(guest, 'new raider');
+    await guest.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
+    await guest.goto(`${BASE}/e/${guild.id}`);
+    await guest.locator('.team[aria-label="Ember"] .team-event-pill').click();
+    const weeklyCard = guest.locator(`#raid-${guild.events.hall}`);
+    const secondNight = weeklyCard.locator('.event-nights button').nth(1);
+    await secondNight.click();
+    const chosen = await secondNight.innerText();
+    await weeklyCard.locator('button:text-is("sign in to sign up")').click();
+    await guest.fill('#join-name', 'Larch');
+    await guest.click('.join .class-chip:text-is("priest")');
+    await guest.click('.join .class-chip:text-is("holy")');
+    await guest.click('button:text("save my times")');
+    await weeklyCard.locator('.raid-answer').waitFor();
+    assert.equal(await weeklyCard.locator('.event-nights button[aria-pressed=true]').innerText(), chosen);
+    assert.equal(await weeklyCard.locator('.raid-answer [aria-pressed=true]').count(), 0);
+    await guest.close();
     await big.close();
   }
 

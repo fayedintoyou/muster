@@ -1,0 +1,152 @@
+/* Teams: a summary to compare at a glance (when, on the reader's clock; regular make-up; recruiting; next
+   night), names folded underneath, and officers' tools under that. Sizes stay on the --text-* scale, so
+   nothing read is under 14px. Loaded after styles.css, so these win where they overlap. */
+
+/* Filters: a choice of role in a recessed track, and pills for the rest. They only hide teams. */
+.team-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.team-filter-role { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
+.team-filter-label { color: var(--muted); font-size: var(--text-m); }
+.team-hours-hint { margin: -0.6rem 0 0; }
+
+/* The glance: when and who on the left, the next night on the right; stacked on a phone. */
+.team-glance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.7rem;
+}
+@media (min-width: 720px) {
+  .team-glance {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    grid-template-areas: 'top next' 'facts next';
+    gap: 0.6rem 1.75rem;
+    align-items: start;
+  }
+  .team-glance > .team-top { grid-area: top; }
+  .team-glance > .team-facts { grid-area: facts; }
+  .team-glance > .team-next { grid-area: next; }
+}
+
+.team-glance .team-top { display: grid; gap: 0.35rem; justify-content: stretch; }
+.team-glance .team-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; }
+.team-glance .team-head h3 { overflow-wrap: anywhere; }
+.team-glance .team-only { font-size: var(--text-m); }
+
+/* When it raids: the reader's own day and time first, the server's quieter beneath. */
+.team-when { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
+.team-when li { display: grid; gap: 0.05rem; min-width: 0; }
+.team-when-local { color: var(--ink); font-size: var(--text); line-height: 1.35; }
+.team-when-name { color: var(--muted); }
+.team-when-server { color: var(--muted); font-size: var(--text-m); line-height: 1.35; }
+.team-when-pending { margin: 0; color: var(--muted); font-size: var(--text); }
+.team-once .team-when-local { font-size: var(--text-m); }
+.team-fit { font-size: var(--text-m); line-height: 1.35; color: var(--muted); }
+.team-fit[data-fit='free'] { color: var(--moon); }
+.team-fit[data-fit='if needed'] { color: var(--ink); }
+
+/* The regular roster: counts in words beside each role, a short role lit. */
+.team-facts { display: grid; gap: 0.2rem; min-width: 0; }
+.team-facts p { margin: 0; }
+.team-glance .team-size { color: var(--muted); font-size: var(--text-m); }
+.team-comp { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; font-size: var(--text-m); color: var(--ink); }
+.team-comp-role { white-space: nowrap; }
+.team-comp-role[data-short='true'] { color: var(--lamp); }
+.team-comp-flex { color: var(--moon); }
+.team-recruit { margin-top: 0.3rem; font-size: var(--text-m); }
+.team-recruit[data-status='recruiting'] > p:first-child,
+.team-recruit[data-status='subs'] > p:first-child { color: var(--lamp-hot); }
+.team-recruit[data-status='closed'] > p:first-child { color: var(--muted); }
+.team-recruit-note { color: var(--muted); font-size: var(--text-s); overflow-wrap: anywhere; }
+.team-rolefit { font-size: var(--text-m); color: var(--moon); }
+
+/* The next night: set off by a rule (a phone) or a column (wider), never a card inside the card. */
+.team-next {
+  display: grid;
+  justify-items: start;
+  gap: 0.15rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-m);
+}
+@media (min-width: 720px) {
+  .team-next { padding: 0 0 0 1.25rem; border-top: 0; border-left: 1px solid var(--line); }
+}
+.team-next p { margin: 0; }
+.team-next-line { color: var(--ink); }
+.team-next-day { font-weight: 500; }
+.team-next-need { color: var(--lamp); }
+.team-next-only { color: var(--lamp); }
+/* "view raid" is a button: styles.css draws the older link-row pill under this class name. */
+.team-next .button.team-event-pill {
+  display: inline-flex;
+  margin-top: 0.45rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.95rem;
+  border: 1px solid var(--line-strong);
+  background: var(--wall-2);
+  color: var(--ink);
+  font-size: var(--text-m);
+  text-align: center;
+}
+.team-next .button.team-event-pill:hover { background: var(--wall-3); border-color: var(--lamp); color: var(--lamp); }
+@media (max-width: 420px) { .team-next .button.team-event-pill { min-height: 2.75rem; } }
+
+/* Names, classes and specs, folded until asked for. */
+.team-roster-fold { margin-top: 0.9rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
+.team-roster-fold > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  cursor: pointer;
+  font-size: var(--text-m);
+  color: var(--ink);
+  list-style: none;
+}
+.team-roster-fold > summary::-webkit-details-marker { display: none; }
+.team-roster-fold > summary::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+.team-roster-fold[open] > summary::before { transform: rotate(45deg); }
+.team-roster-fold > summary:hover { color: var(--lamp); }
+.team-roster-fold > .composition { margin: 0.4rem 0 0; font-size: var(--text-m); }
+.team-roster-fold > .team-roles { margin-top: 0.75rem; }
+@media (max-width: 420px) { .team-roster-fold > summary { min-height: 2.75rem; } }
+@media (prefers-reduced-motion: reduce) { .team-roster-fold > summary::before { transition: none; } }
+
+.team-empty { padding: 0.75rem 0 0; }
+.team > .team-actions { padding-top: 0.85rem; border-top: 1px solid var(--line); }
+.team-roster-fold + .team-actions,
+.team-clash + .team-actions { margin-top: 0.85rem; }
+
+/* An officer's recruiting declaration, under the tools, behind a rule. */
+.recruit-form { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--line); gap: 0.85rem; }
+.recruit-form .field input,
+.recruit-form .field select { max-width: 24rem; font-size: var(--text-field); }
+.recruit-form .segmented { justify-self: start; max-width: 100%; flex-wrap: wrap; }
+.recruit-roles { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+/* A phone: the comparison reads in a short column, one team after another. */
+@media (max-width: 720px) {
+  .team-glance .team-head h3 { font-size: var(--head-s); }
+  .team-filters { gap: 0.5rem 0.75rem; }
+}
+
+.directory-title { font-size: var(--head); }
+.teams .team[data-recruit='recruiting'] { border-top: 2px solid var(--lamp); }
+.team-facts .team-recruit { margin: 0 0 .4rem; }
+.team-recruit[data-status='recruiting'] > p:first-child { color: var(--lamp); font-size: var(--text); }
+.teams:has(.directory-title) { row-gap: .85rem; }
+.team-hours-hint .text-button { color: var(--moon); }
+@media (max-width: 720px) {
+  .teams :is(button, summary, select, input:not([type=checkbox])) { min-height: 2.75rem; }
+  .team-filters .segmented.small button { padding-inline: .52rem; }
+  .team-filters { column-gap: .5rem; }
+  .team-hours-hint { margin-block: -.45rem; }
+  .team-roster-fold { margin-top: .65rem; padding-top: .2rem; }
+}

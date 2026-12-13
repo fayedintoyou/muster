@@ -121,6 +121,11 @@ export async function seedGuild(base) {
   const wick = await team('Wick', ['Bramble Oakhart', 'Corvane', 'Isolde Marsh', 'Thistlewick', 'Fenwick', 'Juniper']);
   const ember = await team('Ember', ['Mossback', 'Alder Quill', 'Wren Holloway', 'Vesper', 'Yarrow Pike', 'Cinder Voss', 'Tansy Brook']);
 
+  // Regular recruiting is independent of Thursday's attendance.
+  await send('PUT', `/${hub.id}/teams/${ember}/recruit`, {
+    status: 'recruiting', roles: ['tank'], note: 'Looking for a regular off-tank.', contact: ids['Alder Quill'],
+  }, asOrganizer);
+
   const event = async (body) => {
     const state = await send(
       'POST',

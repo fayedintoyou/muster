@@ -1,50 +1,73 @@
-import { useId, useState } from 'react';
+import { moveChoice } from './moveChoice';
+import { useContext, useEffect, useId, useState } from 'react';
 import type { Grid } from '../core/grid';
 import type { Person, Poll, PollState } from '../core/types';
-import { type Team, childTeams, memberSubTeams, orderedTeams, teamAncestors, teamClashes, teamDescendants, teamMembers } from '../core/team';
+import {
+  type RecruitStatus,
+  RECRUIT_LIMITS,
+  type Team,
+  childTeams,
+  memberSubTeams,
+  orderedTeams,
+  teamAncestors,
+  teamClashes,
+  teamDescendants,
+  teamMembers,
+} from '../core/team';
+import {
+  type HoursFit,
+  type TeamFilter,
+  type TeamRun,
+  type TeamSummary,
+  flexRoles,
+  matchesFilter,
+  primaryRole,
+  runTimes,
+  teamSummary,
+} from '../core/teamview';
 import { ROLES, rolesFor } from '../core/classes';
 import { seatsFor } from '../core/seating';
-import { formatDate, formatDuration, formatRange, plural, weekdayName } from '../core/format';
-import { MINUTE, localTime } from '../core/time';
-import { eventKey, roster } from '../core/signup';
+import { formatDate, formatDuration, formatRange, plural, weekdayName, zonePlace } from '../core/format';
 import { api } from './api';
+import { AbsencesContext } from './Absences';
 import { BestTimes } from './BestTimes';
 import { ClassName, classStyle } from './ClassPicker';
 import { Composition } from './Composition';
 import { ClassIcon, RoleIcon } from './icons';
 import { RaidSize } from './RaidSize';
-import { eventTeamIds, nightsOf, raidsOf } from '../core/event';
+import { needs } from './Signups';
+import './teams.css';
 
-// Raid teams: the guild's rosters. Each team groups its people into Tanks / Healers / DPS, shows any
-// linked scheduled raids (linking straight to the Raids tab to sign up), and lets organizers find the
-// best time from that roster's hours.
+// Raid teams: the guild's rosters, laid out so a member can compare them without opening any. Each team
+// leads with when it raids on the reader's own clock (server time second), its regular make-up against
+// what it wants, what an officer has said about recruiting, and its next night with that night's needs.
+// Names, classes and specs sit in a disclosure under that. Officers get the same summary, with editing
+// underneath.
 
 type Draft = Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'>;
 
 const ROLE_TITLES: Record<string, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS', other: 'Unassigned role' };
 
-/** Primary role for grouping a roster into Tanks / Healers / DPS columns without duplicating flex players. */
-function primaryRole(p: Pick<Person, 'cls' | 'specs' | 'roles'>): string {
-  if (p.cls && p.specs.length > 0) {
-    const first = rolesFor(p.cls, [p.specs[0]]);
-    if (first[0]) return first[0];
-  }
-  for (const r of ROLES) if (p.roles.includes(r)) return r;
-  if (p.cls) return rolesFor(p.cls, p.specs)[0] ?? 'dps';
-  return 'other';
+/** "tank"/"tanks", "healer"/"healers", "DPS" either way. */
+function roleWord(role: string, n: number): string {
+  if (role === 'dps') return 'DPS';
+  return n === 1 ? role : `${role}s`;
 }
 
-/** Secondary roles a player can flex into beyond their primary column. */
-function flexRoles(p: Pick<Person, 'cls' | 'specs' | 'roles'>, primary: string): string[] {
-  const all = p.cls && p.specs.length > 0 ? rolesFor(p.cls, p.specs) : p.roles;
-  return ROLES.filter((r) => r !== primary && all.includes(r));
+/** "a", "a and b", "a, b and c". */
+function listOf(words: string[]): string {
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : (words[0] ?? '');
 }
 
-function sizeLine(t: Pick<Team, 'size' | 'makeup'>, count: number): string {
-  if (!t.size) return `${plural(count, 'person', 'people')} on team · any size`;
-  const s = seatsFor(t.size, t.makeup);
-  return `${count} of ${t.size} on team · ${s.tank}/${s.healer}/${s.dps}`;
+/** Whole hours as "2", otherwise "1h 30m". */
+function hoursText(minutes: number): string {
+  return minutes % 60 === 0 ? String(minutes / 60) : formatDuration(minutes);
 }
+
+const RECRUIT_LABELS: Record<RecruitStatus, string> = { recruiting: 'recruiting', subs: 'substitutes welcome', closed: 'closed' };
+
+/** Where someone returning from Raids left off, so the tab can put them back on the same button. */
+let returnTo: string | null = null;
 
 /** Hours marked available, which helps when picking people who play a lot. */
 function freeHours(p: Person, slot: number): string {
@@ -64,6 +87,7 @@ export function TeamsPanel({
   onState,
   onPerson,
   onOpenRaid,
+  onHours,
 }: {
   poll: Poll;
   state: PollState;
@@ -75,10 +99,16 @@ export function TeamsPanel({
   onState: (state: PollState) => void;
   /** One person changed: the rest of what's on the page stays as it is. */
   onPerson: (person: Person) => void;
-  onOpenRaid?: (owner: string) => void;
+  onHours: () => void;
+  /** Opens a raid on the Raids tab, at the night given. */
+  onOpenRaid?: (owner: string, night?: string) => void;
 }) {
   const [making, setMaking] = useState(false);
+  const [filter, setFilter] = useState<TeamFilter>({ role: null, fits: false, recruiting: false });
+  const absences = useContext(AbsencesContext);
   const clashes = teamClashes(state.teams);
+  const me = meId ? state.people.find((p) => p.id === meId) : undefined;
+  const hasHours = !!me && Object.keys(me.marks).length > 0;
   // Include everyone on the roster (including Discord walk-ups without chart hours), people with hours first.
   const allPeople = [...state.people].sort((a, b) => {
     const aHas = Object.keys(a.marks).length > 0 ? 0 : 1;
@@ -90,11 +120,43 @@ export function TeamsPanel({
   const subCount = state.teams.length - roots.length;
   const assignedIds = new Set(state.teams.flatMap((t) => teamMembers(t, state.teams)));
   const unassigned = state.people.filter((p) => !assignedIds.has(p.id));
+  const now = Date.now();
+  const summaries = new Map(state.teams.map((t) => [t.id, teamSummary(state, t, { meId, now, absences })]));
+  const recruitingDeclared = state.teams.some((t) => t.recruit?.status === 'recruiting');
+  const filtering = !!filter.role || (filter.fits && hasHours) || (filter.recruiting && recruitingDeclared);
+  const effective: TeamFilter = { role: filter.role, fits: filter.fits && hasHours, recruiting: filter.recruiting && recruitingDeclared };
+  // A team stays in its place: a filter only hides. A parent shows when it or any of its sub-groups match.
+  const shows = (t: Team) =>
+    !filtering || [t.id, ...teamDescendants(t.id, state.teams)].some((id) => {
+      const s = summaries.get(id);
+      return s ? matchesFilter(s, effective) : false;
+    });
+  const shown = roots.filter(shows);
+  // Visitors see recruiting teams first, then scheduled teams. Keep a stable order within each group.
+  if (!admin && !me) {
+    const priority = (t: Team) => t.recruit?.status === 'recruiting' ? 0 : summaries.get(t.id)?.next ? 1 : 2;
+    shown.sort((a, b) => priority(a) - priority(b));
+  }
+
+  // Back from Raids: onto the button that went there.
+  useEffect(() => {
+    if (!returnTo) return;
+    const el = document.getElementById(returnTo);
+    returnTo = null;
+    el?.focus();
+  }, []);
+
+  const openRaid = (buttonId: string, owner: string, night: string) => {
+    returnTo = buttonId;
+    onOpenRaid?.(owner, night);
+  };
 
   return (
     <div className="teams">
       <div className="teams-bar">
-        {state.teams.length > 0 ? (
+        {!admin && state.teams.length > 0 ? (
+          <h2 className="directory-title">Raid teams</h2>
+        ) : state.teams.length > 0 ? (
           <p className="teams-summary">
             {plural(state.teams.length, 'team')}
             {subCount > 0 && <span className="muted"> ({plural(subCount, 'sub-group')})</span>} ·{' '}
@@ -112,6 +174,46 @@ export function TeamsPanel({
           </button>
         )}
       </div>
+
+      {roots.length > 1 && (
+        <div className="team-filters" role="group" aria-label="Show teams">
+          <div className="team-filter-role">
+            <span className="team-filter-label visually-hidden" id="team-filter-wants">
+              role
+            </span>
+            <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-labelledby="team-filter-wants">
+              {[null, ...ROLES].map((r) => (
+                <button key={r ?? 'any'} type="button" role="radio" tabIndex={filter.role === r ? 0 : -1} aria-checked={filter.role === r} onClick={() => setFilter((f) => ({ ...f, role: r }))}>
+                  {r ?? 'any'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {hasHours && (
+            <button type="button" className="toggle" aria-pressed={filter.fits} onClick={() => setFilter((f) => ({ ...f, fits: !f.fits }))}>
+              fits my hours
+            </button>
+          )}
+          {recruitingDeclared && (
+            <button
+              type="button"
+              className="toggle"
+              aria-pressed={filter.recruiting}
+              onClick={() => setFilter((f) => ({ ...f, recruiting: !f.recruiting }))}
+            >
+              recruiting
+            </button>
+          )}
+        </div>
+      )}
+      {state.teams.length > 0 && !hasHours && (
+        <p className="hint team-hours-hint">
+          <button className="text-button" type="button" onClick={onHours}>add your hours</button> to check your schedule
+        </p>
+      )}
+      <p className="visually-hidden" aria-live="polite">
+        {filtering ? `Showing ${shown.length} of ${plural(roots.length, 'team')}.` : ''}
+      </p>
 
       {admin && making && (
         <section className="team">
@@ -131,7 +233,7 @@ export function TeamsPanel({
         </section>
       )}
 
-      {roots.map((t) => (
+      {shown.map((t) => (
         <TeamCard
           key={t.id}
           team={t}
@@ -145,13 +247,22 @@ export function TeamsPanel({
           allPeople={allPeople}
           nameOf={nameOf}
           clashes={clashes}
+          summaries={summaries}
           onState={onState}
           onPerson={onPerson}
-          onOpenRaid={onOpenRaid}
+          onOpenRaid={openRaid}
         />
       ))}
+      {filtering && shown.length === 0 && (
+        <p className="empty">
+          No team matches.{' '}
+          <button type="button" className="text-button" onClick={() => setFilter({ role: null, fits: false, recruiting: false })}>
+            show all teams
+          </button>
+        </p>
+      )}
 
-      {state.teams.length > 0 && unassigned.length > 0 && (
+      {admin && state.teams.length > 0 && unassigned.length > 0 && (
         <details className="unassigned-pool">
           <summary>Not on a team yet ({unassigned.length})</summary>
           <ul className="unassigned-list">
@@ -176,6 +287,114 @@ export function TeamsPanel({
   );
 }
 
+/** "fits your hours", "free for 2 of 3 hours"… and nothing while their hours are unknown. */
+function fitText(fit: HoursFit): string {
+  switch (fit.kind) {
+    case 'free':
+      return 'fits your hours';
+    case 'if needed':
+      return 'fits your hours, some only if needed';
+    case 'partial': {
+      const total = hoursText(fit.total);
+      const some = hoursText(fit.free + fit.ifNeeded);
+      return fit.total % 60 === 0 && (fit.free + fit.ifNeeded) % 60 === 0 ? `free for ${some} of ${total} hours` : `free for ${some} of ${total}`;
+    }
+    case 'busy':
+      return 'outside your hours';
+    default:
+      return '';
+  }
+}
+
+/** One weekly run on the reader's clock, then the server's when that reads differently. */
+function RunWhen({ r, zone, realm, named, weekly }: { r: TeamRun & { fit: HoursFit }; zone: string; realm: string; named: boolean; weekly: boolean }) {
+  if (!r.next) {
+    return (
+      <li>
+        <span className="team-when-local">
+          {named && `${r.run.name}: `}no nights on in the coming weeks
+        </span>
+      </li>
+    );
+  }
+  const t = runTimes(r.next, zone, realm);
+  const day = weekly ? `${weekdayName(t.local.weekday, 'long')}s` : `${weekdayName(t.local.weekday, 'short')} ${formatDate(t.local, 'short')}`;
+  const fit = fitText(r.fit);
+  return (
+    <li>
+      <span className="team-when-local">
+        {named && <span className="team-when-name">{r.run.name}: </span>}
+        {day}
+        {' · '}
+        {formatRange(r.next.start, r.next.end, zone)} {zonePlace(zone)}
+      </span>
+      {t.server && (
+        <span className="team-when-server">
+          {t.serverOtherDay && `${weekdayName(t.server.weekday, 'short')} `}
+          {formatRange(r.next.start, r.next.end, realm)} server time
+        </span>
+      )}
+      {fit && (
+        <span className="team-fit" data-fit={r.fit.kind}>
+          {fit}
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** The regular make-up, each role counted once, against the seats wanted (when the team has a size). */
+function RegularLine({ s }: { s: TeamSummary }) {
+  const { counts, want, flex } = s.composition;
+  return (
+    <p className="team-comp">
+      {ROLES.map((role) => {
+        const have = counts[role] ?? 0;
+        const target = want?.[role];
+        if (want && !target && !have) return null;
+        const short = target !== undefined && have < target;
+        return (
+          <span key={role} className="team-comp-role" data-short={short || undefined}>
+            {target !== undefined ? (
+              <>
+                <span aria-hidden="true">{`${have}/${target}`}</span>
+                <span className="visually-hidden">{`${have} of ${target}`}</span>
+                {` ${roleWord(role, target)}`}
+              </>
+            ) : (
+              `${have} ${roleWord(role, have)}`
+            )}
+          </span>
+        );
+      })}
+      {(counts.other ?? 0) > 0 && <span className="team-comp-role muted">{`${counts.other} without a role`}</span>}
+      {flex.length > 0 && <span className="team-comp-role team-comp-flex">{`${flex.length} can flex`}</span>}
+    </p>
+  );
+}
+
+/** What an officer said, and nothing at all when nothing has been said. */
+function RecruitLine({ team, nameOf }: { team: Team; nameOf: (id: string) => string }) {
+  const r = team.recruit;
+  if (!r) return null;
+  const roles = listOf(r.roles.map((role) => roleWord(role, 2)));
+  const head =
+    r.status === 'recruiting'
+      ? `Recruiting${roles ? ` ${roles}` : ''}`
+      : r.status === 'subs'
+        ? `Substitutes welcome${roles ? ` for ${roles}` : ''}`
+        : 'Not recruiting';
+  return (
+    <div className="team-recruit" data-status={r.status}>
+      <p>
+        {head}
+        {r.status !== 'closed' && r.contact && ` · ask ${nameOf(r.contact)}`}
+      </p>
+      {r.status !== 'closed' && r.note && <p className="team-recruit-note">{r.note}</p>}
+    </div>
+  );
+}
+
 function TeamCard({
   team,
   depth = 0,
@@ -188,6 +407,7 @@ function TeamCard({
   allPeople,
   nameOf,
   clashes,
+  summaries,
   onState,
   onPerson,
   onOpenRaid,
@@ -203,12 +423,14 @@ function TeamCard({
   allPeople: Person[];
   nameOf: (id: string) => string;
   clashes: Map<string, { person: string; team: Team }[]>;
+  summaries: Map<string, TeamSummary>;
   onState: (state: PollState) => void;
   /** One person changed: the rest of what's on the page stays as it is. */
   onPerson: (person: Person) => void;
-  onOpenRaid?: (owner: string) => void;
+  onOpenRaid: (buttonId: string, owner: string, night: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [recruiting, setRecruiting] = useState(false);
   const [addingSub, setAddingSub] = useState(false);
   const [finding, setFinding] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -219,10 +441,10 @@ function TeamCard({
   const hasChildren = children.length > 0;
   const effectiveIds = teamMembers(team, state.teams);
   const inheritedIds = new Set(children.flatMap((c) => teamMembers(c, state.teams)));
-  const members = effectiveIds
-    .map((id) => state.people.find((p) => p.id === id))
-    .filter((p): p is Person => Boolean(p));
+  const s = summaries.get(team.id)!;
+  const members = s.composition.members;
   const teamClashList = clashes.get(team.id) ?? [];
+  const viewId = `team-view-${team.id}`;
 
   if (editing && admin) {
     return (
@@ -246,33 +468,6 @@ function TeamCard({
     );
   }
 
-  const nowMs = Date.now();
-  const allRaids = raidsOf(state, state.people.map((p) => p.id));
-  const linkedRaids = allRaids
-    .filter((r) => {
-      if (r.kind === 'team') return r.owner === team.id;
-      if (r.kind === 'event' && r.event) {
-        return eventTeamIds(r.event).includes(team.id) && !r.event.off && (r.mode === 'weekly' || r.event.at + r.event.minutes * MINUTE >= nowMs);
-      }
-      return false;
-    })
-    .map((r) => {
-      const next = nightsOf(poll, r, nowMs, 4).find((n) => !n.off) ?? nightsOf(poll, r, nowMs, 1)[0];
-      if (!next) return null;
-      const ev = state.signups[eventKey(r.owner, next.night)];
-      const seated = roster(state.people, ev, r.raid, r.seats, poll).seating.seated.length;
-      const size = r.seats ? r.seats.size : poll.size;
-      const t = localTime(next.start, zone);
-      const when =
-        r.mode === 'weekly'
-          ? `${weekdayName(t.weekday, 'long')}s, ${formatRange(next.start, next.end, zone)}`
-          : `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}, ${formatRange(next.start, next.end, zone)}`;
-      return { owner: r.owner, name: r.name, when, seated, size, start: next.start };
-    })
-    .filter((x): x is NonNullable<typeof x> => x !== null)
-    .sort((a, b) => a.start - b.start);
-
-  const want = team.size ? seatsFor(team.size, team.makeup) : null;
   const grouped = new Map<string, Person[]>();
   for (const r of ROLES) grouped.set(r, []);
   for (const p of members) {
@@ -280,108 +475,105 @@ function TeamCard({
     if (!grouped.has(r)) grouped.set(r, []);
     grouped.get(r)!.push(p);
   }
+  const want = s.composition.want;
   const roleCols = [...ROLES, ...(grouped.has('other') ? ['other'] : [])];
   const wideDps = (grouped.get('dps')?.length ?? 0) > 5;
-
   const defaultSubSize = team.size === 40 ? 20 : team.size === 20 ? 10 : 0;
+  const severalRuns = s.recurring.length + s.oneOffs.length > 1;
+  const next = s.next;
+  const nextNeed = next && next.size && !next.teamOnly ? needs(next.roster.seating) : '';
+  const nextTime = next ? runTimes(next.night, zone, poll.realm).local : null;
+  const nextDay = nextTime ? `${weekdayName(nextTime.weekday, 'short')} ${formatDate(nextTime, 'short')}` : '';
+  const seated = next?.roster.seating.seated.length ?? 0;
 
   return (
-    <section className="team" data-sub={depth > 0 || undefined} aria-label={team.name}>
+    <section className="team" data-sub={depth > 0 || undefined} data-recruit={team.recruit?.status} aria-label={team.name}>
+      <div className="team-glance">
       <div className="team-top">
-        <div className="team-title-block">
-          <div className="team-head">
-            <h3>{team.name}</h3>
-            <p className="team-size">
-              {sizeLine(team, members.length)}
-              {hasChildren && ` · ${plural(children.length, 'sub-group')}`}
-              {team.closed && <span className="team-only"> · team only</span>}
-            </p>
-          </div>
-          {members.length > 0 && <Composition people={members} classes={poll.classes} />}
+        <div className="team-head">
+          <h3>{team.name}</h3>
+          {team.closed && <span className="team-only">team only</span>}
         </div>
-        {admin && (
-          <div className="team-actions">
-            <button type="button" className="button small" onClick={() => setEditing(true)}>
-              edit team
-            </button>
-            <button type="button" className="button small" onClick={() => setAddingSub((a) => !a)}>
-              {addingSub ? 'cancel sub-group' : '+ sub-group'}
-            </button>
-            {members.length > 0 && (
-              <button type="button" className="button small" aria-expanded={finding} onClick={() => setFinding((f) => !f)}>
-                {finding ? 'hide best times' : team.raid ? 'find another time' : 'find a time'}
-              </button>
-            )}
-            {deleting ? (
-              <span>
-                Delete {team.name}?{hasChildren ? ' Its sub-groups will stay as separate teams.' : ''}{' '}
-                <button
-                  type="button"
-                  className="button small danger"
-                  onClick={async () => {
-                    try {
-                      onState(await api.deleteTeam(poll.id, admin, team.id));
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : String(err));
-                    }
-                  }}
-                >
-                  delete it
-                </button>{' '}
-                <button type="button" className="text-button" onClick={() => setDeleting(false)}>
-                  keep it
-                </button>
-              </span>
-            ) : (
-              <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
-                delete team
-              </button>
-            )}
-          </div>
+        {s.recurring.length > 0 ? (
+          <ul className="team-when">
+            {s.recurring.map((r) => (
+              <RunWhen key={r.run.owner} r={r} zone={zone} realm={poll.realm} named={severalRuns && r.run.name !== team.name} weekly />
+            ))}
+          </ul>
+        ) : (
+          <p className="team-when-pending">schedule pending</p>
+        )}
+        {s.oneOffs.length > 0 && (
+          <ul className="team-when team-once" aria-label="One-off nights">
+            {s.oneOffs.map((r) => (
+              <RunWhen key={r.run.owner} r={r} zone={zone} realm={poll.realm} named weekly={false} />
+            ))}
+          </ul>
         )}
       </div>
 
-      {linkedRaids.length > 0 && (
-        <div className="team-events">
-          {linkedRaids.map((lr) => (
-            <button
-              key={lr.owner}
-              type="button"
-              className="team-event-pill"
-              onClick={() => onOpenRaid?.(lr.owner)}
-            >
-              <span className="team-event-name">{lr.name}</span>
-              {/* No-break spaces keep a dot off the start of a line, and “signed up →” together. */}
-              <span className="muted">
-                {`\u00a0· ${lr.when}\u00a0· ${lr.size ? `${lr.seated}/${lr.size}` : lr.seated} signed\u00a0up\u00a0→`}
-              </span>
-            </button>
-          ))}
+      <div className="team-facts">
+        <RecruitLine team={team} nameOf={nameOf} />
+        <p className="team-size">
+          {want ? `Regular roster · ${members.length} of ${team.size}` : `Regular roster · ${plural(members.length, 'person', 'people')} · any size`}
+          {hasChildren && ` · ${plural(children.length, 'sub-group')}`}
+        </p>
+        {(members.length > 0 || want) && <RegularLine s={s} />}
+        {s.roles && s.roles.main.length > 0 && (
+          <p className="team-rolefit">You play {listOf(s.roles.main.map((r) => roleWord(r, 1)))}, a match for this team.</p>
+        )}
+        {s.roles?.alts.map(({ alt, roles }) => (
+          <p key={alt.id} className="team-rolefit">
+            Your alt {alt.name} plays {listOf(roles.map((r) => roleWord(r, 1)))}, a match for this team.
+          </p>
+        ))}
+      </div>
+
+      {next && nextTime && (
+        <div className="team-next">
+          <p className="team-next-line">
+            <span className="team-next-day">{nextDay}</span>
+            {severalRuns && next.run.name !== team.name && ` · ${next.run.name}`}
+            {` · ${next.size ? `${seated} of ${next.size} seated` : `${seated} coming`}`}
+          </p>
+          {nextNeed && <p className="team-next-need">{nextNeed.charAt(0).toUpperCase() + nextNeed.slice(1)}</p>}
+          {next.teamOnly && <p className="team-next-only">team only</p>}
+          <button type="button" id={viewId} className="button small team-event-pill" onClick={() => onOpenRaid(viewId, next.run.owner, next.night.night)}>
+            view raid
+            <span className="visually-hidden">{` ${next.run.name}, ${nextDay}`}</span>
+          </button>
         </div>
       )}
+      </div>
 
       {members.length === 0 ? (
-        <p className="empty">No one picked yet.</p>
+        <p className="empty team-empty">No one picked yet.</p>
       ) : (
-        <>
+        <details className="team-roster-fold">
+          <summary>roster ({members.length})<span className="visually-hidden"> for {team.name}</span></summary>
+          <Composition people={members} classes={poll.classes} />
           <div className="team-roles" data-wide-dps={wideDps || undefined}>
             {roleCols.map((role) => {
               const list = grouped.get(role) ?? [];
               const target = want && role in want ? want[role as keyof typeof want] : undefined;
               const short = target !== undefined && list.length < target;
+              const headId = `team-${team.id}-${role}`;
               return (
                 // On a phone an empty column is left out, unless it's short: then its heading says so.
                 <div key={role} className="team-role-col" data-role={role} data-empty={(list.length === 0 && !short) || undefined}>
-                  <h4 className="team-role-head">
+                  <h4 className="team-role-head" id={headId}>
                     <RoleIcon role={role} />
                     <span>{ROLE_TITLES[role] ?? role}</span>
-                    <span className={short ? 'team-role-count team-role-short' : 'team-role-count'}>
+                    <span className={short ? 'team-role-count team-role-short' : 'team-role-count'} aria-hidden="true">
                       {list.length}
                       {target !== undefined && target > 0 ? `/${target}` : ''}
                     </span>
+                    <span className="visually-hidden">
+                      {target !== undefined && target > 0 ? `, ${list.length} of ${target}` : `, ${list.length}`}
+                    </span>
                   </h4>
                   {list.length > 0 && (
-                    <ul className="team-roster">
+                    <ul className="team-roster" aria-labelledby={headId}>
                       {list.map((p) => {
                         const flex = flexRoles(p, role);
                         const subs = hasChildren ? memberSubTeams(p.id, team.id, state.teams) : [];
@@ -396,9 +588,9 @@ function TeamCard({
                                   {p.name}
                                   {p.id === meId && <span className="muted"> (you)</span>}
                                 </span>
-                                {subs.map((s) => (
-                                  <span key={s.id} className="subgroup-tag">
-                                    {s.name}
+                                {subs.map((sub) => (
+                                  <span key={sub.id} className="subgroup-tag">
+                                    {sub.name}
                                   </span>
                                 ))}
                                 {flex.length > 0 &&
@@ -439,7 +631,7 @@ function TeamCard({
               );
             })}
           </div>
-        </>
+        </details>
       )}
 
       {teamClashList.length > 0 && (
@@ -452,6 +644,61 @@ function TeamCard({
             })
             .join(' ')}
         </p>
+      )}
+
+      {admin && (
+        <div className="team-actions">
+          <button type="button" className="button small" aria-label={`edit team ${team.name}`} onClick={() => setEditing(true)}>
+            edit team
+          </button>
+          <button type="button" className="button small" aria-label={`${recruiting ? 'cancel recruiting' : 'recruiting'} for ${team.name}`} aria-expanded={recruiting} onClick={() => setRecruiting((r) => !r)}>
+            {recruiting ? 'cancel recruiting' : 'recruiting'}
+          </button>
+          <button type="button" className="button small" aria-expanded={addingSub} onClick={() => setAddingSub((a) => !a)}>
+            {addingSub ? 'cancel sub-group' : '+ sub-group'}
+          </button>
+          {effectiveIds.length > 0 && (
+            <button type="button" className="button small" aria-expanded={finding} onClick={() => setFinding((f) => !f)}>
+              {finding ? 'hide best times' : team.raid ? 'find another time' : 'find a time'}
+            </button>
+          )}
+          {deleting ? (
+            <span>
+              Delete {team.name}?{hasChildren ? ' Its sub-groups will stay as separate teams.' : ''}{' '}
+              <button
+                type="button"
+                className="button small danger"
+                onClick={async () => {
+                  try {
+                    onState(await api.deleteTeam(poll.id, admin, team.id));
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                }}
+              >
+                delete it
+              </button>{' '}
+              <button type="button" className="text-button" onClick={() => setDeleting(false)}>
+                keep it
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="text-button danger" aria-label={`delete team ${team.name}`} onClick={() => setDeleting(true)}>
+              delete team
+            </button>
+          )}
+        </div>
+      )}
+      {admin && recruiting && (
+        <RecruitForm
+          team={team}
+          people={allPeople}
+          onCancel={() => setRecruiting(false)}
+          onSubmit={async (recruit) => {
+            onState(await api.saveRecruit(poll.id, admin, team.id, recruit));
+            setRecruiting(false);
+          }}
+        />
       )}
       {error && (
         <p className="error" role="alert">
@@ -522,6 +769,7 @@ function TeamCard({
               allPeople={allPeople}
               nameOf={nameOf}
               clashes={clashes}
+              summaries={summaries}
               onState={onState}
               onPerson={onPerson}
               onOpenRaid={onOpenRaid}
@@ -530,6 +778,120 @@ function TeamCard({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * What an officer says about taking people on: nothing said (the default, which claims nothing),
+ * recruiting, substitutes welcome or closed; the roles wanted, a short note and someone to ask.
+ */
+function RecruitForm({
+  team,
+  people,
+  onCancel,
+  onSubmit,
+}: {
+  team: Team;
+  people: Person[];
+  onCancel: () => void;
+  onSubmit: (recruit: { status: RecruitStatus; roles: string[]; note: string; contact: string | null } | null) => Promise<void>;
+}) {
+  const [status, setStatus] = useState<RecruitStatus | ''>(team.recruit?.status ?? '');
+  const [roles, setRoles] = useState<string[]>(team.recruit?.roles ?? []);
+  const [note, setNote] = useState(team.recruit?.note ?? '');
+  const [contact, setContact] = useState(team.recruit?.contact ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const baseId = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const noteId = `recruit-note-${baseId}`;
+  const contactId = `recruit-contact-${baseId}`;
+  const byName = [...people].sort((a, b) => a.name.localeCompare(b.name));
+  const wantsRoles = status === 'recruiting' || status === 'subs';
+
+  return (
+    <form
+      className="team-form recruit-form"
+      aria-label={`Recruiting for ${team.name}`}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+          await onSubmit(status ? { status, roles: wantsRoles ? roles : [], note: status === 'closed' ? '' : note, contact: wantsRoles && contact ? contact : null } : null);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <fieldset className="field">
+        <legend>Taking people on?</legend>
+        <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-label="Recruiting">
+          {(['', 'recruiting', 'subs', 'closed'] as const).map((k) => (
+            <button key={k || 'none'} type="button" role="radio" tabIndex={status === k ? 0 : -1} aria-checked={status === k} onClick={() => setStatus(k)}>
+              {k ? RECRUIT_LABELS[k] : 'not said'}
+            </button>
+          ))}
+        </div>
+        {!status && <p className="hint">Nothing is shown about recruiting until you say.</p>}
+      </fieldset>
+      {wantsRoles && (
+        <>
+          <fieldset className="field">
+            <legend>
+              Roles wanted <span className="muted">optional</span>
+            </legend>
+            <div className="recruit-roles">
+              {ROLES.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className="chip small"
+                  aria-pressed={roles.includes(r)}
+                  onClick={() => setRoles((list) => (list.includes(r) ? list.filter((x) => x !== r) : ROLES.filter((x) => x === r || list.includes(x))))}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <div className="field">
+            <p className="hint">Anyone with the hub link can see this note and contact.</p>
+            <label htmlFor={noteId}>
+              Note <span className="muted">optional</span>
+            </label>
+            <input id={noteId} value={note} maxLength={RECRUIT_LIMITS.note} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor={contactId}>
+              Who to ask <span className="muted">optional</span>
+            </label>
+            <select id={contactId} value={contact} onChange={(e) => setContact(e.target.value)}>
+              <option value="">No one named</option>
+              {byName.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="team-actions">
+        <button type="submit" className="button small primary" disabled={busy}>
+          {busy ? 'saving…' : 'save'}
+        </button>
+        <button type="button" className="text-button" onClick={onCancel}>
+          cancel
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -677,13 +1039,13 @@ function TeamForm({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <div className="segmented small" role="radiogroup" aria-label="Filter by role">
+            <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-label="Filter by role">
               {(['all', ...ROLES] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
                   role="radio"
-                  aria-checked={roleFilter === r}
+                  tabIndex={roleFilter === r ? 0 : -1} aria-checked={roleFilter === r}
                   onClick={() => setRoleFilter(r)}
                 >
                   {r}

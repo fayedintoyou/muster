@@ -1,3 +1,4 @@
+import { moveChoice } from './moveChoice';
 import type { CSSProperties } from 'react';
 import { classLabel, specsFor } from '../core/classes';
 import { LIMITS } from '../core/validate';
@@ -112,13 +113,13 @@ export function ClassPicker({
       {cls && known.length > 0 && specs.length > 1 && (
         <fieldset className="field">
           <legend>Which is your main?</legend>
-          <div className="segmented" role="radiogroup" aria-label="Main spec">
+          <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Main spec">
             {specs.map((sp, i) => (
               <button
                 type="button"
                 role="radio"
                 key={sp}
-                aria-checked={i === 0}
+                tabIndex={i === 0 ? 0 : -1} aria-checked={i === 0}
                 onClick={() => i > 0 && onChange(cls, [sp, ...specs.filter((x) => x !== sp)])}
               >
                 {sp}

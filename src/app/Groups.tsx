@@ -1,4 +1,4 @@
-import { type DragEvent, useState } from 'react';
+import { type DragEvent, type KeyboardEvent, useState } from 'react';
 import type { Person, PollState } from '../core/types';
 import type { Seat } from '../core/seating';
 import { type GroupMove, type Groups as GroupList, GROUP_SIZE, arrange, groupCount, groupHints, moveInGroups } from '../core/groups';
@@ -39,6 +39,7 @@ export function Groups({
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
   const ids = seated.map((s) => s.id);
   const count = groupCount(size, ids.length);
   const { groups, unplaced } = arrange(pending ?? stored, ids, count);
@@ -48,12 +49,14 @@ export function Groups({
   const event = { owner, night };
   const asTemplate =
     layout !== undefined && JSON.stringify(arrange(layout, ids, count).groups) === JSON.stringify(groups) && placed;
+  const nameOf = (id: string) => byId.get(id)?.name ?? 'someone';
 
-  const send = async (call: () => Promise<PollState>) => {
+  const send = async (call: () => Promise<PollState>, done?: string) => {
     setBusy(true);
     setError('');
     try {
       onState(await call());
+      if (done) setStatus(done);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -69,16 +72,37 @@ export function Groups({
       setError(next.error);
       return;
     }
+    const done =
+      'group' in to
+        ? to.group === null
+          ? `Moved ${nameOf(id)} to unplaced.`
+          : `Moved ${nameOf(id)} to group ${to.group + 1}.`
+        : `Swapped ${nameOf(id)} and ${nameOf(to.swap)}.`;
     setPending(next.value);
-    void send(() => api.group(pollId, admin, event, id, to));
+    void send(() => api.group(pollId, admin, event, id, to), done);
   };
 
   // Tapping: the first tap picks someone up, the next puts them down.
   const tapPerson = (id: string) => {
-    if (!picked) setPicked(id);
-    else if (picked === id) setPicked(null);
-    else if (!groups.some((g) => g.includes(picked)) && !groups.some((g) => g.includes(id))) setPicked(id);
-    else move(picked, { swap: id });
+    if (!picked) {
+      setPicked(id);
+      setStatus(`Picked up ${nameOf(id)}. Choose a free place or another person to swap, or press Escape to cancel.`);
+    } else if (picked === id) {
+      setPicked(null);
+      setStatus(`Cancelled moving ${nameOf(id)}.`);
+    } else if (!groups.some((g) => g.includes(picked)) && !groups.some((g) => g.includes(id))) {
+      setPicked(id);
+      setStatus(`Picked up ${nameOf(id)}. Choose a free place or another person to swap, or press Escape to cancel.`);
+    } else {
+      move(picked, { swap: id });
+    }
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Escape' && picked) {
+      e.preventDefault();
+      setStatus(`Cancelled moving ${nameOf(picked)}.`);
+      setPicked(null);
+    }
   };
   const dragStart = (id: string) => (e: DragEvent) => {
     e.dataTransfer.setData('text/plain', id);
@@ -140,12 +164,12 @@ export function Groups({
   };
 
   return (
-    <section className="groups" aria-label="Groups">
+    <section className="groups" aria-label="Groups" onKeyDown={onKeyDown}>
       <p className="groups-head">
         <span className="event-role">groups</span>
         {admin && (
           <span className="muted">
-            {picked ? `moving ${byId.get(picked)?.name ?? 'someone'}: tap a free place, or someone to swap` : 'drag, or tap someone then where they go'}
+            {picked ? `moving ${nameOf(picked)}: tap a free place, or someone to swap` : 'drag, or tap someone then where they go'}
           </span>
         )}
       </p>
@@ -167,7 +191,14 @@ export function Groups({
               {admin &&
                 Array.from({ length: free }, (_, i) =>
                   picked && i === 0 ? (
-                    <button key={i} type="button" className="group-slot group-free" disabled={busy} onClick={() => move(picked, { group: g })}>
+                    <button
+                      key={i}
+                      type="button"
+                      className="group-slot group-free"
+                      disabled={busy}
+                      aria-label={`move ${nameOf(picked)} to group ${g + 1}`}
+                      onClick={() => move(picked, { group: g })}
+                    >
                       here
                     </button>
                   ) : (
@@ -190,7 +221,7 @@ export function Groups({
             ))}
             {picked && groups.some((g) => g.includes(picked)) && (
               <button type="button" className="text-button" disabled={busy} onClick={() => move(picked, { group: null })}>
-                take {byId.get(picked)?.name ?? 'them'} out
+                take {nameOf(picked)} out
               </button>
             )}
           </span>
@@ -202,21 +233,42 @@ export function Groups({
             <span className="muted">matches the template</span>
           ) : (
             placed && (
-              <button type="button" className="text-button" disabled={busy} onClick={() => void send(() => api.saveLayout(pollId, admin, event))}>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => void send(() => api.saveLayout(pollId, admin, event), 'Saved groups as template.')}
+              >
                 save as template
               </button>
             )
           )}
           {layout && !asTemplate && (
-            <button type="button" className="text-button" disabled={busy} onClick={() => void send(() => api.groups(pollId, admin, event))}>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() => void send(() => api.groups(pollId, admin, event), 'Applied group template.')}
+            >
               use the template
             </button>
           )}
           {placed && (
-            <button type="button" className="text-button" disabled={busy} onClick={() => void send(() => api.groups(pollId, admin, event, true))}>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              aria-label="clear all groups"
+              onClick={() => void send(() => api.groups(pollId, admin, event, true), 'Cleared all groups.')}
+            >
               clear
             </button>
           )}
+        </p>
+      )}
+      {admin && (
+        <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+          {status}
         </p>
       )}
       {error && (

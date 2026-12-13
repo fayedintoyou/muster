@@ -1,6 +1,7 @@
 import type { Raid } from './raid';
 import { parseSlotKey } from './slots';
-import { type Result, validateRaidSize } from './validate';
+import { ROLES } from './classes';
+import { type Result, cleanLine, validateRaidSize } from './validate';
 
 // A raid team: people the organizer picked from the guild roster, with an optional size, role make-up,
 // and optional parent team (so e.g. two 10-man sub-groups roll up into an intended 20-man team, or two
@@ -19,7 +20,31 @@ export interface Team {
   closed: boolean;
   /** The team's locked-in raid, or null while it's still finding one. */
   raid: Raid | null;
+  /**
+   * What an officer has said about taking people on. Left out, nothing has been said, and nothing is
+   * claimed: the page never works out recruiting from a short roster.
+   */
+  recruit?: Recruit;
 }
+
+/** recruiting: wants regulars; subs: substitutes welcome for single nights; closed: not taking anyone. */
+export const RECRUIT_STATUSES = ['recruiting', 'subs', 'closed'] as const;
+export type RecruitStatus = (typeof RECRUIT_STATUSES)[number];
+
+/** An officer's declaration for one team. */
+export interface Recruit {
+  status: RecruitStatus;
+  /** Roles wanted, in tank, healer, dps order. Empty: any role, or none for closed. */
+  roles: string[];
+  /** A short line, such as "Thursday healer, Naxx experience". Empty when not given. */
+  note: string;
+  /** Someone in the hub to ask, by person id, or null. */
+  contact: string | null;
+  /** When it was last said, so a stale one can read as such. */
+  updated: number;
+}
+
+export const RECRUIT_LIMITS = { note: 120 } as const;
 
 export const TEAM_LIMITS = { name: 40, teams: 24 } as const;
 
@@ -133,6 +158,36 @@ export function validateTeam(
   };
   if (parent) value.parent = parent;
   return { ok: true, value };
+}
+
+/**
+ * An officer's recruiting declaration, or null to take it back (undeclared). Roles are tank, healer and
+ * dps; the contact must be someone in the hub. Closed keeps no roles.
+ */
+export function validateRecruit(input: unknown, personIds: ReadonlySet<string>, now = Date.now()): Result<Recruit | null> {
+  if (input === null) return { ok: true, value: null };
+  if (!input || typeof input !== 'object') return { ok: false, error: 'Missing what the team is looking for.' };
+  const raw = input as Record<string, unknown>;
+  if (raw.status === null) return { ok: true, value: null };
+  if (!RECRUIT_STATUSES.includes(raw.status as RecruitStatus)) {
+    return { ok: false, error: 'Say recruiting, substitutes welcome or closed.' };
+  }
+  const status = raw.status as RecruitStatus;
+  const given = raw.roles === undefined ? [] : raw.roles;
+  if (!Array.isArray(given) || !given.every((r) => typeof r === 'string' && ROLES.includes(r))) {
+    return { ok: false, error: 'Pick tank, healer or dps.' };
+  }
+  const roles = status === 'closed' ? [] : ROLES.filter((r) => given.includes(r));
+  if (raw.note !== undefined && raw.note !== null && typeof raw.note !== 'string') return { ok: false, error: 'Bad note.' };
+  const note = status === 'closed' ? '' : cleanLine(raw.note, RECRUIT_LIMITS.note);
+  let contact: string | null = null;
+  if (status !== 'closed' && raw.contact !== undefined && raw.contact !== null && raw.contact !== '') {
+    if (typeof raw.contact !== 'string' || !personIds.has(raw.contact)) {
+      return { ok: false, error: 'That person isn’t in this hub any more.' };
+    }
+    contact = raw.contact;
+  }
+  return { ok: true, value: { status, roles, note, contact, updated: now } };
 }
 
 /** Two raids that overlap: on the same night (or date) at overlapping times. */

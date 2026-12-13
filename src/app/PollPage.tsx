@@ -1,3 +1,5 @@
+import { GuildLights } from './GuildLights';
+import { moveChoice } from './moveChoice';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Mark, Marks, Person, PollState } from '../core/types';
 import { buildGrid } from '../core/grid';
@@ -32,6 +34,17 @@ import { type Membership, detectedZone, store } from './store';
 type Tab = 'raids' | 'availability' | 'teams' | 'organizer';
 type AvailView = 'mine' | 'group' | 'best';
 type SaveState = 'idle' | 'waiting' | 'saving' | 'saved' | 'error';
+
+function requestedView() {
+  const params = new URLSearchParams(location.search);
+  const view = params.get('view');
+  const chart = params.get('chart');
+  const owner = params.get('raid');
+  const tab: Tab | null = owner ? 'raids' :
+    view === 'teams' || view === 'raids' || view === 'organizer' || view === 'availability' ? view : null;
+  const avail: AvailView = chart === 'group' || chart === 'best' ? chart : 'mine';
+  return { tab, avail, focus: owner ? { owner, night: params.get('night') ?? undefined } : null };
+}
 
 const REFRESH_MS = 15_000;
 /** After this long without a touch, click or key, refresh every fourth tick instead. */
@@ -74,22 +87,26 @@ export function PollPage({ id }: { id: string }) {
   const [tab, setTab] = useState<Tab | null>(null);
   const [availView, setAvailView] = useState<AvailView>('mine');
   const [draftEvent, setDraftEvent] = useState<{ at: number; minutes: number } | null>(null);
-  const [focusRaid, setFocusRaid] = useState<{ owner: string; night?: string } | null>(() => {
-    const params = new URLSearchParams(location.search);
-    const owner = params.get('raid');
-    const night = params.get('night') ?? undefined;
-    if (owner) return { owner, night };
+  // Only a Discord return resumes a stored target. A fresh visit must not inherit an abandoned signup.
+  const [joinTarget, setJoinTarget] = useState<{ owner: string; night: string } | null>(() => {
+    if (!fromDiscord) return null;
     try {
-      const saved = sessionStorage.getItem(`muster:target:${id}`);
-      if (saved) {
-        sessionStorage.removeItem(`muster:target:${id}`);
-        return JSON.parse(saved) as { owner: string; night?: string };
-      }
+      const saved = JSON.parse(sessionStorage.getItem(`muster:target:${id}`) ?? 'null');
+      return typeof saved?.owner === 'string' && typeof saved.night === 'string' ? saved : null;
     } catch {
-      // Ignore storage errors.
+      return null;
     }
-    return null;
   });
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(`muster:target:${id}`);
+    } catch {
+      // Private browsing can disable storage.
+    }
+  }, [id]);
+  const [focusRaid, setFocusRaid] = useState<{ owner: string; night?: string } | null>(
+    () => requestedView().focus ?? (fromDiscord?.outcome === 'signedin' ? joinTarget : null),
+  );
   // A class just switched to, waiting for its spec before it can save (a class needs one).
   const [classDraft, setClassDraft] = useState<{ cls: string; specs: string[] } | null>(null);
   const [tool, setTool] = useState<Mark>(2);
@@ -246,6 +263,7 @@ export function PollPage({ id }: { id: string }) {
             // Ignore storage errors.
           }
           setMembership({ ...membership, personId: res.person, token: res.token });
+          if (!requestedView().tab && !focusRaid) setTab(null);
           setDiscordNote('Signed in with Discord.');
         } else if (res.outcome === 'linked' && !me?.discord) {
           const fresh = await api.read(id);
@@ -280,6 +298,18 @@ export function PollPage({ id }: { id: string }) {
     }
   }, [state, officer, membership, id, setMembership]);
 
+  useEffect(() => {
+    const restore = () => {
+      if (location.pathname.replace(/\/$/, '') !== `/e/${id}`) return;
+      const view = requestedView();
+      setFocusRaid(view.focus);
+      setTab(view.tab);
+      setAvailView(view.avail);
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [id]);
+
   // Removed from the poll (by its maker, or on another device): back to the join form.
   useEffect(() => {
     if (state && membership.personId && !me) setMembership(signedOut(membership));
@@ -304,6 +334,12 @@ export function PollPage({ id }: { id: string }) {
       setAvailView('mine');
       return;
     }
+    const requested = requestedView();
+    if (requested.tab) {
+      setTab(requested.tab);
+      setAvailView(requested.avail);
+      return;
+    }
     const now = Date.now();
     const hasScheduled =
       Boolean(state.raid) ||
@@ -313,6 +349,9 @@ export function PollPage({ id }: { id: string }) {
     if (me && hasScheduled) {
       setTab('raids');
       setAvailView(hasMarks ? 'group' : 'mine');
+    } else if (!me && !fromDiscord && !membership.admin && !Object.keys(unsaved).length && state.teams.length > 0) {
+      // Let visitors compare teams before asking for a character or availability.
+      setTab('teams');
     } else if (hasMarks) {
       setTab('availability');
       setAvailView('group');
@@ -320,7 +359,7 @@ export function PollPage({ id }: { id: string }) {
       setTab('availability');
       setAvailView('mine');
     }
-  }, [state, me, tab, fromDiscord, focusRaid]);
+  }, [state, me, tab, fromDiscord, focusRaid, membership.admin, unsaved]);
 
   useEffect(() => {
     if (!state || me || tab !== 'availability' || availView !== 'mine' || tourOffered.current) return;
@@ -459,7 +498,28 @@ export function PollPage({ id }: { id: string }) {
     poll.mode === 'weekly'
       ? `Every week, ${plural(poll.days.length, allDay ? 'day' : 'night')}`
       : `${plural(poll.days.length, 'date')}`;
-  const activeTab = tab ?? (focusRaid ? 'raids' : 'availability');
+  const activeTab = (tab === 'organizer' && !membership.admin) ||
+    (tab === 'teams' && !state.teams.length && !membership.admin) ||
+    (tab === 'raids' && !scheduledCount && !membership.admin)
+    ? 'availability' : tab ?? (focusRaid ? 'raids' : 'availability');
+
+  function openView(next: Tab, chart = availView, raid?: { owner: string; night?: string }) {
+    const params = new URLSearchParams({ view: next });
+    if (next === 'availability') params.set('chart', chart);
+    if (raid) {
+      params.set('raid', raid.owner);
+      if (raid.night) params.set('night', raid.night);
+    }
+    if (next !== activeTab || chart !== availView || raid || focusRaid) {
+      history.pushState(null, '', `${location.pathname}?${params}`);
+    }
+    if (next !== activeTab && !raid) {
+      document.getElementById(`tab-${next}`)?.focus({ preventScroll: true });
+    }
+    setFocusRaid(raid ?? null);
+    setTab(next);
+    setAvailView(chart);
+  }
   const focusKey = hovered ?? selected;
   const focusSlot = focusKey ? grid.byKey.get(focusKey) : undefined;
   const focusTally = focusKey ? tallies.get(focusKey) : undefined;
@@ -480,10 +540,14 @@ export function PollPage({ id }: { id: string }) {
         }.`;
 
   const share = () => {
+    // Only public destinations. Never echo a private fragment or an organizer URL.
+    const url = activeTab === 'organizer' ? link : `${link}?view=${activeTab}`;
+    const text = activeTab === 'teams' ? `Explore raid teams in ${poll.title}.`
+      : activeTab === 'raids' ? `Upcoming raids in ${poll.title}.` : `When can you make ${poll.title}?`;
     if (canShare) {
-      navigator.share({ title: poll.title, text: `When can you make ${poll.title}?`, url: link }).catch(() => {});
+      navigator.share({ title: poll.title, text, url }).catch(() => {});
     } else {
-      copy('link', link);
+      copy('link', url);
     }
   };
 
@@ -521,12 +585,12 @@ export function PollPage({ id }: { id: string }) {
 
   const toolbar = (
     <div className="toolbar">
-      <div className="segmented tool" role="radiogroup" aria-label="Mark slots as">
-        <button type="button" role="radio" aria-checked={tool === 2} onClick={() => setTool(2)}>
+      <div className="segmented tool" role="radiogroup" onKeyDown={moveChoice} aria-label="Mark slots as">
+        <button type="button" role="radio" tabIndex={tool === 2 ? 0 : -1} aria-checked={tool === 2} onClick={() => setTool(2)}>
           <span className="swatch yes" aria-hidden="true" />
           available
         </button>
-        <button type="button" role="radio" aria-checked={tool === 1} onClick={() => setTool(1)}>
+        <button type="button" role="radio" tabIndex={tool === 1 ? 0 : -1} aria-checked={tool === 1} onClick={() => setTool(1)}>
           <span className="swatch maybe" aria-hidden="true" />
           if needed
         </button>
@@ -567,6 +631,11 @@ export function PollPage({ id }: { id: string }) {
   return (
     <AbsencesContext.Provider value={absences}>
     <div className="poll-page">
+      <button type="button" className="button primary visually-hidden guild-skip" onClick={() => {
+        const panel = document.getElementById(`panel-${activeTab}`);
+        panel?.focus({ preventScroll: true });
+        panel?.scrollIntoView();
+      }}>skip to content</button>
       <header className="topbar">
         <Wordmark />
         <div className="topbar-right">
@@ -586,6 +655,7 @@ export function PollPage({ id }: { id: string }) {
 
       <main className="page wide">
         <section className="poll-head">
+          <GuildLights />
           {renaming && membership.admin ? (
             <form
               className="title-edit"
@@ -686,15 +756,15 @@ export function PollPage({ id }: { id: string }) {
           )}
         </section>
 
-        <div className="tabs" role="tablist" aria-label="Schedule views">
+        <div className="tabs" role="tablist" onKeyDown={moveChoice} aria-label="Schedule views">
           {(
             [
               ...(scheduledCount > 0 || membership.admin
-                ? ([['raids', scheduledCount ? `raids (${scheduledCount})` : 'raids']] as const)
+                ? ([['raids', 'raids']] as const)
                 : []),
               ['availability', 'availability'],
               ...(state.teams.length > 0 || membership.admin
-                ? ([['teams', state.teams.length ? `teams (${state.teams.length})` : 'teams']] as const)
+                ? ([['teams', 'teams']] as const)
                 : []),
               ...(membership.admin ? ([['organizer', 'organizer']] as const) : []),
             ] as const
@@ -706,17 +776,20 @@ export function PollPage({ id }: { id: string }) {
               id={`tab-${key}`}
               aria-controls={`panel-${key}`}
               aria-selected={activeTab === key}
-              onClick={() => setTab(key)}
+              tabIndex={activeTab === key ? 0 : -1}
+              onClick={() => openView(key)}
             >
               {label}
+              {key === 'raids' && scheduledCount > 0 && <span className="nav-count"> ({scheduledCount})</span>}
+              {key === 'teams' && state.teams.length > 0 && <span className="nav-count"> ({state.teams.length})</span>}
             </button>
           ))}
         </div>
 
         {activeTab === 'availability' && (
-          <div className="avail-section" id="panel-availability" role="tabpanel" aria-labelledby="tab-availability">
+          <div className="avail-section" id="panel-availability" role="tabpanel" tabIndex={-1} aria-labelledby="tab-availability">
             <div className="avail-bar">
-              <div className="segmented avail-switch" role="tablist" aria-label="Availability chart views">
+              <div className="segmented avail-switch" role="tablist" onKeyDown={moveChoice} aria-label="Availability chart views">
                 {(
                   [
                     ['mine', 'your times'],
@@ -731,14 +804,15 @@ export function PollPage({ id }: { id: string }) {
                     id={`tab-${key}`}
                     aria-controls={`panel-${key}`}
                     aria-selected={availView === key}
-                    onClick={() => setAvailView(key)}
+                    tabIndex={availView === key ? 0 : -1}
+                    onClick={() => openView('availability', key)}
                   >
                     {label}
                   </button>
                 ))}
               </div>
               {availView !== 'mine' && me && (
-                <button type="button" className="button small" onClick={() => setAvailView('mine')}>
+                <button type="button" className="button small" onClick={() => openView('availability', 'mine')}>
                   edit your times
                 </button>
               )}
@@ -746,7 +820,7 @@ export function PollPage({ id }: { id: string }) {
 
         {/* One view at a time, on every screen: your grid, everyone's, or the best times. */}
         <div className="panels" data-tab={availView}>
-          <section className="panel panel-mine" id="panel-mine" role="tabpanel" aria-labelledby="tab-mine">
+          <section className="panel panel-mine" id="panel-mine" role="tabpanel" tabIndex={-1} aria-labelledby="tab-mine">
             <h2 className="panel-heading">Your times</h2>
             {me ? (
               <>
@@ -919,8 +993,7 @@ export function PollPage({ id }: { id: string }) {
                       type="button"
                       className="button small"
                       onClick={() => {
-                        setTab('availability');
-                        setAvailView('group');
+                        openView('availability', 'group');
                         window.scrollTo(0, 0);
                       }}
                     >
@@ -949,8 +1022,17 @@ export function PollPage({ id }: { id: string }) {
                     setState(next);
                     setUnsaved({});
                     setSaveState('saved');
-                    setTab('availability');
-                    setAvailView('mine');
+                    if (joinTarget) {
+                      openView('raids', 'mine', joinTarget);
+                      setJoinTarget(null);
+                      try {
+                        sessionStorage.removeItem(`muster:target:${id}`);
+                      } catch {
+                        // Storage may be unavailable.
+                      }
+                    } else {
+                      openView('availability', 'mine');
+                    }
                     store.remember(next.poll, Boolean(membership.admin));
                   }}
                 />
@@ -958,7 +1040,7 @@ export function PollPage({ id }: { id: string }) {
             )}
           </section>
 
-          <section className="panel panel-group" id="panel-group" role="tabpanel" aria-labelledby="tab-group">
+          <section className="panel panel-group" id="panel-group" role="tabpanel" tabIndex={-1} aria-labelledby="tab-group">
             <h2 className="panel-heading">Everyone</h2>
             {counted.length === 0 ? (
               <p className="empty">
@@ -1103,7 +1185,7 @@ export function PollPage({ id }: { id: string }) {
             </div>
           </section>
 
-          <section className="panel panel-best" id="panel-best" role="tabpanel" aria-labelledby="tab-best">
+          <section className="panel panel-best" id="panel-best" role="tabpanel" tabIndex={-1} aria-labelledby="tab-best">
             <h2 className="panel-heading">Best times</h2>
             <BestTimes
               poll={poll}
@@ -1129,7 +1211,7 @@ export function PollPage({ id }: { id: string }) {
                       const at = nextOccurrence(poll, start);
                       if (at === null) return;
                       setDraftEvent({ at, minutes });
-                      setTab('raids');
+                      openView('raids');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   : undefined
@@ -1149,7 +1231,7 @@ export function PollPage({ id }: { id: string }) {
         )}
 
         {activeTab === 'raids' && (
-          <section className="panel panel-raids" id="panel-raids" role="tabpanel" aria-labelledby="tab-raids">
+          <section className="panel panel-raids" id="panel-raids" role="tabpanel" tabIndex={-1} aria-labelledby="tab-raids">
             <EventsPanel
               poll={poll}
               state={state}
@@ -1158,18 +1240,21 @@ export function PollPage({ id }: { id: string }) {
               meId={me?.id}
               token={membership.token}
               focusRaid={focusRaid}
+              onGo={(to) => {
+                openView(to, to === 'availability' ? 'mine' : availView);
+                document.querySelector('.tabs')?.scrollIntoView();
+              }}
               initialDraft={draftEvent}
               onDraftConsumed={() => setDraftEvent(null)}
-              onSignIn={() => {
-                if (focusRaid) {
-                  try {
-                    sessionStorage.setItem(`muster:target:${id}`, JSON.stringify(focusRaid));
-                  } catch {
-                    // Ignore storage errors.
-                  }
+              onSignIn={(owner, night) => {
+                const target = { owner, night };
+                setJoinTarget(target);
+                try {
+                  sessionStorage.setItem(`muster:target:${id}`, JSON.stringify(target));
+                } catch {
+                  // The in-page join still works without session storage.
                 }
-                setTab('availability');
-                setAvailView('mine');
+                openView('availability', 'mine');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onState={applyState}
@@ -1178,18 +1263,21 @@ export function PollPage({ id }: { id: string }) {
         )}
 
         {activeTab === 'teams' && (
-          <section className="panel panel-teams" id="panel-teams" role="tabpanel" aria-labelledby="tab-teams">
+          <section className="panel panel-teams" id="panel-teams" role="tabpanel" tabIndex={-1} aria-labelledby="tab-teams">
             <TeamsPanel
               poll={poll}
-              state={state}
+              state={{ ...state, people }}
               grid={grid}
               zone={zone}
               admin={membership.admin}
               meId={me?.id}
               nameOf={nameOf}
-              onOpenRaid={(owner) => {
-                setFocusRaid({ owner });
-                setTab('raids');
+              onHours={() => {
+                openView('availability', 'mine');
+                document.getElementById('tab-availability')?.scrollIntoView({ block: 'start' });
+              }}
+              onOpenRaid={(owner, night) => {
+                openView('raids', availView, { owner, night });
               }}
               onState={applyState}
               onPerson={(person) =>
@@ -1200,7 +1288,7 @@ export function PollPage({ id }: { id: string }) {
         )}
 
         {activeTab === 'organizer' && membership.admin && (
-          <section className="panel panel-organizer" id="panel-organizer" role="tabpanel" aria-labelledby="tab-organizer">
+          <section className="panel panel-organizer" id="panel-organizer" role="tabpanel" tabIndex={-1} aria-labelledby="tab-organizer">
             <Organizer
               state={state}
               admin={membership.admin}

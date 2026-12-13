@@ -1,3 +1,4 @@
+import { moveChoice } from './moveChoice';
 import { RAID_SIZES, seatsFor, usualMakeup } from '../core/seating';
 
 /** Any size, 10, 20 or 40 players, and with a size its tanks and healers (dps are the rest). */
@@ -10,12 +11,22 @@ export function RaidSize({
   makeup: Record<string, number>;
   onChange: (size: number, makeup: Record<string, number>) => void;
 }) {
+  const options = [0, ...RAID_SIZES];
+  const active = options.includes(size) ? size : options[0];
   const seats = seatsFor(size, makeup);
+
   return (
     <>
-      <div className="segmented" role="radiogroup" aria-label="Raid size">
-        {[0, ...RAID_SIZES].map((n) => (
-          <button type="button" role="radio" key={n} aria-checked={size === n} onClick={() => onChange(n, usualMakeup(n))}>
+      <div className="segmented raid-size" role="radiogroup" onKeyDown={moveChoice} aria-label="Raid size">
+        {options.map((n) => (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={size === n}
+            tabIndex={active === n ? 0 : -1}
+            onClick={() => onChange(n, usualMakeup(n))}
+          >
             {n ? `${n} players` : 'any size'}
           </button>
         ))}
@@ -38,7 +49,9 @@ export function RaidSize({
               <span>{role === 'tank' ? 'tanks' : 'healers'}</span>
             </label>
           ))}
-          <span className="makeup-rest">{seats.dps} dps</span>
+          <span className="makeup-rest" aria-live="polite">
+            {seats.dps} dps
+          </span>
         </div>
       )}
     </>

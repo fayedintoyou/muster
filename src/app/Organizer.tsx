@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { moveChoice } from './moveChoice';
+import { useEffect, useRef, useState } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
 import { LIMITS } from '../core/validate';
 import { plural } from '../core/format';
@@ -9,11 +10,14 @@ import { DiscordPanel } from './DiscordPanel';
 import { PollForm } from './PollForm';
 import { useCopied } from './copy';
 import { store } from './store';
+import './controls.css';
 
 // The organizer's tab, for a browser holding the poll's private link or an officer signed in with
 // Discord: who's answered and who hasn't, helping someone who's locked out, adding, changing or removing people,
 // closing the poll to new answers, sharing, and changing the poll. Only the maker's link picks officers
 // and deletes the poll.
+
+type PeopleFilter = 'all' | 'quiet' | 'unlinked' | 'levelling';
 
 export function Organizer({
   state,
@@ -35,14 +39,49 @@ export function Organizer({
 }) {
   const { poll, people } = state;
   const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState(poll.title);
   const [savedTitle, setSavedTitle] = useState(false);
   const [copied, copy] = useCopied();
   const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<PeopleFilter>('all');
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const savedTimer = useRef<number | undefined>(undefined);
   const quiet = people.filter((p) => Object.keys(p.marks).length === 0);
+  const unlinkedCount = people.filter((p) => !p.discord).length;
+  const levellingCount = people.filter((p) => p.level60 === false).length;
   const pollLink = `${location.origin}/e/${poll.id}`;
   const adminLink = `${pollLink}#admin=${admin}`;
+
+  useEffect(() => () => window.clearTimeout(savedTimer.current), []);
+
+  useEffect(() => {
+    if (copied === 'link') setStatus('Guild link copied.');
+    else if (copied === 'admin') setStatus('Private organizer link copied.');
+  }, [copied]);
+
+  const filterOptions: { id: PeopleFilter; label: string }[] = [
+    { id: 'all', label: `all (${people.length})` },
+    ...(quiet.length > 0 ? [{ id: 'quiet' as const, label: `no times (${quiet.length})` }] : []),
+    ...(unlinkedCount > 0 ? [{ id: 'unlinked' as const, label: `no discord (${unlinkedCount})` }] : []),
+    ...(levellingCount > 0 ? [{ id: 'levelling' as const, label: `levelling (${levellingCount})` }] : []),
+  ];
+  const activeFilter: PeopleFilter = filterOptions.some((o) => o.id === filter) ? filter : 'all';
+  const showPeopleTools = people.length >= 6;
+  const query = search.trim().toLowerCase();
+  const shownPeople = showPeopleTools
+    ? people.filter((p) => {
+        if (activeFilter === 'quiet' && Object.keys(p.marks).length > 0) return false;
+        if (activeFilter === 'unlinked' && p.discord) return false;
+        if (activeFilter === 'levelling' && p.level60 !== false) return false;
+        if (!query) return true;
+        const haystack = [p.name, p.cls, ...p.specs, p.spec].join(' ').toLowerCase();
+        return haystack.includes(query);
+      })
+    : people;
+  const filtered = showPeopleTools && (activeFilter !== 'all' || query.length > 0);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -59,6 +98,14 @@ export function Organizer({
   return (
     <div className="organizer">
       <h2 className="panel-heading">Organizer</h2>
+      <nav className="org-jump" aria-label="Organizer sections">
+        <a href="#org-answers">availability</a>
+        <a href="#org-people">people ({people.length})</a>
+        {maker && <a href="#org-officers">officers</a>}
+        <a href="#org-discord">discord</a>
+        <a href="#org-share">sharing</a>
+        <a href="#org-edit">settings</a>
+      </nav>
       <section className="org-section" aria-labelledby="org-name">
         <h3 className="org-title" id="org-name">
           Guild hub name
@@ -72,7 +119,9 @@ export function Organizer({
             void run(async () => {
               onState(await api.update(poll.id, admin, { title: next }));
               setSavedTitle(true);
-              window.setTimeout(() => setSavedTitle(false), 2000);
+              setStatus(`Saved guild hub name as ${next}.`);
+              window.clearTimeout(savedTimer.current);
+              savedTimer.current = window.setTimeout(() => setSavedTitle(false), 2000);
             });
           }}
         >
@@ -118,7 +167,13 @@ export function Organizer({
             type="button"
             className="button small"
             disabled={busy}
-            onClick={() => void run(async () => onState(await api.update(poll.id, admin, { closed: !poll.closed })))}
+            onClick={() =>
+              void run(async () => {
+                const nextClosed = !poll.closed;
+                onState(await api.update(poll.id, admin, { closed: nextClosed }));
+                setStatus(nextClosed ? 'Closed hub to new people.' : 'Opened hub to new people.');
+              })
+            }
           >
             {poll.closed ? 'open to new people' : 'close to new people'}
           </button>
@@ -128,30 +183,89 @@ export function Organizer({
       <section className="org-section" aria-labelledby="org-people">
         <h3 className="org-title" id="org-people">
           People
+          {people.length > 0 && <span className="org-title-count"> ({people.length})</span>}
         </h3>
         {adding ? (
           <PersonForm
             poll={poll}
             submitLabel="add"
-            onCancel={() => setAdding(false)}
-            onSubmit={async (input) => {
-              onState((await api.addPerson(poll.id, admin, { ...input, name: input.name ?? '' })).state);
+            onCancel={() => {
               setAdding(false);
+              window.requestAnimationFrame(() => addButtonRef.current?.focus());
+            }}
+            onSubmit={async (input) => {
+              const name = (input.name ?? '').trim();
+              onState((await api.addPerson(poll.id, admin, { ...input, name })).state);
+              setAdding(false);
+              setStatus(`Added ${name || 'person'}.`);
+              window.requestAnimationFrame(() => addButtonRef.current?.focus());
             }}
           />
         ) : (
           <p className="org-add">
-            <button type="button" className="button small" onClick={() => setAdding(true)}>
+            <button ref={addButtonRef} type="button" className="button small" onClick={() => setAdding(true)}>
               add someone
             </button>
             <span className="hint">For a raider who hasn’t answered. They take the name over when they sign in.</span>
           </p>
         )}
+        {showPeopleTools && (
+          <div className="org-people-tools">
+            <label className="visually-hidden" htmlFor="org-people-search">
+              Search people
+            </label>
+            <input
+              id="org-people-search"
+              type="search"
+              className="org-people-search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="search name, class, or spec"
+              autoComplete="off"
+            />
+            {filterOptions.length > 1 && (
+              <div className="org-people-filters" role="radiogroup" onKeyDown={moveChoice} aria-label="Filter people">
+                {filterOptions.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    className="toggle org-filter-pill"
+                    aria-checked={activeFilter === option.id}
+                    tabIndex={activeFilter === option.id ? 0 : -1}
+                    onClick={() => setFilter(option.id)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {filtered && (
+              <p className="org-people-shown" aria-live="polite">
+                <span>
+                  Showing {shownPeople.length} of {people.length}.
+                </span>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    setSearch('');
+                    setFilter('all');
+                  }}
+                >
+                  clear filter
+                </button>
+              </p>
+            )}
+          </div>
+        )}
         {people.length === 0 ? (
           <p className="hint">Share the link to invite people.</p>
+        ) : shownPeople.length === 0 ? (
+          <p className="hint">No one matches that filter.</p>
         ) : (
           <ul className="org-people">
-            {people.map((p) => (
+            {shownPeople.map((p) => (
               <OrgPerson
                 key={p.id}
                 poll={poll}
@@ -162,13 +276,14 @@ export function Organizer({
                 onPerson={onPerson}
                 onState={onState}
                 onRemove={onRemove}
+                onStatus={setStatus}
               />
             ))}
           </ul>
         )}
       </section>
 
-      {maker && <Officers state={state} admin={admin} onState={onState} />}
+      {maker && <Officers state={state} admin={admin} onState={onState} onStatus={setStatus} />}
 
       <DiscordPanel state={state} admin={admin} />
 
@@ -194,12 +309,16 @@ export function Organizer({
         )}
       </section>
 
-      <details className="org-section org-edit">
+      <details className="org-section org-edit" id="org-edit">
         <summary>Change days, hours, server time and more</summary>
-        <ChangePoll state={state} admin={admin} onState={onState} />
+        <ChangePoll state={state} admin={admin} onState={onState} onStatus={setStatus} />
       </details>
 
       {maker && <DeletePoll state={state} admin={admin} />}
+
+      <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+        {status}
+      </p>
 
       {error && (
         <p className="error" role="alert">
@@ -219,6 +338,7 @@ function OrgPerson({
   onPerson,
   onState,
   onRemove,
+  onStatus,
 }: {
   poll: Poll;
   admin: string;
@@ -228,20 +348,34 @@ function OrgPerson({
   onPerson: (person: Person) => void;
   onState: (s: PollState) => void;
   onRemove: (id: string) => Promise<void>;
+  onStatus: (message: string) => void;
 }) {
   const pollId = poll.id;
   const [doing, setDoing] = useState<'change' | 'unlock' | 'remove' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  const unlockButtonRef = useRef<HTMLButtonElement | null>(null);
+  const removeButtonRef = useRef<HTMLButtonElement | null>(null);
   // Your own lock you change under your times; unlocking yourself here would sign you out.
   const locked = (p.hasPassword || p.discord) && !isMe;
 
-  const run = async (work: () => Promise<void>) => {
+  const closeAction = (focusTarget: 'edit' | 'unlock' | 'remove') => {
+    setDoing(null);
+    window.requestAnimationFrame(() => {
+      if (focusTarget === 'unlock' && unlockButtonRef.current) unlockButtonRef.current.focus();
+      else if (focusTarget === 'remove' && removeButtonRef.current) removeButtonRef.current.focus();
+      else editButtonRef.current?.focus();
+    });
+  };
+
+  const run = async (work: () => Promise<void>, afterFocus?: 'edit' | 'unlock' | 'remove') => {
     setBusy(true);
     setError('');
     try {
       await work();
-      setDoing(null);
+      if (afterFocus) closeAction(afterFocus);
+      else setDoing(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -268,10 +402,12 @@ function OrgPerson({
           poll={poll}
           person={p}
           submitLabel="save"
-          onCancel={() => setDoing(null)}
+          onCancel={() => closeAction('edit')}
           onSubmit={async (input) => {
-            onPerson((await api.save(pollId, p.id, { admin }, input)).person);
-            setDoing(null);
+            const saved = (await api.save(pollId, p.id, { admin }, input)).person;
+            onPerson(saved);
+            onStatus(`Saved changes to ${saved.name}.`);
+            closeAction('edit');
           }}
         />
       ) : doing === 'unlock' ? (
@@ -282,27 +418,45 @@ function OrgPerson({
             type="button"
             className="button small"
             disabled={busy}
-            onClick={() => void run(async () => onState(await api.unlock(pollId, p.id, admin)))}
+            aria-label={`confirm unlock ${p.name}`}
+            onClick={() =>
+              void run(async () => {
+                onState(await api.unlock(pollId, p.id, admin));
+                onStatus(`Unlocked ${p.name}.`);
+              }, 'edit')
+            }
           >
             unlock
           </button>{' '}
-          <button type="button" className="text-button" onClick={() => setDoing(null)}>
+          <button type="button" className="text-button" aria-label={`cancel unlocking ${p.name}`} onClick={() => closeAction('unlock')}>
             cancel
           </button>
         </p>
       ) : doing === 'remove' ? (
         <p className="org-do">
           Remove {p.name} and their answers?{' '}
-          <button type="button" className="button small danger" disabled={busy} onClick={() => void run(() => onRemove(p.id))}>
+          <button
+            type="button"
+            className="button small danger"
+            disabled={busy}
+            aria-label={`confirm remove ${p.name}`}
+            onClick={() =>
+              void run(async () => {
+                await onRemove(p.id);
+                onStatus(`Removed ${p.name}.`);
+              })
+            }
+          >
             remove
           </button>{' '}
-          <button type="button" className="text-button" onClick={() => setDoing(null)}>
+          <button type="button" className="text-button" aria-label={`keep ${p.name}`} onClick={() => closeAction('remove')}>
             keep
           </button>
         </p>
       ) : (
         <span className="org-person-actions">
           <button
+            ref={editButtonRef}
             type="button"
             className="text-button"
             onClick={() => setDoing('change')}
@@ -311,11 +465,23 @@ function OrgPerson({
             edit
           </button>
           {locked && (
-            <button type="button" className="text-button" onClick={() => setDoing('unlock')}>
+            <button
+              ref={unlockButtonRef}
+              type="button"
+              className="text-button"
+              onClick={() => setDoing('unlock')}
+              aria-label={`unlock ${p.name}`}
+            >
               unlock
             </button>
           )}
-          <button type="button" className="text-button danger" onClick={() => setDoing('remove')}>
+          <button
+            ref={removeButtonRef}
+            type="button"
+            className="text-button danger"
+            onClick={() => setDoing('remove')}
+            aria-label={`remove ${p.name}`}
+          >
             remove
           </button>
         </span>
@@ -431,18 +597,29 @@ function PersonForm({
 }
 
 /** Officers organize too, signed in with Discord: everything here but picking officers and deleting the poll. */
-function Officers({ state, admin, onState }: { state: PollState; admin: string; onState: (s: PollState) => void }) {
+function Officers({
+  state,
+  admin,
+  onState,
+  onStatus,
+}: {
+  state: PollState;
+  admin: string;
+  onState: (s: PollState) => void;
+  onStatus: (message: string) => void;
+}) {
   const [pick, setPick] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const officers = state.officers.map((id) => state.people.find((p) => p.id === id)).filter((p): p is Person => Boolean(p));
   const candidates = state.people.filter((p) => p.discord && !state.officers.includes(p.id));
-  const set = async (personId: string, officer: boolean) => {
+  const set = async (person: Person, officer: boolean) => {
     setBusy(true);
     setError('');
     try {
-      onState(await api.officer(state.poll.id, personId, admin, officer));
+      onState(await api.officer(state.poll.id, person.id, admin, officer));
       setPick('');
+      onStatus(officer ? `${person.name} is now an officer.` : `${person.name} stood down as officer.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -463,7 +640,13 @@ function Officers({ state, admin, onState }: { state: PollState; admin: string; 
           {officers.map((p) => (
             <li key={p.id}>
               <span>{p.name}</span>
-              <button type="button" className="text-button" disabled={busy} onClick={() => void set(p.id, false)}>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                aria-label={`stand down ${p.name}`}
+                onClick={() => void set(p, false)}
+              >
                 stand down
               </button>
             </li>
@@ -475,7 +658,8 @@ function Officers({ state, admin, onState }: { state: PollState; admin: string; 
           className="org-actions"
           onSubmit={(e) => {
             e.preventDefault();
-            if (pick) void set(pick, true);
+            const chosen = candidates.find((p) => p.id === pick);
+            if (chosen) void set(chosen, true);
           }}
         >
           <select aria-label="Make an officer" value={pick} onChange={(e) => setPick(e.target.value)}>
@@ -504,9 +688,21 @@ function Officers({ state, admin, onState }: { state: PollState; admin: string; 
   );
 }
 
-function ChangePoll({ state, admin, onState }: { state: PollState; admin: string; onState: (s: PollState) => void }) {
+function ChangePoll({
+  state,
+  admin,
+  onState,
+  onStatus,
+}: {
+  state: PollState;
+  admin: string;
+  onState: (s: PollState) => void;
+  onStatus: (message: string) => void;
+}) {
   const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<number | undefined>(undefined);
   const answered = state.people.some((p) => Object.keys(p.marks).length > 0);
+  useEffect(() => () => window.clearTimeout(savedTimer.current), []);
   return (
     <PollForm
       key={state.poll.updated}
@@ -520,7 +716,9 @@ function ChangePoll({ state, admin, onState }: { state: PollState; admin: string
         onState(next);
         store.remember(next.poll, true);
         setSaved(true);
-        window.setTimeout(() => setSaved(false), 2000);
+        onStatus('Saved hub settings.');
+        window.clearTimeout(savedTimer.current);
+        savedTimer.current = window.setTimeout(() => setSaved(false), 2000);
       }}
     />
   );
@@ -529,14 +727,16 @@ function ChangePoll({ state, admin, onState }: { state: PollState; admin: string
 function DeletePoll({ state, admin }: { state: PollState; admin: string }) {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
+  const deleteButtonRef = useRef<HTMLButtonElement | null>(null);
   return (
     <div className="danger-zone">
       {deleting ? (
-        <p>
+        <p className="org-do">
           Delete “{state.poll.title}” and everyone’s schedules?{' '}
           <button
             type="button"
             className="button small danger"
+            aria-label={`confirm delete ${state.poll.title}`}
             onClick={async () => {
               try {
                 await api.destroy(state.poll.id, admin);
@@ -549,12 +749,19 @@ function DeletePoll({ state, admin }: { state: PollState; admin: string }) {
           >
             delete it
           </button>{' '}
-          <button type="button" className="button small" onClick={() => setDeleting(false)}>
+          <button
+            type="button"
+            className="button small"
+            onClick={() => {
+              setDeleting(false);
+              window.requestAnimationFrame(() => deleteButtonRef.current?.focus());
+            }}
+          >
             keep it
           </button>
         </p>
       ) : (
-        <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
+        <button ref={deleteButtonRef} type="button" className="text-button danger" onClick={() => setDeleting(true)}>
           delete this hub
         </button>
       )}

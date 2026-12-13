@@ -1,4 +1,6 @@
-import { Fragment, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { awayOn } from '../core/absence';
+import { moveChoice } from './moveChoice';
+import { Fragment, type ReactNode, useContext, useEffect, useId, useMemo, useState } from 'react';
 import type { Poll, PollState } from '../core/types';
 import { attendanceForWindow, bestWindows } from '../core/best';
 import { buildGrid } from '../core/grid';
@@ -6,7 +8,9 @@ import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../co
 import { RaidCalendar } from './RaidCalendar';
 import { orderedTeams, teamMembers } from '../core/team';
 import { type RaidNight, raidCalendar } from '../core/raid';
-import { POLL_RAID, eventKey } from '../core/signup';
+import { POLL_RAID, eventKey, playing } from '../core/signup';
+import { type AgendaNight, agenda, nextFor, placeOf, readiness, standing } from '../core/readiness';
+import { classLabel } from '../core/classes';
 import { formatDate, formatDuration, formatMinute, formatRange, plural, serverTime, weekdayName, zonePlace } from '../core/format';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } from '../core/time';
 import { seatsFor } from '../core/seating';
@@ -14,11 +18,15 @@ import { discordTimestamps, nextOccurrence } from '../core/occurrence';
 import { api } from './api';
 import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
-import { EventPanel, SignupButtons, needs, useRoster } from './Signups';
+import { EventPanel, SignupButtons, needs, rosterOf, shortWords, useRoster } from './Signups';
+import { AbsencesContext } from './Absences';
+import './raids.css';
 
 // The guild's upcoming raids: recurring weekly raids (for teams or the whole guild) and one-off events
-// (pug nights, attunement runs), sorted by what's coming next. Each is one card: a head with its next night
-// and your answer, and a body that opens. The soonest starts open.
+// (pug nights, attunement runs), sorted by what's coming next. It opens on you: your next raid, your answer
+// and your seat said apart, and the answer buttons under it. Then the other coming nights as a list, the
+// calendar folded under that, and one card per raid: a head with its next night and your answer, and a
+// body that opens. The soonest starts open.
 
 type Draft = Omit<OneOff, 'id' | 'version'>;
 
@@ -80,6 +88,24 @@ function downloadIcs(poll: Poll, title: string, of: RaidOf) {
   URL.revokeObjectURL(link.href);
 }
 
+/** Scrolls a raid's card into view, gently unless the viewer asked for less motion. */
+function jumpTo(owner: string) {
+  requestAnimationFrame(() => {
+    const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const target = document.getElementById(`raid-${owner}`);
+    target?.querySelector<HTMLButtonElement>('.raid-toggle')?.focus({ preventScroll: true });
+    target?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  });
+}
+
+/** "Thu Dec 17" in the viewer's zone. */
+function dayLabel(instant: number, zone: string): string {
+  const t = localTime(instant, zone);
+  return `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}`;
+}
+
+type Coming = AgendaNight & { of: RaidOf; title: string };
+
 export function EventsPanel({
   poll,
   state,
@@ -91,6 +117,7 @@ export function EventsPanel({
   initialDraft,
   onDraftConsumed,
   onSignIn,
+  onGo,
   onState,
 }: {
   poll: Poll;
@@ -102,7 +129,9 @@ export function EventsPanel({
   focusRaid?: { owner: string; night?: string } | null;
   initialDraft?: { at: number; minutes: number } | null;
   onDraftConsumed?: () => void;
-  onSignIn?: () => void;
+  onSignIn?: (owner: string, night: string) => void;
+  /** Another tab, for a guild with no raids yet or a member looking for a team. Left out, no links. */
+  onGo?: (to: 'teams' | 'availability') => void;
   onState: (state: PollState) => void;
 }) {
   const [making, setMaking] = useState(Boolean(initialDraft));
@@ -136,16 +165,40 @@ export function EventsPanel({
   if (!pinned && coming[0]) setPinned(coming[0].raid.owner);
   // If that raid is removed, the one now soonest takes its place, so the tab never shows every card shut.
   const soonest = coming.some((c) => c.raid.owner === pinned) ? pinned : coming[0]?.raid.owner;
+  // A night picked from the list, the calendar or your next raid: its card opens on that night.
+  const [pick, setPick] = useState<{ owner: string; night: string; n: number } | null>(null);
   const card = (owner: string) => ({
     open: opened[owner] ?? owner === soonest,
     onOpen: (open: boolean) => setOpened((o) => ({ ...o, [owner]: open })),
+    pick: pick?.owner === owner ? pick : undefined,
   });
+  const show = (owner: string, night: string) => {
+    setOpened((o) => ({ ...o, [owner]: true }));
+    setPick((p) => ({ owner, night, n: (p?.n ?? 0) + 1 }));
+    jumpTo(owner);
+  };
+
+  // Every coming night of every raid, with whether you can sign up for it and what you said.
+  const nights: Coming[] = coming.flatMap(({ raid: r }) =>
+    nightsOf(poll, r, now, r.mode === 'weekly' ? 4 : 1).map((night) => ({
+      owner: r.owner,
+      night,
+      of: r,
+      title: r.owner === POLL_RAID ? 'Guild raid' : r.name,
+      eligible: Boolean(me) && !(r.seats?.closed && me && !r.seats.members.includes(me.id)),
+      status: me ? state.signups[eventKey(r.owner, night.night)]?.people[me.id]?.status : undefined,
+    })),
+  );
+  const next = me ? nextFor(nights, now) : null;
+  const later = agenda(nights, now, { skip: next });
+  const onTeam = Boolean(me && state.teams.some((t) => t.members.includes(me.id)));
 
   useEffect(() => {
     if (!focusRaid) return;
     setOpened((o) => ({ ...o, [focusRaid.owner]: true }));
-    const el = document.getElementById(`raid-${focusRaid.owner}`);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const { owner, night } = focusRaid;
+    if (night) setPick((p) => ({ owner, night, n: (p?.n ?? 0) + 1 }));
+    jumpTo(owner);
   }, [focusRaid]);
 
   // The zone events are made in: the server's, which is how a guild says "8pm".
@@ -206,6 +259,53 @@ export function EventsPanel({
         ) : (
           <p className="empty">No raids scheduled yet.</p>
         ))}
+      {coming.length === 0 && onGo && (
+        <p className="raids-go">
+          {state.teams.length > 0 && (
+            <button type="button" className="text-button" onClick={() => onGo('teams')}>
+              browse teams
+            </button>
+          )}
+          <button type="button" className="text-button" onClick={() => onGo('availability')}>
+            add your hours
+          </button>
+        </p>
+      )}
+
+      {next && me && (
+        <NextRaid
+          key={`${next.owner}/${next.night.night}`}
+          next={next}
+          poll={poll}
+          state={state}
+          zone={zone}
+          me={me}
+          auth={{ token, admin }}
+          onShow={() => show(next.owner, next.night.night)}
+          onState={onState}
+        />
+      )}
+
+      {later.length > 0 && (
+        <Agenda
+          nights={later}
+          heading={next ? 'Also coming up' : 'Coming up'}
+          poll={poll}
+          state={state}
+          zone={zone}
+          me={me}
+          officer={Boolean(admin)}
+          onShow={show}
+        />
+      )}
+      {coming.length > 0 && me && !onTeam && state.teams.length > 0 && onGo && (
+        <p className="raids-go">
+          Looking for a regular spot?{' '}
+          <button type="button" className="text-button" onClick={() => onGo('teams')}>
+            browse teams
+          </button>
+        </p>
+      )}
 
       <RaidCalendar
         poll={poll}
@@ -214,10 +314,7 @@ export function EventsPanel({
         zone={zone}
         meId={meId}
         now={now}
-        onPick={(owner) => {
-          setOpened((o) => ({ ...o, [owner]: true }));
-          requestAnimationFrame(() => document.getElementById(`raid-${owner}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-        }}
+        onPick={show}
       />
 
       {coming.map(({ raid: r, next }) =>
@@ -260,7 +357,7 @@ export function EventsPanel({
   );
 }
 
-type CardOpen = { open: boolean; onOpen: (open: boolean) => void };
+type CardOpen = { open: boolean; onOpen: (open: boolean) => void; pick?: { night: string; n: number } };
 
 type NightPick = {
   night: RaidNight;
@@ -282,6 +379,7 @@ function RaidCard({
   initialNight,
   open,
   onOpen,
+  pick,
   onState,
   children,
 }: CardOpen & {
@@ -300,6 +398,12 @@ function RaidCard({
   const { owner, seats: team } = of;
   const bodyId = useId();
   const [picked, setPicked] = useState<string | null>(initialNight ?? null);
+  // A night picked from outside the card (the list of coming nights, the calendar) shows here.
+  const [seen, setSeen] = useState(pick?.n);
+  if (pick && pick.n !== seen) {
+    setSeen(pick.n);
+    setPicked(pick.night);
+  }
   const sending = useState(false);
   const nights = nightsOf(poll, of, Date.now(), of.mode === 'weekly' ? 4 : 1);
   const night = (picked ? nights.find((n) => n.night === picked) : null) ?? nights.find((n) => !n.off) ?? nights[0] ?? first;
@@ -328,20 +432,29 @@ function RaidCard({
       data-off={of.event?.off || undefined}
     >
       <div className="raid-head">
-        <button
-          type="button"
-          className="raid-toggle"
-          aria-label={`details for ${title}`}
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => onOpen(!open)}
+        {/* The arrow and the name are one button, so the keyboard opens the card from either. The night
+            under it opens it too for a mouse or a finger, as a larger target for the same button. */}
+        <div
+          className="raid-title"
+          onClick={(e) => {
+            if (!(e.target as Element).closest('button')) onOpen(!open);
+          }}
         >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="m6 3.5 4.5 4.5L6 12.5" />
-          </svg>
-        </button>
-        <div className="raid-title" onClick={() => onOpen(!open)}>
-          <h3>{title}</h3>
+          <h3>
+            <button
+              type="button"
+              className="raid-toggle"
+              aria-label={`details for ${title}`}
+              aria-expanded={open}
+              aria-controls={bodyId}
+              onClick={() => onOpen(!open)}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m6 3.5 4.5 4.5L6 12.5" />
+              </svg>
+              <span className="raid-name">{title}</span>
+            </button>
+          </h3>
           <p className="raid-summary">
             {nightWhen(night.start, night.end, false, zone)}
             {!night.off && `\u00a0· ${size ? `${seated}/${size}` : `${seated} coming`}`}
@@ -394,6 +507,7 @@ function ScheduledRaidCard({
   initialNight,
   open,
   onOpen,
+  pick,
   onSignIn,
   onState,
 }: CardOpen & {
@@ -406,7 +520,7 @@ function ScheduledRaidCard({
   me?: PollState['people'][number];
   token?: string;
   initialNight?: string;
-  onSignIn?: () => void;
+  onSignIn?: (owner: string, night: string) => void;
   onState: (state: PollState) => void;
 }) {
   const team = of.team;
@@ -443,6 +557,7 @@ function ScheduledRaidCard({
       initialNight={initialNight}
       open={open}
       onOpen={onOpen}
+      pick={pick}
       onState={onState}
     >
       {({ night, nights, onPick, sending }) => (
@@ -542,6 +657,7 @@ function EventCard({
   initialNight,
   open,
   onOpen,
+  pick,
   onSignIn,
   onState,
 }: CardOpen & {
@@ -555,7 +671,7 @@ function EventCard({
   me?: PollState['people'][number];
   token?: string;
   initialNight?: string;
-  onSignIn?: () => void;
+  onSignIn?: (owner: string, night: string) => void;
   onState: (state: PollState) => void;
 }) {
   const o = of.event!;
@@ -625,6 +741,7 @@ function EventCard({
       initialNight={initialNight}
       open={open}
       onOpen={onOpen}
+      pick={pick}
       onState={onState}
     >
       {({ night, nights, onPick, sending }) => (
@@ -724,6 +841,177 @@ function EventCard({
         </>
       )}
     </RaidCard>
+  );
+}
+
+/**
+ * Your next raid, first: when, your answer and your seat said apart ("in · standby" is not "in · seated"),
+ * and the same answer buttons as its card, right under it.
+ */
+function NextRaid({
+  next,
+  poll,
+  state,
+  zone,
+  me,
+  auth,
+  onShow,
+  onState,
+}: {
+  next: Coming;
+  poll: Poll;
+  state: PollState;
+  zone: string;
+  me: PollState['people'][number];
+  auth: { token?: string; admin?: string };
+  onShow: () => void;
+  onState: (state: PollState) => void;
+}) {
+  const absences = useContext(AbsencesContext);
+  const sending = useState(false);
+  const headingId = useId();
+  const { of, night, title } = next;
+  const r = rosterOf(poll, state, of, night.night, absences);
+  const mine = state.signups[eventKey(of.owner, night.night)]?.people[me.id];
+  const place = placeOf(r, me.id);
+  const { answer, seat } = standing(mine, place, Boolean(!mine && awayOn(absences[me.id], night.night)));
+  const as = mine && mine.status !== 'out' && me.cls ? playing(me, mine, poll.roles) : null;
+  const server = serverTime(poll.realm, zone, night.start, night.end);
+  const size = of.seats ? of.seats.size : poll.size;
+  const ready = readiness(r.seating);
+  const gap = shortWords(ready.short);
+  return (
+    <section className="next-raid" aria-labelledby={headingId}>
+      <h2 className="next-label" id={headingId}>
+        Your next raid
+      </h2>
+      <div className="next-top">
+        <div className="next-what">
+          <p className="next-day">
+            {dayLabel(night.start, zone)} · {formatRange(night.start, night.end, zone)}
+          </p>
+          <h3 className="next-name">{title}</h3>
+          {server && <p className="next-server">{server} server time</p>}
+        </div>
+        <p className="next-standing" data-answered={mine ? true : undefined} data-seat={seat ? place.kind : undefined}>
+          <span className="next-answer">{answer}</span>
+          {seat && (
+            <>
+              <span aria-hidden="true">{' · '}</span>
+              <span className="next-seat">{seat}</span>
+            </>
+          )}
+          {as && <span className="next-as">{`${as.name}, ${classLabel(as.cls, as.specs)}`}</span>}
+        </p>
+      </div>
+      <div className="next-buttons">
+        <SignupButtons
+          key={night.night}
+          part="answer"
+          sending={sending}
+          pollId={poll.id}
+          owner={of.owner}
+          night={night.night}
+          me={me}
+          current={mine}
+          auth={auth}
+          onState={onState}
+        />
+      </div>
+      <p className="next-foot">
+        <span>
+          {size ? `${ready.seated}/${size} seated` : `${ready.seated} coming`}
+          {gap && <span className="next-needs">{` · ${gap}`}</span>}
+        </span>
+        <button type="button" className="text-button" onClick={onShow}>
+          roster and details
+        </button>
+      </p>
+    </section>
+  );
+}
+
+/**
+ * The other coming nights, soonest first, one row each: when, how full and what it needs, and your answer.
+ * A row opens its raid's card on that night, where an officer finds who could fill it.
+ */
+function Agenda({
+  nights,
+  heading,
+  poll,
+  state,
+  zone,
+  me,
+  officer,
+  onShow,
+}: {
+  nights: Coming[];
+  heading: string;
+  poll: Poll;
+  state: PollState;
+  zone: string;
+  me?: PollState['people'][number];
+  officer: boolean;
+  onShow: (owner: string, night: string) => void;
+}) {
+  const absences = useContext(AbsencesContext);
+  const id = useId();
+  return (
+    <section className="agenda" aria-labelledby={id} data-officer={officer || undefined}>
+      <h2 className="agenda-head" id={id}>
+        {heading}
+      </h2>
+      <ul className="agenda-list">
+        {nights.map((n) => {
+          const r = rosterOf(poll, state, n.of, n.night.night, absences);
+          const size = n.of.seats ? n.of.seats.size : poll.size;
+          const ready = readiness(r.seating);
+          const gap = shortWords(ready.short);
+          const mine = me ? state.signups[eventKey(n.owner, n.night.night)]?.people[me.id] : undefined;
+          const said = me ? standing(mine, placeOf(r, me.id), Boolean(!mine && awayOn(absences[me.id], n.night.night))) : null;
+          return (
+            <li key={`${n.owner}/${n.night.night}`}>
+              <button
+                type="button"
+                className="agenda-row"
+                data-off={n.night.off || undefined}
+                onClick={() => onShow(n.owner, n.night.night)}
+              >
+                <span className="agenda-day">{dayLabel(n.night.start, zone)}</span>
+                <span className="agenda-what">
+                  <span className="agenda-name">{n.title}</span>
+                  <span className="agenda-time">{formatRange(n.night.start, n.night.end, zone)}</span>
+                </span>
+                <span className="agenda-state">
+                  {n.night.off ? (
+                    <>
+                      <span className="agenda-off">called off</span>
+                      {/* Whoever had answered is told plainly, so nobody turns up to an empty night. */}
+                      {mine && mine.status !== 'out' && <span className="agenda-mine">{`you’d said ${said?.answer}`}</span>}
+                    </>
+                  ) : (
+                    <>
+                      <span className="agenda-count">
+                        {size ? `${ready.seated}/${size}` : `${ready.seated} coming`}
+                        {gap && <span className="agenda-needs">{` · ${gap}`}</span>}
+                      </span>
+                      {me &&
+                        (n.eligible ? (
+                          <span className="agenda-mine" data-answered={mine ? true : undefined} data-seat={said?.seat ? 'yes' : undefined}>
+                            {said?.seat ? `${said.answer} · ${said.seat}` : said?.answer}
+                          </span>
+                        ) : (
+                          <span className="agenda-mine">team only</span>
+                        ))}
+                    </>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -894,11 +1182,11 @@ function EventForm({
       </div>
       <fieldset className="field">
         <legend>How often?</legend>
-        <div className="segmented" role="radiogroup" aria-label="Event repeat">
-          <button type="button" role="radio" aria-checked={!repeat} onClick={() => setRepeat(undefined)}>
+        <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Event repeat">
+          <button type="button" role="radio" tabIndex={!repeat ? 0 : -1} aria-checked={!repeat} onClick={() => setRepeat(undefined)}>
             one time
           </button>
-          <button type="button" role="radio" aria-checked={repeat === 'weekly'} onClick={() => setRepeat('weekly')}>
+          <button type="button" role="radio" tabIndex={repeat === 'weekly' ? 0 : -1} aria-checked={repeat === 'weekly'} onClick={() => setRepeat('weekly')}>
             every week
           </button>
         </div>
@@ -1031,11 +1319,11 @@ function EventForm({
       {teams.length > 0 && (
         <fieldset className="field">
           <legend>Who can sign up?</legend>
-          <div className="segmented" role="radiogroup" aria-label="Who can sign up">
-            <button type="button" role="radio" aria-checked={!closed} onClick={() => setOnly(false)}>
+          <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Who can sign up">
+            <button type="button" role="radio" tabIndex={!closed ? 0 : -1} aria-checked={!closed} onClick={() => setOnly(false)}>
               anyone
             </button>
-            <button type="button" role="radio" aria-checked={closed} onClick={() => setOnly(true)}>
+            <button type="button" role="radio" tabIndex={closed ? 0 : -1} aria-checked={closed} onClick={() => setOnly(true)}>
               only {teamList}
             </button>
           </div>

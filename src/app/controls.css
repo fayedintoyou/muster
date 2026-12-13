@@ -1,0 +1,206 @@
+/* Focused accessibility, mobile touch-target, and scanability styles for RaidSize, Groups, Organizer,
+   and DiscordPanel. Follows AGENTS.md: Fraunces throughout, >=14px text, three control families, and
+   flat nesting with rules rather than cards inside cards. */
+
+/* ---------- RaidSize ---------- */
+
+@media (max-width: 560px) {
+  .segmented.raid-size {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border-radius: 1rem;
+  }
+  .segmented.raid-size button {
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    padding: 0.35rem 0.5rem;
+  }
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .segmented.raid-size button,
+  .makeup select {
+    min-height: 2.75rem;
+  }
+}
+
+/* ---------- Groups ---------- */
+
+/* Give the two group columns clear breathing room on phones where 380-560px fits two side by side. */
+@media (min-width: 380px) and (max-width: 560px) {
+  .group-grid {
+    grid-template-columns: repeat(2, minmax(7.75rem, auto));
+    column-gap: 0.75rem;
+  }
+}
+
+/* ---------- Organizer ---------- */
+
+.organizer .org-section,
+.organizer .org-title,
+.organizer [id^='org-'] {
+  scroll-margin-top: 1rem;
+}
+
+@media (max-width: 959px) {
+  /* Clear the sticky .tabs bar when jumping to organizer sections on phones and tablets. */
+  .organizer .org-section,
+  .organizer .org-title,
+  .organizer [id^='org-'] {
+    scroll-margin-top: calc(3.7rem + 0.75rem);
+  }
+}
+
+.org-jump {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 1rem;
+  margin: 0 0 1rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-m);
+}
+.org-jump a {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0;
+  white-space: nowrap;
+}
+.org-jump + .org-section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.org-title-count {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.org-people-tools {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0.65rem 0 0.75rem;
+}
+.org-people-search {
+  max-width: 24rem;
+  font-size: var(--text-field);
+  padding: 0.45rem 0.75rem;
+}
+.org-people-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.org-filter-pill[aria-checked='true'] {
+  border-color: var(--moon);
+  color: var(--moon);
+  background: var(--moon-soft);
+}
+.org-people-shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.85rem;
+  margin: 0;
+  font-size: var(--text-s);
+  color: var(--muted);
+}
+
+.organizer .org-actions select {
+  max-width: 100%;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .organizer :is(button, a, summary, select, input:not([type='checkbox'])) {
+    min-height: 2.75rem;
+  }
+  .organizer .text-button {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4rem 0.15rem;
+  }
+  .organizer .org-jump {
+    gap: 0.1rem 1rem;
+  }
+  .organizer .org-person-actions {
+    gap: 0.25rem 1rem;
+  }
+  .organizer .org-officers li {
+    align-items: center;
+  }
+}
+
+@media (max-width: 420px) {
+  /* Stack row actions under the person on the narrowest phones so names never squeeze or break words. */
+  .organizer .org-people li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .organizer .org-person-actions {
+    grid-column: 1;
+    grid-row: 3;
+    flex-wrap: wrap;
+    margin-top: 0.15rem;
+  }
+}
+
+/* ---------- DiscordPanel ---------- */
+
+.org-bot-section {
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--line);
+}
+.org-bot-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.org-bot-group > legend {
+  padding: 0;
+  margin: 0 0 0.65rem;
+  font-size: var(--text-m);
+  font-weight: 500;
+  color: var(--ink);
+}
+.org-bot-group-body {
+  display: grid;
+  gap: 0.75rem;
+}
+.org-bot-raid + .org-bot-raid {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.org-bot-raid-name {
+  margin: 0;
+  font-size: var(--text-m);
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.org-bot-raid-fields {
+  display: grid;
+  gap: 0.65rem;
+}
+
+@media (min-width: 720px) {
+  .org-bot-raid-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+    align-items: end;
+  }
+  .org-bot-raid-fields select {
+    max-width: none;
+  }
+}
+
+/* A seven-day row can be narrower than seven 44px squares. Keep the height and let the columns shrink. */
+.organizer .calendar { min-width: 0; width: 100%; }
+.organizer .calendar-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.organizer .calendar-day { width: 100%; min-width: 0; padding-inline: 0; }

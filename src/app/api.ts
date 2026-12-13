@@ -1,6 +1,6 @@
 import type { Alt, Marks, Person, PollSettings, PollState } from '../core/types';
 import type { Raid } from '../core/raid';
-import type { Team } from '../core/team';
+import type { Recruit, Team } from '../core/team';
 import type { OneOff } from '../core/event';
 import type { Move, SignupStatus } from '../core/signup';
 import type { Absence } from '../core/absence';
@@ -65,6 +65,14 @@ export const api = {
       method: teamId ? 'PUT' : 'POST',
       admin,
       body: JSON.stringify(team),
+    });
+  },
+  /** An officer's recruiting declaration for a team; null takes it back. */
+  saveRecruit(id: string, admin: string, teamId: string, recruit: Pick<Recruit, 'status' | 'roles' | 'note' | 'contact'> | null) {
+    return call<PollState>(`/api/polls/${id}/teams/${teamId}/recruit`, {
+      method: recruit ? 'PUT' : 'DELETE',
+      admin,
+      ...(recruit ? { body: JSON.stringify(recruit) } : {}),
     });
   },
   deleteTeam(id: string, admin: string, teamId: string) {

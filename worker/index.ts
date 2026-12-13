@@ -210,6 +210,16 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       }
       return error(405, 'Method not allowed.');
     }
+    // /teams/<team>/recruit: an officer's recruiting declaration; DELETE takes it back.
+    if (parts.length === 6 && parts[5] === 'recruit' && TEAM_ID.test(teamId)) {
+      if (method === 'PUT' || method === 'DELETE') {
+        const body = method === 'PUT' ? await readJson(request) : null;
+        if (body instanceof Response) return body;
+        const result = await poll.saveRecruit(admin, teamId, body);
+        return result.ok ? json(result.state) : fromFailure(result);
+      }
+      return error(405, 'Method not allowed.');
+    }
     if (parts.length === 6 && parts[5] === 'raid' && TEAM_ID.test(teamId)) {
       if (method === 'PUT' || method === 'DELETE') {
         const body = method === 'PUT' ? await readJson(request) : null;

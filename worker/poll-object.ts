@@ -9,7 +9,7 @@ import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
 import { addDays, dateKey, today } from '../src/core/time';
 import { type Absence, currentAbsences, validateAbsences } from '../src/core/absence';
-import { TEAM_LIMITS, type Team, teamMembers, validateTeam } from '../src/core/team';
+import { TEAM_LIMITS, type Team, teamMembers, validateRecruit, validateTeam } from '../src/core/team';
 import { REALM_TIME, ROLES, WOW_CLASSES, rolesFor } from '../src/core/classes';
 import {
   LIMITS,
@@ -691,8 +691,16 @@ export class PollObject extends DurableObject<Env> {
     }
     // And off any team they were on.
     const teams = this.teams();
-    if (teams.some((t) => t.members.includes(personId))) {
-      this.kv.put('teams', teams.map((t) => ({ ...t, members: t.members.filter((m) => m !== personId) })));
+    if (teams.some((t) => t.members.includes(personId) || t.recruit?.contact === personId)) {
+      this.kv.put(
+        'teams',
+        teams.map((t) => ({
+          ...t,
+          members: t.members.filter((m) => m !== personId),
+          // Nobody to ask any more: the declaration stays, without a contact.
+          ...(t.recruit?.contact === personId ? { recruit: { ...t.recruit, contact: null } } : {}),
+        })),
+      );
     }
     this.touch();
     return { ok: true, version: this.bump() };
@@ -789,6 +797,28 @@ export class PollObject extends DurableObject<Env> {
       if (!checked.value.parent) delete next.parent;
       teams[i] = next;
     }
+    this.kv.put('teams', teams);
+    this.bump();
+    this.touch();
+    return { ok: true, state: this.state()! };
+  }
+
+  /**
+   * An officer says whether a team is recruiting, welcomes substitutes or is closed, with the roles wanted,
+   * a short note and someone to ask; null takes it back. The roster and sign-ups are untouched.
+   */
+  async saveRecruit(admin: string | undefined, teamId: string, input: unknown): Promise<Outcome<{ state: PollState }>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can say whether a team is recruiting.');
+    if (!this.poll()) return fail(404, 'This hub doesn’t exist.');
+    const teams = this.teams();
+    const i = teams.findIndex((t) => t.id === teamId);
+    if (i < 0) return fail(404, 'That team doesn’t exist any more.');
+    const checked = validateRecruit(input, new Set(this.people().map((p) => p.id)));
+    if (!checked.ok) return fail(400, checked.error);
+    const next: Team = { ...teams[i] };
+    if (checked.value) next.recruit = checked.value;
+    else delete next.recruit;
+    teams[i] = next;
     this.kv.put('teams', teams);
     this.bump();
     this.touch();
@@ -900,7 +930,7 @@ export class PollObject extends DurableObject<Env> {
     personId: string,
     move: unknown,
   ): Promise<Outcome<{ state: PollState }>> {
-    if (!(await this.adminOk(admin))) return fail(403, 'Only whoever made the poll can move people.');
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can move people.');
     const poll = this.poll();
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const raid = this.eventRaid(poll, owner, night);

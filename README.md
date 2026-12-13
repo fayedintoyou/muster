@@ -1,10 +1,14 @@
 # muster
 
-Find the night everyone can raid. A small when2meet for a guild, at https://muster.fayelore.com.
+Find a raid team, plan a night and fill the roster at https://muster.fayelore.com.
 
 Make a poll, drop the link in Discord, and everyone marks when they're free. Each person sees the times
 in their own time zone, and muster ranks the best windows.
 
+- **Team directory.** Compare weekly schedules, regular rosters and officer-published openings.
+  See how your hours and characters fit before opening a roster.
+- **Raid agenda.** See your next raid, your answer and your seat. Officers can review missing roles
+  and potential substitutes. See the [guild experience release notes](docs/ux/release.md).
 - **Weekly or specific dates.** Weekly polls ask about a typical week, for a standing raid schedule.
 - **Nights that run past midnight** stay one column: an 8pm–1am raid is Tuesday night, not two days.
 - **Your own time zone**, picked up from the browser and changeable. A 24-hour clock where that's the

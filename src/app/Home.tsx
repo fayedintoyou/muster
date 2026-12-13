@@ -62,12 +62,47 @@ export function Home() {
           <div className="hero-text">
             <h1 className="display">Find when your guild can raid.</h1>
             <p className="lede">
-              Everyone marks their hours in their own time zone, then signs up for raid nights here or in Discord.
+              Find a team that fits your hours, plan raid nights in your own time zone, and sign up here or in Discord.
             </p>
           </div>
         </section>
 
         <div className="home-body">
+        {recent.length > 0 && (
+          <section className="recent" aria-labelledby="recent-title">
+            <h2 id="recent-title" className="section-title">
+              Your guild hubs
+            </h2>
+            <ul className="recent-list">
+              {recent.map((p) => (
+                <li key={p.id}>
+                  <a
+                    href={`/e/${p.id}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(`/e/${p.id}`);
+                    }}
+                  >
+                    {p.title}
+                  </a>
+                  <span className="muted">{store.membership(p.id).admin ? 'organizer' : store.membership(p.id).personId ? 'member' : 'visited'}</span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-label={`Forget ${p.title}`}
+                    onClick={() => {
+                      store.forget(p.id);
+                      setRecent(store.recent());
+                    }}
+                  >
+                    forget
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="hint">Only this browser remembers these.</p>
+          </section>
+        )}
         <section className="make" aria-labelledby="make-title">
           <h2 id="make-title" className="section-title">
             Start a guild hub
@@ -86,41 +121,6 @@ export function Home() {
           />
         </section>
 
-        {recent.length > 0 && (
-          <section className="recent" aria-labelledby="recent-title">
-            <h2 id="recent-title" className="section-title">
-              Your guild hubs
-            </h2>
-            <ul className="recent-list">
-              {recent.map((p) => (
-                <li key={p.id}>
-                  <a
-                    href={`/e/${p.id}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate(`/e/${p.id}`);
-                    }}
-                  >
-                    {p.title}
-                  </a>
-                  <span className="muted">{p.admin ? 'yours' : 'answered'}</span>
-                  <button
-                    type="button"
-                    className="text-button"
-                    aria-label={`Forget ${p.title}`}
-                    onClick={() => {
-                      store.forget(p.id);
-                      setRecent(store.recent());
-                    }}
-                  >
-                    forget
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <p className="hint">Only this browser remembers these.</p>
-          </section>
-        )}
         </div>
       </main>
 
