@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Character, Recipe } from '../../core/crafting/types';
 import { PROFESSIONS } from '../../core/crafting/types';
 import { RECIPES, howLearned, isNotable, recipeLabel, searchRecipes } from '../../core/crafting/recipes';
@@ -24,6 +24,9 @@ export function EditPage({ id, token }: { id: string; token: string }) {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
   const api = `/api/craft/e/${id}/${token}`;
+  // The ticks as they are now, for a save that lands after more were made.
+  const latest = useRef(ticked);
+  latest.current = ticked;
 
   useEffect(() => {
     fetch(api)
@@ -37,7 +40,7 @@ export function EditPage({ id, token }: { id: string; token: string }) {
   }, [api]);
 
   const character = view?.character;
-  const unsaved = Boolean(character) && (ticked.size !== character!.recipes.length || character!.recipes.some((r) => !ticked.has(r)));
+  const unsaved = !error && Boolean(character) && (ticked.size !== character!.recipes.length || character!.recipes.some((r) => !ticked.has(r)));
   // Leaving with ticks that aren't saved asks first, in the browser's own words.
   useEffect(() => {
     if (!unsaved) return;
@@ -118,12 +121,14 @@ export function EditPage({ id, token }: { id: string; token: string }) {
       const result = (await response.json()) as { added: string[]; removed: string[]; tooLow: string[]; view: View };
       setView(result.view);
       // What the Worker kept, with anything ticked or unticked while the save was on its way put back on top.
-      setTicked((now) => {
-        const next = new Set(result.view.character.recipes);
-        for (const r of now) if (!sent.has(r)) next.add(r);
-        for (const r of sent) if (!now.has(r)) next.delete(r);
-        return next;
-      });
+      const now = latest.current;
+      const kept = new Set(result.view.character.recipes);
+      const next = new Set(kept);
+      for (const r of now) if (!sent.has(r)) next.add(r);
+      for (const r of sent) if (!now.has(r)) next.delete(r);
+      setTicked(next);
+      // With more waiting, the bar goes on counting what's left to save rather than saying it's all saved.
+      if (next.size !== kept.size || [...next].some((r) => !kept.has(r))) return;
       const parts = [
         result.added.length && `logged ${result.added.length}`,
         result.removed.length && `took off ${result.removed.length}`,

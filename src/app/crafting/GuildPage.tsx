@@ -47,8 +47,9 @@ export function GuildPage({ id, pageKey }: { id: string; pageKey: string }) {
     };
   }, [id, pageKey]);
 
-  // A refresh that fails (a phone waking with no signal) leaves the page that was already loaded.
-  if (error && !roster) {
+  // A refresh that fails (a phone waking with no signal) leaves the page that was already loaded; a page whose
+  // link no longer exists goes.
+  if (error === 'missing' || (error && !roster)) {
     return (
       <main className="page narrow">
         <Wordmark />

@@ -141,7 +141,7 @@
 
 /* The save bar stays at the foot of the screen over a long list, in line with the list above it. Whatever the
    keyboard moves to is scrolled clear of it. */
-html:has(.craft-save) { scroll-padding-bottom: 7.5rem; }
+html:has(.craft-save) { scroll-padding-bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
 .craft-save {
   position: fixed;
   left: 0;

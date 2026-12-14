@@ -939,7 +939,7 @@ try {
   letGo();
   await editPage.waitForSelector('.craft-save button:text-is("save")');
   await editPage.unroute('**/api/craft/e/**');
-  assert.match(await editPage.locator('.craft-save').innerText(), /Saved: logged 1, took off 1\./);
+  assert.match(await editPage.locator('.craft-save').innerText(), /1 change to save/);
   assert.ok(await editPage.locator('input[data-recipe="2389"]').isChecked(), 'a tick made during the save survives it');
   await editPage.locator('input[data-recipe="2389"]').uncheck();
   assert.match(await editPage.locator('.craft-save').innerText(), /No changes/);
