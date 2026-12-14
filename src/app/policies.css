@@ -1,0 +1,23 @@
+@import '@fontsource-variable/fraunces/full.css';
+
+:root {
+  color-scheme: dark;
+  background: #07060b;
+  color: #e9e2d6;
+  font: 112.5%/1.6 'Fraunces Variable', Georgia, serif;
+}
+
+body { max-width: 39rem; margin: auto; padding: 0 1.1rem; }
+header, footer { padding: 1.25rem 0; font-size: 0.94rem; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid #332c3e; }
+.brand { display: inline-flex; align-items: center; gap: 0.35rem; color: #e9e2d6; font-size: 1.3rem; text-decoration: none; }
+h1, h2 { line-height: 1.15; text-wrap: balance; }
+h1 { margin: 2.5rem 0 0; font-size: clamp(2rem, 6vw, 3.1rem); letter-spacing: -0.035em; }
+h2 { margin: 2rem 0 0.7rem; font-size: 1.45rem; color: #ffd9a6; }
+p, li { margin: 0 0 1rem; }
+ul { padding-left: 1.2rem; }
+li::marker { color: #ffb35c; }
+.date { color: #b5aabb; font-size: 0.9rem; margin: 0.6rem 0 1.8rem; }
+a { color: #ffb35c; text-underline-offset: 0.2em; overflow-wrap: anywhere; }
+a:hover, a:focus-visible { color: #ffd9a6; }
+footer { margin-top: 2.5rem; border-top: 1px solid #332c3e; }

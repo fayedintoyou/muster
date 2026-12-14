@@ -126,7 +126,7 @@ export function Home() {
 
       <footer className="footer">
         <span>
-          muster is a small thing made at <a href="https://fayelore.com">fayelore.com</a>.
+          muster is a small thing made at <a href="https://fayelore.com">fayelore.com</a>. <a href="/terms">terms</a> · <a href="/privacy">privacy</a>
         </span>
       </footer>
     </div>

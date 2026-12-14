@@ -169,6 +169,10 @@ export function raider(
             )
           : row(...(poll.closed ? [] : [button('Join', 'join', 1)]), button('Claim my character', 'claim')),
         row(button('Browse raids', 'raids'), button('Teams', 'teams'), home),
+        row(
+          { type: 2, style: 5, label: 'Privacy policy', url: 'https://muster.fayelore.com/privacy' },
+          { type: 2, style: 5, label: 'Terms of service', url: 'https://muster.fayelore.com/terms' },
+        ),
       ],
     );
   }
@@ -226,7 +230,7 @@ export function raider(
       [
         row(
           button('Edit main', 'edit', 1),
-          button('Organizer note', 'note'),
+          button('Profile note', 'note'),
           button(me.level60 ? 'Still levelling' : 'I’m level 60', 'level:' + (me.level60 ? 'no' : 'yes')),
         ),
         ...(poll.classes.length
@@ -245,7 +249,7 @@ export function raider(
   if (me && op === 'note')
     return fields
       ? { save: { note: fields.note ?? '' }, next: 'profile' }
-      : form('note', 'Standing note', field('note', 'Note for organizers · blank clears', LIMITS.note, me.note, false));
+      : form('note', 'Standing note', field('note', 'Shared with anyone who has the guild link', LIMITS.note, me.note, false));
   if (me && (op === 'manage' || op === 'remove' || op === 'delete')) {
     const a = me.alts.find((a) => a.id === arg);
     if (!a) return start();

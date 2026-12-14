@@ -942,7 +942,7 @@ export function PollPage({ id }: { id: string }) {
                   <span>I’m level 60</span>
                 </label>
                 <label className="my-note">
-                  <span className="muted">A note for the organizer</span>
+                  <span className="muted">A note visible to anyone with the guild link</span>
                   <textarea
                     key={me.note}
                     defaultValue={me.note}
@@ -1313,7 +1313,7 @@ export function PollPage({ id }: { id: string }) {
       </main>
       <footer className="footer">
         <span>
-          muster is a small thing made at <a href="https://fayelore.com">fayelore.com</a>.
+          muster is a small thing made at <a href="https://fayelore.com">fayelore.com</a>. <a href="/terms">terms</a> · <a href="/privacy">privacy</a>
         </span>
       </footer>
       {touring && <Tour steps={ANSWER_TOUR} onClose={() => setTouring(false)} />}
