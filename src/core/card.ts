@@ -11,11 +11,15 @@ import { formatRange } from './format';
 // Buttons carry the poll, the raid and the night in their custom_id ('m:<poll>:<owner>:<night>:<what>'),
 // so a press finds its way back without the bot keeping any index of its own.
 
+/** Who a message may ping: `{ parse: [] }` pings no one; otherwise exactly the roles and people listed. */
+export type AllowedMentions = { parse?: string[]; roles?: string[]; users?: string[] };
+
 export interface DiscordMessage {
   content?: string;
   embeds?: object[];
   components?: object[];
-  allowed_mentions?: { parse?: string[]; roles?: string[]; users?: string[] };
+  /** Required, so no message can go out without saying whom it may mention (Discord's default is everyone named in it). */
+  allowed_mentions: AllowedMentions;
   flags?: number;
 }
 
@@ -247,6 +251,7 @@ export function raidCard(input: CardInput): DiscordMessage {
         },
       ],
       components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }] }],
+      allowed_mentions: { parse: [] },
     };
   }
 
@@ -329,6 +334,7 @@ export function raidCard(input: CardInput): DiscordMessage {
         ],
       },
     ],
+    allowed_mentions: { parse: [] },
   };
 }
 

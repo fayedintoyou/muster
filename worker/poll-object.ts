@@ -1859,7 +1859,7 @@ export class PollObject extends DurableObject<Env> {
     const text = press.startsWith('late')
       ? `Got it: ${next.late} minutes late. See you there.`
       : `Got it: you’re ${next.status === 'tentative' ? 'a maybe' : next.status === 'late' ? `in, ${next.late} minutes late,` : 'in'} on ${who}.`;
-    return { replace: { content: text, components: [] } };
+    return { replace: { content: text, components: [], allowed_mentions: { parse: [] } } };
   }
 
   /** Saves or clears a short optional note submitted from the Discord modal for one night's sign-up. */
