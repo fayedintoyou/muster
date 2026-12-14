@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PollState } from '../core/types';
-import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, pingOf } from '../core/bot';
+import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, channelOf, pingOf } from '../core/bot';
 import { POLL_RAID } from '../core/signup';
 import { plural } from '../core/format';
 import { api } from './api';
 import { useCopied } from './copy';
 import { DiscordIcon } from './icons';
+import { moveChoice } from './moveChoice';
 
 // The organizer's Discord section: adding the bot to the server, connecting the channel raid posts go to
 // with a one-time code, and the guild's own choices once it's connected: how far ahead posts go up,
-// reminders, nudges for people who haven't answered, and who each raid's posts ping.
+// reminders, nudges for people who haven't answered, who each raid's posts ping, and, for each channel the bot
+// posts in, whether it gets a card for each raid night or one schedule message.
 
 type Info = Awaited<ReturnType<typeof api.bot>>;
 
@@ -200,6 +202,12 @@ function Connected({
     ...(state.raid ? [{ owner: POLL_RAID, name: state.poll.title }] : []),
     ...state.teams.map((t) => ({ owner: t.id, name: t.name })),
   ];
+  // Every channel the bot posts in: the connected one, then each team's own, once.
+  const channelIds = [link.channel, ...Object.values(s.channels ?? {})].filter((id, i, all) => id && all.indexOf(id) === i);
+  const nameOf = (id: string) => (id === link.channel ? link.channelName : info.channels.find((ch) => ch.id === id)?.name) || '';
+  const boards = (s.boards ?? []).filter((id) => channelIds.includes(id));
+  const setBoard = (id: string, schedule: boolean) =>
+    onChange({ boards: schedule ? [...boards.filter((b) => b !== id), id] : boards.filter((b) => b !== id) });
   const linkedCount = state.people.filter((p) => p.discord).length;
   const unlinked = state.people.filter((p) => !p.discord);
 
@@ -263,6 +271,38 @@ function Connected({
             </div>
           </fieldset>
         </div>
+        <div className="org-bot-section">
+          <fieldset className="org-bot-group">
+            <legend>Channels</legend>
+            <div className="org-bot-group-body">
+              {channelIds.map((id) => {
+                const on = boards.includes(id);
+                const name = nameOf(id);
+                return (
+                  <div key={id} className="org-bot-channel">
+                    <span className="org-bot-channel-name" id={`org-board-${id}`}>
+                      {name ? `#${name}` : 'a channel'}
+                    </span>
+                    <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-labelledby={`org-board-${id}`}>
+                      <button type="button" role="radio" tabIndex={on ? -1 : 0} aria-checked={!on} disabled={busy} onClick={() => on && setBoard(id, false)}>
+                        a card per raid
+                      </button>
+                      <button type="button" role="radio" tabIndex={on ? 0 : -1} aria-checked={on} disabled={busy} onClick={() => !on && setBoard(id, true)}>
+                        one schedule
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {boards.length > 0 && (
+                <p className="hint">
+                  People sign up from the schedule’s menu, on a private panel. Reminders, call-offs and time changes go to
+                  them by direct message.
+                </p>
+              )}
+            </div>
+          </fieldset>
+        </div>
         {raids.length > 0 && (
           <div className="org-bot-section">
             <fieldset className="org-bot-group">
@@ -308,6 +348,9 @@ function Connected({
                         </label>
                       )}
                     </div>
+                    {boards.includes(channelOf(link, r.owner)) && ['members', 'none'].includes(pingOf(s, r.owner)) && (
+                      <p className="hint">On the schedule: not in the weekly heads-up, and no “ask for people” button.</p>
+                    )}
                   </div>
                 ))}
               </div>

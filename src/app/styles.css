@@ -1197,6 +1197,9 @@ button.row-head:hover { color: var(--lamp); }
 .org-bot { margin: 0.9rem 0 0.5rem; }
 .org-bot label { display: grid; gap: 0.3rem; font-size: var(--text-m); }
 .org-bot select { width: 100%; max-width: 22rem; }
+.org-bot-channel { display: grid; gap: 0.35rem; justify-items: start; }
+.org-bot-channel-name { font-size: var(--text-m); overflow-wrap: anywhere; }
+.org-bot-raid > .hint { margin: 0; }
 .org-edit summary {
   cursor: pointer;
   font-size: var(--text-m);
