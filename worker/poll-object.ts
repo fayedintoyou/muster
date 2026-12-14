@@ -1730,7 +1730,7 @@ export class PollObject extends DurableObject<Env> {
         this.touch([key]);
         const record = this.kv.get<CardRecord>(`c:${key}`);
         const up = record?.onBoard ? this.kv.get<StoredBoard>(`b:${record.channel}`) : undefined;
-        if (record && up) return { card: movedCard({ title: record.title ?? cardTitle({ poll, team: raid.seats, night: { night, start: 0, end: 0, off: false } }), board: jumpUrl(link.guild, record.channel, up.message), url: raidLink }) };
+        if (record && up) return { card: movedCard({ title: record.title ?? cardTitle({ poll, team: raid.seats, night: nightsOf(poll, raid, Date.now(), 8).find((x) => x.night === night)! }), board: jumpUrl(link.guild, record.channel, up.message), url: raidLink }) };
       }
       const card = this.card(owner, night, undefined, emojis);
       return card ? { card } : say('That night isn’t coming up.');
