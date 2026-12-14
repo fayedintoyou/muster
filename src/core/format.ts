@@ -1,4 +1,4 @@
-import { DAY_MINUTES, type YMD, localTime, tzOffset } from './time';
+import { DAY_MINUTES, type YMD, localTime, parseDate, tzOffset, weekdayOf } from './time';
 
 // Labels in the reader's own conventions (12- or 24-hour clock, month names), from Intl.
 
@@ -63,6 +63,17 @@ export function formatDate(date: YMD, style: 'short' | 'long' = 'short'): string
     day: 'numeric',
     timeZone: 'UTC',
   }).format(new Date(Date.UTC(date.y, date.m - 1, date.d)));
+}
+
+/** "Tue Dec 22", from a date's key. */
+export function formatDay(key: string): string {
+  const d = parseDate(key);
+  return d ? `${weekdayName(weekdayOf(d))} ${formatDate(d)}` : key;
+}
+
+/** "Tue Dec 22 – Sat Jan 2", or one night. */
+export function absenceRange(a: { from: string; to: string }): string {
+  return a.from === a.to ? formatDay(a.from) : `${formatDay(a.from)} – ${formatDay(a.to)}`;
 }
 
 /** "Eastern Standard Time", from the zone as it is at `instant`. */

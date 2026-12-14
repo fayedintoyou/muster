@@ -92,8 +92,18 @@ await discord('PUT', `applications/${app.id}/commands`, [
       },
     ],
   },
+  {
+    name: 'away',
+    description: 'Say which nights you’re away',
+    contexts: [0],
+    options: [
+      { type: 3, name: 'first', description: 'First night away: “fri”, “tomorrow”, “Dec 22” or “2026-12-22”', required: true },
+      { type: 3, name: 'last', description: 'Last night away, if more than one (the first night if left out)' },
+      { type: 3, name: 'note', description: 'A short reason, for the officers', max_length: 60 },
+    ],
+  },
 ]);
-console.log('registered /muster connect and /muster event');
+console.log('registered /muster connect, /muster event and /away');
 
 if (process.argv.includes('--endpoint')) {
   await discord('PATCH', 'applications/@me', { interactions_endpoint_url: endpoint });

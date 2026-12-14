@@ -13,7 +13,7 @@ import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
 import { DEFAULT_SETTINGS, MAX_BOARDS, channelOf, postsTo, validateBotSettings, withKnownBoards } from './bot';
-import { currentEvents, eventRaid, nightsOf, parseWhen, raidsOf, validateEvent } from './event';
+import { currentEvents, eventRaid, nightsOf, parseDay, parseWhen, raidsOf, validateEvent } from './event';
 import { claimSelectId, joinClassId, joinSpecAsk, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
 
@@ -841,6 +841,19 @@ describe('recurring and multi-team events', () => {
     const ct = parseWhen('2026-12-11', '8pm', 'America/Chicago', NOW);
     expect(et.ok && ct.ok).toBe(true);
     if (et.ok && ct.ok) expect(et.value).toBe(ct.value);
+  });
+
+  it('reads a day for parseWhen and for absences', () => {
+    const dec14 = zonedInstant({ y: 2026, m: 12, d: 14 }, 9 * 60, NY);
+    // A month and day just gone is next year's for an event, and this year's for an absence that began yesterday.
+    expect(parseDay('dec 13', NY, dec14)).toEqual({ ok: true, value: { date: { y: 2027, m: 12, d: 13 }, weekday: false } });
+    expect(parseDay('dec 13', NY, dec14, 1)).toEqual({ ok: true, value: { date: { y: 2026, m: 12, d: 13 }, weekday: false } });
+    // A weekday said on that weekday is today.
+    const fri = zonedInstant({ y: 2026, m: 12, d: 18 }, 12 * 60, NY);
+    expect(parseDay('fri', NY, fri)).toEqual({ ok: true, value: { date: { y: 2026, m: 12, d: 18 }, weekday: true } });
+    // "sat 2pm" said on Saturday afternoon is next Saturday.
+    const sat = parseWhen('sat', '2pm', NY, zonedInstant({ y: 2026, m: 12, d: 19 }, 15 * 60, NY));
+    expect(sat).toEqual({ ok: true, value: zonedInstant({ y: 2026, m: 12, d: 26 }, 14 * 60, NY) });
   });
 
   it('evaluates live attendance and role counts for any proposed event window', () => {

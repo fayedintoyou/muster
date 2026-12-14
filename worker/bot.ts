@@ -145,8 +145,23 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
     });
   }
 
+  if (i.type === COMMAND && i.data?.name === 'away') {
+    if (!i.guild_id || !i.channel_id) return say('Use this in your guild’s server channel.');
+    const option = (name: string) => i.data?.options?.find((o) => o.name === name)?.value;
+    const pollId = await env.GUILDS.getByName(i.guild_id).pollFor(i.channel_id);
+    if (!pollId) return say('This server isn’t connected to a guild availability chart yet.');
+    const text = (name: string) => (option(name) === undefined ? undefined : String(option(name)));
+    return answer(await env.POLLS.getByName(pollId).awayFromDiscord(actor, i.guild_id, { add: { first: text('first') ?? '', last: text('last'), note: text('note') } }));
+  }
+
   if (i.type === COMPONENT && i.data?.custom_id) {
     const id = i.data.custom_id;
+    // A remove button on /away's reply. Who presses it is who it removes for; the id only names the dates.
+    if (id.startsWith('aw:')) {
+      const m = id.length <= MAX_ID ? id.match(/^aw:([a-z0-9]{8}):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/) : null;
+      if (!m || !ID_PATTERN.test(m[1])) return say('That button is from an older muster. Run `/away` again.');
+      return answer(await env.POLLS.getByName(m[1]).awayFromDiscord(actor, i.guild_id, { remove: { from: m[2], to: m[3] } }));
+    }
     const onboard = parseOnboardId(id);
     if (onboard) {
       return answer(await env.POLLS.getByName(onboard.poll).onboard(actor, onboard, i.data.values?.[0], i.guild_id));

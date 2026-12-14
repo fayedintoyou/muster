@@ -14,7 +14,7 @@ import { BestTimes } from './BestTimes';
 import { TeamsPanel } from './TeamsPanel';
 import { EventsPanel } from './EventsPanel';
 import { DiscordAccountBar, MySignIn, discordMessage, discordReturn } from './SignIn';
-import { AbsencesContext, MyAbsences, useAbsences } from './Absences';
+import { AbsenceEditor, AbsencesContext, useAbsences } from './Absences';
 import { ANSWER_TOUR, Tour, tourSeen } from './Tour';
 import { slotLabel } from './GridFrame';
 import { HeatGlance, HeatGrid } from './HeatGrid';
@@ -229,7 +229,7 @@ export function PollPage({ id }: { id: string }) {
 
   const poll = state?.poll;
   const me = state?.people.find((p) => p.id === membership.personId);
-  const [absences, setOwnAbsences] = useAbsences(id, membership, state?.version);
+  const [absences, setAbsencesFor] = useAbsences(id, membership, state?.version);
 
   // Apply the browser's app-wide Discord session to this hub: sign in automatically, auto-link an existing
   // unlinked row on this hub, or pre-attach Discord for joining without a second OAuth redirect.
@@ -952,12 +952,13 @@ export function PollPage({ id }: { id: string }) {
                     onBlur={(e) => void saveDetail({ note: e.target.value })}
                   />
                 </label>
-                <MyAbsences
+                <AbsenceEditor
                   poll={poll}
-                  me={me}
-                  token={membership.token}
+                  personId={me.id}
+                  auth={{ token: membership.token }}
                   absences={absences[me.id] ?? []}
-                  onSaved={(list) => setOwnAbsences(me.id, list)}
+                  onSaved={(list) => setAbsencesFor(me.id, list)}
+                  intro="Away for a while? Every raid night in those dates counts you out, for every team. Only organizers see this."
                 />
                 <MySignIn
                   pollId={id}
@@ -1305,6 +1306,7 @@ export function PollPage({ id }: { id: string }) {
                 )
               }
               onRemove={removePerson}
+              onAbsences={setAbsencesFor}
             />
           </section>
         )}

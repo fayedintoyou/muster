@@ -4,10 +4,11 @@ import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
 import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
-import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
+import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseDay, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
 import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
-import { addDays, dateKey, today } from '../src/core/time';
+import { addDays, compareDates, dateKey, today, zonedInstant } from '../src/core/time';
+import { absenceRange } from '../src/core/format';
 import { type Absence, currentAbsences, validateAbsences } from '../src/core/absence';
 import { TEAM_LIMITS, type Team, teamMembers, validateRecruit, validateTeam } from '../src/core/team';
 import { REALM_TIME, ROLES, WOW_CLASSES, rolesFor } from '../src/core/classes';
@@ -1134,6 +1135,70 @@ export class PollObject extends DurableObject<Env> {
     else delete person.absences;
     this.kv.put(`p:${person.id}`, person);
     return { ok: true, absences: checked.value, version: this.bump() };
+  }
+
+  /**
+   * `/away` and its remove buttons, for whoever's Discord account is linked to a person here: add dates, or
+   * take one range off. The person is found from `actor.id`, never from a button's id, and the reply is
+   * theirs alone: their current absences, each with a button to remove it.
+   */
+  async awayFromDiscord(
+    actor: { id: string },
+    guild: string | undefined,
+    input: { add: { first: string; last?: string; note?: string } } | { remove: { from: string; to: string } },
+  ): Promise<PressReply> {
+    const say = (content: string, components: object[] = []): PressReply => ({
+      reply: { flags: EPHEMERAL, content, components, allowed_mentions: { parse: [] } },
+    });
+    // No await from here: the read and the write of the person's list are one step.
+    const poll = this.poll();
+    if (!poll) return say('This guild schedule is gone.');
+    if (!this.linkedTo(guild)) return say(NOT_HERE);
+    const person = this.people().find((p) => p.discord?.id === actor.id);
+    if (!person) return say(`You’re not on this hub yet. Join or sign in with Discord here: ${this.url()}`);
+    const since = addDays(today(poll.tz), -1);
+    let list = currentAbsences(person.absences, since);
+    const before = list.length;
+    let done = '';
+    if ('add' in input) {
+      const first = parseDay(input.add.first, poll.tz, Date.now(), 1);
+      if (!first.ok) return say(first.error);
+      // The last night is read from the first: "last:mon" after "first:fri" is the Monday after.
+      const last = input.add.last?.trim() ? parseDay(input.add.last, poll.tz, zonedInstant(first.value.date, 0, poll.tz)) : first;
+      if (!last.ok) return say(last.error);
+      if (compareDates(last.value.date, since) < 0) return say('That’s already over.');
+      const checked = validateAbsences(
+        [...list, { from: dateKey(first.value.date), to: dateKey(last.value.date), note: input.add.note ?? '' }],
+        since,
+      );
+      if (!checked.ok) return say(checked.error);
+      list = checked.value;
+      done = 'Saved.';
+    } else {
+      const { from, to } = input.remove;
+      list = list.filter((a) => !(a.from === from && a.to === to));
+    }
+    // A remove that matched nothing (pressed twice, or already gone) changes nothing, so no page refetches.
+    if (list.length !== before) {
+      if (list.length) person.absences = list;
+      else delete person.absences;
+      this.kv.put(`p:${person.id}`, person);
+      this.bump();
+    }
+    const lines = list.map((a) => `${absenceRange(a)}${a.note ? ` · ${plain(a.note)}` : ''}`);
+    const content = list.length
+      ? `${done ? `${done} ` : ''}You’re away:\n${lines.join('\n')}`
+      : `${done ? `${done} ` : ''}You have no dates away. Change them on the hub: ${this.url()}`;
+    const buttons = list.map((a) => ({
+      type: 2,
+      style: 2,
+      label: `remove ${absenceRange(a)}`.slice(0, 80),
+      custom_id: `aw:${poll.id}:${a.from}:${a.to}`,
+    }));
+    const rows: object[] = [];
+    for (let i = 0; i < buttons.length; i += 5) rows.push({ type: 1, components: buttons.slice(i, i + 5) });
+    const message = say(content, rows);
+    return 'add' in input ? message : { replace: (message as { reply: DiscordMessage }).reply };
   }
 
   /** An organizer puts someone seated into a group, takes them out of one, or swaps two people. */
