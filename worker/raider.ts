@@ -1,0 +1,454 @@
+import { bestWindows } from '../src/core/best';
+import { buildGrid } from '../src/core/grid';
+import { slotKey, slotMinutes } from '../src/core/slots';
+import { EPHEMERAL, plain, type DiscordMessage } from '../src/core/card';
+import { classLabel } from '../src/core/classes';
+import { eventKey, playing, roster } from '../src/core/signup';
+import { awayOn, type Absence } from '../src/core/absence';
+import { matchesFilter, teamSummary } from '../src/core/teamview';
+import { nightsOf, type RaidOf } from '../src/core/event';
+import type { Person, PollState } from '../src/core/types';
+import { ALT_LIMIT, LIMITS } from '../src/core/validate';
+import type { PressReply, SaveInput, JoinInput } from './poll-object';
+
+type Action = PressReply | { save: SaveInput; next: string } | { join: JoinInput } | { night: string; owner: string };
+type Fields = Record<string, string>;
+const button = (label: string, action: string, style = 2) => ({
+  type: 2,
+  label: label.slice(0, 80),
+  style,
+  custom_id: 'r:' + action,
+});
+const row = (...components: object[]) => ({ type: 1, components });
+const menu = (id: string, placeholder: string, options: { label: string; value: string }[]) =>
+  row({ type: 3, custom_id: 'r:' + id, placeholder, options });
+const home = button('Raider menu', 'home');
+const stamp = (ms: number) => `<t:${Math.floor(ms / 1000)}:f>`;
+const dayName = (day: string) =>
+  ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(day.match(/^w(\d)$/)?.[1])] ?? day;
+const clock = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+const field = (custom_id: string, label: string, max_length: number, value = '', required = true, placeholder = '') =>
+  row({ type: 4, style: 1, custom_id, label, max_length, value, required, ...(placeholder ? { placeholder } : {}) });
+const form = (id: string, title: string, ...components: object[]): Action => ({
+  modal: { custom_id: 'r:' + id, title, components },
+});
+const split = (text = '') =>
+  text
+    .toLowerCase()
+    .split(/[,/]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export function privateView(content: string, components: object[], fresh = false): PressReply {
+  const message: DiscordMessage = { flags: EPHEMERAL, content, components, embeds: [], allowed_mentions: { parse: [] } };
+  return fresh ? { reply: message } : { replace: message };
+}
+
+// Page complete lines so a large guild never loses the tail of its roster.
+function pages(title: string, lines: string[], key: string, index: number, controls: object[] = []) {
+  const chunks = [''];
+  for (const line of lines) {
+    if (chunks[chunks.length - 1].length + line.length > 1550) chunks.push('');
+    chunks[chunks.length - 1] += line + '\n';
+  }
+  const i = Math.max(0, Math.min(index || 0, chunks.length - 1));
+  return privateView(
+    `**${title}**${chunks.length > 1 ? ` · ${i + 1}/${chunks.length}` : ''}\n${chunks[i] || 'Nothing here yet.'}`,
+    [
+      ...controls,
+      row(
+        ...(i ? [button('Previous', key + ':' + (i - 1))] : []),
+        ...(i + 1 < chunks.length ? [button('Next', key + ':' + (i + 1))] : []),
+        home,
+      ),
+    ],
+  );
+}
+
+export function raider(
+  state: PollState,
+  me: Person | undefined,
+  raids: RaidOf[],
+  action: string,
+  value = '',
+  fields?: Fields,
+  notice = '',
+  absences?: Absence[],
+): Action {
+  const { poll, people, teams } = state;
+  const [op, arg = '', page = '0'] = action.split(':');
+  const name = (id: string) => plain(people.find((p) => p.id === id)?.name ?? '?');
+  const intro = notice ? notice + '\n' : '';
+  const start = () =>
+    privateView(
+      intro +
+        `**${plain(poll.title)}** · ${me ? plain(me.name) : 'Welcome'}\nOnly you see this menu. Your signups and availability are shared with the guild.`,
+      [
+        me
+          ? row(button('My raids', 'mine', 1), button('Browse raids', 'raids'), button('Teams', 'teams'))
+          : row(
+              button('Join', 'join', 1),
+              button('Claim my character', 'claim'),
+              button('Teams', 'teams'),
+              button('Browse raids', 'raids'),
+            ),
+        ...(me ? [row(button('Characters', 'profile'), button('Availability', 'days'), button('Absences', 'away'))] : []),
+        row(button('Guild availability', 'guild'), button('Best times', 'best')),
+      ],
+    );
+  if (op === 'addaway' && me)
+    return form(
+      'addaway',
+      'Add absence',
+      field('first', 'First night · fri or YYYY-MM-DD', 32),
+      field('last', 'Last night · optional', 32, '', false),
+      field('note', 'Private note for officers', 60, '', false),
+    );
+  if (op === 'home') return start();
+  if (!me && op === 'claim') {
+    if (!fields) return form('claim', 'Claim a roster character', field('name', 'Exact character name', LIMITS.name));
+    return { join: { name: fields.name, claim: true } };
+  }
+  if ((op === 'join' && !me) || ((op === 'edit' || op === 'alt') && me)) {
+    const alt = me?.alts.find((a) => a.id === arg);
+    if (op === 'alt' && arg && !alt) return start();
+    const current = op === 'alt' ? alt : me;
+    if (!fields)
+      return form(
+        action,
+        op === 'join' ? 'Join the guild' : op === 'alt' ? 'Alt character' : 'Main character',
+        field('name', 'Character name', LIMITS.name, current?.name),
+        ...(poll.classes.length
+          ? [
+              field('cls', 'Class', 16, current?.cls, true, poll.classes.join(', ').slice(0, 100)),
+              field('specs', 'Specs · up to two, separated by commas', 85, current?.specs.join(', '), true, 'holy, shadow'),
+            ]
+          : [
+              field(
+                'roles',
+                'Roles, separated by commas',
+                110,
+                me?.roles.join(', '),
+                false,
+                poll.roles.join(', ').slice(0, 100),
+              ),
+              field('spec', 'Class and spec', 40, me?.spec, false),
+            ]),
+      );
+    const data = {
+      name: fields.name,
+      cls: (fields.cls ?? '').trim().toLowerCase(),
+      specs: split(fields.specs),
+      roles: split(fields.roles),
+      spec: fields.spec,
+    };
+    if (!me) return { join: data };
+    if (op === 'alt')
+      return {
+        save: { alts: alt ? me.alts.map((a) => (a.id === arg ? { ...data, id: arg } : a)) : [...me.alts, data] },
+        next: 'profile',
+      };
+    return { save: data, next: 'profile' };
+  }
+  if (me && op === 'profile') {
+    return privateView(
+      intro +
+        `**${plain(me.name)}** · ${classLabel(me.cls, me.specs) || me.spec || me.roles.join(', ')} · ${me.level60 ? 'level 60' : 'levelling or unset'}\n${me.note ? plain(me.note) : 'No standing note'}\n` +
+        me.alts.map((a) => `${plain(a.name)} · ${classLabel(a.cls, a.specs)}`).join('\n'),
+      [
+        row(
+          button('Edit main', 'edit', 1),
+          button('Organizer note', 'note'),
+          button(me.level60 ? 'Still levelling' : 'I’m level 60', 'level:' + (me.level60 ? 'no' : 'yes')),
+        ),
+        ...(poll.classes.length
+          ? [
+              row(
+                ...me.alts.map((a) => button(plain(a.name), 'manage:' + a.id)),
+                ...(me.alts.length < ALT_LIMIT ? [button('Add alt', 'alt')] : []),
+              ),
+            ]
+          : []),
+        row(home),
+      ],
+    );
+  }
+  if (me && op === 'level') return { save: { level60: arg === 'yes' }, next: 'profile' };
+  if (me && op === 'note')
+    return fields
+      ? { save: { note: fields.note ?? '' }, next: 'profile' }
+      : form('note', 'Standing note', field('note', 'Note for organizers · blank clears', LIMITS.note, me.note, false));
+  if (me && (op === 'manage' || op === 'remove' || op === 'delete')) {
+    const a = me.alts.find((a) => a.id === arg);
+    if (!a) return start();
+    if (op === 'delete') return { save: { alts: me.alts.filter((x) => x.id !== arg) }, next: 'profile' };
+    return privateView(
+      op === 'remove' ? `Remove **${plain(a.name)}**?` : `**${plain(a.name)}** · ${classLabel(a.cls, a.specs)}`,
+      [
+        row(
+          ...(op === 'remove'
+            ? [button('Confirm removal', 'delete:' + arg, 4)]
+            : [button('Edit', 'alt:' + arg), button('Remove', 'remove:' + arg, 4)]),
+          button('Characters', 'profile'),
+        ),
+      ],
+    );
+  }
+  if (op === 'days' || op === 'guild') {
+    const i = Number(arg) || 0;
+    return privateView(
+      `**${op === 'guild' ? 'Guild availability' : 'My availability'}** · ${poll.tz}\nChoose a night to see times.`,
+      [
+        menu(
+          op === 'guild' ? 'group' : 'day',
+          'Choose a night',
+          poll.days.slice(i, i + 25).map((day) => ({ label: dayName(day), value: day })),
+        ),
+        row(...(poll.days.length > 25 ? [button(i ? 'Earlier dates' : 'Later dates', op + ':' + (i ? 0 : 25))] : []), home),
+      ],
+    );
+  }
+  if (op === 'day' || op === 'group' || op === 'range') {
+    const day = op === 'range' ? arg : value || arg;
+    if (!poll.days.includes(day)) return start();
+    const minutes = slotMinutes(poll);
+    const end = minutes[minutes.length - 1] + poll.slot;
+    const title = `${dayName(day)} · ${poll.tz} · ${clock(poll.start)}–${clock(end)}${end >= 1440 ? ' (+1 day)' : ''}`;
+    if (op === 'range' && me) {
+      if (!fields)
+        return form(
+          action,
+          `${dayName(day)} · ${poll.tz}`.slice(0, 45),
+          field('from', 'From · 24-hour time', 5, clock(poll.start)),
+          field('to', 'Until · 24-hour time', 5, clock(end)),
+        );
+      const from = minutes.findIndex((n) => clock(n) === fields.from);
+      const to = minutes.findIndex((n, i) => i >= from && clock(n + poll.slot) === fields.to);
+      if (from < 0 || to < from)
+        return privateView(`Choose a range within ${title}, in ${poll.slot}-minute steps.`, [
+          row(button('Try again', action), home),
+        ]);
+      const marks = { ...me.marks };
+      for (const minute of minutes.slice(from, to + 1)) {
+        const k = slotKey(day, minute);
+        if (page === '2' || page === '1') marks[k] = Number(page) as 1 | 2;
+        else delete marks[k];
+      }
+      return { save: { marks }, next: 'day:' + day };
+    }
+    if (op === 'group') {
+      const lines = minutes.flatMap((m) => {
+        const key = slotKey(day, m);
+        return [
+          `**${clock(m)}**`,
+          ...[2, 1].flatMap((mark) => {
+            const names = people.filter((p) => p.marks[key] === mark).map((p) => plain(p.name));
+            return names.length
+              ? Array.from(
+                  { length: Math.ceil(names.length / 12) },
+                  (_, i) => `${mark === 2 ? 'Free' : 'If needed'} · ${names.slice(i * 12, i * 12 + 12).join(', ')}`,
+                )
+              : [];
+          }),
+        ];
+      });
+      return pages(title, lines, 'group:' + day, +page, [row(button('Other nights', 'guild'))]);
+    }
+    if (me) {
+      const lines: string[] = [];
+      let first = 0;
+      minutes.forEach((m, i) => {
+        const mark = me.marks[slotKey(day, m)];
+        if (i + 1 === minutes.length || mark !== me.marks[slotKey(day, minutes[i + 1])]) {
+          if (mark)
+            lines.push(`${clock(minutes[first])}–${clock(m + poll.slot)} · ${mark === 2 ? 'Available' : 'If needed'}`);
+          first = i + 1;
+        }
+      });
+      return pages(
+        intro + title + ' · ' + poll.slot + ' min steps',
+        lines.length ? lines : ['No times marked. Choose a range below.'],
+        'day:' + day,
+        +page,
+        [
+          row(
+            button('Available', 'range:' + day + ':2', 3),
+            button('If needed', 'range:' + day + ':1'),
+            button('Clear range', 'range:' + day + ':0'),
+            button('Other nights', 'days'),
+          ),
+        ],
+      );
+    }
+  }
+
+  if (op === 'duration') {
+    return form('best', 'Compare raid lengths', field('length', 'Length in minutes', 3, String(poll.length)));
+  }
+  if (op === 'best') {
+    const length = Number(fields?.length || arg || poll.length);
+    if (!Number.isInteger(length) || length < LIMITS.minLength || length > LIMITS.maxLength)
+      return privateView('Use 15 to 720 minutes.', [row(button('Try again', 'duration'), home)]);
+    const grid = buildGrid(poll, poll.tz);
+    const { candidates, span } = bestWindows(grid, {
+      length,
+      people,
+      roles: poll.roles,
+      raid: poll.size ? poll : undefined,
+      limit: 12,
+    });
+    return pages(
+      `Best times · ${span * poll.slot} minutes`,
+      candidates.flatMap((c) => {
+        const start = grid.columns[c.col].slots[c.first].instant;
+        return [
+          `**${stamp(start)}** · ${c.yes.length} free · ${c.attend.length - c.yes.length} if needed`,
+          ...c.attend.map((id) => `${name(id)}${c.yes.includes(id) ? '' : ' · if needed'}`),
+        ];
+      }),
+      'best:' + length,
+      +page,
+      [row(button('Change duration', 'duration'))],
+    );
+  }
+  if (op === 'teams') {
+    const filter = value || 'all';
+    const shown =
+      filter === 'all'
+        ? teams
+        : teams.filter((t) => {
+            const summary = teamSummary(state, t, { meId: me?.id });
+            if (filter === 'mine') return !!(summary.roles?.main.length || summary.roles?.alts.length);
+            return matchesFilter(summary, {
+              fits: filter === 'hours',
+              recruiting: filter === 'recruiting',
+              role: ['tank', 'healer', 'dps'].includes(filter) ? filter : null,
+            });
+          });
+    const filters = [
+      ['All teams', 'all'],
+      ['Recruiting', 'recruiting'],
+      ['Tank', 'tank'],
+      ['Healer', 'healer'],
+      ['DPS', 'dps'],
+      ...(me
+        ? [
+            ['My hours', 'hours'],
+            ['My characters', 'mine'],
+          ]
+        : []),
+    ];
+    return privateView(
+      '**Teams** · ' +
+        filters.find((f) => f[1] === filter)?.[0] +
+        '\n' +
+        (shown.length ? 'Choose a roster to check schedules and roles.' : 'No matching teams.'),
+      [
+        menu(
+          'teams',
+          'Filter teams',
+          filters.map(([label, value]) => ({ label, value })),
+        ),
+        ...(shown.length
+          ? [
+              menu(
+                'team:0',
+                'Team schedule and recruiting',
+                shown.map((t) => ({ label: plain(t.name) + (t.recruit ? ' · ' + t.recruit.status : ''), value: t.id })),
+              ),
+            ]
+          : []),
+        row(home),
+      ],
+    );
+  }
+  if (op === 'team') {
+    const t = teams.find((t) => t.id === (value || arg));
+    if (!t) return start();
+    const s = teamSummary(state, t, { meId: me?.id });
+    const r = t.recruit;
+    return pages(
+      plain(t.name),
+      [
+        r
+          ? `${r.status} ${r.roles.join(', ')} ${r.note ? plain(r.note) : ''} ${r.contact ? '· Ask ' + name(r.contact) : ''}`
+          : 'No recruiting announcement',
+        ...(s.member
+          ? ['You’re a regular.']
+          : s.roles
+            ? [
+                `Your matching roles · ${s.roles.main.join(', ') || 'none on main'}`,
+                ...s.roles.alts.map((a) => plain(a.alt.name) + ' · ' + a.roles.join(', ')),
+              ]
+            : []),
+        ...[...s.recurring, ...s.oneOffs].map(
+          (run) =>
+            `${run.recurring ? 'Weekly' : 'Dated'} · ${run.next ? stamp(run.next.start) + ' – <t:' + Math.floor(run.next.end / 1000) + ':t>' : 'No active date'} · ${run.fit.kind}`,
+        ),
+        `**Regulars · ${s.composition.members.length}**`,
+        ...s.composition.members.map((p) => plain(p.name) + ' · ' + (classLabel(p.cls, p.specs) || p.roles.join(', '))),
+      ],
+      'team:' + t.id,
+      +page,
+      [row(button('Teams', 'teams'), button('Browse raids', 'raids'))],
+    );
+  }
+  if (op === 'raids' || op === 'mine' || op === 'night') {
+    const now = Date.now();
+    const list = raids
+      .flatMap((r) =>
+        nightsOf(poll, r, now, 8)
+          .filter((n) => !n.off && n.end > now)
+          .map((n) => ({ n, r, key: eventKey(r.owner, n.night) })),
+      )
+      .filter(
+        ({ r, key }) =>
+          op !== 'mine' || (me && (state.signups[key]?.people[me.id] || !r.seats || r.seats.members.includes(me.id))),
+      )
+      .sort((a, b) => a.n.start - b.n.start);
+    if (op === 'night') {
+      const found = list.find((x) => x.key === value);
+      return found
+        ? { owner: found.r.owner, night: found.n.night }
+        : privateView('That night is no longer available.', [row(home)]);
+    }
+    const i = Math.max(0, Math.min(+arg || 0, Math.max(0, Math.floor((list.length - 1) / 5) * 5)));
+    const shown = list.slice(i, i + 5);
+    const lines = shown.map(({ r, n, key }, j) => {
+      const event = state.signups[key];
+      const signup = me && event?.people[me.id];
+      const who = me && signup && playing(me, signup, poll.roles);
+      const seats = me && signup && roster(people, event, r.raid, r.seats, poll);
+      const seat =
+        me && seats?.seating.seated.some((x) => x.id === me.id)
+          ? ' · seated'
+          : me && seats?.standby.includes(me.id)
+            ? ' · standby'
+            : '';
+      return `**${i + j + 1}. ${plain(r.name)}** · ${stamp(n.start)}\n${signup?.status === 'tentative' ? 'maybe' : (signup?.status ?? (awayOn(absences, n.night) ? 'away' : 'unanswered'))}${seat}${who ? ' · ' + plain(who.name) + ' · ' + classLabel(who.cls, who.specs) : ''}`;
+    });
+    return privateView(
+      `**${op === 'mine' ? 'My raids' : 'Browse raids'}** · ${list.length} upcoming\n${lines.join('\n') || 'No upcoming nights.'}`,
+      [
+        ...(shown.length
+          ? [
+              menu(
+                'night',
+                'See roster or answer',
+                shown.map(({ r, n, key }, j) => ({
+                  label: `${i + j + 1}. ${n.night} · ${plain(r.name)}`.slice(0, 100),
+                  value: key,
+                })),
+              ),
+            ]
+          : []),
+        row(
+          ...(i ? [button('Previous', op + ':' + (i - 5))] : []),
+          ...(list.length > i + 5 ? [button('Next', op + ':' + (i + 5))] : []),
+          home,
+        ),
+      ],
+    );
+  }
+  return start();
+}

@@ -183,7 +183,7 @@ describe('the board', () => {
     expect(select.options!.map((o) => o.label)).toEqual(['today · Sunday clears', 'Thu Dec 17 · Barrow Deeps', 'Sat Dec 26 · Last day in view']);
     expect(select.options![1].description).toBe('7–10pm server · needs 1 tank, 2 healers, 4 dps');
     expect(parseEntryValue(select.options![1].value)).toEqual({ poll: 'abcdefgh', owner: 'raid', night: '2026-12-17' });
-    expect(rows[1].components[0]).toMatchObject({ style: 5, label: 'open muster' });
+    expect(rows[1].components[0]).toMatchObject({ style: 2, label: 'Raider menu', custom_id: 'raider' });
   });
 
   it('says so when nothing is planned', () => {
@@ -238,9 +238,9 @@ describe('the private panel', () => {
     expect(msg.allowed_mentions).toEqual({ parse: [] });
     const rows = msg.components as Row[];
     const labels = rows.flatMap((r) => r.components.map((c) => c.label));
-    expect(labels).toEqual(['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'muster']);
+    expect(labels).toEqual(['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu']);
     expect(rows[0].components[0].style).toBe(3);
-    const presses = rows.flatMap((r) => r.components).filter((c) => c.custom_id).map((c) => parsePanelId(c.custom_id!)?.press);
+    const presses = rows.flatMap((r) => r.components).filter((c) => c.custom_id?.startsWith('b:')).map((c) => parsePanelId(c.custom_id!)?.press);
     expect(presses).toEqual(['in', 'late', 'tentative', 'out', 'spec', 'alt', 'note']);
     // Panel ids never collide with the old cards' ids, so both work during the switch-over.
     expect(parseCustomId(panelId('abcdefgh', 'raid', '2026-12-17', 'in'))).toBeNull();
@@ -322,7 +322,7 @@ describe('the private panel', () => {
     const off = entryFrom(input(signups, { night: { night: '2026-12-17', start: at(17, 20), end: at(17, 23), off: true } }));
     const msg = eventPanel({ ...base, entry: off, event: signups, viewer: 'tank1', officer: false });
     expect((msg.embeds![0] as { title: string }).title).toBe('Called off: Barrow Deeps');
-    expect((msg.components as Row[]).flatMap((r) => r.components).map((c) => c.label)).toEqual(['open muster']);
+    expect((msg.components as Row[]).flatMap((r) => r.components).map((c) => c.label)).toEqual(['Raider menu']);
   });
 });
 
@@ -628,11 +628,11 @@ describe('the old card once its channel has a board', () => {
     expect(embed.title).toBeUndefined();
     expect(embed.fields).toBeUndefined();
   });
-  it('keeps only the muster link, no sign-up buttons, and mentions nobody', () => {
+  it('keeps only the Raider menu, no sign-up buttons, and mentions nobody', () => {
     const buttons = (msg.components as { components: { custom_id?: string; url?: string; style: number }[] }[]).flatMap((r) => r.components);
     expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toMatchObject({ style: 5, url });
-    expect(buttons.some((b) => b.custom_id)).toBe(false);
+    expect(buttons[0]).toMatchObject({ style: 2, custom_id: 'raider' });
+    expect(buttons.some((b) => b.url)).toBe(false);
     expect(msg.allowed_mentions).toEqual({ parse: [] });
   });
 });
@@ -665,7 +665,7 @@ describe('the officer’s ask for people', () => {
     expect(rowsOf(msg).length).toBeLessThanOrEqual(5);
     // Called-off, there is nothing to ask for.
     const off = entryFrom(input(signups, { night: { night: '2026-12-17', start: at(17, 20), end: at(17, 23), off: true } }));
-    expect(labelsOf(eventPanel({ ...base, entry: off, event: signups, viewer: 'tank1', officer: true, ask: true }))).toEqual(['open muster']);
+    expect(labelsOf(eventPanel({ ...base, entry: off, event: signups, viewer: 'tank1', officer: true, ask: true }))).toEqual(['Raider menu']);
   });
 
   it('knows what a night still needs, and that a full, sizeless or curated night needs nothing', () => {

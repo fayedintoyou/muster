@@ -113,3 +113,15 @@ one rather than replacing it.
   The poll pages send `X-Robots-Tag: noindex`.
 - Polls don't expire. Their maker can delete one from the poll page (“Change this poll”); that removes
   its object's storage.
+
+## Adding the raider command to an existing bot
+
+After the Worker deploys, register the member command and the event manager’s menu command. This preserves the existing commands,
+organizer permissions and interactions endpoint. No database migration or new secret is needed.
+
+```sh
+DISCORD_BOT_TOKEN="$(security find-generic-password -a "$USER" -s DISCORD_BOT_TOKEN -w)" node scripts/discord-setup.mjs --raider-only
+```
+
+Check `/raider` as a member in a connected channel. The menu should be private. An event manager can use `/raider-menu` to post a permanent entry button. Existing messages
+gain the button when refreshed. The command also works before any night has been posted.

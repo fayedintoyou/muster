@@ -232,7 +232,7 @@ export function cardTitle(input: Pick<CardInput, 'poll' | 'team' | 'night'>): st
 }
 
 export function raidCard(input: CardInput): DiscordMessage {
-  const { poll, people, team, night, url, emojis } = input;
+  const { poll, people, team, night, emojis } = input;
   const s = Math.floor(night.start / 1000);
   const e = Math.floor(night.end / 1000);
   const server = poll.realm ? ` · ${formatRange(night.start, night.end, poll.realm, true)} server time` : '';
@@ -245,12 +245,11 @@ export function raidCard(input: CardInput): DiscordMessage {
       embeds: [
         {
           title: `${input.gone === 'off' ? 'Called off' : 'Moved'}: ${input.title ?? cardTitle(input)}`,
-          description: `~~${lines[0]}~~\n${input.gone === 'off' ? 'This night is off.' : 'This raid has a new time: see muster.'}`,
+          description: `~~${lines[0]}~~\n${input.gone === 'off' ? 'This night is off.' : 'This raid has a new time: check the Raider menu.'}`,
           color: DIM,
-          url,
         },
       ],
-      components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }] }],
+      components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }] }],
       allowed_mentions: { parse: [] },
     };
   }
@@ -307,11 +306,10 @@ export function raidCard(input: CardInput): DiscordMessage {
     embeds: [
       {
         title: cardTitle(input),
-        url,
         description: lines.join('\n'),
         color: LAMP,
         fields,
-        footer: { text: `${footer} · tap below, or answer on muster` },
+        footer: { text: `${footer} · answer here in Discord` },
       },
     ],
     components: [
@@ -322,7 +320,7 @@ export function raidCard(input: CardInput): DiscordMessage {
           { type: BUTTON, style: STYLE.primary, label: 'late', emoji: { name: '⏰' }, custom_id: id('late') },
           { type: BUTTON, style: STYLE.secondary, label: 'maybe', emoji: { name: '❓' }, custom_id: id('tentative') },
           { type: BUTTON, style: STYLE.secondary, label: 'out', emoji: { name: '❌' }, custom_id: id('out') },
-          { type: BUTTON, style: STYLE.link, label: 'muster', url },
+          { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
         ],
       },
       {
@@ -351,7 +349,7 @@ export function onboardAsk(opts: {
   /** 'b' when it follows a press on a private panel, so the claim comes back to the panel. */
   prefix?: IdPrefix;
 }): DiscordMessage {
-  const { poll, owner, night, intent, url, claimable, classes, emojis, prefix } = opts;
+  const { poll, owner, night, intent, claimable, classes, emojis, prefix } = opts;
   const components: object[] = [];
   if (claimable.length > 0) {
     components.push({
@@ -397,9 +395,9 @@ export function onboardAsk(opts: {
   }
   components.push({
     type: ROW,
-    components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }],
+    components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }],
   });
-  const more = claimable.length > 25 ? ' Don’t see your name? Tap **open muster** below to link Discord.' : '';
+  const more = claimable.length > 25 ? ' Don’t see your name? Choose Raider menu → Claim my character.' : '';
   const intro =
     claimable.length && classes.length
       ? `muster doesn’t know your Discord account yet. Claim your name from the availability chart below, or pick your class to join right here—after that, these buttons are one tap.${more}`

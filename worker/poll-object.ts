@@ -1,3 +1,4 @@
+import { privateView, raider } from './raider';
 import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
 import { slotKeys } from '../src/core/slots';
@@ -527,6 +528,7 @@ export class PollObject extends DurableObject<Env> {
   async join(
     input: JoinInput,
     discord?: { id: string; name: string },
+    fromGuild?: string,
   ): Promise<Outcome<{ person: Person; token: string; state: PollState }>> {
     const name = validateName(input.name);
     if (!name.ok) return fail(400, name.error);
@@ -538,6 +540,8 @@ export class PollObject extends DurableObject<Env> {
     const tokenHash = await sha256(token);
     const existingBefore = this.people().find((p) => p.key === key);
 
+    if (fromGuild && !this.linkedTo(fromGuild)) return fail(403, NOT_HERE);
+    if (fromGuild && input.claim && !existingBefore) return fail(409, 'That character is no longer on the roster.');
     if (existingBefore) {
       const lock = { hasPassword: Boolean(existingBefore.pass), discord: Boolean(existingBefore.discord) };
       if (input.claim !== true) {
@@ -715,6 +719,10 @@ export class PollObject extends DurableObject<Env> {
     const mine = tokenHash !== undefined && person.tokens.some((t) => sameHash(t, tokenHash));
     if (!mine && !isAdmin) return fail(403, 'Sign in as this person to change their answers.');
 
+    return this.saveDetails(poll, person, input, mine, tokenHash, secret);
+  }
+
+  private saveDetails(poll: Poll, person: StoredPerson, input: SaveInput, mine = false, tokenHash?: string, secret?: {salt:string;hash:string}): Outcome<{ person: Person; version: number }> {
     if (input.marks !== undefined) {
       const marks = cleanMarks(input.marks, new Set(slotKeys(poll)));
       if (!marks.ok) return fail(400, marks.error);
@@ -1137,6 +1145,58 @@ export class PollObject extends DurableObject<Env> {
     return { ok: true, absences: checked.value, version: this.bump() };
   }
 
+  async raiderMenu(
+    actor: { id: string; name: string },
+    guild: string,
+    action: string,
+    value?: string,
+    fields?: Record<string, string>,
+  ): Promise<PressReply> {
+    const poll = this.poll();
+    const error = (message: string) =>
+      privateView(message, [{ type: 1, components: [{ type: 2, style: 2, label: 'Raider menu', custom_id: 'raider' }] }], true);
+    if (!poll || !this.linkedTo(guild)) return error(NOT_HERE);
+    const person = this.people().find((p) => p.discord?.id === actor.id);
+    if (action === 'away' && person) return this.awayFromDiscord(actor, guild, { list: true });
+    const show = (key: string, notice = '') => {
+      const state = this.state()!;
+      const me = state.people.find((p) => p.id === person?.id);
+      const raids = raidsOf(
+        state,
+        state.people.map((p) => p.id),
+      ).filter((r) => !r.seats?.closed || (me && r.seats.members.includes(me.id)));
+      return raider(state, me, raids, key, value, fields, notice, person?.absences);
+    };
+    const result = show(action);
+    if ('night' in result) return { reply: this.panel(poll, result.owner, result.night, actor.id) };
+    if ('join' in result) {
+      if (result.join.claim) {
+        const target = this.people().find((p) => p.key === nameKey(String(result.join.name)));
+        if (!target) return error('No character with that name. Check the spelling or choose Join.');
+        if (target.discord || target.pass)
+          return error(
+            'This character is protected. Ask an officer to verify you and reset the link. Never send a password in Discord.',
+          );
+      }
+      const saved = await this.join(result.join, actor, guild);
+      if (!saved.ok) return error(saved.error);
+      return privateView(
+        `Welcome, **${plain(saved.person.name)}**. Open the menu to set your availability or choose a raid.`,
+        [{ type: 1, components: [{ type: 2, style: 1, label: 'Raider menu', custom_id: 'raider' }] }],
+        true,
+      );
+    }
+    if ('save' in result) {
+      if (!person) return error('Join first.');
+      const saved = this.saveDetails(poll, person, result.save);
+      if (!saved.ok) return error(saved.error);
+      const next = show(result.next, 'Saved.');
+      if ('replace' in next) return next;
+      return error('Saved.');
+    }
+    return result;
+  }
+
   /**
    * `/away` and its remove buttons, for whoever's Discord account is linked to a person here: add dates, or
    * take one range off. The person is found from `actor.id`, never from a button's id, and the reply is
@@ -1145,7 +1205,7 @@ export class PollObject extends DurableObject<Env> {
   async awayFromDiscord(
     actor: { id: string },
     guild: string | undefined,
-    input: { add: { first: string; last?: string; note?: string } } | { remove: { from: string; to: string } },
+    input: { list: true } | { add: { first: string; last?: string; note?: string } } | { remove: { from: string; to: string } },
   ): Promise<PressReply> {
     const say = (content: string, components: object[] = []): PressReply => ({
       reply: { flags: EPHEMERAL, content, components, allowed_mentions: { parse: [] } },
@@ -1155,7 +1215,7 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return say('This guild schedule is gone.');
     if (!this.linkedTo(guild)) return say(NOT_HERE);
     const person = this.people().find((p) => p.discord?.id === actor.id);
-    if (!person) return say(`You’re not on this hub yet. Join or sign in with Discord here: ${this.url()}`);
+    if (!person) return say(`You’re not on this hub yet. Use /raider to join or claim your character.`);
     const since = addDays(today(poll.tz), -1);
     let list = currentAbsences(person.absences, since);
     const before = list.length;
@@ -1174,7 +1234,7 @@ export class PollObject extends DurableObject<Env> {
       if (!checked.ok) return say(checked.error);
       list = checked.value;
       done = 'Saved.';
-    } else {
+    } else if ('remove' in input) {
       const { from, to } = input.remove;
       list = list.filter((a) => !(a.from === from && a.to === to));
     }
@@ -1188,7 +1248,7 @@ export class PollObject extends DurableObject<Env> {
     const lines = list.map((a) => `${absenceRange(a)}${a.note ? ` · ${plain(a.note)}` : ''}`);
     const content = list.length
       ? `${done ? `${done} ` : ''}You’re away:\n${lines.join('\n')}`
-      : `${done ? `${done} ` : ''}You have no dates away. Change them on the hub: ${this.url()}`;
+      : `${done ? `${done} ` : ''}You have no dates away. Use /away to add dates.`;
     const buttons = list.map((a) => ({
       type: 2,
       style: 2,
@@ -1197,8 +1257,15 @@ export class PollObject extends DurableObject<Env> {
     }));
     const rows: object[] = [];
     for (let i = 0; i < buttons.length; i += 5) rows.push({ type: 1, components: buttons.slice(i, i + 5) });
+    rows.push({
+      type: 1,
+      components: [
+        { type: 2, style: 1, label: 'Add absence', custom_id: 'r:addaway' },
+        { type: 2, style: 2, label: 'Raider menu', custom_id: 'raider' },
+      ],
+    });
     const message = say(content, rows);
-    return 'add' in input ? message : { replace: (message as { reply: DiscordMessage }).reply };
+    return !('remove' in input) ? message : { replace: (message as { reply: DiscordMessage }).reply };
   }
 
   /** An organizer puts someone seated into a group, takes them out of one, or swaps two people. */
@@ -1795,7 +1862,7 @@ export class PollObject extends DurableObject<Env> {
       reply: { flags: EPHEMERAL, content, components, allowed_mentions: { parse: [] } },
     });
     const raidLink = this.raidUrl(owner, night);
-    const open = [{ type: 1, components: [{ type: 2, style: 5, label: 'open muster', url: raidLink }] }];
+    const open = [{ type: 1, components: [{ type: 2, style: 2, label: 'Raider menu', custom_id: 'raider' }] }];
     if (!poll) return say('This guild schedule is gone.');
     if (mode === 'panel' && !this.linkedTo(guild)) return say(NOT_HERE);
     let raid: RaidOf;
@@ -1814,9 +1881,9 @@ export class PollObject extends DurableObject<Env> {
     }
     const stored = this.people().find((p) => p.discord?.id === actor.id);
     if (!stored) {
-      // On a card any other tap counts as "in", as it always has. On a panel it is only an answer when it says so:
-      // role / spec, on my alt, add note and a late step link the account and land back on the panel with nothing recorded.
+      // Opening profile controls must never count as an RSVP.
       const answers = press === 'in' || press === 'late' || press === 'tentative' || press === 'out';
+      if (!answers && mode === 'card') return say('Join or claim your character first, then return to this post.', open);
       const intent: OnboardIntent = press === 'late' || press === 'tentative' || press === 'out' ? press : mode === 'panel' && !answers ? 'none' : 'in';
       const needle = nameKey(actor.name);
       const allowedMembers = raid.seats?.closed ? new Set(raid.seats.members) : null;
@@ -1833,8 +1900,8 @@ export class PollObject extends DurableObject<Env> {
         .map((p) => ({ id: p.id, name: p.name, cls: p.cls ?? '', specs: p.specs ?? [] }));
       const classes = poll.closed || raid.seats?.closed ? [] : poll.classes;
       if (!claimable.length && !classes.length) {
-        if (raid.seats?.closed) return say(`This raid is team-only for **${plain(raid.seats.name)}**. Open muster to link your account if you’re on the team.`, open);
-        return say('muster doesn’t know your Discord account yet. Open muster and link Discord to sign up here.', open);
+        if (raid.seats?.closed) return say(`This raid is team-only for **${plain(raid.seats.name)}**. Claim your character in the Raider menu or ask an officer.`, open);
+        return say('muster doesn’t know your Discord account yet. Use the Raider menu to join or claim your character.', open);
       }
       return ask(
         onboardAsk({
@@ -1864,11 +1931,11 @@ export class PollObject extends DurableObject<Env> {
       return { modal: noteModal(poll.id, owner, night, before.note, prefix) };
     }
     if (press === 'spec') {
-      if (!specsFor(now.cls).length) return say('Pick your class on muster first, then you can pick a role or spec here.', open);
+      if (!specsFor(now.cls).length) return say('Pick your class under Characters first, then you can pick a role or spec here.', open);
       return ask(specAsk(poll.id, owner, night, now.cls, before?.specs, emojis, prefix));
     }
     if (press === 'alt') {
-      if (!person.alts.length) return say('You haven’t added an alt yet. Add one on muster (under your class), then pick it here.', open);
+      if (!person.alts.length) return say('You haven’t added an alt yet. Add one under Characters, then pick it here.', open);
       return ask(altAsk(poll.id, owner, night, person.name, person.alts, before?.as, prefix));
     }
 
@@ -2046,7 +2113,7 @@ export class PollObject extends DurableObject<Env> {
       if (!value) return fail('Pick your name from the list to link.');
       const target = this.kv.get<StoredPerson>(`p:${value}`);
       if (!target) return fail('That person is no longer on the roster.');
-      if (target.discord || target.pass) return fail(`${plain(target.name)} is already locked. Open muster to sign in.`);
+      if (target.discord || target.pass) return fail(`${plain(target.name)} is already locked. Ask an officer to verify your character.`);
       target.discord = { id: actor.id, name: actor.name };
       target.tokens = [];
       target.updated = Date.now();
@@ -2450,8 +2517,8 @@ export class PollObject extends DurableObject<Env> {
                 const up = boarded ? this.kv.get<StoredBoard>(`b:${target}`) : undefined;
                 const where = up && !up.lost ? jumpUrl(link.guild, target, up.message) : `https://discord.com/channels/${link.guild}/${target}`;
                 const text = boarded
-                  ? `**${title(r, n)}** is <t:${s}:R>. Coming? Answer on the [schedule](${where}) or on muster: ${this.raidUrl(owner, n.night)}`
-                  : `**${title(r, n)}** is <t:${s}:R>. Coming? Tap a button on the raid post, or answer here: ${this.raidUrl(owner, n.night)}`;
+                  ? `**${title(r, n)}** is <t:${s}:R>. Coming? Answer on the [schedule](${where}) or use /raider.`
+                  : `**${title(r, n)}** is <t:${s}:R>. Coming? Tap a button on the raid post or use /raider.`;
                 this.enqueue('nudge', key, user, text, n.start);
               }
               record.nudged = true;
@@ -2485,7 +2552,7 @@ export class PollObject extends DurableObject<Env> {
             const t =
               record.title ??
               cardTitle({ poll, team: this.teams().find((x) => x.id === owner) ?? null, night: { night, start: record.start, end: record.start, off: true } });
-            const text = direct ? `**${t}** was removed from the schedule.` : `**${t}** is no longer on: the raid was taken down. See muster for what’s next.`;
+            const text = direct ? `**${t}** was removed from the schedule.` : `**${t}** is no longer on: the raid was taken down. Use /raider for upcoming nights.`;
             if (direct) {
               // Its length is no longer known: the notice is good for a few hours after the night would have started.
               this.tellComing('off', owner, night, text, record.start + 6 * 3_600_000);

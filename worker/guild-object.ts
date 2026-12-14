@@ -20,9 +20,9 @@ export class GuildObject extends DurableObject<Env> {
   }
 
   /** The channel's poll, or the server's only one when it posts for one poll in all. */
-  async pollFor(channel: string): Promise<string | null> {
+  async pollFor(channel: string, exact = false): Promise<string | null> {
     const here = this.kv.get<string>(`ch:${channel}`);
-    if (here) return here;
+    if (here || exact) return here ?? null;
     const all = new Set<string>();
     for (const [, v] of this.kv.list<string>({ prefix: 'ch:' })) all.add(v);
     return all.size === 1 ? [...all][0] : null;

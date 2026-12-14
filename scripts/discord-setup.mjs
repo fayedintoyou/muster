@@ -32,7 +32,23 @@ const app = await discord('GET', 'applications/@me');
 console.log(`app ${app.name} (${app.id})`);
 console.log(`DISCORD_PUBLIC_KEY=${app.verify_key}`);
 
+const raider = { name: 'raider', description: 'Private raid signups, characters, availability and teams', contexts: [0] };
+const postMenu = {
+  name: 'raider-menu',
+  description: 'Post a permanent Raider menu button in this connected channel',
+  default_member_permissions: MANAGE_EVENTS,
+  contexts: [0],
+};
+if (process.argv.includes('--raider-only')) {
+  await discord('POST', `applications/${app.id}/commands`, raider);
+  await discord('POST', `applications/${app.id}/commands`, postMenu);
+  console.log('registered /raider and /raider-menu');
+  process.exit(0);
+}
+
 await discord('PUT', `applications/${app.id}/commands`, [
+  raider,
+  postMenu,
   {
     name: 'muster',
     description: 'Raid posts from muster',
@@ -103,7 +119,7 @@ await discord('PUT', `applications/${app.id}/commands`, [
     ],
   },
 ]);
-console.log('registered /muster connect, /muster event and /away');
+console.log('registered /raider, /raider-menu, /muster connect, /muster event and /away');
 
 if (process.argv.includes('--endpoint')) {
   await discord('PATCH', 'applications/@me', { interactions_endpoint_url: endpoint });
