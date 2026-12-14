@@ -150,3 +150,82 @@
   .team-hours-hint { margin-block: -.45rem; }
   .team-roster-fold { margin-top: .65rem; padding-top: .2rem; }
 }
+
+/* Choosing who is on a team: the roster (who is on it now, in role columns) and, beside it, the pool (who
+   could be added). They are two lists and never mix. Roster first; side by side from tablet width, with a
+   rule between, and the pool scrolling on its own so the roster stays in view. A drop target is tinted
+   (padding included, so nothing moves) for as long as a drag lasts. */
+/* The two lists want more room than the fields above them, which keep their own width. */
+.team-form:has(.team-pick-grid) { max-width: none; }
+.team-form:has(.team-pick-grid) > :not(.team-pick-grid) { max-width: 52rem; }
+.team-pick-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.4rem; margin: 0.4rem 0 0.9rem; }
+@media (min-width: 720px) {
+  .team-pick-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 1.75rem; align-items: start; }
+  .team-pool { padding-left: 1.5rem; border-left: 1px solid var(--line); }
+}
+@media (max-width: 719px) {
+  .team-pool { padding-top: 1.1rem; border-top: 1px solid var(--line); }
+}
+.team-pool { min-width: 0; display: grid; gap: 0.5rem; align-content: start; }
+.team-pool-head { margin: 0 0 0.1rem; font-size: var(--text); font-weight: 500; }
+.team-pool .empty { padding: 0.4rem 0; }
+.team-pick-filter { display: grid; gap: 0.5rem; margin: 0; }
+.team-pick-filter input { width: 100%; max-width: none; font-size: var(--text-field); padding: 0.35rem 0.65rem; }
+.team-pick-filter .segmented { justify-self: start; max-width: 100%; }
+.team-pick-others { width: fit-content; }
+.team-roster-edit .composition { margin: -0.2rem 0 0; }
+
+.team-pick-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: 1.1rem 1.5rem; margin-top: 0.5rem; }
+.team-pick-roles .team-role-head { margin-bottom: 0.2rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--line-strong); }
+.team-pick-roles .team-role-short { color: var(--lamp); }
+.team-pick-col[data-role='other'] { grid-column: 1 / -1; }
+.team-pick-col[data-landing='true'],
+.team-pool[data-landing='true'] { background: var(--lamp-soft); box-shadow: 0 0 0 0.5rem var(--lamp-soft); border-radius: var(--radius); }
+
+.team-pick, .team-pool-list { list-style: none; margin: 0; padding: 0; }
+.team-pick li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.team-pick li[draggable='true'] { cursor: grab; }
+.pick-who { display: grid; gap: 0.05rem; min-width: 0; line-height: 1.3; }
+.pick-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.6rem; font-size: var(--text-m); }
+.pick-remove { flex: none; color: var(--muted); padding: 0.25rem 0.15rem; }
+/* With a mouse the word waits until the row is pointed at or reached by keyboard, and takes no room while it
+   waits, so names and specs keep the whole row; on touch it's always there, in line. */
+@media (hover: hover) and (pointer: fine) {
+  .team-pick li { position: relative; }
+  .pick-remove { position: absolute; right: 0; top: 0.3rem; background: var(--floor); padding-left: 0.4rem; }
+  .team-pick li:not(:hover):not(:focus-within) .pick-remove { opacity: 0; }
+}
+
+.team-pool-list li { border-bottom: 1px solid var(--line); }
+.pick-add {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.4rem 0.35rem 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.team-pool-list li[draggable='true'] .pick-add { cursor: grab; }
+.pick-add-word { flex: none; font-size: var(--text-m); color: var(--muted); text-decoration: underline; text-underline-offset: 0.2em; }
+.pick-add:hover { background: var(--wall-2); }
+.pick-add:hover .pick-add-word { color: var(--lamp); }
+/* An unfilled seat: a row's height with a dashed rule, and nothing to read. */
+.team-pick li.pick-open { min-height: 2.6rem; border-bottom: 1px dashed var(--line-strong); }
+.pick-add:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse), (max-width: 720px) {
+  .team-pick li { min-height: 2.75rem; }
+  .pick-remove, .pick-add { min-height: 2.75rem; }
+  .pick-remove { padding-inline: 0.5rem; margin-right: -0.5rem; }
+}

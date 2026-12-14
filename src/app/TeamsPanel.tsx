@@ -33,6 +33,7 @@ import { AbsencesContext } from './Absences';
 import { BestTimes } from './BestTimes';
 import { ClassName, classStyle } from './ClassPicker';
 import { Composition } from './Composition';
+import { RosterEditor, ROLE_TITLES } from './RosterEditor';
 import { ClassIcon, RoleIcon } from './icons';
 import { RaidSize } from './RaidSize';
 import { needs } from './Signups';
@@ -45,8 +46,6 @@ import './teams.css';
 // underneath.
 
 type Draft = Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'>;
-
-const ROLE_TITLES: Record<string, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS', other: 'Unassigned role' };
 
 /** "tank"/"tanks", "healer"/"healers", "DPS" either way. */
 function roleWord(role: string, n: number): string {
@@ -68,13 +67,6 @@ const RECRUIT_LABELS: Record<RecruitStatus, string> = { recruiting: 'recruiting'
 
 /** Where someone returning from Raids left off, so the tab can put them back on the same button. */
 let returnTo: string | null = null;
-
-/** Hours marked available, which helps when picking people who play a lot. */
-function freeHours(p: Person, slot: number): string {
-  if (Object.keys(p.marks).length === 0) return 'no hours yet';
-  const n = Object.values(p.marks).filter((m) => m === 2).length;
-  return n ? `${formatDuration(n * slot)} free` : 'only if needed';
-}
 
 export function TeamsPanel({
   poll,
@@ -926,41 +918,18 @@ function TeamForm({
   const [makeup, setMakeup] = useState(initial.makeup);
   const [members, setMembers] = useState<string[]>(initial.members);
   const [closed, setClosed] = useState(initial.closed);
-  const [query, setQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<string>('all');
-  const [showOthers, setShowOthers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const forbiddenParents = editingId ? new Set([editingId, ...teamDescendants(editingId, teams)]) : new Set<string>();
   const parentOptions = orderedTeams(teams).filter((o) => !forbiddenParents.has(o.team.id));
   const inherited = inheritedIds ?? new Set<string>();
-  const combinedCount = new Set([...inherited, ...members]).size;
-  const picked = people.filter((p) => inherited.has(p.id) || members.includes(p.id));
-  const needle = query.trim().toLowerCase();
-  const visible = people.filter((p) => {
-    if (roleFilter !== 'all') {
-      const roles = p.cls && p.specs.length > 0 ? rolesFor(p.cls, p.specs) : p.roles;
-      if (!roles.includes(roleFilter)) return false;
-    }
-    if (!needle) return true;
-    return `${p.name} ${p.cls} ${p.specs.join(' ')} ${p.spec}`.toLowerCase().includes(needle);
-  });
   // Teams that aren't this one's own: not it, not its sub-groups, and not the teams it sits inside.
   const family = new Set<string>([
     ...(editingId ? [editingId, ...teamDescendants(editingId, teams)] : []),
     ...(parent ? [parent, ...teamAncestors(parent, teams)] : []),
   ]);
   const elsewhereOf = (id: string) => teams.filter((t) => !family.has(t.id) && t.members.includes(id)).map((t) => t.name);
-  const isPicked = (id: string) => inherited.has(id) || members.includes(id);
-  // People on another team stay out of the way until asked for, or looked up by name. The count is of
-  // those the toggle would bring in under the role being looked at; a name looked up finds them anyway.
-  const hiddenCount = needle ? 0 : visible.filter((p) => !isPicked(p.id) && elsewhereOf(p.id).length > 0).length;
-  const shown = visible
-    .filter((p) => showOthers || needle || isPicked(p.id) || elsewhereOf(p.id).length === 0)
-    // Those on the team first, in each role.
-    .sort((a, b) => Number(isPicked(b.id)) - Number(isPicked(a.id)));
   const want = size ? seatsFor(size, makeup) : null;
-  const pickCols = [...ROLES, ...(people.some((p) => primaryRole(p) === 'other') ? ['other'] : [])];
   const baseId = useId().replace(/[^a-zA-Z0-9]/g, '');
   const nameId = `team-name-${baseId}`;
   const parentId = `team-parent-${baseId}`;
@@ -1015,102 +984,18 @@ function TeamForm({
           }}
         />
       </fieldset>
-      <fieldset className="field">
-        <legend>
-          Who’s on it?{' '}
-          <span>
-            {size ? `${combinedCount} of ${size}` : `${combinedCount} picked`}
-            {inherited.size > 0 && ` (${inherited.size} via sub-groups)`}
-          </span>
-        </legend>
-        {inherited.size > 0 && (
-          <p className="hint">
-            Members of this team’s sub-groups are included automatically; check anyone else below to add extra or flex
-            players directly to this roster.
-          </p>
-        )}
-        {picked.length > 0 && <Composition people={picked} classes={classes} />}
-        {people.length >= 6 && (
-          <div className="team-pick-filter">
-            <input
-              type="search"
-              aria-label="Filter guild members"
-              placeholder="Filter by name or class…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-label="Filter by role">
-              {(['all', ...ROLES] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  role="radio"
-                  tabIndex={roleFilter === r ? 0 : -1} aria-checked={roleFilter === r}
-                  onClick={() => setRoleFilter(r)}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {hiddenCount > 0 && (
-          <button type="button" className="toggle team-pick-others" aria-pressed={showOthers} onClick={() => setShowOthers(!showOthers)}>
-            {plural(hiddenCount, 'person', 'people')} on other teams
-          </button>
-        )}
-        <div className="team-pick-roles">
-          {pickCols.map((role) => {
-            const rows = shown.filter((p) => primaryRole(p) === role);
-            const have = picked.filter((p) => primaryRole(p) === role).length;
-            const target = want && role in want ? want[role as keyof typeof want] : undefined;
-            const short = target !== undefined && have < target;
-            return (
-              <section key={role} className="team-pick-col" data-role={role} aria-label={ROLE_TITLES[role] ?? role}>
-                <h4 className="team-role-head">
-                  <RoleIcon role={role} />
-                  <span>{ROLE_TITLES[role] ?? role}</span>
-                  <span className={short ? 'team-role-count team-role-short' : 'team-role-count'}>
-                    {have}
-                    {target !== undefined && target > 0 ? `/${target}` : ''}
-                  </span>
-                </h4>
-                <ul className="team-pick">
-                  {rows.map((p) => {
-                    const viaSub = editingId ? memberSubTeams(p.id, editingId, teams).map((t) => t.name) : [];
-                    const elsewhere = elsewhereOf(p.id);
-                    return (
-                      <li key={p.id}>
-                        <label className="person-count">
-                          <input
-                            type="checkbox"
-                            checked={members.includes(p.id)}
-                            onChange={(e) =>
-                              setMembers((list) => (e.target.checked ? [...list, p.id] : list.filter((id) => id !== p.id)))
-                            }
-                          />
-                          <span className="person-name">{p.name}</span>
-                        </label>
-                        <span className="person-meta">
-                          <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
-                          <span className="muted">{freeHours(p, slot)}</span>
-                          {viaSub.length > 0 && <span className="subgroup-tag">via {viaSub.join(', ')}</span>}
-                          {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            );
-          })}
-        </div>
-        {people.length === 0 ? (
-          <p className="empty">No one on the roster yet.</p>
-        ) : (
-          visible.length === 0 && <p className="empty">No one matches that filter.</p>
-        )}
-      </fieldset>
+      <RosterEditor
+        people={people}
+        members={members}
+        setMembers={setMembers}
+        inherited={inherited}
+        viaSub={(id) => (editingId ? memberSubTeams(id, editingId, teams).map((t) => t.name) : [])}
+        elsewhereOf={elsewhereOf}
+        slot={slot}
+        classes={classes}
+        size={size}
+        want={want}
+      />
       <fieldset className="field">
         <legend>Who can sign up?</legend>
         <label className="check">

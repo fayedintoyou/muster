@@ -90,6 +90,11 @@ const shot = async (page, name, fullPage = true) => {
   await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage });
   await typeCheck(page, name);
 };
+/** Adds someone to a team form's roster from the people to add. */
+const addPerson = async (form, name) => {
+  await form.locator(`.team-pool-list button[aria-label="add ${name}"]`).click();
+  await form.locator('.team-pick li', { hasText: name }).waitFor();
+};
 async function goTab(page, tab) {
   if (tab === 'mine' || tab === 'group' || tab === 'best') {
     const av = page.locator('#tab-availability');
@@ -674,8 +679,8 @@ try {
   await p1.click('.teams button:text("new team")');
   await p1.fill('.team-form input[id^="team-name"]', 'Thursday 10');
   await p1.click('.team-form .segmented[aria-label="Raid size"] button:text("10 players")');
-  for (const name of ['Bo', 'Cy', 'Dee']) await p1.locator('.team-pick li', { hasText: name }).locator('input').check();
-  assert.match(await p1.locator('.team-form legend', { hasText: 'Who’s on it?' }).innerText(), /3 of 10/, 'the picker counts toward the size');
+  for (const name of ['Bo', 'Cy', 'Dee']) await addPerson(p1.locator('.team-form'), name);
+  assert.match(await p1.locator('.team-form legend', { hasText: 'Who’s on it?' }).innerText(), /3 of 10/, 'the roster counts toward the size');
   await typeCheck(p1, 'team-form');
   await p1.click('.team-form button:text("make the team")');
   await p1.waitForSelector('.team h3:text("Thursday 10")');
@@ -691,14 +696,26 @@ try {
   await p1.fill('.team-form input[id^="team-name"]', 'Alt run');
   // The picker is in role columns, and people on another team stay out of the way until asked for.
   assert.deepEqual(await p1.$$eval('.team-pick-col', (els) => els.map((e) => e.getAttribute('aria-label'))), ['Tanks', 'Healers', 'DPS']);
-  assert.equal(await p1.locator('.team-pick li', { hasText: 'Bo' }).count(), 0, 'Bo, on Thursday 10, isn’t listed');
-  assert.equal(await p1.locator('.team-pick li', { hasText: 'Faye' }).count(), 1, 'Faye, on no team, is');
-  await p1.click('.team-form button:text-is("3 people on other teams")');
-  for (const name of ['Bo', 'Cy']) await p1.locator('.team-pick li', { hasText: name }).locator('input').check();
-  assert.match(await p1.locator('.team-pick li', { hasText: 'Bo' }).innerText(), /on Thursday 10/, 'the picker shows who is already on a team');
-  await p1.click('.team-form button:text-is("1 person on other teams")');
-  assert.equal(await p1.locator('.team-pick li', { hasText: 'Bo' }).count(), 1, 'someone picked stays listed');
-  assert.equal(await p1.locator('.team-pick li', { hasText: 'Dee' }).count(), 0);
+  const altForm = p1.locator('.team-form');
+  assert.equal(await altForm.locator('.team-pool-list li', { hasText: 'Bo' }).count(), 0, 'Bo, on Thursday 10, isn’t among the people to add');
+  assert.equal(await altForm.locator('.team-pool-list li', { hasText: 'Faye' }).count(), 1, 'Faye, on no team, is');
+  assert.equal(await altForm.locator('.team-pick li').count(), 0, 'and no one is on the roster yet');
+  await p1.click('.team-form button:text-is("include other teams (3)")');
+  assert.match(await altForm.locator('.team-pool-list li', { hasText: 'Bo' }).innerText(), /on Thursday 10/, 'the pool shows who is already on a team');
+  for (const name of ['Bo', 'Cy']) await addPerson(altForm, name);
+  // By keyboard: Enter on a row adds the person, and focus carries on to the next row.
+  await altForm.locator('.team-pool-list button[aria-label="add Dee"]').focus();
+  await p1.keyboard.press('Enter');
+  await altForm.locator('.team-pick li', { hasText: 'Dee' }).waitFor();
+  assert.match(await p1.evaluate(() => document.activeElement.getAttribute('aria-label') ?? ''), /^add /, 'focus moves to the next person to add');
+  assert.equal(await altForm.locator('.team-pick-col li', { hasText: 'Bo' }).count(), 1, 'Bo is on the roster, in one role’s column');
+  assert.equal(await altForm.locator('.team-pool-list li', { hasText: 'Bo' }).count(), 0, 'someone added leaves the pool');
+  await altForm.locator('.team-pick li', { hasText: 'Dee' }).locator('button.pick-remove').click();
+  await altForm.locator('.team-pool-list li', { hasText: 'Dee' }).waitFor();
+  assert.equal(await altForm.locator('.team-pick li', { hasText: 'Dee' }).count(), 0, 'and someone removed goes back to the pool');
+  await p1.click('.team-form button:text-is("include other teams (1)")');
+  assert.equal(await altForm.locator('.team-pick li', { hasText: 'Bo' }).count(), 1, 'someone added stays on the roster');
+  assert.equal(await altForm.locator('.team-pool-list li', { hasText: 'Dee' }).count(), 0);
   await shot(p1, '06c-team-form-roles-phone');
   await p1.click('.team-form button:text("make the team")');
   const alt = p1.locator('.team[aria-label="Alt run"]');
@@ -723,14 +740,14 @@ try {
   await p1.click('.teams button:text("new team")');
   await p1.fill('.team-form input[id^="team-name"]', 'Hyjal 20');
   await p1.click('.team-form .segmented[aria-label="Raid size"] button:text("20 players")');
-  await p1.locator('.team-pick li', { hasText: 'Faye' }).locator('input').check();
+  await addPerson(p1.locator('.team-form'), 'Faye');
   await p1.click('.team-form button:text("make the team")');
   const hyjal = p1.locator('.team[aria-label="Hyjal 20"]');
   await hyjal.waitFor();
   await hyjal.locator('button:text("+ sub-group")').click();
   await hyjal.locator('.team-form input[id^="team-name"]').fill('Murky 10');
   await hyjal.locator('.team-form .team-pick-others').click();
-  for (const name of ['Bo', 'Cy']) await hyjal.locator('.team-form .team-pick li', { hasText: name }).locator('input').check();
+  for (const name of ['Bo', 'Cy']) await addPerson(hyjal.locator('.team-form'), name);
   await hyjal.locator('.team-form button:text("add sub-group")').click();
   await hyjal.locator('.team-subgroups .team[aria-label="Murky 10"]').waitFor();
   assert.match(await hyjal.locator('> .team-glance .team-size').innerText(), /3 of 20.*1 sub-group/, 'parent rolls up sub-group + direct members');
@@ -2260,6 +2277,52 @@ try {
     assert.equal(await tanks.locator('.team-role-count').evaluate((e) => getComputedStyle(e).color), lamp, 'in the lamp’s colour');
     assert.notEqual(await ember.locator('.team-role-col[data-role="healer"] .team-role-count').evaluate((e) => getComputedStyle(e).color), lamp);
     await shot(p1, '15c-teams-phone');
+    // The team form with a guild-sized roster: who is on Ember, and the people who could be added.
+    await ember.locator('.team-actions button:text-is("edit team")').click();
+    await p1.locator('.team-pool-list li').nth(8).waitFor();
+    await shot(p1, '15d-team-form-phone');
+    await p1.click('.team-form button:text-is("cancel")');
+    await goTab(bigDesk, 'teams');
+    const emberDesk = bigDesk.locator('.team[aria-label="Ember"]');
+    await emberDesk.locator('.team-actions button:text-is("edit team")').click();
+    const emberForm = emberDesk.locator('.team-form');
+    await emberForm.locator('.team-pool-list li').nth(8).waitFor();
+    await shot(bigDesk, '15d-team-form-desk');
+    // A mouse drags someone from the people to add onto the roster, and back; the roster's column for their
+    // role is marked while they are held, and they are there the moment they are let go.
+    const first = emberForm.locator('.team-pool-list button').first();
+    const who = (await first.getAttribute('aria-label')).replace('add ', '');
+    const onRoster = emberForm.locator('.team-pick li', { hasText: who });
+    assert.equal(await onRoster.count(), 0);
+    const at = async (loc) => {
+      const b = await loc.boundingBox();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    };
+    await emberForm.locator('.team-pick-grid').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+    const grab = await at(first);
+    await bigDesk.mouse.move(grab.x, grab.y);
+    await bigDesk.mouse.down();
+    const rosterAt = await at(emberForm.locator('.team-pick-roles'));
+    await bigDesk.mouse.move(rosterAt.x, rosterAt.y, { steps: 6 });
+    await emberForm.locator('.team-pick-col[data-landing="true"]').waitFor();
+    assert.equal(await emberForm.locator('.team-pick-col[data-landing="true"]').count(), 1, 'one column is marked as where they land');
+    await bigDesk.mouse.up();
+    await onRoster.waitFor();
+    assert.equal(await emberForm.locator('.team-pick-col[data-landing="true"]').count(), 0, 'the mark goes when the drag ends');
+    assert.equal(await emberForm.locator('.team-pool-list li', { hasText: who }).count(), 0, 'they leave the pool');
+    const home = await onRoster.locator('xpath=ancestor::section[contains(@class,"team-pick-col")]').getAttribute('data-role');
+    assert.equal(await emberForm.locator('.team-pick-col[data-role="' + home + '"] li', { hasText: who }).count(), 1, 'in their own role’s column');
+    await emberForm.locator('.team-pick-grid').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+    const held = await at(onRoster);
+    await bigDesk.mouse.move(held.x, held.y);
+    await bigDesk.mouse.down();
+    const poolAt = await at(emberForm.locator('.team-pool-list'));
+    await bigDesk.mouse.move(poolAt.x, poolAt.y, { steps: 6 });
+    await emberForm.locator('.team-pool[data-landing="true"]').waitFor();
+    await bigDesk.mouse.up();
+    await emberForm.locator('.team-pool-list li', { hasText: who }).waitFor();
+    assert.equal(await onRoster.count(), 0, 'and back in the pool');
+    await emberForm.locator('button:text-is("cancel")').click();
     await ember.locator('.team-actions button:text-is("recruiting")').click();
     const recruiting = ember.locator('.recruit-form');
     await recruiting.locator('[role=radio]:text-is("substitutes welcome")').click();

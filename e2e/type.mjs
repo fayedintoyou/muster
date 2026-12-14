@@ -240,7 +240,7 @@ function inPage() {
   if (innerWidth <= 390) {
     // A raid's title opens its card too: the title block where it is one, its name where the block is unboxed.
     const titles = [...document.querySelectorAll('.raid-title')].map((t) => (t.getBoundingClientRect().height ? t : t.querySelector('h3')));
-    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle, .tabs button, .avail-switch button'), ...titles]) {
+    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle, .tabs button, .avail-switch button, .team-pick-roles button, .team-pool button'), ...titles]) {
       const r = el.getBoundingClientRect();
       if (shown(el) && r.height && r.height < 43.95) add('tap', el, el.textContent || el.tagName, `${r.height.toFixed(1)}px tall`);
     }
