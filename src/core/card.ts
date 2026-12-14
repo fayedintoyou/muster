@@ -26,6 +26,8 @@ export interface DiscordMessage {
 /** Ephemeral: only the person who pressed sees the reply. */
 export const EPHEMERAL = 64;
 
+export const RAIDER_WELCOME = 'Everything you need works directly in Discord. No external website, downloads or separate account required.';
+
 const BUTTON = 2;
 const SELECT = 3;
 const ROW = 1;

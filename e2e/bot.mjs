@@ -2069,6 +2069,10 @@ try {
     await settings(lamp, { boards: [lamp.channel] });
     const board = await firstBoard(lamp.channel, mark);
     assert.equal(titleOf(board), 'Lamplight board · schedule', 'the main channel’s board is named for the poll');
+    assert.match(board.body.embeds[0].description, /Everything you need works directly in Discord/);
+    const boardActions = board.body.components.at(-1).components;
+    assert.deepEqual(boardActions.map(b => b.label), ['Raider menu', 'Getting started', 'Open website (optional)']);
+    assert.equal(boardActions[2].url, `${BASE}/e/${lamp.id}`);
     assert.deepEqual(board.body.allowed_mentions, { parse: [] }, 'the board mentions no one');
     assert.equal(board.body.content, undefined, 'and carries no text to ping from');
     assert.match(boardText(board), /Ember Hall/);

@@ -1,7 +1,7 @@
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
 import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, playing, roster } from './signup';
-import { type DiscordMessage, type EmojiMap, EPHEMERAL, type Press, classIcon, plain, roleIcon } from './card';
+import { type DiscordMessage, type EmojiMap, EPHEMERAL, RAIDER_WELCOME, type Press, classIcon, plain, roleIcon } from './card';
 import { SNOWFLAKE } from './bot';
 import { classLabel } from './classes';
 import { formatRange } from './format';
@@ -336,14 +336,14 @@ export interface BoardInput {
 
 /**
  * The channel's one board message. Mentions nobody, whatever it contains. Days are fields; the menus list
- * every night that's on, in order, 25 to a menu, up to four menus, with the Raider menu last.
+ * every night that's on, in order, 25 to a menu, up to four menus, with the shared controls on the last row.
  */
 export function board(input: BoardInput): DiscordMessage {
   const { tz, realm, now } = input;
   const days = boardDays(input.entries, tz, now, input.days ?? BOARD_DAYS);
   // Discord caps a whole embed at 6000 characters: days fill in order, and whatever doesn't fit is counted.
   const title = clip(plain(input.title ?? 'Raids and events'), 256);
-  let budget = LIMITS.embed - title.length - 40;
+  let budget = LIMITS.embed - title.length - RAIDER_WELCOME.length - 40;
   let hidden = 0;
   const fields: { name: string; value: string }[] = [];
   for (const d of days) {
@@ -396,9 +396,10 @@ export function board(input: BoardInput): DiscordMessage {
     components: [
       { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
       { type: BUTTON, style: STYLE.secondary, label: 'Getting started', custom_id: 'raider-help' },
+      { type: BUTTON, style: STYLE.link, label: 'Open website (optional)', url: input.url },
     ],
   });
-  const description = days.length
+  const summary = days.length
     ? unlisted > 0
       ? `${unlisted} more on muster.`
       : undefined
@@ -408,7 +409,7 @@ export function board(input: BoardInput): DiscordMessage {
       {
         title,
         color: LAMP,
-        ...(description ? { description } : {}),
+        description: summary ? `${RAIDER_WELCOME}\n\n${summary}` : RAIDER_WELCOME,
         fields,
         timestamp: new Date(now).toISOString(),
       },
