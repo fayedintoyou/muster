@@ -567,7 +567,9 @@ export function eventPanel(input: PanelInput): DiscordMessage {
   const fields: { name: string; inline?: boolean; text?: string; lines?: string[] }[] = [];
   const mine = standing(input);
   const own = viewer ? signups[viewer] : undefined;
-  fields.push({ name: 'Your answer', text: STANDING_TEXT[mine] + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
+  // Late is an answer of its own: the sentence says so, as the pressed button does.
+  const late = own?.status === 'late' && (mine === 'seated' || mine === 'standby') ? `You’re coming${own.late ? ` ${own.late}m late` : ' late'}, ${mine === 'seated' ? 'with a seat' : 'on standby'}.` : null;
+  fields.push({ name: 'Your answer', text: (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
 
   if (entry.selection === 'open') {
     const r = roster(people, event, input.raid, input.team, poll);
