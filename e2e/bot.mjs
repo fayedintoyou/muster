@@ -241,8 +241,12 @@ const stopWorker = () => {
   }
 };
 process.on('SIGTERM', () => (stopWorker(), rmSync(store, { recursive: true, force: true }), process.exit(1)));
-// The parts of a run each start a Worker at the same moment, and two can be handed the same port for wrangler's own
-// sockets: that one says so at once, and starts again on others.
+// The parts of a run each start a Worker at the same moment, and so can another checkout's suite on this machine. Of
+// everything wrangler listens on, only two sockets have a port of ours to choose: the Worker's, taken from the OS just
+// before it starts, and the inspector's, which is 9229 unless told otherwise (then the next free one it finds, which two
+// starting together both find: "Address already in use (socket "direct:1:default")"). Nothing here uses the inspector,
+// so it is given port 0 and the OS picks one when workerd binds it. A port handed out and then taken before wrangler
+// binds it still says so at once, and starts again on others.
 for (let attempt = 1; ; attempt++) {
   const port = await freePort();
   BASE = `http://127.0.0.1:${port}`;
@@ -259,7 +263,7 @@ for (let attempt = 1; ; attempt++) {
   logs = '';
   server = spawn(
     'npx',
-    ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
+    ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
   );
   const started = await new Promise((resolve) => {
