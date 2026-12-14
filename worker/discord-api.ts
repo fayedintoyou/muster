@@ -148,6 +148,33 @@ const send = {
 };
 
 /**
+ * A further message after replying to an interaction, through the interaction's own token: no bot token, and
+ * good for fifteen minutes. Unlike an edit it pings whoever `mention` lists (and only them). Failing to send
+ * it is not an error for the reply that came first, so it never throws.
+ */
+export async function followUp(
+  env: Env,
+  interaction: { application_id?: string; token?: string },
+  content: string,
+  mention: string[],
+  meter?: Meter,
+): Promise<void> {
+  if (!interaction.application_id || !interaction.token) return;
+  if (meter) meter.n++;
+  const url = new URL(`/api/v10/webhooks/${interaction.application_id}/${interaction.token}`, env.DISCORD_ORIGIN);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': 'DiscordBot (https://muster.fayelore.com, 1)' },
+      body: JSON.stringify({ content, allowed_mentions: { parse: [], users: mention } }),
+    });
+    void response.body?.cancel();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+/**
  * Reads, and the custom emojis. Nothing here writes to a channel: the bot posts, edits, removes, pins and
  * messages only through `Calls`, which an alarm builds from its meter.
  */

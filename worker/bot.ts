@@ -4,6 +4,8 @@ import { botReady, discord } from './discord-api';
 import { RAIDER_WELCOME, parseCustomId, parseOnboardId } from '../src/core/card';
 import { parseBoardOpenId, parseBoardSelectId, parseEntryValue, parsePanelId } from '../src/core/discordBoard';
 import type { PressReply } from './poll-object';
+import { craft } from './crafting/handlers';
+import type { Interaction as CraftInteraction } from './crafting/discord';
 
 // Discord sends slash commands and button presses here as web requests (POST /discord/interactions), so no
 // bot program has to keep running. Each request is signed with the app's Ed25519 key, checked against the
@@ -12,6 +14,7 @@ import type { PressReply } from './poll-object';
 const PING = 1;
 const COMMAND = 2;
 const COMPONENT = 3;
+const AUTOCOMPLETE = 4;
 const MODAL_SUBMIT = 5;
 const PONG = 1;
 const REPLY = 4;
@@ -91,11 +94,11 @@ function boardChoice(id: string, values: string[] | undefined): { channel: strin
   return parseBoardOpenId(id);
 }
 
-function origin(env: Env, url: URL): string {
+export function origin(env: Env, url: URL): string {
   return env.SITE_ORIGIN ?? url.origin;
 }
 
-export async function interactions(request: Request, env: Env, url: URL): Promise<Response> {
+export async function interactions(request: Request, env: Env, url: URL, ctx: Pick<ExecutionContext, 'waitUntil'>): Promise<Response> {
   if (request.method !== 'POST') return error(405, 'Method not allowed.');
   const body = await request.text();
   if (!(await verified(env, request, body))) return new Response('Bad signature.', { status: 401 });
@@ -106,6 +109,17 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
     return error(400, 'Expected JSON.');
   }
   if (i.type === PING) return json({ type: PONG });
+
+  // Crafting's: the `/craft` command, its autocomplete, and any button or form whose id starts with `craft:`.
+  // Nothing of muster's own starts that way, and no id carries a server's id: the object is chosen by the
+  // interaction's own `guild_id`.
+  const own = i.data?.custom_id ?? '';
+  if (
+    ((i.type === COMMAND || i.type === AUTOCOMPLETE) && i.data?.name === 'craft') ||
+    ((i.type === COMPONENT || i.type === MODAL_SUBMIT) && own.startsWith('craft:') && own.length <= MAX_ID)
+  ) {
+    return json(await craft(env, i as unknown as CraftInteraction, origin(env, url), (work) => ctx.waitUntil(work)));
+  }
   const actor = actorOf(i);
   if (!actor) return say('Something went wrong. Try again.');
   const user = actor.id;

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "dev": "vite build && wrangler dev",
@@ -12,9 +12,12 @@
     "pretypecheck": "wrangler types worker/worker-configuration.d.ts >/dev/null",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
-    "test:e2e": "vite build && node e2e/run.mjs && node e2e/bot.mjs",
+    "test:e2e": "vite build && node e2e/run.mjs && node e2e/together.mjs bot.mjs craft.mjs",
     "types": "wrangler types worker/worker-configuration.d.ts",
     "art": "node scripts/art.mjs",
+    "craft:recipes": "node scripts/crafting/recipes.mjs",
+    "craft:wowhead": "node scripts/crafting/wowhead.mjs",
+    "craft:audit": "node scripts/crafting/audit.mjs",
     "deploy": "vite build && wrangler deploy",
     "deploy:preview": "vite build && wrangler deploy --env preview"
   },

@@ -1,0 +1,102 @@
+import { json } from '../http';
+import { origin } from '../bot';
+
+// The addresses crafting adds to the Worker (worker/index.ts hands them over):
+//   /craft/<server>/<key>            the guild's crafting page, made by `/craft page`; its key keeps it unlisted
+//   /api/craft/g/<server>/<key>      that page's data
+//   /craft/edit/<server>/<token>     one character's private checklist, made by `/craft recipe edit`
+//   /api/craft/e/<server>/<token>    its data, read and saved as the person who asked, until the link expires
+// The checklist's token stands in for a person, so it is treated like a password: nothing keeps the page or its
+// answers, nothing indexes them, and the page sends no referrer.
+
+const GUILD_ID = /^\d{5,25}$/;
+const MAX_BODY = 64 * 1024;
+const PAGE_KEY = /^[a-z0-9]{12}$/;
+const EDIT_TOKEN = /^[a-z0-9]{24}$/;
+
+async function guildFor(env: Env, id: string | undefined, key: string | undefined) {
+  if (!GUILD_ID.test(id ?? '') || !PAGE_KEY.test(key ?? '')) return undefined;
+  const g = env.CRAFTING.getByName(id!);
+  return (await g.checkPageKey(key!)) ? g : undefined;
+}
+
+/** /api/craft/…: the page's roster, and a checklist's view and saves. */
+export async function craftApi(request: Request, env: Env, url: URL): Promise<Response> {
+  const [, , , kind, id, key] = url.pathname.split('/'); // '', 'api', 'craft', …
+  if (kind === 'g' && request.method === 'GET') {
+    const g = await guildFor(env, id, key);
+    return g ? json(await g.roster()) : json({ error: 'This page doesn’t exist.' }, 404);
+  }
+  if (kind !== 'e') return json({ error: 'Not found.' }, 404);
+  if (!GUILD_ID.test(id ?? '') || !EDIT_TOKEN.test(key ?? '')) return json({ error: 'expired' }, 404);
+  const g = env.CRAFTING.getByName(id);
+  if (request.method === 'GET') {
+    const view = await g.editView(key);
+    return view ? json(view) : json({ error: 'expired' }, 404);
+  }
+  if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+  // The most a save can carry (3,000 ids each way) is well under this; nothing larger is read or parsed.
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return json({ error: 'That request is too large.' }, 413);
+  const text = await request.text();
+  if (text.length > MAX_BODY) return json({ error: 'That request is too large.' }, 413);
+  let body: { add?: unknown; remove?: unknown } | null = null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') body = parsed;
+  } catch {
+    body = null;
+  }
+  const ids = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)).slice(0, 3000) : []);
+  if (!body) return json({ error: 'Bad request.' }, 400);
+  const result = await g.editSave(key, ids(body.add), ids(body.remove));
+  if (!result.ok) return json({ error: result.error }, result.error === 'expired' ? 404 : 403);
+  return json({ ...result, view: await g.editView(key) });
+}
+
+function escapeAttr(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * /craft/…: the app's own page. A checklist link gets only the headers; a guild's page also gets its name and
+ * counts in every tag a link preview reads, so it unfurls as itself and not with a hub's title or picture.
+ */
+export async function craftPage(request: Request, env: Env, url: URL): Promise<Response> {
+  const parts = url.pathname.split('/').slice(2);
+  const edit = parts[0] === 'edit';
+  if ((edit && parts.length !== 3) || (!edit && parts.length !== 2)) return env.ASSETS.fetch(request);
+  const shell = await env.ASSETS.fetch(new Request(new URL('/', url), request));
+  const headers = new Headers(shell.headers);
+  headers.set('cache-control', 'no-store');
+  headers.set('x-robots-tag', 'noindex');
+  if (edit) {
+    // A private link: never indexed or kept by a cache.
+    headers.set('referrer-policy', 'no-referrer');
+    return new Response(shell.body, { status: shell.status, headers });
+  }
+  const g = await guildFor(env, parts[0], parts[1]);
+  if (!g) return new Response(shell.body, { status: 404, headers });
+  const roster = await g.roster();
+  const title = roster.guildName || 'Guild crafters';
+  const people = roster.characters.length;
+  const description = `${people} character${people === 1 ? '' : 's'} logged. Who can craft what, and which recipes nobody has yet.`;
+  const site = origin(env, url);
+  const address = `${site}${url.pathname}`;
+  const picture = `${site}/og.png?v=2`;
+  const setContent = (value: string) => ({
+    element(el: Element) {
+      el.setAttribute('content', escapeAttr(value));
+    },
+  });
+  return new HTMLRewriter()
+    .on('title', { element: (el) => void el.setInnerContent(`${title} · muster`) })
+    .on('meta[name="description"]', setContent(description))
+    .on('meta[property="og:title"]', setContent(title))
+    .on('meta[property="og:description"]', setContent(description))
+    .on('meta[property="og:url"]', setContent(address))
+    .on('meta[property="og:image"]', setContent(picture))
+    .on('meta[name="twitter:title"]', setContent(title))
+    .on('meta[name="twitter:description"]', setContent(description))
+    .on('meta[name="twitter:image"]', setContent(picture))
+    .transform(new Response(shell.body, { status: 200, headers }));
+}

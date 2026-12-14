@@ -27,4 +27,24 @@
   recessed track (`.segmented`); links and quiet actions (`a`, `.text-button`) are underlined words with
   no frame. A choice repeated on every row of a list is `.toggle.quiet`: muted words whose frame shows on
   hover, focus and when on. No cards inside cards: nest with a rule or an open column.
+- Crafting (`/craft`, from anvil) lives in `src/core/crafting/` (same rule as `src/core/`), `worker/crafting/` and
+  `scripts/crafting/`. `CraftingObject` is named by the Discord server's id and holds that server's characters,
+  recipes and board; its tables and stored ids are anvil's, so add tables rather than altering them. Every Discord
+  call it makes is a `Calls` from `Wire.under`, and its alarm takes only as many due items as its meter has room
+  for, marking each done after Discord answers. A button or form id starts with `craft:` and carries no server id.
+- A recipe's id is the crafting spell's id, and logged recipes are stored by it. Don't renumber, and keep
+  `scripts/crafting/recipes.mjs` producing spell ids. Profession ids (`firstaid`, …) are stored too.
+- `src/core/crafting/recipes.json`, `crafting.json` and `wowhead.json` are generated: change
+  `scripts/crafting/recipes.mjs` and run `npm run craft:recipes`, then `npm run craft:wowhead` (item names and
+  cooldown lengths from Wowhead's Forever tooltips), never edit them by hand. Moving the pinned commits there is
+  how the list gets updated for a new game patch. `npm run craft:audit` checks the list.
+- Only `trainer` recipes are assumed known from a skill level. A specialty's recipes (Elemental Leatherworking,
+  Gnomish Engineering…) are `specialty` even when a trainer teaches them, since muster doesn't know who took
+  which; `SPECIALTY_TRAINERS` in `scripts/crafting/sources.mjs` names those trainers. When unsure how a recipe is
+  learned, leave it not `trainer`: then it must be logged, which is better than claiming someone can make it.
+- `/craft recipe edit` links (`/craft/edit/<server>/<token>`) act as the person who asked, for two hours. Treat the
+  token like a password: no-store, noindex, no referrer, and every save goes through the same ownership checks.
+- `worker/crafting/commands.ts` is loaded by plain Node (`scripts/discord-setup.mjs --craft <server id>`), so it
+  imports only `src/core/crafting/types.ts` and `raids.ts`, with `.ts` extensions. Nothing registers `/craft` for
+  every server: that flag adds it to one.
 - Dependencies earn their way in; add one only when a change needs it.

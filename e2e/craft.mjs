@@ -1,0 +1,851 @@
+// End-to-end run of the crafting side of the Discord bot (`/craft`, the board, its messages, the checklist and
+// guild routes) against `wrangler dev`: ported from anvil's e2e/run.mjs. Discord is played by this script. It
+// signs interactions with its own key, as Discord does, for three people in one server, and a small server plays
+// Discord's REST API, recording what the bot posts, edits and sends. A hub made through muster's own API stands in
+// for the one /craft raid counts heads from. The pages themselves (the guild page and the checklist in Chrome,
+// at phone and desktop sizes, with shots in e2e/shots/) are slice 2: search for "Slice 2" below for where they go.
+//
+// Two Workers start together: the first on real time, the second where a day is 86 ms (CRAFT_TIME_SCALE), for what
+// takes time in Discord: a cooldown coming ready, a month-old entry, the digest. Needs a built UI (npm run build).
+
+import { spawn } from 'node:child_process';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { createServer } from 'node:http';
+import { createServer as createPortProbe } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { COMMAND, HELP_TOPICS } from '../worker/crafting/commands.ts';
+
+const POLL_RAID = 'raid';
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const PUBLIC_HEX = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+
+const CHANNEL = '700000000000000001';
+const LOCKED = '700000000000000002'; // a channel muster hasn't been let into
+const HUB_GUILD = '900000000000000050'; // the server a hub is connected in, for /craft raid with nothing named
+const HUB_CHANNEL = '900000000000000051';
+
+// Dates in the realm's time, as the bot's own run makes them: a hub's raid is tomorrow night.
+const TZ = 'America/Chicago';
+const local = (instant) => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' })
+      .formatToParts(instant)
+      .map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+};
+const days = [0, 1, 2].map((d) => local(Date.now() + d * 86_400_000));
+const tomorrow = days[1];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** How long a Worker waits after a change before editing the board (CRAFT_BOARD_DELAY_MS), and before trying a refused call again. */
+const BOARD_DELAY = 300;
+/** A wait to see that nothing more happens: two of those, which is as long as the Worker's own pacing, not a fixed few seconds. */
+const quiet = () => sleep(2 * BOARD_DELAY);
+/** Waits for a state, not for a time. */
+async function waitUntil(test, what, timeout = 30_000) {
+  for (let waited = 0; waited < timeout; waited += 50) {
+    if (test()) return;
+    await sleep(50);
+  }
+  assert.fail(`timed out waiting: ${what}`);
+}
+
+/** Discord's REST API, as far as the bot uses it: records each call, and answers as Discord would. */
+async function fakeDiscord() {
+  const calls = [];
+  const nonces = new Map(); // a second post with the same nonce, enforce_nonce set, is answered with the first message, as Discord does
+  let posted = 0;
+  const state = { calls, down: false };
+  const http = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const path = req.url.replace(/^\/api\/v10/, '');
+    const call = { method: req.method, path, auth: req.headers.authorization, body: text ? JSON.parse(text) : undefined, run: req.headers['x-muster-run'], status: 0 };
+    calls.push(call);
+    const send = (status, body) => {
+      call.status = status;
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(body === undefined ? undefined : JSON.stringify(body));
+    };
+    // What /muster connect asks about.
+    if (req.method === 'GET' && path === `/guilds/${HUB_GUILD}`) return send(200, { id: HUB_GUILD, name: 'Hub guild' });
+    if (req.method === 'GET' && path === `/channels/${HUB_CHANNEL}`) return send(200, { id: HUB_CHANNEL, name: 'hub-raids', guild_id: HUB_GUILD });
+    if (path.startsWith(`/channels/${LOCKED}/`)) return send(403, { code: 50013, message: 'Missing Permissions' });
+    if (path === '/users/@me/channels') return state.down ? send(503, { message: 'Down' }) : send(200, { id: `dm-${call.body.recipient_id}` });
+    if (req.method === 'POST' && /^\/channels\/[\w-]+\/messages$/.test(path)) {
+      const key = call.body?.nonce && call.body.enforce_nonce ? `${path}:${call.body.nonce}` : null;
+      if (key && nonces.has(key)) return send(200, { id: nonces.get(key) });
+      if (state.down) return send(503, { message: 'Down' });
+      const id = `80000000000000000${++posted}`;
+      if (key) nonces.set(key, id);
+      return send(200, { id });
+    }
+    if (req.method === 'POST') return send(200, {});
+    if (req.method === 'DELETE') return send(204);
+    return send(200, {});
+  });
+  // Longer than any gap between calls: otherwise a connection the Worker reuses can be closed under it, and
+  // that call fails for reasons that aren't the bot's.
+  http.keepAliveTimeout = 120_000;
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  return {
+    ...state,
+    get down() {
+      return state.down;
+    },
+    set down(value) {
+      state.down = value;
+    },
+    url: `http://127.0.0.1:${http.address().port}`,
+    close: () => http.close(),
+    /** The first call so far, or soon, that matches. */
+    async waitFor(match, what, timeout = 20_000) {
+      for (let waited = 0; waited < timeout; waited += 50) {
+        const call = calls.find(match);
+        if (call) return call;
+        await sleep(50);
+      }
+      const recent = calls.slice(-12).map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body ?? '').slice(0, 90)}`);
+      assert.fail(`Discord never got ${what}. Its last calls:\n${recent.join('\n')}`);
+    },
+  };
+}
+
+/** A port nothing is listening on. */
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createPortProbe();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+
+/**
+ * A fresh `wrangler dev` on its own store, with this run's key and stand-in Discord, plus `vars`. Like bot.mjs, it
+ * takes its port from the OS just before it starts and gives the inspector port 0, so Workers starting together
+ * (here, and the other parts of `npm run test:e2e`) don't meet on one; if one is taken first it starts again.
+ */
+async function startWrangler(discord, vars = []) {
+  const store = mkdtempSync(join(tmpdir(), 'muster-craft-e2e-'));
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort();
+    const all = [
+      `DISCORD_PUBLIC_KEY:${PUBLIC_HEX}`,
+      `DISCORD_ORIGIN:${discord.url}`,
+      'DISCORD_BOT_TOKEN:test-token',
+      `SITE_ORIGIN:http://127.0.0.1:${port}`,
+      `CRAFT_BOARD_DELAY_MS:${BOARD_DELAY}`,
+      ...vars,
+    ];
+    const proc = spawn(
+      'npx',
+      ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...all.flatMap((v) => ['--var', v])],
+      {
+        env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // Its own process group, so stopping it stops wrangler and workerd under npx too.
+        detached: true,
+      },
+    );
+    // Kept for when something fails: what the Worker logged.
+    const log = [];
+    const keep = (d) => log.push(...String(d).split('\n').filter(Boolean)) && log.splice(0, Math.max(0, log.length - 80));
+    proc.stdout.on('data', keep);
+    proc.stderr.on('data', keep);
+    const stop = () => {
+      try {
+        process.kill(-proc.pid, 'SIGTERM');
+      } catch {
+        proc.kill('SIGTERM');
+      }
+    };
+    const started = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('did not start in 60 seconds'), 60_000);
+      const onData = (d) => {
+        if (String(d).includes('Ready on')) resolve('');
+        else if (/Address already in use/.test(log.join('\n'))) resolve('address already in use');
+        else return;
+        clearTimeout(timer);
+      };
+      proc.stdout.on('data', onData);
+      proc.stderr.on('data', onData);
+    });
+    if (!started) {
+      return {
+        base: `http://127.0.0.1:${port}`,
+        log,
+        stop() {
+          stop();
+          proc.stdout.destroy();
+          proc.stderr.destroy();
+          proc.unref();
+          rmSync(store, { recursive: true, force: true });
+        },
+      };
+    }
+    stop();
+    if (attempt === 4 || started !== 'address already in use') throw new Error(`wrangler dev ${started}\n${log.slice(-40).join('\n')}`);
+  }
+}
+
+const discord = await fakeDiscord();
+const servers = await Promise.all([startWrangler(discord), startWrangler(discord, ['CRAFT_TIME_SCALE:0.000001'])]);
+let BASE = servers[0].base;
+process.on('SIGTERM', () => (servers.forEach((s) => s.stop()), process.exit(1)));
+
+const api = async (method, path, body, headers = {}) => {
+  const r = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${text}`);
+  return text ? JSON.parse(text) : undefined;
+};
+
+// ---------- Discord, played by this script ----------
+
+const GUILD = '900000000000000001';
+const MANAGE_GUILD = String(1 << 5);
+const people = {
+  faye: { id: '100000000000000001', name: 'Faye', permissions: '0' },
+  brakka: { id: '100000000000000002', name: 'Brakka’s player', permissions: '0' },
+  officer: { id: '100000000000000003', name: 'Officer', permissions: MANAGE_GUILD },
+};
+
+async function post(body, { signature } = {}) {
+  const text = JSON.stringify(body);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const sig = signature ?? sign(null, Buffer.from(timestamp + text), privateKey).toString('hex');
+  return fetch(`${BASE}/discord/interactions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-signature-ed25519': sig, 'x-signature-timestamp': timestamp },
+    body: text,
+  });
+}
+
+function interaction(who, type, name, options, channel = CHANNEL, guild = GUILD) {
+  const p = people[who];
+  return {
+    type,
+    application_id: 'app-1',
+    token: `token-${type}-${Date.now()}`,
+    guild_id: guild,
+    channel_id: channel,
+    member: { nick: p.name, permissions: p.permissions, user: { id: p.id, username: p.name.toLowerCase() } },
+    data: { name, options },
+  };
+}
+
+const opts = (values) =>
+  Object.entries(values).map(([name, value]) => ({ name, type: { number: 4, boolean: 5 }[typeof value] ?? 3, value }));
+
+/** `/craft prof set …`, as Discord nests it: one command, a group for those with subcommands of their own. */
+const GROUPS = new Set(['prof', 'recipe', 'bounty', 'cooldown']);
+const craft = (name, sub, list) => [{ type: GROUPS.has(name) ? 2 : 1, name, options: GROUPS.has(name) ? [{ type: 1, name: sub, options: list }] : list }];
+const asCraft = (who, type, name, sub, list, channel, guild) => interaction(who, type, 'craft', craft(name, sub, list), channel, guild);
+
+/** A slash command: `/craft prof set …` is run('faye', 'prof', 'set', {…}). */
+async function run(who, name, sub, values = {}, { channel, guild } = {}) {
+  const response = await post(asCraft(who, 2, name, sub, opts(values), channel, guild));
+  assert.equal(response.status, 200, `/craft ${name} ${sub ?? ''} answered ${response.status}`);
+  const body = await response.json();
+  assert.equal(body.type, 4, `/craft ${name} ${sub ?? ''} answered with a message`);
+  return { text: body.data.content, ephemeral: body.data.flags === 64, data: body.data };
+}
+
+/** /craft prof give: Discord sends the picked person's id, with their account and server membership under
+ *  `resolved` (no membership when they aren't in the server). */
+async function give(who, character, to, { member = true, bot = false } = {}) {
+  const p = people[to] ?? { id: '100000000000000099', name: 'Stranger' };
+  const i = asCraft(who, 2, 'prof', 'give', [...opts({ character }), { name: 'to', type: 6, value: p.id }]);
+  i.data.resolved = {
+    users: { [p.id]: { id: p.id, username: p.name.toLowerCase(), ...(bot ? { bot: true } : {}) } },
+    ...(member ? { members: { [p.id]: { nick: p.name } } } : {}),
+  };
+  const body = await (await post(i)).json();
+  assert.equal(body.type, 4);
+  return { text: body.data.content, data: body.data };
+}
+
+/** Pressing a button on a message: the answer either rewrites that message (7) or is a private reply. */
+async function press(who, customId) {
+  const i = interaction(who, 3);
+  i.data = { custom_id: customId, component_type: 2 };
+  const body = await (await post(i)).json();
+  return { updated: body.type === 7, text: body.data.content, buttons: (body.data.components?.[0]?.components ?? []).map((c) => c.custom_id), data: body.data };
+}
+
+/** A command answered with a pop-up rather than a message (/craft recipe add with no recipe). */
+async function openModal(who, name, sub, values = {}) {
+  const body = await (await post(asCraft(who, 2, name, sub, opts(values)))).json();
+  assert.equal(body.type, 9, `/craft ${name} ${sub ?? ''} opens a pop-up`);
+  return body.data;
+}
+
+/** Sending the pop-up's text box back, as Discord does when someone presses Submit. */
+async function submitModal(who, customId, text) {
+  const i = interaction(who, 5);
+  i.data = { custom_id: customId, components: [{ type: 1, components: [{ type: 4, custom_id: 'text', value: text }] }] };
+  const body = await (await post(i)).json();
+  assert.ok(body.type === 4 || body.type === 7);
+  return { text: body.data.content, ephemeral: body.data.flags === 64, updated: body.type === 7 };
+}
+
+/** Autocomplete for the option being typed (`focus`), with the others already filled in. */
+async function suggest(who, name, sub, values, focus) {
+  const list = opts(values).map((o) => (o.name === focus ? { ...o, focused: true } : o));
+  const body = await (await post(asCraft(who, 4, name, sub, list))).json();
+  assert.equal(body.type, 8);
+  return body.data.choices;
+}
+
+const MOONCLOTH = '18560'; // tailoring 230, vendor
+const MOONCLOTH_ROBE = '22902'; // tailoring 275, vendor
+const SILK_BOLT = '3839'; // tailoring 100, trainer
+const FIELD_GUIDE = '1262985'; // skinning 140, campsite: a blueprint, so it's logged rather than counted
+const HELM_OF_FIRE = '10632'; // leatherworking 250, taught only by Elemental Leatherworking's trainers
+
+try {
+  // Discord's own checks: a wrong signature is refused, and a ping is answered.
+  assert.equal((await post({ type: 1 }, { signature: '00'.repeat(64) })).status, 401, 'bad signatures are refused');
+  assert.deepEqual(await (await post({ type: 1 })).json(), { type: 1 }, 'pings get a pong');
+
+  // A hub for raid prep: 14 people, three of them in for tomorrow night.
+  const hub = await api('POST', '/api/polls', {
+    title: 'Thursday BWL',
+    mode: 'dates',
+    days,
+    start: 0,
+    end: 0,
+    slot: 15,
+    tz: TZ,
+    realm: TZ,
+    roles: ['tank', 'healer', 'dps'],
+    classes: ['warrior', 'priest', 'mage', 'rogue'],
+    size: 10,
+    makeup: { tank: 2, healer: 3 },
+  });
+  await api('PUT', `/api/polls/${hub.id}/raid`, { start: `${tomorrow}/1140`, minutes: 120 }, { 'x-admin-token': hub.admin });
+  for (let n = 0; n < 14; n++) {
+    const joined = await api('POST', `/api/polls/${hub.id}/people`, { name: `Rai${String.fromCharCode(97 + n)}`, cls: 'mage', specs: ['frost'], skipDiscord: true });
+    if (n < 3) await api('PUT', `/api/polls/${hub.id}/signups/${POLL_RAID}/${tomorrow}/${joined.person.id}`, { status: 'in' }, { authorization: `Bearer ${joined.token}` });
+  }
+
+  // Faye logs a tailor-alchemist with cooking. A third primary is turned away.
+  let r = await run('faye', 'prof', 'set', { character: 'thalia', profession: 'tailoring', skill: 250 });
+  assert.match(r.text, /Thalia: Tailoring 250/, 'names are capitalised as in the game');
+  assert.ok(r.ephemeral, 'changes are answered privately');
+  assert.match(r.text, /counts already\. Log drops, vendor patterns and your specialty’s recipes with `\/craft recipe add`; `\/craft help` explains the rest\.$/, 'a new character’s first reply says what comes next');
+  r = await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'alchemy', skill: 300 });
+  assert.equal(r.text, 'Thalia: Alchemy 300.', 'after that, just the change');
+  r = await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'mining', skill: 10 });
+  assert.match(r.text, /already has Alchemy and Tailoring|already has Tailoring and Alchemy/, 'two primaries at most');
+  r = await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'cooking', skill: 150 });
+  assert.match(r.text, /Cooking 150/, 'secondary professions are on top of the two');
+  r = await run('faye', 'prof', 'set', { character: 'Thalia 2', profession: 'cooking', skill: 1 });
+  assert.match(r.text, /first name of 2 to 12 letters/);
+  r = await run('faye', 'prof', 'set', { character: 'faye  ashenward', profession: 'cooking', skill: 1 });
+  assert.match(r.text, /Faye Ashenward: Cooking 1/, 'a surname is kept, capitalised, spaces tidied');
+  r = await run('faye', 'prof', 'set', { character: 'Faye Ashenward', profession: 'cooking', skill: 5 });
+  assert.match(r.text, /Faye Ashenward: Cooking 5/, 'and names the same character next time');
+  await run('faye', 'prof', 'forget', { character: 'faye ashenward' });
+
+  // Leaving the character out uses the one you last changed, or your only one.
+  r = await run('faye', 'prof', 'set', { profession: 'cooking', skill: 150 });
+  assert.match(r.text, /^Thalia: Cooking 150/, 'no name: the character you last changed');
+  r = await run('brakka', 'prof', 'set', { profession: 'cooking', skill: 1 });
+  assert.match(r.text, /Which character\? Add `character:` with its name this once/, 'someone with no characters is asked which');
+  r = await run('faye', 'prof', 'forget', {});
+  assert.match(r.text, /Which character\?/, 'forgetting always needs the name');
+
+  // Autocomplete: your own characters, and only recipes the character could have and needs to log.
+  const chars = await suggest('faye', 'recipe', 'add', { character: 'th', recipe: '' }, 'character');
+  assert.deepEqual(chars.map((c) => c.value), ['Thalia']);
+  const moon = await suggest('faye', 'recipe', 'add', { character: 'Thalia', recipe: 'moonclo' }, 'recipe');
+  assert.ok(moon.some((c) => c.value === MOONCLOTH), 'Mooncloth is offered at 250 tailoring');
+  const robe = moon.find((c) => c.value === MOONCLOTH_ROBE);
+  assert.equal(robe?.name, 'Mooncloth Robe · needs Tailoring 275, Thalia has 250: /craft prof set', 'the robe needs 275, so it comes last, saying why');
+  assert.ok(moon.indexOf(robe) > moon.findIndex((c) => c.value === MOONCLOTH), 'after the ones that can be added');
+  const silk = await suggest('faye', 'recipe', 'add', { character: 'Thalia', recipe: 'bolt of silk' }, 'recipe');
+  assert.match(silk[0]?.name ?? '', /Bolt of Silk Cloth · counted from your skill, nothing to log/, 'trainer recipes are listed, saying they count already');
+  r = await run('faye', 'recipe', 'add', { character: 'Thalia', recipe: SILK_BOLT });
+  assert.match(r.text, /taught by trainers, so Thalia’s Tailoring 250 already counts it/);
+  assert.equal((await run('faye', 'mine')).text.includes('Bolt of Silk'), false, 'and nothing is logged');
+
+  r = await run('faye', 'recipe', 'add', { character: 'Thalia', recipe: MOONCLOTH });
+  assert.match(r.text, /Logged Mooncloth for Thalia/);
+  r = await run('faye', 'recipe', 'add', { character: 'Thalia', recipe: MOONCLOTH_ROBE });
+  assert.match(r.text, /needs Tailoring 275, and Thalia has 250/);
+
+  // Someone else can't change Faye's character; an officer can.
+  r = await run('brakka', 'prof', 'set', { character: 'Thalia', profession: 'tailoring', skill: 300 });
+  assert.match(r.text, /belongs to Faye/);
+  await run('brakka', 'prof', 'set', { character: 'Brakka', profession: 'leatherworking', skill: 120 });
+  await run('brakka', 'prof', 'set', { character: 'Brakka', profession: 'skinning', skill: 140 });
+  await run('brakka', 'prof', 'set', { character: 'Morwen', profession: 'tailoring', skill: 90 });
+  r = await run('officer', 'prof', 'set', { character: 'Thalia', profession: 'tailoring', skill: 255 });
+  assert.match(r.text, /Tailoring 255/, 'Manage Server can fix anyone’s entry');
+  const officerChars = await suggest('officer', 'prof', 'set', { character: '' }, 'character');
+  assert.equal(officerChars.length, 3, 'and sees everyone’s characters to pick from');
+  r = await run('officer', 'prof', 'set', { profession: 'cooking', skill: 1 });
+  assert.match(r.text, /Which character\?/, 'fixing someone’s entry doesn’t make it yours to default to');
+  r = await run('brakka', 'prof', 'set', { profession: 'tailoring', skill: 95 });
+  assert.match(r.text, /^Morwen: Tailoring 95/, 'with two characters, the one changed last');
+  const brakkaMoon = await suggest('brakka', 'recipe', 'add', { recipe: 'moonclo' }, 'recipe');
+  assert.match(brakkaMoon.find((c) => c.value === MOONCLOTH)?.name ?? '', /needs Tailoring 230, Morwen has 95/, 'autocomplete goes by that character too: Morwen can’t learn Mooncloth yet');
+  const brakkaLw = await suggest('brakka', 'recipe', 'add', { character: 'Morwen', recipe: 'devilsaur leggings' }, 'recipe');
+  assert.match(brakkaLw[0]?.name ?? '', /needs Leatherworking \d+, Morwen has no Leatherworking: \/craft prof set/, 'a profession not logged at all says so');
+  await run('brakka', 'prof', 'set', { character: 'Morwen', profession: 'tailoring', skill: 90 });
+
+  // Asking.
+  r = await run('brakka', 'whocan', null, { recipe: SILK_BOLT });
+  assert.ok(!r.ephemeral, '/whocan answers in the channel');
+  assert.match(r.text, /\*\*Thalia\*\* \(<@100000000000000001>\) · Tailoring 255/, 'trainer recipes count from the skill');
+  assert.doesNotMatch(r.text, /Morwen/, '90 tailoring is short of the 100 silk needs');
+  r = await run('brakka', 'whocan', null, { recipe: MOONCLOTH });
+  assert.match(r.text, /\*\*Thalia\*\* \(<@100000000000000001>\) · logged/);
+  r = await run('faye', 'whocan', null, { recipe: FIELD_GUIDE });
+  assert.match(r.text, /Nobody’s logged this one yet\. Officers can put a `\/craft bounty add` on it\./);
+  assert.match(r.text, /learn it if the recipe turns up: Brakka \(140\)/);
+  // A specialty's recipes: a trainer teaches Helm of Fire, but only to Elemental leatherworkers, and the
+  // skill doesn't say which specialty someone took, so it's logged rather than counted.
+  await run('faye', 'prof', 'set', { character: 'Ember', profession: 'leatherworking', skill: 260 });
+  r = await run('faye', 'whocan', null, { recipe: HELM_OF_FIRE });
+  assert.match(r.text, / · Leatherworking 250 · Elemental trainer\n/, 'says which specialty it needs');
+  assert.match(r.text, /Nobody’s logged this one yet\. Elemental leatherworking trainers teach it to those who took that specialty\./, '260 leatherworking alone doesn’t count it');
+  assert.match(r.text, /Has the skill, if their specialty is Elemental: Ember \(260\)/);
+  const helm = await suggest('faye', 'recipe', 'add', { character: 'Ember', recipe: 'helm of fire' }, 'recipe');
+  assert.equal(helm[0]?.name, 'Helm of Fire · Leatherworking 250 · Elemental', 'offered to log, not as counted from the skill');
+  r = await run('faye', 'recipe', 'add', { character: 'Ember', recipe: HELM_OF_FIRE });
+  assert.match(r.text, /Logged Helm of Fire for Ember/);
+  r = await run('faye', 'whocan', null, { recipe: HELM_OF_FIRE });
+  assert.match(r.text, /\*\*Ember\*\* \(<@100000000000000001>\) · logged/, 'once logged, they can make it');
+  await run('faye', 'prof', 'forget', { character: 'Ember' });
+
+  r = await run('faye', 'whocan', null, { recipe: 'mooncloth' });
+  assert.ok(r.text.startsWith('[**Mooncloth**](<https://www.wowhead.com/forever/spell=18560>)'), 'a typed name still finds the recipe, linked to Wowhead without a preview');
+  assert.match(r.text, /\nTakes: 2 Felcloth\n/, 'and says what it takes');
+
+  // Cooldowns: Thalia has Mooncloth logged, Brakka doesn't.
+  const cds = await suggest('faye', 'cooldown', 'used', { cooldown: 'moon' }, 'cooldown');
+  assert.deepEqual(cds.map((c) => c.value), ['recipe-18560']);
+  r = await run('faye', 'cooldown', 'used', { cooldown: 'recipe-18560', character: 'Thalia' });
+  assert.match(r.text, /Thalia’s Mooncloth is ready again <t:\d+:R>/);
+  r = await run('brakka', 'cooldown', 'used', { cooldown: 'recipe-18560', character: 'Brakka' });
+  assert.match(r.text, /Brakka can’t make Mooncloth yet/);
+  r = await run('brakka', 'cooldown', 'list');
+  assert.ok(!r.ephemeral);
+  assert.match(r.text, /\*\*Thalia\*\* · Mooncloth · ready <t:\d+:R>/);
+  const asked = await suggest('faye', 'whocan', null, { recipe: 'flask of the ti' }, 'recipe');
+  assert.match(asked[0].name, /Flask of the Titans · Alchemy 300/);
+
+  r = await run('faye', 'crafters', null, { profession: 'tailoring' });
+  assert.match(r.text, /2 crafters\n- \*\*Thalia\*\* 255 \(<@100000000000000001>\) · 1 logged recipe\n- \*\*Morwen\*\* 90/);
+  r = await run('faye', 'mine');
+  assert.match(r.text, /\*\*Thalia\*\*: Alchemy 300, Tailoring 255, Cooking 150\n {2}Logged: Mooncloth/);
+
+  // The page.
+  r = await run('faye', 'page', null, { title: 'Lamplight' });
+  assert.match(r.text, /needs Manage Server/);
+  r = await run('officer', 'page', null, { title: 'Lamplight Crafters' });
+  assert.match(r.text, /^The page is now called \*\*Lamplight Crafters\*\*\./, 'renaming says so');
+  // Links come from the site's own origin (SITE_ORIGIN), not the request's.
+  const pagePath = /(\/craft\/\d+\/[a-z0-9]{12})/.exec(r.text)?.[1];
+  assert.ok(r.text.includes(`${BASE}${pagePath}`), `the reply links the guild page on the site's own origin: ${r.text}`);
+  const pageUrl = `${BASE}${pagePath}`;
+  const again = await run('faye', 'page');
+  assert.doesNotMatch(again.text, /now called/, 'no rename, no mention of one');
+  assert.ok(again.text.includes(pagePath), 'the link stays the same');
+  assert.match(again.text, /`\/craft help` explains how it works/, '/page points newcomers at /help');
+
+  // /help: the basics for someone who missed the conversation, then a topic each for the rest.
+  r = await run('brakka', 'help');
+  assert.ok(r.ephemeral, 'help is just for the person asking');
+  assert.match(r.text, /^\*\*How muster works\*\*/);
+  assert.match(r.text, /\*\*1\. Log your professions\.\*\* `\/craft prof set`[\s\S]*\*\*2\.[\s\S]*`\/craft recipe add`[\s\S]*\*\*3\. Ask for things\.\*\* `\/craft whocan`/);
+  assert.ok(r.text.includes(pagePath), 'with the guild page');
+  r = await run('faye', 'help', null, { topic: 'asking', share: true });
+  assert.ok(!r.ephemeral, 'share:True posts it for everyone');
+  assert.match(r.text, /^\*\*Finding a crafter\*\*/);
+  assert.match(r.text, /More with `\/craft help topic:` how it works · logging recipes · raids and cooldowns · for officers/);
+  // Every command and subcommand is explained somewhere, and help names nothing that doesn't exist.
+  const helped = [];
+  for (const t of HELP_TOPICS) {
+    const { text } = await run('faye', 'help', null, { topic: t.key });
+    assert.ok(!text.endsWith('\n…'), `the ${t.key} topic fits in one message, uncut`);
+    helped.push(text);
+  }
+  const named = new Set(helped.join('\n').match(/(?<=`\/craft )[a-z]+(?: [a-z]+(?![a-z:]))?/g));
+  const groups = COMMAND.options.filter((o) => o.options?.some((s) => s.type === 1));
+  const real = COMMAND.options.flatMap((c) => {
+    const subs = groups.includes(c) ? c.options.map((s) => `${c.name} ${s.name}`) : [];
+    return subs.length ? subs : [c.name];
+  });
+  for (const cmd of real) assert.ok(named.has(cmd), `help explains /${cmd}`);
+  for (const n of named) assert.ok(real.includes(n) || groups.some((c) => c.name === n), `help names /${n}, which is a real command`);
+
+  const html = await (await fetch(pageUrl)).text();
+  assert.match(html, /<meta property="og:title" content="Lamplight Crafters"/, 'the link unfurls with the name');
+  assert.match(html, /3 characters logged/);
+  assert.equal((await fetch(`${pageUrl.slice(0, -12)}aaaaaaaaaaaa`)).status, 404, 'a wrong key shows nothing');
+  assert.equal((await fetch(`${BASE}/api/craft/g/${GUILD}/aaaaaaaaaaaa`)).status, 404);
+
+  // Slice 2: the page itself in Chrome (the search, the missing list, phone and desktop shots 01–04) goes here.
+
+  // The board: one message in a channel, edited as things change. Only with this run's own wrangler dev,
+  // whose Discord API is the stand-in above.
+  if (discord) {
+    r = await run('faye', 'board');
+    assert.match(r.text, /needs Manage Server/);
+    r = await run('officer', 'board', null, {}, { channel: LOCKED });
+    assert.match(r.text, /can’t post here[\s\S]*View Channel, Send Messages and Embed Links/, 'a channel muster can’t post in says what to fix');
+    r = await run('officer', 'board');
+    assert.match(r.text, new RegExp(`board is up in <#${CHANNEL}>`));
+    const first = discord.calls.find((c) => c.method === 'POST' && c.path === `/channels/${CHANNEL}/messages`);
+    assert.equal(first.auth, 'Bot test-token');
+    const [embed] = first.body.embeds;
+    assert.equal(embed.title, 'Lamplight Crafters');
+    assert.ok(embed.url.endsWith(pagePath), 'the board links the guild page');
+    const tailoring = embed.fields.find((f) => f.name.startsWith('Tailoring'));
+    assert.equal(tailoring.value, 'Thalia 255 (<@100000000000000001>) · Morwen 90 (<@100000000000000002>)', 'crafters, highest skill first, each tagged to their owner');
+    assert.match(tailoring.name, /^Tailoring · 2 · \d+%$/, 'with how much of the profession the guild covers');
+    assert.deepEqual(first.body.allowed_mentions, { parse: [] });
+
+    await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'cooking', skill: 160 });
+    await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'cooking', skill: 170 });
+    const edit = await discord.waitFor(
+      (c) => c.method === 'PATCH' && c.path === `/channels/${CHANNEL}/messages/800000000000000001`,
+      'an edit to the board',
+    );
+    const cooking = edit.body.embeds[0].fields.find((f) => f.name.startsWith('Cooking'));
+    assert.match(cooking.value, /Thalia 170/, 'the board catches up with a burst of changes');
+    assert.equal(discord.calls.filter((c) => c.method === 'PATCH').length, 1, 'in one edit');
+
+    r = await run('officer', 'board', null, {}, { channel: '700000000000000003' });
+    assert.match(r.text, /board is up in <#700000000000000003>/);
+    await discord.waitFor(
+      (c) => c.method === 'DELETE' && c.path === `/channels/${CHANNEL}/messages/800000000000000001`,
+      'the old board taken down when it moves',
+    );
+    r = await run('officer', 'board', null, { stop: true });
+    assert.match(r.text, /Took the board down/);
+    await discord.waitFor((c) => c.method === 'DELETE' && c.path.endsWith('/800000000000000002'), 'the board taken down');
+    const before = discord.calls.length;
+    await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'cooking', skill: 150 });
+    await quiet();
+    assert.equal(discord.calls.length, before, 'with no board, changes don’t call Discord');
+  }
+
+  // Lots to log: a pasted list, then the private checklist page.
+  await run('faye', 'prof', 'set', { character: 'Ysolde', profession: 'alchemy', skill: 300 });
+  await run('faye', 'prof', 'set', { character: 'Ysolde', profession: 'tailoring', skill: 250 });
+  const form = await openModal('faye', 'recipe', 'add');
+  assert.equal(form.custom_id, 'craft:bulk:Ysolde', 'the paste box is for the character last changed');
+  r = await submitModal(
+    'faye',
+    form.custom_id,
+    ['Recipe: Flask of the Titans', '- elixir of the mongoose', '', 'Pattern: Mooncloth Robe', '[Runecloth Bag]', 'Bolt of Silk Cloth', 'Glorbnax the Unfindable'].join('\n'),
+  );
+  assert.ok(r.ephemeral);
+  assert.match(r.text, /Logged 3 for Ysolde: Flask of the Titans, Elixir of the Mongoose, Runecloth Bag\./, 'item prefixes, bullets and brackets are ignored');
+  assert.match(r.text, /Already counted from the skill[^\n]*Bolt of Silk Cloth/, 'trainer recipes are said to be counted already');
+  assert.match(r.text, /doesn’t have the skill yet: Mooncloth Robe \(Tailoring 275\)/, 'one too high is skipped, not the whole list');
+  assert.match(r.text, /Didn’t recognise: “Glorbnax the Unfindable”/);
+  r = await run('brakka', 'recipe', 'add', { character: 'Ysolde' });
+  assert.match(r.text, /Ysolde belongs to Faye/, 'no paste box for someone else’s character');
+  r = await submitModal('brakka', 'craft:bulk:Ysolde', 'Runecloth Bag');
+  assert.match(r.text, /belongs to Faye/, 'the paste box checks ownership too');
+
+  r = await run('brakka', 'recipe', 'edit', { character: 'Ysolde' });
+  assert.match(r.text, /belongs to Faye/);
+  r = await run('faye', 'recipe', 'edit', { character: 'Ysolde' });
+  assert.ok(r.ephemeral, 'the edit link is only shown to the person');
+  const editPath = /(\/craft\/edit\/\d+\/[a-z0-9]{24})/.exec(r.text)?.[1];
+  assert.ok(editPath, `the reply links the checklist: ${r.text}`);
+  // The checklist's page is slice 2 (its ticks, the save bar, shots 05); its data and saves are the Worker's.
+  const editUrl = `${BASE}${editPath}`;
+  const editHeaders = (await fetch(editUrl)).headers;
+  assert.equal(editHeaders.get('referrer-policy'), 'no-referrer', 'the private page sends no referrer');
+  assert.equal(editHeaders.get('cache-control'), 'no-store');
+  assert.match(editHeaders.get('x-robots-tag') ?? '', /noindex/);
+  const editApi = `${BASE}/api/craft/e/${GUILD}/${editPath.split('/').pop()}`;
+  const view = await (await fetch(editApi)).json();
+  assert.ok(view.character.recipes.includes(17635), 'what’s logged is ticked');
+  assert.ok(!view.character.recipes.includes(22902), 'what needs more skill isn’t');
+  const save = await (await fetch(editApi, { method: 'POST', body: JSON.stringify({ add: [2389], remove: [17571] }) })).json();
+  assert.deepEqual([save.added, save.removed], [['Red Linen Robe'], ['Elixir of the Mongoose']], 'a save logs and takes off');
+  const saved = await (await fetch(editApi)).json();
+  assert.ok(saved.character.recipes.includes(2389) && !saved.character.recipes.includes(17571), 'the save is kept');
+  const wrongToken = `${BASE}/api/craft/e/${GUILD}/${'a'.repeat(24)}`;
+  assert.equal((await fetch(wrongToken)).status, 404, 'a wrong or expired link shows nothing');
+  assert.equal((await fetch(wrongToken, { method: 'POST', body: '{"add":[1]}' })).status, 404, 'and saves nothing');
+  assert.equal((await fetch(`${BASE}/api/craft/e/${'1'.repeat(18)}/${editPath.split('/').pop()}`)).status, 404, 'a link from one server does nothing in another');
+
+  // Asking for something: the people who can make it are pinged, and nobody else.
+  r = await run('brakka', 'want', null, { recipe: '17635', note: 'I have the mats' });
+  assert.ok(!r.ephemeral, '/want is said in the channel');
+  assert.match(r.text, new RegExp(`^<@${people.brakka.id}> is looking for \\[\\*\\*Flask of the Titans\\*\\*\\]\\(<https://www\\.wowhead\\.com/forever/spell=17635>\\)`));
+  assert.match(r.text, /“I have the mats”/);
+  assert.ok(r.text.includes(`<@${people.faye.id}> can make it (Ysolde).`), 'Thalia has the skill but hasn’t logged it');
+  assert.deepEqual(r.data.allowed_mentions, { parse: [], users: [people.faye.id] }, 'only the crafters are pinged');
+  assert.match(r.text, /Takes: [^\n]*Gromsblood/, 'with what it takes');
+  const [claim, cancel] = r.data.components[0].components.map((c) => c.custom_id);
+  assert.match(claim, /^craft:req:\d+:claim$/);
+  assert.match(cancel, /^craft:req:\d+:cancel$/);
+  let b = await press('faye', claim);
+  assert.ok(b.updated, 'taking a request on rewrites the post');
+  assert.match(b.text, new RegExp(`<@${people.faye.id}> is making it`));
+  assert.deepEqual(b.data.allowed_mentions, { parse: [] }, 'rewrites ping nobody');
+  const [done, noteButton, unclaim] = b.buttons;
+  b = await press('faye', noteButton);
+  assert.equal(b.data.custom_id, `craft:reqnote:${claim.split(':')[2]}`, 'the crafter’s note opens a pop-up');
+  r = await submitModal('brakka', b.data.custom_id, 'cheap');
+  assert.match(r.text, /Only Faye can add a note/);
+  r = await submitModal('faye', b.data.custom_id, 'Free for guild');
+  assert.ok(r.updated);
+  assert.match(r.text, /\n> Faye: Free for guild$/, 'the note shows under who’s making it');
+  b = await press('officer', claim);
+  assert.ok(!b.updated);
+  assert.match(b.text, /Faye is already making it/);
+  b = await press('brakka', unclaim);
+  assert.match(b.text, /Only Faye can let this one go/);
+  b = await press('faye', done);
+  assert.ok(b.updated);
+  assert.match(b.text, new RegExp(`Made by <@${people.faye.id}>`));
+  assert.deepEqual(b.buttons, [], 'a finished request has no buttons');
+  const ping = await discord.waitFor((c) => c.method === 'POST' && c.path === '/webhooks/app-1/' + c.path.split('/').pop() && c.body?.content?.includes('is ready'), 'the asker pinged');
+  assert.match(ping.body.content, new RegExp(`^<@${people.brakka.id}> your \\*\\*Flask of the Titans\\*\\* is ready, from <@${people.faye.id}>`));
+  assert.deepEqual(ping.body.allowed_mentions, { parse: [], users: [people.brakka.id] });
+  b = await press('faye', done);
+  assert.match(b.text, /already done/);
+
+  r = await run('faye', 'want', null, { recipe: '17635' });
+  assert.match(r.text, /Only your own characters can make it/);
+
+  // Bounties: officers only, and only for what nobody can make yet.
+  r = await run('brakka', 'bounty', 'add', { recipe: MOONCLOTH_ROBE, reward: '50g' });
+  assert.match(r.text, /needs Manage Server/);
+  r = await run('officer', 'bounty', 'add', { recipe: MOONCLOTH });
+  assert.match(r.text, /Thalia can already make Mooncloth/);
+  r = await run('officer', 'bounty', 'add', { recipe: MOONCLOTH_ROBE, reward: '50g' });
+  assert.match(r.text, /Bounty up for Mooncloth Robe \(50g\)/);
+  r = await run('brakka', 'bounty', 'list');
+  assert.match(r.text, /\*\*Wanted\*\*\n- Mooncloth Robe · 50g/);
+
+  // Links and batches: a Wowhead link to the item made, or to the spell, finds the recipe.
+  r = await run('brakka', 'whocan', null, { recipe: 'https://www.wowhead.com/forever/item=14342/mooncloth' });
+  assert.ok(r.text.startsWith('[**Mooncloth**]'), 'an item link finds the recipe that makes it');
+  const linked = await suggest('brakka', 'whocan', null, { recipe: 'https://www.wowhead.com/forever/spell=17635' }, 'recipe');
+  assert.deepEqual(linked.map((c) => c.value), ['17635']);
+  r = await run('brakka', 'want', null, { recipe: MOONCLOTH, quantity: 3 });
+  assert.match(r.text, /looking for 3 × \[\*\*Mooncloth\*\*\]/);
+  assert.match(r.text, /Takes: 6 Felcloth \(3 crafts\)/, 'what a batch takes');
+
+  // Levelling: what still gives points, with what someone's asked for first.
+  r = await run('faye', 'level', null, { profession: 'tailoring', character: 'Thalia' });
+  assert.match(r.text, /^\*\*Thalia\*\* · Tailoring 255/);
+  assert.match(r.text, /Skill-ups someone’s asked for[^\n]*\n- \*\*Mooncloth\*\* · orange/, 'an open request that’s also a skill-up comes first');
+  assert.doesNotMatch(r.text, /Orange \(always\): Mooncloth/, 'and isn’t listed twice');
+  r = await run('brakka', 'alt');
+  assert.ok(!r.ephemeral);
+  assert.match(r.text, /^\*\*Professions the guild is short of\*\*/);
+  assert.match(r.text, /- Blacksmithing: nobody/);
+
+  // Raid prep, counting heads from a hub: its name, its people, and one night's sign-ups.
+  const hubLink = `${BASE}/e/${hub.id}`;
+  r = await run('officer', 'raid', null, { raid: 'bwl', hub: hubLink });
+  assert.ok(!r.ephemeral, 'raid prep is posted for everyone');
+  assert.match(r.text, /^\*\*Blackwing Lair prep\*\* · 14 signed up on “Thursday BWL”/, 'the headcount comes from the hub, by its name');
+  assert.match(r.text, /- \*\*Flask of the Titans\*\* × 2 · Ysolde can make it\n {2}Takes [^\n]*Gromsblood/, 'one in ten, rounded up, with who and what it takes');
+  assert.match(r.text, /- \*\*Elixir of the Mongoose\*\* × 7 · \*\*nobody can make it yet\*\*/);
+  assert.match(r.text, /Resistance gear nobody can make yet: Enchant Cloak - Greater Fire Resistance \(Enchanting 300\)/);
+  const ask = r.data.components[0].components.find((c) => c.custom_id === 'craft:prep:17635:2');
+  assert.ok(ask, 'a button to ask for what someone can make');
+  b = await press('brakka', ask.custom_id);
+  assert.ok(!b.updated, 'pressing it posts a new request');
+  assert.match(b.text, /looking for 2 × \[\*\*Flask of the Titans\*\*\][^\n]*: “for the raid”/);
+  assert.match(b.buttons[0], /^craft:req:\d+:claim$/);
+  r = await run('officer', 'raid', null, { raid: 'bwl', hub: `${hubLink}?raid=${POLL_RAID}&night=${tomorrow}` });
+  assert.match(r.text, /^\*\*Blackwing Lair prep\*\* · 3 signed up on “Thursday BWL”/, 'a link to a night, like the ones muster’s own cards carry, counts who is in that night');
+  r = await run('officer', 'raid', null, { raid: 'bwl', hub: `${hubLink}?raid=${POLL_RAID}&night=${days[2]}` });
+  assert.match(r.text, /^\*\*Blackwing Lair prep\*\* · 14 signed up/, 'a night nobody is in yet counts the hub’s people');
+  r = await run('officer', 'raid', null, { raid: 'mc', raiders: 25 });
+  assert.match(r.text, /^\*\*Molten Core prep\*\* · 25 raiders/);
+  r = await run('officer', 'raid', null, { raid: 'mc', hub: 'not a link' });
+  assert.match(r.text, /doesn’t look like a hub link/);
+  r = await run('officer', 'raid', null, { raid: 'mc', hub: `${BASE}/e/zzzz9999` });
+  assert.match(r.text, /muster doesn’t have that hub/);
+  // With neither, the hub connected to the channel.
+  const code = (await api('POST', `/api/polls/${hub.id}/bot/code`, undefined, { 'x-admin-token': hub.admin })).code;
+  const connected = await post({ ...interaction('officer', 2, 'muster', [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: code }] }], HUB_CHANNEL), guild_id: HUB_GUILD });
+  assert.match((await connected.json()).data.content, /^Connected: raid posts for \*\*Thursday BWL\*\*/);
+  r = await run('officer', 'raid', null, { raid: 'bwl' }, { channel: HUB_CHANNEL, guild: HUB_GUILD });
+  assert.match(r.text, /^\*\*Blackwing Lair prep\*\* · 14 signed up on “Thursday BWL”/, 'the connected hub is used when neither is given');
+  await api('DELETE', `/api/polls/${hub.id}/bot`, undefined, { 'x-admin-token': hub.admin });
+  assert.deepEqual(r.data.allowed_mentions.users, [], 'nobody pings themselves');
+
+  // A reply that would pass Discord's 2,000 characters ends at a whole line instead.
+  for (const name of ['Aela', 'Brinn', 'Cass', 'Dov', 'Eir', 'Fen', 'Gale', 'Hest', 'Ivo', 'Jun', 'Kell', 'Lio', 'Mara']) {
+    await run('faye', 'prof', 'set', { character: name, profession: 'cooking', skill: 300 });
+    for (const recipe of await suggest('faye', 'recipe', 'add', { character: name, recipe: 'a' }, 'recipe')) {
+      await run('faye', 'recipe', 'add', { character: name, recipe: recipe.value });
+    }
+  }
+  r = await run('faye', 'mine');
+  assert.ok(r.text.length <= 2000 && r.text.endsWith('\n…'), `long replies are cut (${r.text.length})`);
+
+  // Handing a character over: only its owner or an officer can, and everything logged goes with it.
+  r = await give('faye', 'Brakka', 'faye');
+  assert.match(r.text, /belongs to Brakka’s player/, 'nobody takes someone else’s character');
+  r = await give('brakka', 'Brakka', 'brakka');
+  assert.match(r.text, /already yours/);
+  r = await give('brakka', 'Brakka', 'stranger', { member: false });
+  assert.match(r.text, /Pick someone in this server/);
+  r = await give('brakka', 'Brakka', 'faye', { bot: true });
+  assert.match(r.text, /not bots/);
+  const before = (await run('brakka', 'mine')).text;
+  r = await give('brakka', 'Brakka', 'faye');
+  assert.equal(r.text, `Brakka now belongs to <@${people.faye.id}>, with everything logged for them.`);
+  assert.deepEqual(r.data.allowed_mentions.users, [], 'handing over doesn’t ping');
+  assert.doesNotMatch((await run('brakka', 'mine')).text, /\*\*Brakka\*\*/, 'it leaves the old owner’s list');
+  assert.ok((await run('faye', 'mine')).text.includes(before.match(/\*\*Brakka\*\*[^\n]*(\n  Logged[^\n]*)?/)[0]), 'it arrives with its skills and recipes');
+  r = await run('brakka', 'prof', 'set', { character: 'Brakka', profession: 'skinning', skill: 150 });
+  assert.match(r.text, /belongs to Faye/, 'the old owner can’t change it any more');
+  r = await run('brakka', 'prof', 'drop', { profession: 'skinning' });
+  assert.match(r.text, /^Morwen /, 'nor is it their default character: their other one is');
+  assert.ok((await suggest('faye', 'prof', 'drop', { character: 'Bra' }, 'character')).some((c) => c.value === 'Brakka' && c.name === 'Brakka'));
+  r = await give('officer', 'Brakka', 'brakka');
+  assert.match(r.text, /Brakka now belongs to <@100000000000000002>/, 'an officer can hand it back');
+
+  // Tidying up: dropping a profession takes its logged recipes; forgetting takes the character.
+  r = await run('faye', 'prof', 'drop', { character: 'Thalia', profession: 'tailoring' });
+  assert.match(r.text, /Dropped Tailoring and 1 logged recipe from Thalia/);
+  r = await run('faye', 'prof', 'forget', { character: 'Brakka' });
+  assert.match(r.text, /belongs to Brakka’s player/);
+  r = await run('brakka', 'prof', 'forget', { character: 'Brakka' });
+  assert.match(r.text, /Forgot Brakka/);
+  r = await run('faye', 'whocan', null, { recipe: MOONCLOTH });
+  assert.match(r.text, /Nobody’s logged this one yet/);
+
+  // Time passing, on a second wrangler dev where a day is 86 ms: a cooldown coming ready, a month-old
+  // entry, and a board's requests and cooldowns.
+  if (discord) {
+    BASE = servers[1].base; // the second Worker, started with the first: a day is 86 ms there
+    const from = discord.calls.length;
+    const since = (match) => discord.calls.slice(from).filter(match);
+    await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'tailoring', skill: 250 });
+    await run('faye', 'recipe', 'add', { character: 'Thalia', recipe: MOONCLOTH });
+    await run('brakka', 'prof', 'set', { character: 'Brakka', profession: 'leatherworking', skill: 260 });
+    r = await run('brakka', 'mine', null, { reminders: false });
+    assert.match(r.text, /No more reminders/);
+    r = await run('officer', 'board');
+    assert.match(r.text, /board is up/);
+    // A first for the guild, with a bounty on it, and a request filled: all for Sunday's digest.
+    await run('officer', 'bounty', 'add', { recipe: '17635', reward: '50g' });
+    await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'alchemy', skill: 300 });
+    await run('faye', 'recipe', 'add', { character: 'Thalia', recipe: '17635' });
+    const first = await discord.waitFor(
+      (c) => discord.calls.indexOf(c) >= from && c.method === 'POST' && /just learned/.test(c.body?.content ?? ''),
+      'a first announced',
+    );
+    assert.match(first.body.content, /^🎉 Thalia just learned \*\*Flask of the Titans\*\*: a first for the guild! Alchemy is now \d+% covered\.$/);
+    assert.equal(first.path, `/channels/${CHANNEL}/messages`, 'in the board’s channel');
+    assert.ok(first.body.nonce && first.body.enforce_nonce, 'with a nonce, so one whose answer is lost isn’t posted twice');
+    assert.deepEqual(first.body.allowed_mentions, { parse: [] });
+    await discord.waitFor((c) => discord.calls.indexOf(c) >= from && /🎯 Bounty found: Thalia brought in \*\*Flask of the Titans\*\* \(50g\)/.test(c.body?.content ?? ''), 'the bounty called out');
+    r = await run('brakka', 'want', null, { recipe: '17635' });
+    const [claimIt] = r.data.components[0].components.map((c) => c.custom_id);
+    const taken = await press('faye', claimIt);
+    await press('faye', taken.buttons[0]);
+    const digest = await discord.waitFor(
+      (c) => discord.calls.indexOf(c) >= from && /This week in the guild’s workshop/.test(c.body?.content ?? ''),
+      'the weekly digest',
+    );
+    assert.match(digest.body.content, /Skill-ups: [^\n]*Thalia · Alchemy \+300/);
+    assert.match(digest.body.content, /firsts for the guild \([^)]*Flask of the Titans/);
+    assert.match(digest.body.content, /🏆 Crafter of the week: \*\*Faye\*\*, with 1 filled/);
+    r = await run('brakka', 'cooldown', 'used', { cooldown: 'salt-shaker' });
+    assert.match(r.text, /Brakka’s Salt Shaker is ready again/, 'any leatherworker at 250 can have the Salt Shaker');
+    // Handed over while the cooldown runs: the message goes to whoever owns Brakka when it comes ready.
+    await give('brakka', 'Brakka', 'faye');
+    r = await run('faye', 'cooldown', 'used', { cooldown: 'recipe-18560' });
+    assert.match(r.text, /Mooncloth is ready again/, 'the cooldown is started for the character Faye last used');
+    await run('brakka', 'want', null, { recipe: MOONCLOTH });
+
+    const ready = await discord.waitFor(
+      (c) => discord.calls.indexOf(c) >= from && c.path === `/channels/dm-${people.faye.id}/messages` && /Mooncloth is ready again/.test(c.body.content),
+      'a message when the cooldown is ready',
+    );
+    assert.match(ready.body.content, /^Thalia’s Mooncloth is ready again/);
+    const nudge = await discord.waitFor(
+      (c) => discord.calls.indexOf(c) >= from && c.path === `/channels/dm-${people.faye.id}/messages` && /haven’t changed/.test(c.body.content),
+      'a reminder about a month-old entry',
+    );
+    await discord.waitFor(
+      (c) => discord.calls.indexOf(c) >= from && c.path === `/channels/dm-${people.faye.id}/messages` && /Brakka’s Salt Shaker is ready again/.test(c.body.content),
+      'the Salt Shaker message, to Brakka’s new owner',
+    );
+    assert.equal(since((c) => c.path === `/channels/dm-${people.brakka.id}/messages` && /Salt Shaker/.test(c.body.content)).length, 0, 'not to the old owner');
+    assert.match(nudge.body.content, /- \*\*Thalia\*\*: Tailoring 250/);
+    assert.match(nudge.body.content, /`\/craft mine reminders:False` stops these/);
+    await quiet();
+    assert.equal(
+      since((c) => c.path === `/channels/dm-${people.brakka.id}/messages` && /haven’t changed/.test(c.body.content)).length,
+      0,
+      'someone who turned reminders off gets none',
+    );
+    assert.equal(since((c) => /Mooncloth is ready again/.test(c.body?.content ?? '')).length, 1, 'a cooldown is announced once');
+    const board = since((c) => c.method === 'PATCH' && c.path.startsWith(`/channels/${CHANNEL}/`)).pop();
+    const fields = board.body.embeds[0].fields;
+    assert.match(fields.find((f) => f.name.startsWith('Requests')).value, /Mooncloth for Brakka’s player \(<@100000000000000002>\) · open/);
+    assert.match(fields.find((f) => f.name === 'Cooldowns').value, /Thalia · Mooncloth · \*\*ready\*\*/);
+
+    // More due than one run can send: sixty people's month-old entries while Discord can't be reached. Every run
+    // takes only what its 50 calls allow, none is marked done before Discord answers, and once Discord is back
+    // each person is messaged once, over more than one run. While it is down the runs are spaced out, longer each
+    // time: a run that both failed and ran out of room must not run again at once.
+    const MANY = '900000000000000077';
+    const owners = Array.from({ length: 60 }, (_, n) => ({ id: `1000000000001${String(n).padStart(2, '0')}`, name: `Owner ${n}`, permissions: '0' }));
+    const crafterName = (n) => `Cx${String.fromCharCode(97 + (n % 26))}${String.fromCharCode(97 + Math.floor(n / 26))}`;
+    discord.down = true;
+    for (const [n, o] of owners.entries()) {
+      people[`owner${n}`] = o;
+      await run(`owner${n}`, 'prof', 'set', { character: crafterName(n), profession: 'cooking', skill: 100 }, { guild: MANY });
+    }
+    const tried = (o) => discord.calls.filter((c) => c.path === '/users/@me/channels' && c.body.recipient_id === o.id && c.status === 503);
+    await waitUntil(() => owners.filter((o) => tried(o).length > 0).length >= 40, 'a run filled with failures while Discord was down');
+    const downFrom = discord.calls.length;
+    await sleep(8 * BOARD_DELAY);
+    const theirs = new Set(owners.map((o) => o.id));
+    const downRuns = new Set(discord.calls.slice(downFrom).filter((c) => c.status === 503 && theirs.has(c.body?.recipient_id)).map((c) => c.run));
+    assert.ok(downRuns.size <= 4, `runs wait longer each time while Discord is down (${downRuns.size} in eight delays)`);
+    const mark = discord.calls.length;
+    discord.down = false;
+    const messaged = (o) => discord.calls.filter((c) => c.path === `/channels/dm-${o.id}/messages` && /haven’t changed/.test(c.body?.content ?? ''));
+    await waitUntil(() => owners.every((o) => messaged(o).length > 0), 'every owner messaged once Discord was back');
+    await quiet(); // nothing is sent twice after that
+    for (const o of owners) assert.equal(messaged(o).length, 1, `${o.name} was messaged once`);
+    const runs = new Map();
+    for (const c of discord.calls.slice(mark)) if (c.run && /recipient_id|dm-/.test(`${c.path}${JSON.stringify(c.body ?? '')}`)) runs.set(c.run, (runs.get(c.run) ?? 0) + 1);
+    assert.ok(runs.size >= 2, `it took more than one run (${runs.size})`);
+    console.log(`the sixty messages took ${runs.size} runs, ${[...runs.values()].join(' and ')} calls each (the free plan allows 50)`);
+    for (const [run, n] of runs) assert.ok(n <= 50, `run ${run} made ${n} calls: the free plan stops an invocation at 50`);
+  }
+
+  console.log(`ok: ${pageUrl}`);
+} catch (e) {
+  for (const [n, s] of servers.entries()) console.error(`\n--- wrangler dev ${n + 1}, last lines ---\n${s.log.join('\n')}`);
+  throw e;
+} finally {
+  discord.close();
+  for (const s of servers) s.stop();
+}
+process.exit(0);

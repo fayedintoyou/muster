@@ -14,9 +14,11 @@ import { validateSettings } from '../src/core/validate';
 import { POLL_RAID } from '../src/core/signup';
 import { describePoll } from './describe';
 import { botApi, interactions } from './bot';
+import { craftApi, craftPage } from './crafting/routes';
 
 export { PollObject };
 export { GuildObject } from './guild-object';
+export { CraftingObject } from './crafting/object';
 
 const MAX_BODY = 64 * 1024;
 
@@ -348,14 +350,19 @@ async function pollPage(request: Request, env: Env, url: URL): Promise<Response>
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     try {
+      // Crafting's data routes come first: api() answers 404 to anything but polls and sign-in.
+      if (url.pathname.startsWith('/api/craft/')) return await craftApi(request, env, url);
       if (url.pathname.startsWith('/api/')) return await api(request, env, url);
       if (url.pathname === '/auth/discord/callback') return await discordCallback(request, env, url);
-      if (url.pathname === '/discord/interactions') return await interactions(request, env, url);
+      if (url.pathname === '/discord/interactions') return await interactions(request, env, url, ctx);
       if (url.pathname.startsWith('/e/') && (request.method === 'GET' || request.method === 'HEAD')) {
         return await pollPage(request, env, url);
+      }
+      if (url.pathname.startsWith('/craft/') && (request.method === 'GET' || request.method === 'HEAD')) {
+        return await craftPage(request, env, url);
       }
       return env.ASSETS.fetch(request);
     } catch (e) {

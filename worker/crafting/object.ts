@@ -1,0 +1,1141 @@
+import { DurableObject } from 'cloudflare:workers';
+import type { Character, ProfessionId, Roster } from '../../src/core/crafting/types';
+import { checkPrimaryLimit, nameKey } from '../../src/core/crafting/validate';
+import { professionName } from '../../src/core/crafting/professions';
+import { recipe as recipeById } from '../../src/core/crafting/recipes';
+import type { Actor } from './discord';
+import { DiscordError, Unlinked, Wire, botReady, type Calls, type DmChannels, type Guards } from '../discord-api';
+import { AUTH_HOLD_MS, SUBREQUEST_CAP, dmWorstCost } from '../../src/core/outbox';
+import { boardMessage, type BoardExtras } from './board';
+import { COOLDOWNS, cooldown as cooldownByKey, hasCooldown } from '../../src/core/crafting/crafting';
+import { STALE_DAYS } from '../../src/core/crafting/stale';
+import { whoCan } from '../../src/core/crafting/whocan';
+import { coverage } from '../../src/core/crafting/coverage';
+
+// One object per Discord server, named by its id. Its SQLite storage holds the characters people have logged,
+// their profession skills, the recipes logged for them, and the page's settings. Each method's reads and writes
+// run with no await between them, so two people changing things at once can't lose either change. If the
+// guild has a board, a change sets an alarm, and the alarm edits the board: one edit for a burst of changes.
+// Everything the alarm sends goes through `Calls` (worker/discord-api.ts): what a run takes is what its meter has
+// room for, and an item is marked done only after Discord has answered.
+
+export type Outcome = { ok: true; message: string } | { ok: false; error: string };
+
+/** What a batch of recipe changes did: the paste box and the checklist page both report it. */
+export type Changes =
+  | { ok: true; character: string; added: string[]; removed: string[]; tooLow: string[] }
+  | { ok: false; error: string };
+
+export type RequestStatus = 'open' | 'claimed' | 'done' | 'cancelled';
+export type RequestAction = 'claim' | 'unclaim' | 'done' | 'cancel';
+
+export interface RequestRow extends Record<string, SqlStorageValue> {
+  id: number;
+  recipe: number;
+  asker: string;
+  asker_name: string;
+  body: string;
+  claimer: string | null;
+  claimer_name: string | null;
+  status: RequestStatus;
+  quantity: number;
+  crafter_note: string | null;
+  created: number;
+  updated: number;
+}
+
+export interface CooldownTimer {
+  key: string;
+  character: string;
+  owner: string;
+  cooldown: string;
+  name: string;
+  ends: number;
+}
+
+export interface EditView {
+  guildName: string;
+  character: Character;
+  expires: number;
+}
+
+interface CharacterRow extends Record<string, SqlStorageValue> {
+  key: string;
+  name: string;
+  owner: string;
+  owner_name: string;
+  updated: number;
+}
+
+const PAGE_KEY_LENGTH = 12;
+const EDIT_TOKEN_LENGTH = 24;
+const EDIT_LINK_MS = 2 * 60 * 60 * 1000;
+const BOARD_DELAY_MS = 30_000;
+/** A run's work that passed a limit or that Discord said no to for now. */
+interface Leftover {
+  /** Due items the run had no room for: the next run is at once. */
+  deferred?: boolean;
+  /** A failure that may pass: the next run waits, longer each time in a row it happens. */
+  failed?: boolean;
+  /** Discord refused the bot's token: every call would fail the same way, so the next run waits out the hold. */
+  halt?: boolean;
+  /** Discord answered at least one call this run (took it, or refused it for good): it isn't down, so a failure
+   *  beside it (a rate limit, one item it won't take) doesn't lengthen the wait. */
+  answered?: boolean;
+}
+/** The longest wait between tries while Discord keeps failing, in board delays: ten minutes at the usual 30 seconds. */
+const MAX_RETRY_DELAYS = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Open requests older than this drop off the board. */
+const REQUEST_DAYS = 14;
+const BOARD_SETTINGS = ['boardChannel', 'boardMessage'];
+const CANT_POST =
+  'I can’t post here. In this channel’s settings → Permissions, give muster View Channel, Send Messages and Embed Links, then try again.';
+
+/** Discord said no and means it (the person closed their DMs, the channel is gone): that item is done. A 401 is
+ *  the token, and a 408, 429 or 5xx, or no answer at all, may pass: those leave the item due. */
+function refusedForGood(e: unknown): boolean {
+  return e instanceof DiscordError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
+}
+
+/** The room a run has left, for work that can take `worst` calls. */
+const fits = (calls: Calls, worst: number) => calls.spent + worst <= SUBREQUEST_CAP;
+
+function randomKey(length = PAGE_KEY_LENGTH): string {
+  const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+export class CraftingObject extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS characters (
+        key TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, owner_name TEXT NOT NULL, updated INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS skills (
+        character TEXT NOT NULL, profession TEXT NOT NULL, skill INTEGER NOT NULL, PRIMARY KEY (character, profession)
+      );
+      CREATE TABLE IF NOT EXISTS recipes (
+        character TEXT NOT NULL, recipe INTEGER NOT NULL, PRIMARY KEY (character, recipe)
+      );
+      CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS last_used (owner TEXT PRIMARY KEY, character TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, recipe INTEGER NOT NULL, asker TEXT NOT NULL, asker_name TEXT NOT NULL,
+        body TEXT NOT NULL, claimer TEXT, claimer_name TEXT, status TEXT NOT NULL, created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS cooldowns (
+        character TEXT NOT NULL, cooldown TEXT NOT NULL, ends INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (character, cooldown)
+      );
+      CREATE TABLE IF NOT EXISTS people (
+        owner TEXT PRIMARY KEY, reminders INTEGER NOT NULL DEFAULT 1, nudged INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, character TEXT, owner TEXT,
+        recipe INTEGER, profession TEXT, before INTEGER, after INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS bounties (
+        recipe INTEGER PRIMARY KEY, reward TEXT NOT NULL, set_by TEXT NOT NULL, created INTEGER NOT NULL,
+        finder TEXT, found_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS edit_links (
+        token TEXT PRIMARY KEY, actor TEXT NOT NULL, character TEXT NOT NULL, expires INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS dm_channels (user TEXT PRIMARY KEY, channel TEXT NOT NULL);
+    `);
+    this.addColumns('requests', { quantity: 'INTEGER NOT NULL DEFAULT 1', crafter_note: 'TEXT' });
+  }
+
+  /** Columns added to a table after it was first made: CREATE TABLE IF NOT EXISTS doesn't add them to a
+   *  guild's existing one. */
+  private addColumns(table: string, columns: Record<string, string>) {
+    const have = new Set(this.sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray().map((c) => c.name));
+    for (const [name, type] of Object.entries(columns)) {
+      if (!have.has(name)) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    }
+  }
+
+  private get sql() {
+    return this.ctx.storage.sql;
+  }
+
+  /** The channel the bot opened to each person, so the next message to them costs one call. */
+  private readonly dmChannels: DmChannels = {
+    get: (user) => this.sql.exec<{ channel: string }>('SELECT channel FROM dm_channels WHERE user = ?', user).toArray()[0]?.channel,
+    set: (user, channel) => void this.sql.exec('INSERT OR REPLACE INTO dm_channels (user, channel) VALUES (?, ?)', user, channel),
+    delete: (user) => void this.sql.exec('DELETE FROM dm_channels WHERE user = ?', user),
+  };
+
+  private setting(name: string): string | undefined {
+    return this.sql.exec<{ value: string }>('SELECT value FROM settings WHERE name = ?', name).toArray()[0]?.value;
+  }
+
+  private setSetting(name: string, value: string) {
+    this.sql.exec('INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)', name, value);
+  }
+
+  private row(name: string): CharacterRow | undefined {
+    return this.sql.exec<CharacterRow>('SELECT * FROM characters WHERE key = ?', nameKey(name)).toArray()[0];
+  }
+
+  private characters(): Character[] {
+    const skills = new Map<string, Character['skills']>();
+    for (const s of this.sql.exec<{ character: string; profession: string; skill: number }>('SELECT * FROM skills')) {
+      const map = skills.get(s.character) ?? {};
+      map[s.profession as ProfessionId] = s.skill;
+      skills.set(s.character, map);
+    }
+    const recipes = new Map<string, number[]>();
+    for (const r of this.sql.exec<{ character: string; recipe: number }>('SELECT * FROM recipes ORDER BY recipe')) {
+      recipes.set(r.character, [...(recipes.get(r.character) ?? []), r.recipe]);
+    }
+    return this.sql
+      .exec<CharacterRow>('SELECT * FROM characters ORDER BY key')
+      .toArray()
+      .map((c) => ({
+        owner: c.owner,
+        ownerName: c.owner_name,
+        name: c.name,
+        skills: skills.get(c.key) ?? {},
+        recipes: recipes.get(c.key) ?? [],
+        updated: c.updated,
+      }));
+  }
+
+  /** The character, if this person may change it: its owner, or anyone with Manage Server. */
+  private editable(actor: Actor, name: string): { ok: true; row: CharacterRow } | { ok: false; error: string } {
+    const row = this.row(name);
+    if (!row) return { ok: false, error: `Nobody’s logged a character called ${name} here yet.` };
+    if (row.owner !== actor.id && !actor.manager) {
+      return { ok: false, error: `${row.name} belongs to ${row.owner_name}. Only they, or someone with Manage Server, can change it.` };
+    }
+    return { ok: true, row };
+  }
+
+  private touch(key: string, actor: Actor) {
+    // Someone with Manage Server editing another person's character leaves the owner as it was, and doesn't
+    // make it the character they get when they leave the name out.
+    this.sql.exec(
+      'UPDATE characters SET updated = ?, owner_name = CASE WHEN owner = ? THEN ? ELSE owner_name END WHERE key = ?',
+      Date.now(),
+      actor.id,
+      actor.name,
+      key,
+    );
+    this.sql.exec(
+      'INSERT OR REPLACE INTO last_used (owner, character) SELECT owner, key FROM characters WHERE key = ? AND owner = ?',
+      key,
+      actor.id,
+    );
+  }
+
+  /** The character someone means when they leave the name out: the one of theirs they last changed, or
+   *  their only one. */
+  async lastUsed(owner: string): Promise<string | undefined> {
+    const last = this.sql
+      .exec<{ name: string }>('SELECT c.name FROM last_used l JOIN characters c ON c.key = l.character WHERE l.owner = ?', owner)
+      .toArray()[0]?.name;
+    if (last) return last;
+    const theirs = this.sql.exec<{ name: string }>('SELECT name FROM characters WHERE owner = ?', owner).toArray();
+    return theirs.length === 1 ? theirs[0].name : undefined;
+  }
+
+  async roster(): Promise<Roster> {
+    // A safety net: if the alarm ever stopped rescheduling itself, the next read starts it again, so
+    // cooldowns, reminders and the digest can't go quiet for good.
+    if ((await this.ctx.storage.getAlarm()) === null && this.sql.exec('SELECT 1 FROM characters LIMIT 1').toArray().length) {
+      await this.ctx.storage.setAlarm(Math.ceil(Date.now() + 60_000 * Math.min(1, this.scale * 1000))); // a minute, or less when sped up
+    }
+    return this.snapshot();
+  }
+
+  private snapshot(): Roster {
+    return { guildName: this.setting('title') ?? '', characters: this.characters() };
+  }
+
+  /** The page's secret key, made the first time someone asks for the page. */
+  async pageKey(): Promise<string> {
+    return this.ensurePageKey();
+  }
+
+  private ensurePageKey(): string {
+    let key = this.setting('pageKey');
+    if (!key) {
+      key = randomKey();
+      this.setSetting('pageKey', key);
+    }
+    return key;
+  }
+
+  async checkPageKey(key: string): Promise<boolean> {
+    const stored = this.setting('pageKey');
+    return Boolean(stored) && stored === key;
+  }
+
+  async setTitle(actor: Actor, title: string): Promise<Outcome> {
+    if (!actor.manager) return { ok: false, error: 'Naming the page needs Manage Server.' };
+    this.setSetting('title', title);
+    await this.changed();
+    return { ok: true, message: `The page is now called “${title}”.` };
+  }
+
+  async setSkill(actor: Actor, name: string, prof: ProfessionId, skill: number): Promise<Outcome> {
+    let row = this.row(name);
+    let isNew = false;
+    if (row && row.owner !== actor.id && !actor.manager) {
+      return { ok: false, error: `${row.name} belongs to ${row.owner_name}. Only they, or someone with Manage Server, can change it.` };
+    }
+    if (row) {
+      const skills = Object.fromEntries(
+        this.sql
+          .exec<{ profession: string; skill: number }>('SELECT profession, skill FROM skills WHERE character = ?', row.key)
+          .toArray()
+          .map((s) => [s.profession, s.skill]),
+      );
+      const limit = checkPrimaryLimit(skills, prof);
+      if (!limit.ok) return limit;
+    } else {
+      isNew = true;
+      this.sql.exec(
+        'INSERT INTO characters (key, name, owner, owner_name, updated) VALUES (?, ?, ?, ?, ?)',
+        nameKey(name),
+        name,
+        actor.id,
+        actor.name,
+        Date.now(),
+      );
+      row = this.row(name)!;
+    }
+    const before = this.sql
+      .exec<{ skill: number }>('SELECT skill FROM skills WHERE character = ? AND profession = ?', row.key, prof)
+      .toArray()[0]?.skill;
+    this.sql.exec('INSERT OR REPLACE INTO skills (character, profession, skill) VALUES (?, ?, ?)', row.key, prof, skill);
+    if (skill > (before ?? 0)) this.logEvent('skill', row, { profession: prof, before: before ?? 0, after: skill });
+    this.touch(row.key, actor);
+    await this.changed();
+    // A new character's first reply says what comes next.
+    const next = isNew
+      ? ' Everything a trainer teaches up to that skill counts already. Log drops, vendor patterns and your specialty’s recipes with `/craft recipe add`; `/craft help` explains the rest.'
+      : '';
+    return { ok: true, message: `${row.name}: ${professionName(prof)} ${skill}.${next}` };
+  }
+
+  async dropProfession(actor: Actor, name: string, prof: ProfessionId): Promise<Outcome> {
+    const found = this.editable(actor, name);
+    if (!found.ok) return found;
+    const { row } = found;
+    const had = this.sql.exec('DELETE FROM skills WHERE character = ? AND profession = ?', row.key, prof).rowsWritten;
+    if (!had) return { ok: false, error: `${row.name} doesn’t have ${professionName(prof)} logged.` };
+    // Recipes of that profession go with it.
+    const dropped = this.sql
+      .exec<{ recipe: number }>('SELECT recipe FROM recipes WHERE character = ?', row.key)
+      .toArray()
+      .filter((r) => recipeById(r.recipe)?.prof === prof);
+    for (const r of dropped) this.sql.exec('DELETE FROM recipes WHERE character = ? AND recipe = ?', row.key, r.recipe);
+    this.touch(row.key, actor);
+    await this.changed();
+    const also = dropped.length ? ` and ${dropped.length} logged recipe${dropped.length === 1 ? '' : 's'}` : '';
+    return { ok: true, message: `Dropped ${professionName(prof)}${also} from ${row.name}.` };
+  }
+
+  async forget(actor: Actor, name: string): Promise<Outcome> {
+    const found = this.editable(actor, name);
+    if (!found.ok) return found;
+    const { key, name: shown } = found.row;
+    this.sql.exec('DELETE FROM recipes WHERE character = ?', key);
+    this.sql.exec('DELETE FROM skills WHERE character = ?', key);
+    this.sql.exec('DELETE FROM characters WHERE key = ?', key);
+    this.sql.exec('DELETE FROM last_used WHERE character = ?', key);
+    this.sql.exec('DELETE FROM edit_links WHERE character = ?', key);
+    this.sql.exec('DELETE FROM cooldowns WHERE character = ?', key);
+    await this.changed();
+    return { ok: true, message: `Forgot ${shown} and everything logged for them.` };
+  }
+
+  /** Hands a character to someone else, keeping everything logged for it. Its cooldown and stale-entry
+   *  messages go to the new owner from then on, since those look the owner up when they're sent. */
+  async give(actor: Actor, name: string, to: { id: string; name: string }): Promise<Outcome> {
+    const found = this.editable(actor, name);
+    if (!found.ok) return found;
+    const { row } = found;
+    if (row.owner === to.id) return { ok: false, error: `${row.name} is already ${to.id === actor.id ? 'yours' : `${to.name}’s`}.` };
+    this.sql.exec('UPDATE characters SET owner = ?, owner_name = ?, updated = ? WHERE key = ?', to.id, to.name, Date.now(), row.key);
+    // The old owner's default character and checklist links shouldn't point at someone else's character.
+    this.sql.exec('DELETE FROM last_used WHERE character = ?', row.key);
+    this.sql.exec('DELETE FROM edit_links WHERE character = ?', row.key);
+    await this.changed();
+    return { ok: true, message: `${row.name} now belongs to <@${to.id}>, with everything logged for them.` };
+  }
+
+  async addRecipe(actor: Actor, name: string, recipeId: number): Promise<Outcome> {
+    const r = recipeById(recipeId);
+    if (!r) return { ok: false, error: 'Pick a recipe from the list as you type.' };
+    const found = this.editable(actor, name);
+    if (!found.ok) {
+      return this.row(name) ? found : { ok: false, error: `Log ${name}’s ${professionName(r.prof)} first with /craft prof set.` };
+    }
+    const { row } = found;
+    const skill = this.sql
+      .exec<{ skill: number }>('SELECT skill FROM skills WHERE character = ? AND profession = ?', row.key, r.prof)
+      .toArray()[0]?.skill;
+    if (skill === undefined) return { ok: false, error: `Log ${row.name}’s ${professionName(r.prof)} first with /craft prof set.` };
+    if (skill < r.skill) {
+      return {
+        ok: false,
+        error: `${r.name} needs ${professionName(r.prof)} ${r.skill}, and ${row.name} has ${skill}. Update it with /craft prof set if that’s changed.`,
+      };
+    }
+    if (r.learned === 'trainer') {
+      // Nothing to log: the skill already counts it. Said plainly, since people reach for it expecting to.
+      return {
+        ok: true,
+        message: `${r.name} is taught by trainers, so ${row.name}’s ${professionName(r.prof)} ${skill} already counts it. Nothing to log: /craft whocan lists ${row.name} for it.`,
+      };
+    }
+    const firsts = this.learned(row, [r.id]);
+    this.touch(row.key, actor);
+    this.announceFirsts(row.name, firsts);
+    await this.changed();
+    return { ok: true, message: `Logged ${r.name} for ${row.name}.` };
+  }
+
+  async removeRecipe(actor: Actor, name: string, recipeId: number): Promise<Outcome> {
+    const found = this.editable(actor, name);
+    if (!found.ok) return found;
+    const { row } = found;
+    const removed = this.sql.exec('DELETE FROM recipes WHERE character = ? AND recipe = ?', row.key, recipeId).rowsWritten;
+    if (!removed) return { ok: false, error: `${row.name} doesn’t have that recipe logged.` };
+    this.touch(row.key, actor);
+    await this.changed();
+    return { ok: true, message: `Took ${recipeById(recipeId)?.name ?? 'that recipe'} off ${row.name}.` };
+  }
+
+  /** Many recipes at once. Ones the character lacks the profession or skill for are skipped and listed,
+   *  not refused, so one wrong line in a long paste doesn't lose the rest. */
+  async changeRecipes(actor: Actor, name: string, add: number[], remove: number[] = []): Promise<Changes> {
+    const found = this.editable(actor, name);
+    if (!found.ok) return found;
+    const { row } = found;
+    const skills = new Map(
+      this.sql
+        .exec<{ profession: string; skill: number }>('SELECT profession, skill FROM skills WHERE character = ?', row.key)
+        .toArray()
+        .map((s) => [s.profession, s.skill]),
+    );
+    const added: string[] = [];
+    const removed: string[] = [];
+    const tooLow: string[] = [];
+    const learnable: number[] = [];
+    for (const id of new Set(add)) {
+      const r = recipeById(id);
+      if (!r) continue;
+      if ((skills.get(r.prof) ?? -1) < r.skill) {
+        tooLow.push(`${r.name} (${professionName(r.prof)} ${r.skill})`);
+        continue;
+      }
+      learnable.push(r.id);
+    }
+    const firsts = this.learned(row, learnable, added);
+    for (const id of new Set(remove)) {
+      if (this.sql.exec('DELETE FROM recipes WHERE character = ? AND recipe = ?', row.key, id).rowsWritten) {
+        removed.push(recipeById(id)?.name ?? String(id));
+      }
+    }
+    if (added.length || removed.length) {
+      this.touch(row.key, actor);
+      this.announceFirsts(row.name, firsts);
+      await this.changed();
+    }
+    return { ok: true, character: row.name, added, removed, tooLow };
+  }
+
+  // ---------- Firsts, bounties and the activity log ----------
+
+  private logEvent(kind: string, row: CharacterRow, more: { recipe?: number; profession?: string; before?: number; after?: number }) {
+    this.sql.exec(
+      'INSERT INTO events (at, kind, character, owner, recipe, profession, before, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      Date.now(),
+      kind,
+      row.name,
+      row.owner,
+      more.recipe ?? null,
+      more.profession ?? null,
+      more.before ?? null,
+      more.after ?? null,
+    );
+  }
+
+  /** Logs recipes for a character, returning the ones nobody else in the guild could make: the firsts.
+   *  `added` collects the names of the ones that weren't logged already. */
+  private learned(row: CharacterRow, ids: number[], added: string[] = []): number[] {
+    const others = this.characters().filter((c) => nameKey(c.name) !== row.key);
+    const firsts: number[] = [];
+    for (const id of ids) {
+      if (!this.sql.exec('INSERT OR IGNORE INTO recipes (character, recipe) VALUES (?, ?)', row.key, id).rowsWritten) continue;
+      const r = recipeById(id)!;
+      added.push(r.name);
+      const first = !whoCan(r, others).crafters.length;
+      this.logEvent(first ? 'first' : 'recipe', row, { recipe: id, profession: r.prof });
+      if (first) firsts.push(id);
+    }
+    return firsts;
+  }
+
+  /** A post for the board's channel, sent by the next alarm. Without a board there's nowhere to say it. */
+  private announce(content: string) {
+    if (this.setting('boardMessage')) this.sql.exec('INSERT INTO outbox (content) VALUES (?)', content);
+  }
+
+  private announceFirsts(character: string, firsts: number[]) {
+    if (!firsts.length) return;
+    const recipes = firsts.map((id) => recipeById(id)!);
+    const names = recipes.map((r) => `**${r.name}**`);
+    const percent = coverage(this.characters())[recipes[0].prof].percent;
+    const what = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+    this.announce(
+      `🎉 ${character} just learned ${what}: ${names.length === 1 ? 'a first' : 'firsts'} for the guild! ${professionName(recipes[0].prof)} is now ${percent}% covered.`,
+    );
+    for (const r of recipes) {
+      const bounty = this.sql.exec<{ reward: string }>('SELECT reward FROM bounties WHERE recipe = ? AND finder IS NULL', r.id).toArray()[0];
+      if (!bounty) continue;
+      this.sql.exec('UPDATE bounties SET finder = ?, found_at = ? WHERE recipe = ?', character, Date.now(), r.id);
+      this.announce(`🎯 Bounty found: ${character} brought in **${r.name}**${bounty.reward ? ` (${bounty.reward})` : ''}.`);
+    }
+  }
+
+  async setBounty(actor: Actor, recipe: number, reward: string): Promise<Outcome> {
+    if (!actor.manager) return { ok: false, error: 'Setting bounties needs Manage Server.' };
+    const r = recipeById(recipe);
+    if (!r) return { ok: false, error: 'Pick a recipe from the list as you type.' };
+    const crafter = whoCan(r, this.characters()).crafters[0];
+    if (crafter) return { ok: false, error: `${crafter.name} can already make ${r.name}.` };
+    this.sql.exec(
+      'INSERT OR REPLACE INTO bounties (recipe, reward, set_by, created) VALUES (?, ?, ?, ?)',
+      recipe,
+      reward,
+      actor.name,
+      Date.now(),
+    );
+    await this.changed();
+    return { ok: true, message: `Bounty up for ${r.name}${reward ? ` (${reward})` : ''}. It’s on the board, and muster calls it out when someone logs it.` };
+  }
+
+  async removeBounty(actor: Actor, recipe: number): Promise<Outcome> {
+    if (!actor.manager) return { ok: false, error: 'Taking down bounties needs Manage Server.' };
+    if (!this.sql.exec('DELETE FROM bounties WHERE recipe = ?', recipe).rowsWritten) return { ok: false, error: 'There’s no bounty on that.' };
+    await this.changed();
+    return { ok: true, message: `Took down the bounty on ${recipeById(recipe)?.name ?? 'that'}.` };
+  }
+
+  async bounties(): Promise<{ recipe: number; reward: string; finder: string | null }[]> {
+    return this.sql
+      .exec<{ recipe: number; reward: string; finder: string | null }>('SELECT recipe, reward, finder FROM bounties ORDER BY found_at IS NOT NULL, created')
+      .toArray();
+  }
+
+  /** Sunday's post: what the week brought (since the last one). Nothing happened, nothing posted. */
+  private digest(since: number): string | undefined {
+    const events = this.sql.exec<{ kind: string; character: string | null; owner: string | null; recipe: number | null; profession: string | null; before: number | null; after: number | null }>(
+      'SELECT kind, character, owner, recipe, profession, before, after FROM events WHERE at > ? ORDER BY at',
+      since,
+    ).toArray();
+    if (!events.length) return undefined;
+    const lines = ['**This week in the guild’s workshop**'];
+    const gains = new Map<string, number>();
+    for (const e of events.filter((e) => e.kind === 'skill')) {
+      const key = `${e.character} · ${professionName(e.profession as ProfessionId)}`;
+      gains.set(key, (gains.get(key) ?? 0) + (e.after! - e.before!));
+    }
+    const topGains = [...gains].sort((a, b) => b[1] - a[1]).slice(0, 6);
+    if (topGains.length) lines.push(`Skill-ups: ${topGains.map(([k, n]) => `${k} +${n}`).join(', ')}.`);
+    const learned = events.filter((e) => e.kind === 'recipe' || e.kind === 'first');
+    if (learned.length) {
+      const firsts = learned.filter((e) => e.kind === 'first').map((e) => recipeById(e.recipe!)?.name).filter(Boolean);
+      lines.push(`Recipes learned: ${learned.length}${firsts.length ? `, ${firsts.length} of them firsts for the guild (${firsts.slice(0, 6).join(', ')})` : ''}.`);
+    }
+    const done = events.filter((e) => e.kind === 'request');
+    if (done.length) {
+      const byCrafter = new Map<string, number>();
+      for (const e of done) byCrafter.set(e.owner!, (byCrafter.get(e.owner!) ?? 0) + 1);
+      const [best, count] = [...byCrafter].sort((a, b) => b[1] - a[1])[0];
+      const bestName = this.sql.exec<{ owner_name: string }>('SELECT owner_name FROM characters WHERE owner = ? LIMIT 1', best).toArray()[0]?.owner_name;
+      lines.push(`Requests filled: ${done.length}.`);
+      lines.push(`🏆 Crafter of the week: **${bestName ?? 'a guildie'}**, with ${count} filled. Thank you!`);
+    }
+    const percent = coverage(this.characters());
+    const ranked = Object.entries(percent).filter(([, c]) => c.have).sort((a, b) => b[1].percent - a[1].percent).slice(0, 4);
+    if (ranked.length) lines.push(`Coverage: ${ranked.map(([p, c]) => `${professionName(p as ProfessionId)} ${c.percent}%`).join(', ')}.`);
+    return lines.join('\n');
+  }
+
+  /** When the next digest is due: Sunday 17:00 UTC, or a scaled week in the end-to-end run. */
+  private nextDigest(now: number): number {
+    if (this.scale !== 1) return now + 7 * DAY_MS * this.scale;
+    const d = new Date(now);
+    d.setUTCHours(17, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() + ((7 - d.getUTCDay()) % 7));
+    return d.getTime() > now ? d.getTime() : d.getTime() + 7 * DAY_MS;
+  }
+
+  /**
+   * Posts waiting announcements, and the digest when it's due, in the board's channel. A post is taken off the
+   * list only once Discord has answered, and goes out with a nonce so one whose answer was lost isn't doubled.
+   */
+  private async sendPosts(now: number, calls: Calls, left: Leftover) {
+    const channel = this.setting('boardChannel');
+    if (!channel) {
+      this.sql.exec('DELETE FROM outbox');
+      return;
+    }
+    const due = Number(this.setting('digestAt') ?? 0);
+    if (!due) this.setSetting('digestAt', String(this.nextDigest(now)));
+    else if (now >= due) {
+      this.setSetting('digestAt', String(this.nextDigest(now)));
+      // Since the last digest, or since the board went up.
+      const since = Number(this.setting('lastDigest') ?? this.setting('boardSince') ?? now - 7 * DAY_MS * this.scale);
+      this.setSetting('lastDigest', String(now));
+      const text = this.digest(since);
+      if (text) this.sql.exec('INSERT INTO outbox (content) VALUES (?)', text);
+    }
+    for (const post of this.sql.exec<{ id: number; content: string }>('SELECT * FROM outbox ORDER BY id').toArray()) {
+      if (!fits(calls, 2)) {
+        left.deferred = true;
+        break;
+      }
+      const done = () => void this.sql.exec('DELETE FROM outbox WHERE id = ?', post.id);
+      try {
+        // Channels differ in their last digits, ids in their number: a nonce is at most 25 characters.
+        await calls.post(
+          'here',
+          channel,
+          { content: post.content, allowed_mentions: { parse: [] } },
+          { nonce: `o${post.id}-${channel.slice(-12)}`, stale: done },
+        );
+        left.answered = true;
+        done();
+      } catch (e) {
+        if (e instanceof Unlinked) throw e;
+        if (refusedForGood(e)) {
+          left.answered = true;
+          done();
+          continue;
+        }
+        console.error(e);
+        left.failed = true;
+        if (e instanceof DiscordError && e.status === 401) throw e;
+        break;
+      }
+    }
+    this.sql.exec('DELETE FROM events WHERE at < ?', now - 60 * DAY_MS * this.scale);
+  }
+
+  // ---------- Private edit links ----------
+
+  /** A link to tick recipes on the web, for one character, as this person, for two hours. */
+  async editLink(actor: Actor, name: string): Promise<{ ok: true; token: string; character: string } | { ok: false; error: string }> {
+    const found = this.editable(actor, name);
+    if (!found.ok) return found;
+    const now = Date.now();
+    this.sql.exec('DELETE FROM edit_links WHERE expires < ?', now);
+    const token = randomKey(EDIT_TOKEN_LENGTH);
+    this.sql.exec(
+      'INSERT INTO edit_links (token, actor, character, expires) VALUES (?, ?, ?, ?)',
+      token,
+      JSON.stringify(actor),
+      found.row.key,
+      now + EDIT_LINK_MS,
+    );
+    return { ok: true, token, character: found.row.name };
+  }
+
+  private editLinkRow(token: string) {
+    const link = this.sql
+      .exec<{ actor: string; character: string; expires: number }>('SELECT * FROM edit_links WHERE token = ?', token)
+      .toArray()[0];
+    return link && link.expires > Date.now() ? { actor: JSON.parse(link.actor) as Actor, key: link.character, expires: link.expires } : undefined;
+  }
+
+  async editView(token: string): Promise<EditView | undefined> {
+    const link = this.editLinkRow(token);
+    const character = link && this.characters().find((c) => nameKey(c.name) === link.key);
+    return character && { guildName: this.setting('title') ?? '', character, expires: link.expires };
+  }
+
+  async editSave(token: string, add: number[], remove: number[]): Promise<Changes> {
+    const link = this.editLinkRow(token);
+    const row = link && this.sql.exec<CharacterRow>('SELECT * FROM characters WHERE key = ?', link.key).toArray()[0];
+    if (!link || !row) return { ok: false, error: 'expired' };
+    return this.changeRecipes(link.actor, row.name, add, remove);
+  }
+
+  // ---------- The board ----------
+
+  private pageUrl(): string | undefined {
+    const [origin, guildId, key] = [this.setting('origin'), this.setting('guildId'), this.setting('pageKey')];
+    return origin && guildId && key ? `${origin}/craft/${guildId}/${key}` : undefined;
+  }
+
+  private clearBoard() {
+    for (const name of BOARD_SETTINGS) this.sql.exec('DELETE FROM settings WHERE name = ?', name);
+  }
+
+  /** CRAFT_TIME_SCALE shrinks cooldowns, staleness and the daily check, for the end-to-end run only. */
+  private get scale(): number {
+    return Number(this.env.CRAFT_TIME_SCALE ?? 1);
+  }
+
+  private get boardDelay(): number {
+    return Number(this.env.CRAFT_BOARD_DELAY_MS ?? BOARD_DELAY_MS);
+  }
+
+  /** The board needs editing: a number that goes up with each change, so an edit that was answered clears only the changes it showed. */
+  private dirty() {
+    this.setSetting('boardDirty', String(Number(this.setting('boardDirty') ?? 0) + 1));
+  }
+
+  /** The alarm runs at the earliest moment anything is due: a board edit, a cooldown coming ready, or the
+   *  daily look for stale entries. */
+  private async wake(at: number) {
+    // Whole milliseconds only: an alarm set for a fractional time is stored truncated, and then never fires.
+    // Real cooldowns are whole seconds, but the end-to-end run's scaled clock (a day is 86.4 ms) isn't.
+    at = Math.ceil(at);
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || at < current || current < Date.now()) await this.ctx.storage.setAlarm(at);
+  }
+
+  /** The alarm's next run, decided at the end of each run from everything that's due, and set outright:
+   *  a run doesn't trust what getAlarm says about itself. What a run had no room for is due at once. A run
+   *  that Discord failed waits instead, for everything already due and whether or not it also ran out of room:
+   *  the delay, doubling with each run in a row that Discord answered nothing of (`tries`) up to ten minutes, or
+   *  the hold after a refused token. Without that, a server with more due than one run can send would run back
+   *  to back for as long as Discord was down. Something that comes due sooner than the wait (a cooldown still
+   *  running, the digest) keeps its own time. */
+  private nextAlarm(now: number, left: Leftover = {}, tries = 1): number | undefined {
+    if (left.failed) {
+      if (left.halt) return Math.ceil(now + (AUTH_HOLD_MS * this.boardDelay) / BOARD_DELAY_MS);
+      const due = [now + this.boardDelay * Math.min(2 ** Math.max(0, tries - 1), MAX_RETRY_DELAYS)];
+      const coming = this.sql.exec<{ ends: number | null }>('SELECT MIN(ends) AS ends FROM cooldowns WHERE notified = 0 AND ends > ?', now).one().ends;
+      if (coming) due.push(coming);
+      const digest = Number(this.setting('digestAt') ?? 0);
+      if (digest > now && this.setting('boardChannel')) due.push(digest);
+      return Math.ceil(Math.min(...due));
+    }
+    const due: number[] = [];
+    if (this.setting('boardDirty')) due.push(now + this.boardDelay);
+    if (this.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray().length) due.push(now + this.boardDelay);
+    const cooldown = this.sql.exec<{ ends: number | null }>('SELECT MIN(ends) AS ends FROM cooldowns WHERE notified = 0').one().ends;
+    if (cooldown) due.push(cooldown);
+    const digestAt = Number(this.setting('digestAt') ?? 0);
+    if (digestAt && this.setting('boardChannel')) due.push(digestAt);
+    if (this.sql.exec('SELECT 1 FROM characters LIMIT 1').toArray().length) due.push(now + DAY_MS * this.scale);
+    if (left.deferred) due.push(now);
+    return due.length ? Math.ceil(Math.max(Math.min(...due), now)) : undefined;
+  }
+
+  /** After a change: edit the board a little later, so a burst of changes is one edit, and make sure the
+   *  daily check is coming. */
+  private async changed() {
+    if (this.setting('boardMessage')) {
+      this.dirty();
+      await this.wake(Date.now() + this.boardDelay);
+    } else {
+      await this.wake(Date.now() + DAY_MS * this.scale);
+    }
+  }
+
+  /**
+   * Discord's side of a run or of a request, counted on one meter, with the guards each call asks once Discord has
+   * answered: `live` holds while the board is still the one this began under (its channel and message), `here`
+   * while its channel is.
+   */
+  private requestCalls(): { calls: Calls } {
+    const board = () => BOARD_SETTINGS.map((name) => this.setting(name));
+    const began = board();
+    const guards: Guards = {
+      live: () => board().every((v, n) => v === began[n]),
+      here: () => this.setting('boardChannel') === began[0],
+    };
+    return { calls: new Wire(this.env, { n: 0, run: crypto.randomUUID().slice(0, 8) }).under(guards) };
+  }
+
+  /** Posts the board in a channel, and takes down the one it replaces. */
+  async setBoard(actor: Actor, guildId: string, channelId: string, origin: string): Promise<Outcome> {
+    if (!actor.manager) return { ok: false, error: 'Putting up the board needs Manage Server.' };
+    if (!botReady(this.env)) return { ok: false, error: 'The board isn’t switched on for this muster yet.' };
+    this.ensurePageKey();
+    this.setSetting('guildId', guildId);
+    this.setSetting('origin', origin);
+    const { calls } = this.requestCalls();
+    let posted: { id: string };
+    try {
+      // If someone else's board went up in the meantime, this one is taken down again rather than left behind.
+      posted = await calls.post('live', channelId, boardMessage(this.snapshot(), this.pageUrl()!, this.boardExtras()), {
+        stale: (sent) => void calls.remove('regardless', channelId, sent.id).catch(() => {}),
+      });
+    } catch (e) {
+      if (e instanceof Unlinked) return { ok: false, error: 'Something went wrong. Try again.' };
+      if (e instanceof DiscordError && (e.status === 403 || e.status === 404)) return { ok: false, error: CANT_POST };
+      return { ok: false, error: `Discord wouldn’t take the board (${e instanceof DiscordError ? e.status : 'no answer'}). Try again in a moment.` };
+    }
+    const [oldChannel, oldMessage] = BOARD_SETTINGS.map((name) => this.setting(name));
+    this.setSetting('boardChannel', channelId);
+    this.setSetting('boardMessage', posted.id);
+    if (!this.setting('boardSince')) this.setSetting('boardSince', String(Date.now()));
+    // Taking down a message the bot posted is done whatever has happened to the board since.
+    if (oldChannel && oldMessage) await calls.remove('regardless', oldChannel, oldMessage).catch(() => {});
+    return {
+      ok: true,
+      message: `The board is up in <#${channelId}>. It updates itself about 30 seconds after anyone logs something, so it’s worth pinning.`,
+    };
+  }
+
+  async stopBoard(actor: Actor): Promise<Outcome> {
+    if (!actor.manager) return { ok: false, error: 'Taking down the board needs Manage Server.' };
+    const [channel, message] = BOARD_SETTINGS.map((name) => this.setting(name));
+    if (!channel || !message) return { ok: false, error: 'There’s no board up. Post one with /craft board.' };
+    this.clearBoard();
+    this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty'");
+    // Whatever else is due (a cooldown, the daily look) still is.
+    const next = this.nextAlarm(Date.now());
+    if (next === undefined) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(next);
+    await this.requestCalls().calls.remove('regardless', channel, message).catch(() => {});
+    return { ok: true, message: 'Took the board down.' };
+  }
+
+  private boardExtras(): BoardExtras {
+    const since = Date.now() - REQUEST_DAYS * DAY_MS;
+    const requests = this.sql
+      .exec<RequestRow>("SELECT * FROM requests WHERE status IN ('open', 'claimed') AND created > ? ORDER BY created DESC", since)
+      .toArray();
+    const bounties = this.sql
+      .exec<{ recipe: number; reward: string }>('SELECT recipe, reward FROM bounties WHERE finder IS NULL ORDER BY created')
+      .toArray();
+    return { requests, cooldowns: this.timers(), bounties };
+  }
+
+  /** Edits the board to match. A board someone deleted, or muster can't see any more, is forgotten. It stays due
+   *  until Discord has answered, and what changed meanwhile stays due after. */
+  private async editBoard(calls: Calls, left: Leftover) {
+    const [channel, message] = BOARD_SETTINGS.map((name) => this.setting(name));
+    const url = this.pageUrl();
+    const seen = this.setting('boardDirty');
+    if (!channel || !message || !url) {
+      this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty'");
+      return;
+    }
+    if (!fits(calls, 2)) {
+      left.deferred = true;
+      return;
+    }
+    try {
+      await calls.edit('live', channel, message, boardMessage(this.snapshot(), url, this.boardExtras()));
+      left.answered = true;
+      this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty' AND value = ?", seen);
+    } catch (e) {
+      if (e instanceof Unlinked) throw e;
+      if (e instanceof DiscordError && (e.status === 403 || e.status === 404)) {
+        left.answered = true;
+        if (this.setting('boardMessage') === message) this.clearBoard();
+        this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty'");
+        return;
+      }
+      // Discord busy or rate limited: the board stays dirty, so a later run tries again. Not by throwing, which
+      // would back the whole alarm off, cooldown messages and all.
+      console.error(e);
+      left.failed = true;
+      if (e instanceof DiscordError && e.status === 401) throw e;
+    }
+  }
+
+  /** Cooldowns that came ready since the board last said so: the board is edited to show them. */
+  private showReady(now: number) {
+    const ready = this.sql.exec<{ ends: number | null }>('SELECT MAX(ends) AS ends FROM cooldowns WHERE notified = 0 AND ends <= ?', now).one().ends;
+    if (ready && this.setting('boardMessage') && ready > Number(this.setting('readyShown') ?? 0)) {
+      this.setSetting('readyShown', String(ready));
+      this.dirty();
+    }
+  }
+
+  async alarm() {
+    const now = Date.now();
+    const left: Leftover = {};
+    try {
+      if (!botReady(this.env)) {
+        this.withoutBot(now);
+        return;
+      }
+      // Every call this run makes is counted on this one meter (the free plan stops an invocation at 50 fetches),
+      // and each asks the board's guard once Discord has answered: the board is the one this run began under.
+      const { calls } = this.requestCalls();
+      this.showReady(now);
+      await this.sendPosts(now, calls, left);
+      if (this.setting('boardDirty')) await this.editBoard(calls, left);
+      await this.cooldownsReady(now, calls, left);
+      await this.nudgeStale(now, calls, left);
+    } catch (e) {
+      // Unlinked: the board changed under the run, which stopped. What it hadn't done is still due.
+      if (e instanceof Unlinked) left.deferred = true;
+      else {
+        console.error(e);
+        left.failed = true;
+        if (e instanceof DiscordError && e.status === 401) left.halt = true;
+      }
+    } finally {
+      // Always set the next run, even after a failure above: a run that threw here would otherwise leave
+      // no alarm at all, and nothing would be due again until someone used the guild.
+      // Runs in a row that Discord answered nothing of, for the wait before the next. A run it answered any
+      // part of starts the count again: it is up, and what failed beside that waits one delay.
+      const tries = left.failed ? (left.answered ? 1 : Number(this.setting('failedRuns') ?? 0) + 1) : 0;
+      if (tries) this.setSetting('failedRuns', String(tries));
+      else this.sql.exec("DELETE FROM settings WHERE name = 'failedRuns'");
+      const next = this.nextAlarm(Date.now(), left, tries);
+      if (next !== undefined) await this.ctx.storage.setAlarm(next);
+    }
+  }
+
+  /** Without the bot's token nothing can be sent: what is waiting is dropped, as it would be refused. */
+  private withoutBot(now: number) {
+    this.sql.exec('DELETE FROM outbox');
+    this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty'");
+    this.sql.exec('UPDATE cooldowns SET notified = 1 WHERE notified = 0 AND ends <= ?', now);
+  }
+
+  private guildLabel(): string {
+    return this.setting('title') || 'your guild';
+  }
+
+  // ---------- Requests (/want) ----------
+
+  async openRequests(): Promise<RequestRow[]> {
+    return this.sql.exec<RequestRow>("SELECT * FROM requests WHERE status IN ('open', 'claimed')").toArray();
+  }
+
+  async openRequest(actor: Actor, recipe: number, body: string, quantity = 1): Promise<RequestRow> {
+    const now = Date.now();
+    const row = this.sql
+      .exec<RequestRow>(
+        "INSERT INTO requests (recipe, asker, asker_name, body, status, created, updated, quantity) VALUES (?, ?, ?, ?, 'open', ?, ?, ?) RETURNING *",
+        recipe,
+        actor.id,
+        actor.name,
+        body,
+        now,
+        now,
+        quantity,
+      )
+      .one();
+    await this.changed();
+    return row;
+  }
+
+  /** A button pressed on a request. Anyone can take one on; the person making it, the asker, or someone
+   *  with Manage Server can finish or let it go; only the asker (or Manage Server) can cancel it. */
+  async requestAction(actor: Actor, id: number, action: RequestAction): Promise<{ ok: true; row: RequestRow } | { ok: false; error: string }> {
+    const row = this.sql.exec<RequestRow>('SELECT * FROM requests WHERE id = ?', id).toArray()[0];
+    if (!row) return { ok: false, error: 'That request is gone.' };
+    const isAsker = row.asker === actor.id;
+    const isClaimer = row.claimer === actor.id;
+    let status: RequestStatus;
+    let claimer = row.claimer;
+    let claimerName = row.claimer_name;
+    if (row.status === 'done' || row.status === 'cancelled') return { ok: false, error: `That request is already ${row.status}.` };
+    if (action === 'claim') {
+      if (row.status === 'claimed') return { ok: false, error: `${row.claimer_name} is already making it.` };
+      status = 'claimed';
+      claimer = actor.id;
+      claimerName = actor.name;
+    } else if (action === 'unclaim') {
+      if (row.status !== 'claimed') return { ok: false, error: 'Nobody’s making it yet.' };
+      if (!isClaimer && !actor.manager) return { ok: false, error: `Only ${row.claimer_name} can let this one go.` };
+      status = 'open';
+      claimer = null;
+      claimerName = null;
+    } else if (action === 'done') {
+      if (row.status !== 'claimed') return { ok: false, error: 'Press “I’ll make it” first.' };
+      if (!isClaimer && !isAsker && !actor.manager) return { ok: false, error: `Only ${row.claimer_name} or ${row.asker_name} can mark it done.` };
+      status = 'done';
+      this.sql.exec(
+        "INSERT INTO events (at, kind, owner, recipe, after) VALUES (?, 'request', ?, ?, ?)",
+        Date.now(),
+        row.claimer,
+        row.recipe,
+        row.quantity,
+      );
+    } else {
+      if (!isAsker && !actor.manager) return { ok: false, error: `Only ${row.asker_name} can cancel their request.` };
+      status = 'cancelled';
+    }
+    const updated = this.sql
+      .exec<RequestRow>(
+        'UPDATE requests SET status = ?, claimer = ?, claimer_name = ?, updated = ? WHERE id = ? RETURNING *',
+        status,
+        claimer,
+        claimerName,
+        Date.now(),
+        id,
+      )
+      .one();
+    await this.changed();
+    return { ok: true, row: updated };
+  }
+
+  /** The crafter's note on a request they've taken: a price, "free for guild", what to bring. */
+  async noteRequest(actor: Actor, id: number, note: string): Promise<{ ok: true; row: RequestRow } | { ok: false; error: string }> {
+    const row = this.sql.exec<RequestRow>('SELECT * FROM requests WHERE id = ?', id).toArray()[0];
+    if (!row || row.status !== 'claimed') return { ok: false, error: 'Only a request someone’s making can have a note.' };
+    if (row.claimer !== actor.id) return { ok: false, error: `Only ${row.claimer_name} can add a note to this one.` };
+    const updated = this.sql
+      .exec<RequestRow>('UPDATE requests SET crafter_note = ?, updated = ? WHERE id = ? RETURNING *', note || null, Date.now(), id)
+      .one();
+    return { ok: true, row: updated };
+  }
+
+  // ---------- Cooldowns ----------
+
+  private timers(): CooldownTimer[] {
+    return this.sql
+      .exec<{ key: string; character: string; owner: string; cooldown: string; ends: number }>(
+        'SELECT t.character AS key, c.name AS character, c.owner AS owner, t.cooldown AS cooldown, t.ends AS ends FROM cooldowns t JOIN characters c ON c.key = t.character ORDER BY t.ends',
+      )
+      .toArray()
+      .flatMap((t) => {
+        const cd = cooldownByKey(t.cooldown);
+        return cd ? [{ ...t, name: cd.name }] : [];
+      });
+  }
+
+  async cooldownList(): Promise<CooldownTimer[]> {
+    return this.timers();
+  }
+
+  /** Someone used a cooldown: it's ready again after its full length, or `hoursLeft` if they say so. */
+  async useCooldown(actor: Actor, name: string, key: string, hoursLeft?: number): Promise<Outcome> {
+    const cd = cooldownByKey(key);
+    if (!cd) return { ok: false, error: `Pick one from the list: ${COOLDOWNS.map((c) => c.name).join(', ')}.` };
+    const found = this.editable(actor, name);
+    if (!found.ok) return found;
+    const character = this.characters().find((c) => nameKey(c.name) === found.row.key)!;
+    if (!hasCooldown(character, cd)) {
+      return { ok: false, error: `${character.name} can’t make ${cd.name} yet, going by what’s logged. Check /craft mine.` };
+    }
+    const ms = (hoursLeft ? hoursLeft * 3600 : cd.seconds) * 1000 * this.scale;
+    const ends = Date.now() + ms;
+    this.sql.exec(
+      'INSERT OR REPLACE INTO cooldowns (character, cooldown, ends, notified) VALUES (?, ?, ?, 0)',
+      found.row.key,
+      cd.key,
+      ends,
+    );
+    await this.changed();
+    await this.wake(ends);
+    return { ok: true, message: `${character.name}’s ${cd.name} is ready again <t:${Math.floor(ends / 1000)}:R>. I’ll message you then.` };
+  }
+
+  /** A message to one person. People can turn DMs from server members off, so it may not arrive, and that's
+   *  fine: nothing depends on it. Returns whether it is done with (sent, or refused for good), or may be
+   *  tried again; a refused token or a rate limit also ends the run's messages (`stop`). */
+  private async dm(calls: Calls, user: string, content: string, left: Leftover): Promise<{ done: boolean; stop: boolean }> {
+    try {
+      await calls.dm('regardless', user, { content, allowed_mentions: { parse: [] } }, this.dmChannels);
+      left.answered = true;
+      return { done: true, stop: false };
+    } catch (e) {
+      if (refusedForGood(e)) {
+        left.answered = true;
+        return { done: true, stop: false };
+      }
+      console.error(e);
+      left.failed = true;
+      if (e instanceof DiscordError && e.status === 401) left.halt = true;
+      return { done: false, stop: e instanceof DiscordError && (e.status === 401 || e.status === 429) };
+    }
+  }
+
+  /** Cooldowns that have come ready: a message to each owner, once. Each is marked once Discord has answered,
+   *  and only if it is still the one that was due (using it again sets a new time and starts over). */
+  private async cooldownsReady(now: number, calls: Calls, left: Leftover) {
+    const due = this.timers().filter((t) => t.ends <= now);
+    const unsent = new Set(
+      this.sql.exec<{ character: string; cooldown: string }>('SELECT character, cooldown FROM cooldowns WHERE notified = 0').toArray().map((c) => `${c.character}/${c.cooldown}`),
+    );
+    const fresh = due.filter((t) => unsent.has(`${t.key}/${t.cooldown}`));
+    const byOwner = new Map<string, CooldownTimer[]>();
+    for (const t of fresh) byOwner.set(t.owner, [...(byOwner.get(t.owner) ?? []), t]);
+    for (const [owner, list] of byOwner) {
+      if (!fits(calls, dmWorstCost(Boolean(this.dmChannels.get(owner))))) {
+        left.deferred = true;
+        return;
+      }
+      const what = list.map((t) => `${t.character}’s ${t.name}`).join(', ');
+      const sent = await this.dm(calls, owner, `${what} ${list.length === 1 ? 'is' : 'are'} ready again (${this.guildLabel()}).`, left);
+      if (sent.done) {
+        for (const t of list) this.sql.exec('UPDATE cooldowns SET notified = 1 WHERE character = ? AND cooldown = ? AND ends = ?', t.key, t.cooldown, t.ends);
+      }
+      if (sent.stop) return;
+    }
+  }
+
+  // ---------- Stale reminders ----------
+
+  async setReminders(actor: Actor, on: boolean): Promise<Outcome> {
+    this.sql.exec(
+      'INSERT INTO people (owner, reminders) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET reminders = excluded.reminders',
+      actor.id,
+      on ? 1 : 0,
+    );
+    return {
+      ok: true,
+      message: on
+        ? `I’ll message you if your characters go ${STALE_DAYS} days without an update.`
+        : 'No more reminders about out-of-date entries. `/craft mine reminders:True` turns them back on.',
+    };
+  }
+
+  /** Anyone whose characters haven't changed in a month gets one message about it, and not another for a month.
+   *  They are looked for each run (the alarm comes at least daily): one that couldn't be sent, or had no room,
+   *  is still found next time, since the note that they were told is made only once Discord has answered. */
+  private async nudgeStale(now: number, calls: Calls, left: Leftover) {
+    const staleBefore = now - STALE_DAYS * DAY_MS * this.scale;
+    const stale = this.characters().filter((c) => c.updated < staleBefore);
+    const byOwner = new Map<string, Character[]>();
+    for (const c of stale) byOwner.set(c.owner, [...(byOwner.get(c.owner) ?? []), c]);
+    for (const [owner, list] of byOwner) {
+      const person = this.sql.exec<{ reminders: number; nudged: number }>('SELECT * FROM people WHERE owner = ?', owner).toArray()[0];
+      if (person && (!person.reminders || person.nudged > staleBefore)) continue;
+      if (!fits(calls, dmWorstCost(Boolean(this.dmChannels.get(owner))))) {
+        left.deferred = true;
+        return;
+      }
+      const lines = list.map((c) => {
+        const skills = Object.entries(c.skills)
+          .map(([p, n]) => `${professionName(p as ProfessionId)} ${n}`)
+          .join(', ');
+        return `- **${c.name}**: ${skills || 'no professions'}`;
+      });
+      const sent = await this.dm(
+        calls,
+        owner,
+        [
+          `Your crafters in ${this.guildLabel()} haven’t changed in ${STALE_DAYS}+ days. Still right?`,
+          ...lines,
+          'Update with `/craft prof set`, or `/craft prof forget` a character you’ve stopped playing. `/craft mine reminders:False` stops these.',
+        ].join('\n'),
+        left,
+      );
+      if (sent.done) {
+        this.sql.exec(
+          'INSERT INTO people (owner, nudged) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET nudged = excluded.nudged',
+          owner,
+          Date.now(),
+        );
+      }
+      if (sent.stop) return;
+    }
+  }
+}
