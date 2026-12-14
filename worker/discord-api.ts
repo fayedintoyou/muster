@@ -95,20 +95,21 @@ async function call<T>(env: Env, method: string, path: string, body?: unknown, r
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
-export const discord = {
+/** The calls that put something on Discord or take it off. Private: the alarm reaches them only through `Calls`. */
+const send = {
   /**
    * Posts a message. With a `nonce` (at most 25 characters) Discord is asked to answer a second post with the
    * same nonce, from the same bot within a few minutes, with the first message instead of making another: a
    * post whose answer was lost can be sent again without a double.
    */
-  post(env: Env, channel: string, message: DiscordMessage, meter?: Meter, nonce?: string) {
+  post(env: Env, channel: string, message: DiscordMessage, meter: Meter, nonce?: string) {
     const body = nonce ? { ...message, nonce, enforce_nonce: true } : message;
     return call<{ id: string }>(env, 'POST', `channels/${channel}/messages`, body, true, meter);
   },
-  edit(env: Env, channel: string, message: string, body: DiscordMessage, meter?: Meter) {
+  edit(env: Env, channel: string, message: string, body: DiscordMessage, meter: Meter) {
     return call<{ id: string }>(env, 'PATCH', `channels/${channel}/messages/${message}`, body, true, meter);
   },
-  remove(env: Env, channel: string, message: string, meter?: Meter) {
+  remove(env: Env, channel: string, message: string, meter: Meter) {
     return call<void>(env, 'DELETE', `channels/${channel}/messages/${message}`, undefined, true, meter);
   },
   /**
@@ -116,7 +117,7 @@ export const discord = {
    * the Pin Messages permission, which was split out of Manage Messages. One call, never retried: a pin is a
    * courtesy, so a 429 just means try later.
    */
-  pin(env: Env, channel: string, message: string, meter?: Meter) {
+  pin(env: Env, channel: string, message: string, meter: Meter) {
     return call<void>(env, 'PUT', `channels/${channel}/messages/pins/${message}`, undefined, false, meter, false);
   },
   /**
@@ -127,7 +128,7 @@ export const discord = {
    * and when it says no the call stops with `Abandoned`. The message's own POST doesn't read Discord's reply,
    * so the caller can mark it delivered the moment Discord has taken it.
    */
-  async dm(env: Env, user: string, message: DiscordMessage, channels: DmChannels, proceed: () => boolean, meter?: Meter): Promise<void> {
+  async dm(env: Env, user: string, message: DiscordMessage, channels: DmChannels, proceed: () => boolean, meter: Meter): Promise<void> {
     const cached = channels.get(user);
     if (cached) {
       try {
@@ -144,6 +145,13 @@ export const discord = {
     channels.set(user, opened.id);
     await call<void>(env, 'POST', `channels/${opened.id}/messages`, message, false, meter, false);
   },
+};
+
+/**
+ * Reads, and the custom emojis. Nothing here writes to a channel: the bot posts, edits, removes, pins and
+ * messages only through `Calls`, which an alarm builds from its meter.
+ */
+export const discord = {
   channel(env: Env, channel: string) {
     return call<{ id: string; name?: string; guild_id?: string }>(env, 'GET', `channels/${channel}`);
   },
@@ -192,3 +200,95 @@ export const discord = {
     }
   },
 };
+
+/**
+ * The connection changed under a run (a disconnect, a reconnect, a move to another channel, or, for work
+ * that follows the settings, a settings save) while it waited on Discord: it writes and sends nothing more.
+ */
+export class Unlinked extends Error {}
+
+/**
+ * What a run asks of the connection after each wait on Discord, before it records anything or calls again:
+ * `live` for work decided from the run's copy of the settings, `here` for recording something already sent
+ * (it stays recorded after a settings save, or the next run would send it again, but not after a disconnect,
+ * a reconnect or a move). `regardless` is for work that is done whatever happened to the connection, such as
+ * taking down a message the bot posted; every use of it is read in review.
+ */
+export type Guard = 'live' | 'here' | 'regardless';
+export interface Guards {
+  live(): boolean;
+  here(): boolean;
+}
+
+/**
+ * One run's way to Discord: it holds the run's meter, so every call is counted. `emojis` is the only call
+ * that comes before the run has a connection to check. `under` hands back `Calls` once it has.
+ */
+export class Wire {
+  constructor(
+    private readonly env: Env,
+    private readonly meter: Meter,
+  ) {}
+
+  emojis(refused: boolean): Promise<EmojiMap> {
+    return discord.emojis(this.env, this.meter, refused);
+  }
+
+  under(guards: Guards): Calls {
+    return new Calls(this.env, this.meter, guards);
+  }
+}
+
+/**
+ * Every write the alarm makes to Discord. Each method awaits Discord and then asks the guard the caller
+ * named, throwing `Unlinked` when it fails, so the code after the call can't reach storage, or call Discord
+ * again, past a connection that changed. A failure of the call itself is thrown as it is, for the caller's
+ * own `catch`; one that writes there checks the connection first. `stale` runs when the call went through
+ * but the guard fails, for what must still be done about it (a board posted just as the bot disconnected).
+ */
+export class Calls {
+  constructor(
+    private readonly env: Env,
+    private readonly meter: Meter,
+    private readonly guards: Guards,
+  ) {}
+
+  /** Calls made so far in this run, for working out what still fits. */
+  get spent(): number {
+    return this.meter.n;
+  }
+
+  private holds(guard: Guard): boolean {
+    return guard === 'regardless' || this.guards[guard]();
+  }
+
+  private async after<T>(guard: Guard, call: Promise<T>, stale?: (result: T) => void): Promise<T> {
+    const result = await call;
+    if (!this.holds(guard)) {
+      stale?.(result);
+      throw new Unlinked();
+    }
+    return result;
+  }
+
+  post(guard: Guard, channel: string, message: DiscordMessage, opts: { nonce?: string; stale?: (sent: { id: string }) => void } = {}) {
+    return this.after(guard, send.post(this.env, channel, message, this.meter, opts.nonce), opts.stale);
+  }
+
+  edit(guard: Guard, channel: string, message: string, body: DiscordMessage) {
+    return this.after(guard, send.edit(this.env, channel, message, body, this.meter));
+  }
+
+  remove(guard: Guard, channel: string, message: string) {
+    return this.after(guard, send.remove(this.env, channel, message, this.meter));
+  }
+
+  pin(guard: Guard, channel: string, message: string) {
+    return this.after(guard, send.pin(this.env, channel, message, this.meter));
+  }
+
+  /** `also` is the caller's own test that the message is still wanted; it joins the guard at every step. */
+  dm(guard: Guard, user: string, message: DiscordMessage, channels: DmChannels, also: () => boolean = () => true) {
+    return this.after(guard, send.dm(this.env, user, message, channels, () => this.holds(guard) && also(), this.meter));
+  }
+}
