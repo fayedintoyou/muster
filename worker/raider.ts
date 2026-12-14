@@ -87,13 +87,13 @@ export function raider(
         me
           ? row(button('My raids', 'mine', 1), button('Browse raids', 'raids'), button('Teams', 'teams'))
           : row(
-              button('Join', 'join', 1),
+              ...(poll.closed ? [] : [button('Join', 'join', 1)]),
               button('Claim my character', 'claim'),
               button('Teams', 'teams'),
               button('Browse raids', 'raids'),
             ),
         ...(me ? [row(button('Characters', 'profile'), button('Availability', 'days'), button('Absences', 'away'))] : []),
-        row(button('Guild availability', 'guild'), button('Best times', 'best')),
+        row(button('Guild availability', 'guild'), button('Best times', 'best'), button('Getting started', 'help')),
       ],
     );
   if (op === 'addaway' && me)
@@ -104,6 +104,35 @@ export function raider(
       field('last', 'Last night · optional', 32, '', false),
       field('note', 'Private note for officers', 60, '', false),
     );
+  if (op === 'help') {
+    const setup = me
+      ? `You’re linked as **${plain(me.name)}**. You can answer open raids now. Use **Characters** to edit your main or add alts.`
+      : [
+          'You can browse raids before joining. To answer, link one character to Discord.',
+          'Already listed? **Claim my character** with the exact name. If it’s protected, ask an officer for help. Never send a password.',
+          poll.closed
+            ? 'This guild is closed to new characters. Ask an officer to add you.'
+            : `New here? **Join** with your character name${poll.classes.length ? ', class and one or two specs' : ''}. ${poll.classes.length ? 'You can also join from your first RSVP using your Discord display name.' : ''}`,
+        ].join('\n');
+    return privateView(
+      [
+        '**Getting started · ' + plain(poll.title) + '**',
+        setup,
+        '**Answer a raid**\nChoose **Browse raids** or open a raid post. Team-only nights require a spot on that team. Ask an officer if yours is missing.',
+        '**In** means coming. **Late** asks how many minutes. **Maybe** means unsure. **Out** means you can’t make it. Tap another answer to change it.',
+        'Answer first, then choose a spec or alt and add a note. Choosing a spec or alt on an unanswered raid can sign you in. Raid notes can be visible to others.',
+        'Check **My raids** for your seat. **Standby** means you’re waiting for a spot.',
+        '**Optional**\nAvailability helps the guild plan. You can RSVP without it. Joining through this menu or setting hours leaves your RSVP blank.',
+        '**Commands**\n`/raider` opens your private menu, including Teams, Guild availability and Best times.\n`/raider-help` brings you back here.\n`/away first:fri last:sun` marks a weekend away. For one night, omit **last**. Add an optional **note** for officers. Review or remove dates in **Absences**. Update any existing RSVPs separately.',
+      ].join('\n\n'),
+      [
+        me
+          ? row(button('My raids', 'mine', 1), button('Characters', 'profile'), button('Availability', 'days'), button('Absences', 'away'))
+          : row(...(poll.closed ? [] : [button('Join', 'join', 1)]), button('Claim my character', 'claim')),
+        row(button('Browse raids', 'raids'), button('Teams', 'teams'), home),
+      ],
+    );
+  }
   if (op === 'home') return start();
   if (!me && op === 'claim') {
     if (!fields) return form('claim', 'Claim a roster character', field('name', 'Exact character name', LIMITS.name));

@@ -453,7 +453,7 @@ try {
   const posted = await interact({
     type: 2, guild_id: GUILD, channel_id: CHANNEL, member: { user: { id: ANA } }, data: { name: 'raider-menu' },
   });
-  assert.deepEqual(buttonsOf(posted.body.data).map(b => b.custom_id), ['raider']);
+  assert.deepEqual(buttonsOf(posted.body.data).map(b => b.custom_id), ['raider', 'raider-help']);
   assert.doesNotMatch(JSON.stringify(posted.body.data), /Ana|https?:/);
   const rookie = '100000000000000078';
   const submit = async (custom_id, fields) =>
@@ -474,6 +474,15 @@ try {
     member: { user: { id: rookie } },
     data: { name: 'raider' },
   });
+  const guide = await interact({
+    type: 2, guild_id: GUILD, channel_id: CHANNEL, member: { user: { id: rookie } }, data: { name: 'raider-help' },
+  });
+  assert.equal(guide.body.type, 4);
+  assert.equal(guide.body.data.flags, 64);
+  assert.deepEqual((await press(rookie, 'raider-help')).body, guide.body);
+  assert.match(guide.body.data.content, /Claim my character/);
+  assert.match(guide.body.data.content, /away first:fri/);
+  assert.equal((await press(rookie, 'r:help')).body.type, 7);
   const unrelated = await interact({
     type: 2,
     guild_id: GUILD,
@@ -489,6 +498,7 @@ try {
   assert.match((await submit('r:claim', { name: 'Ana' })).body.data.content, /protected/);
   assert.match((await submit('r:join', { name: 'Sage', cls: 'priest', specs: 'holy, shadow' })).body.data.content, /Welcome/);
   const character = async () => (await api('GET', `/api/polls/${pollId}`)).people.find((p) => p.name === 'Sage');
+  assert.match((await press(rookie, 'raider-help')).body.data.content, /linked as \*\*Sage/);
   assert.deepEqual((await character()).specs, ['holy', 'shadow']);
   await submit('r:alt', { name: 'Thorn', cls: 'mage', specs: 'frost' });
   const other = (await character()).alts[0];
@@ -516,7 +526,7 @@ try {
   await api('DELETE', `/api/polls/${pollId}/people/${(await character()).id}`, undefined, adminHeaders);
 
   const teamButtons = buttonsOf(teamPost.body);
-  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'Raider menu', 'role / spec', 'on my alt', 'add note']);
+  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'Raider menu', 'role / spec', 'on my alt', 'add note', 'Getting started']);
   assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
   assert.equal(teamPost.body.embeds[0].url, undefined);
   assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
@@ -559,6 +569,8 @@ try {
   assert.equal(stranger.body.data.flags, 64);
   assert.match(stranger.body.data.content, /doesn’t know your Discord account/, 'someone not linked is offered claim or join');
   const strangerControls = buttonsOf(stranger.body.data);
+  assert.ok(strangerControls.some(c => c.custom_id === 'raider-help'));
+  assert.equal((await press(STRANGER, 'raider-help')).body.type, 4);
   const claimMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('c:'));
   const joinMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
   assert.ok(claimMenu && joinMenu, 'shows both claim-existing-name and pick-class menus');

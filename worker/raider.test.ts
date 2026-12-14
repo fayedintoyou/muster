@@ -51,6 +51,18 @@ const state: PollState = {
 };
 
 describe('Private raider controls', () => {
+  it('explains the next step privately and respects a closed roster', () => {
+    const closed = { ...state, poll: { ...state.poll, closed: true } };
+    const guide = raider(closed, undefined, [], 'help');
+    if (!('replace' in guide)) throw Error('expected private guide');
+    expect(guide.replace.flags).toBe(64);
+    expect(guide.replace.content).toContain('closed to new characters');
+    expect(guide.replace.content).toContain('You can RSVP without it');
+    expect(guide.replace.content!.length).toBeLessThanOrEqual(2000);
+    expect(JSON.stringify(guide.replace.components)).not.toContain('r:join');
+    expect(JSON.stringify(guide.replace.components)).toContain('r:claim');
+    expect(raider(state, me, [], 'help')).toMatchObject({ replace: { content: expect.stringContaining('linked as **Sage**') } });
+  });
   it('keeps the original weekly night through midnight and leaves other days alone', () => {
     const marks = { 'w3/1200': 1, 'w2/1410': 2, 'w2/1440': 2, 'w2/1470': 2 };
     expect(raider(state, me, [], 'range:w2:2', '', { from: '23:30', to: '01:00' })).toMatchObject({ save: { marks } });

@@ -744,7 +744,7 @@ describe('claim and join ids from a card and from a panel', () => {
     const ids = (message: { components?: object[] }) =>
       (message.components as { components: { custom_id?: string }[] }[]).flatMap((row) => row.components.map((c) => c.custom_id).filter((id): id is string => Boolean(id)));
     expect(ids(onboardAsk(args)).every((id) => !id.endsWith(':b'))).toBe(true);
-    expect(ids(onboardAsk({ ...args, prefix: 'b' }))).toEqual(['c:abcdefgh:raid:2026-12-09:tentative:b', 'j:abcdefgh:raid:2026-12-09:tentative:b', 'raider']);
+    expect(ids(onboardAsk({ ...args, prefix: 'b' }))).toEqual(['c:abcdefgh:raid:2026-12-09:tentative:b', 'j:abcdefgh:raid:2026-12-09:tentative:b', 'raider', 'raider-help']);
     expect(ids(joinSpecAsk({ ...args, cls: 'warrior', prefix: 'b' })).every((id) => id.endsWith(':b') && parseOnboardId(id)?.panel)).toBe(true);
     expect(ids(joinSpecAsk({ ...args, cls: 'warrior' })).every((id) => parseOnboardId(id) && !parseOnboardId(id)?.panel)).toBe(true);
   });

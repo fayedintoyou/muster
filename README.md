@@ -33,6 +33,7 @@ in their own time zone, and muster ranks the best windows.
 
 ## Playing entirely in Discord
 
+Start with `/raider-help` or **Getting started** for a private guide to your first RSVP and every raider command.
 Use `/raider` in a connected raid channel or tap **Raider menu** on a raid post. The menu is private.
 Choose **Join** to enter a character name, class and up to two specs, or **Claim my character** for
 an existing unlocked entry. Ask an officer for help with a protected character. Never share a password.

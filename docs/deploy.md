@@ -116,7 +116,7 @@ one rather than replacing it.
 
 ## Adding the raider command to an existing bot
 
-After the Worker deploys, register the member command and the event manager’s menu command. This preserves the existing commands,
+After the Worker deploys, register the member commands (`/raider` and `/raider-help`) and the event manager’s menu command. This preserves the existing commands,
 organizer permissions and interactions endpoint. No database migration or new secret is needed.
 
 ```sh

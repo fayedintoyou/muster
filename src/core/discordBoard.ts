@@ -391,7 +391,13 @@ export function board(input: BoardInput): DiscordMessage {
       ],
     };
   });
-  components.push({ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }] });
+  components.push({
+    type: ROW,
+    components: [
+      { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
+      { type: BUTTON, style: STYLE.secondary, label: 'Getting started', custom_id: 'raider-help' },
+    ],
+  });
   const description = days.length
     ? unlisted > 0
       ? `${unlisted} more on muster.`

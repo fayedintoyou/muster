@@ -112,7 +112,8 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
 
   const control = i.data?.custom_id ?? '';
   const postMenu = i.type === COMMAND && i.data?.name === 'raider-menu';
-  const launch = (i.type === COMMAND && i.data?.name === 'raider') || (i.type === COMPONENT && control === 'raider');
+  const help = (i.type === COMMAND && i.data?.name === 'raider-help') || (i.type === COMPONENT && control === 'raider-help');
+  const launch = help || (i.type === COMMAND && i.data?.name === 'raider') || (i.type === COMPONENT && control === 'raider');
   if (postMenu || launch || ((i.type === COMPONENT || i.type === MODAL_SUBMIT) && control.startsWith('r:') && control.length <= MAX_ID)) {
     if (!i.guild_id || !i.channel_id) return say('Use this in your guild’s raid channel.');
     const pollId = await env.GUILDS.getByName(i.guild_id).pollFor(i.channel_id, true);
@@ -123,7 +124,10 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
         type: REPLY,
         data: {
           content: '**Raid signups** · Join, set your hours or answer a raid right here in Discord. The menu opens privately.',
-          components: [{ type: 1, components: [{ type: 2, style: 1, label: 'Raider menu', custom_id: 'raider' }] }],
+          components: [{ type: 1, components: [
+            { type: 2, style: 1, label: 'Raider menu', custom_id: 'raider' },
+            { type: 2, style: 2, label: 'Getting started', custom_id: 'raider-help' },
+          ] }],
           allowed_mentions: { parse: [] },
         },
       });
@@ -139,7 +143,7 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
       return answer(
         await hub.awayFromDiscord(actor, i.guild_id, { add: { first: fields.first, last: fields.last, note: fields.note } }),
       );
-    const result = await hub.raiderMenu(actor, i.guild_id, launch ? 'home' : control.slice(2), i.data?.values?.[0], fields);
+    const result = await hub.raiderMenu(actor, i.guild_id, help ? 'help' : launch ? 'home' : control.slice(2), i.data?.values?.[0], fields);
     // Public launch buttons always create a private reply. Only private controls may edit their message.
     return answer(launch && 'replace' in result ? { reply: result.replace } : result);
   }

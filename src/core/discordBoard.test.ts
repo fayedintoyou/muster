@@ -183,6 +183,7 @@ describe('the board', () => {
     expect(select.options!.map((o) => o.label)).toEqual(['today · Sunday clears', 'Thu Dec 17 · Barrow Deeps', 'Sat Dec 26 · Last day in view']);
     expect(select.options![1].description).toBe('7–10pm server · needs 1 tank, 2 healers, 4 dps');
     expect(parseEntryValue(select.options![1].value)).toEqual({ poll: 'abcdefgh', owner: 'raid', night: '2026-12-17' });
+    expect(rows[1].components[1]).toMatchObject({ label: 'Getting started', custom_id: 'raider-help' });
     expect(rows[1].components[0]).toMatchObject({ style: 2, label: 'Raider menu', custom_id: 'raider' });
   });
 
@@ -513,7 +514,7 @@ describe('a channel with one night to open', () => {
   it('gets a button that names the night, not a menu with one option', () => {
     const msg = mk([entry({}), entry({ night: '2026-12-14', start: at(14, 21), end: at(14, 23), name: 'Pug night', owner: 'pug001', state: 'off' })]);
     const row = (msg.components as Row[])[0];
-    expect(types(msg)).toEqual([2, 2]);
+    expect(types(msg)).toEqual([2, 2, 2]);
     expect(row.components[0]).toMatchObject({ style: 1, label: 'sign up or see who’s coming' });
     const id = row.components[0].custom_id!;
     expect(id.length).toBeLessThanOrEqual(100);
@@ -526,8 +527,8 @@ describe('a channel with one night to open', () => {
   });
 
   it('keeps the menu for two nights, and offers nothing to open when all are called off', () => {
-    expect(types(mk([entry({}), entry({ night: '2026-12-18', start: at(18, 20), end: at(18, 23), owner: 'team1' })]))).toEqual([3, 2]);
-    expect(types(mk([entry({ state: 'off' })]))).toEqual([2]);
+    expect(types(mk([entry({}), entry({ night: '2026-12-18', start: at(18, 20), end: at(18, 23), owner: 'team1' })]))).toEqual([3, 2, 2]);
+    expect(types(mk([entry({ state: 'off' })]))).toEqual([2, 2]);
   });
 });
 
