@@ -149,6 +149,19 @@ const marks = (page, prefix) =>
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
 try {
+  // The verification links must serve real text to a signed-out visitor, even without JavaScript.
+  for (const width of [390, 1366]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, javaScriptEnabled: false });
+    for (const [path, heading] of [['terms', 'Terms of Service'], ['privacy', 'Privacy Policy']]) {
+      const response = await page.goto(`${BASE}/${path}`);
+      assert.equal(response.status(), 200);
+      assert.equal(await page.locator('h1').textContent(), heading);
+      assert.ok(await page.locator('a[href^="mailto:"]').count());
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: `${SHOTS}${path}-${width}.png`, fullPage: true });
+    }
+    await page.close();
+  }
   // ---- A phone in New York makes the poll ----
   const phone = await browser.newContext({
     viewport: { width: 390, height: 844 },

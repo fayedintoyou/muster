@@ -258,7 +258,7 @@ export function JoinForm({
       </label>
       <div className="field">
         <label htmlFor="join-note">
-          A note for the organizer <span className="muted">(optional)</span>
+          A note visible to anyone with the guild link <span className="muted">(optional)</span>
         </label>
         <textarea
           id="join-note"
