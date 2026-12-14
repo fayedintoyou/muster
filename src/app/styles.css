@@ -1367,19 +1367,6 @@ button.flex-swap:hover { color: var(--night); background: var(--moon); }
   gap: 0.5rem 0.75rem;
   margin: 0.6rem 0 0.25rem;
 }
-/* The picker in three role columns, like the team's own roster: who's on it first, then who could be. */
-.team-pick-others { margin-top: 0.5rem; width: fit-content; }
-.team-pick-roles { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem 1.75rem; margin-top: 1rem; }
-.team-pick-roles .team-role-head { margin-bottom: 0.2rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--line-strong); }
-.team-pick-roles .team-role-short { color: var(--lamp); }
-.team-pick-roles .team-pick { margin: 0; grid-template-columns: minmax(0, 1fr); gap: 0 1.5rem; }
-.team-pick-roles .team-pick li { display: block; padding: 0.45rem 0; }
-@media (min-width: 720px) {
-  .team-pick-roles { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
-  .team-pick-col[data-role='dps'] .team-pick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .team-pick-col[data-role='other'] { grid-column: 1 / -1; }
-}
-.team-pick-filter input { flex: 1 1 12rem; max-width: 18rem; font-size: var(--text-field); padding: 0.35rem 0.65rem; }
 .raid-foot {
   display: flex;
   flex-wrap: wrap;
@@ -1434,9 +1421,6 @@ button.flex-swap:hover { color: var(--night); background: var(--moon); }
 .team-best { margin-top: 1.25rem; }
 .team .raid-banner { margin-top: 1rem; }
 .team-form { display: grid; gap: 0.25rem; max-width: 52rem; }
-.team-pick { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 0.15rem 1.5rem; }
-.team-pick li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.2rem 1rem; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
-.team-pick .person-meta { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; font-size: var(--text-m); }
 
 .raid-line { margin: 0.9rem 0 0; padding: 0.55rem 0 0.6rem; border-top: 1px solid var(--line); font-size: var(--text-m); }
 .raid-line .raid-label { margin: 0 0.4rem 0 0; display: inline; }
