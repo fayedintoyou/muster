@@ -254,15 +254,35 @@ The pull requests, in order:
    - A claim or join begun on a panel puts `:b` at the end of its `c:`, `j:` and `s:` ids; ids without it
      read exactly as before. It ends on the panel, with the claim's words above it.
    - The panel never waits for the custom emojis: its asks use the ones already cached, or none.
-4. **The alarm.** Post, edit and remove boards per channel; per-night records; reminders and call-off or
-   move notices as queued direct messages; the weekly heads-up (Monday from 09:00 in the guild's zone;
-   switching a board on stores the current week as already announced, so it says nothing that week); switch-over of upcoming cards and the way back.
+4. **The alarm**, in two pull requests.
+   - **4a, posting and keeping the board** (built; `PollObject.boardStep`, `alarm`). One message per channel in
+     `boards`: posted when there is none, edited when its fingerprint changed (at most every 5 seconds), pinned once
+     if Discord allows, taken down when the channel leaves `boards`, its team's override is removed or changed, its
+     team is deleted, the poll moves to another channel, or Discord is disconnected. A night keeps its `c:` record
+     with the message optional, so a moved, called-off or removed night is still noticed once. Switching a channel
+     on edits each upcoming card into the pointer line (`movedCard`); switching it off edits them back, with no ping
+     and no second reminder or nudge, and posts a card, quietly, for a night that never had one when its lead
+     time comes. Errors by Discord code, the budget (boards go first with at most `BOARD_CALLS` = 10 of a run's
+     calls, inside the cards' `CARD_CAP`), and the guards after each await are as in the Lifecycle above. A card
+     press on a channel with a board marks the night, so the count follows; a press on a card already turned into a
+     pointer answers with the pointer, not the buttons.
+     **Until 4b, for a channel with a board, reminders, nudges and call-off or move notices work as they do for a
+     card:** the reminder before a night is still a channel post naming those coming; a nudge is still a direct
+     message; a night called off or moved still gets a channel post naming those signed up (and the board line is
+     struck through or marked "new time"); a night whose raid was taken down still gets its "no longer on" post.
+     What is missing without a card: no ping when a night is added (there is no card to ping from, and the weekly
+     heads-up is 4b), and nothing is edited on the card of a night called off, since the board shows it. The old
+     `bot-outbox`, the queue and the weekly heads-up are unchanged.
+   - **4b, direct messages and the heads-up** (next): reminders and call-off or move notices as queued direct
+     messages; the weekly heads-up (Monday from 09:00 in the guild's zone; switching a board on stores the current
+     week as already announced, so it says nothing that week); an officer-triggered "short of people" ping.
 5. **The organizer's switch** in `DiscordPanel.tsx`, with screenshots, and the pilot in one channel.
 
 Left for the later pull requests by the review of the first (the first two were settled in pull request 3,
 as written there):
 
-- Deleting a team leaves its channel in `boards` until the next settings save; pull request 4 prunes it.
+- Deleting a team leaves its channel in `boards` until the next settings save (pruned in 4a: `deleteTeam` drops the
+  team's override and prunes `boards`).
 - `nextRefresh` doesn't know about Monday 09:00; the alarm has to wake for the heads-up itself.
 
 `e2e/bot.mjs` (mock Discord) cases the output review will look for: nothing changes with the setting off;
@@ -278,8 +298,9 @@ with every answer kept and no second reminder.
 
 Built with the first option unless she says otherwise.
 
-- **Heads-up cadence**: once a week on Monday morning, or only when a night is short of people.
+- **Heads-up cadence**: once a week on Monday morning (an officer-triggered ping for a short night is separate; see
+  "Decisions the owner has made").
 - **Who sees names in the panel**: everyone sees names and lateness, and only officers see others' notes
   and who is out. A stricter option shows members counts only.
-- **Board title**: the guild's name from the poll, or a fixed "Raids and events".
-- **Pinning**: officers pin the board by hand, or the bot asks for the Pin Messages permission and pins it.
+- **Pinning**: built as the bot asking for Pin Messages and pinning once, best effort; officers pin by hand if it
+  is refused. The invite's permission number does not include it yet.
