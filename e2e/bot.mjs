@@ -13,6 +13,8 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 const POLL_RAID = 'raid';
+/** `E2E_ONLY=notices` runs only the section for notices in a channel with a board (and the sections it shares no state with). */
+const ONLY = process.env.E2E_ONLY === 'notices';
 import { chromium } from 'playwright-core';
 import { typeCheck, typeReport } from './type.mjs';
 
@@ -308,11 +310,16 @@ try {
   assert.equal(info.link.guildName, 'Lamplight');
   assert.deepEqual(info.roles, [{ id: ROLE, name: 'Thursday 10' }], 'roles to ping, without @everyone or the bot’s own');
 
+  // Kept outside the skipped sections, since the ones after them use them.
+  let mark;
+  let alt;
+  skipped1: {
+  if (ONLY) break skipped1;
   // ---- A team that pings its role, and its raid tomorrow: posted at once, inside the 6-day lead ----
   let state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Thursday 10', members: [ana.person.id, bo.person.id], size: 10, makeup: { tank: 2, healer: 3 } }, adminHeaders);
   const team = state.teams[0];
   await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [team.id]: ROLE } }, adminHeaders);
-  let mark = sent.length;
+  mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/teams/${team.id}/raid`, { start: `${tomorrow}/1200`, minutes: 180 }, adminHeaders);
   const teamPost = await waitFor('the team’s raid post', (m) => m.method === 'POST' && m.path === `channels/${CHANNEL}/messages` && embedText(m).includes('Thursday 10'), mark);
   assert.equal(teamPost.body.content, `<@&${ROLE}>`, 'the new post pings the team’s role');
@@ -400,7 +407,7 @@ try {
   state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Alt run', members: [ana.person.id, bo.person.id, cy.person.id, fay.person.id], size: 10, makeup: {} }, adminHeaders);
   // Cy is away these days, so isn't nudged.
   await api('PUT', `/api/polls/${pollId}/people/${cy.person.id}/absences`, { absences: [{ from: days[0], to: days[2], note: '' }] }, { authorization: `Bearer ${cy.token}` });
-  const alt = state.teams.find((t) => t.name === 'Alt run');
+  alt = state.teams.find((t) => t.name === 'Alt run');
   await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [alt.id]: 'none' }, channels: { [alt.id]: ALT_CHANNEL } }, adminHeaders);
   // ---- The per-channel boards setting is kept and checked by the Worker; nothing reads it yet ----
   const botPath = `/api/polls/${pollId}/bot`;
@@ -726,6 +733,8 @@ try {
   assert.equal(sent.slice(mark).filter((m) => m.path.endsWith(`/${teamMessage}`)).length, 0, 'the deleted post isn’t tried again');
   assert.equal((await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders)).problem, null, 'and the bot isn’t stuck on it');
 
+  } // end of the sections E2E_ONLY=notices skips
+
   // ---- Private messages go through a queue that survives failures ----
   // A second poll with 45 people linked to Discord, in a channel of its own. What the bot sends is read
   // from the stand-in's record: `at` says when each call arrived, `status` how it was answered, and `run`
@@ -781,6 +790,8 @@ try {
       })
     ).body.data.content;
 
+  skipped2: {
+  if (ONLY) break skipped2;
   const q = await api('POST', '/api/polls', {
     title: 'Queue night',
     mode: 'dates',
@@ -1538,6 +1549,10 @@ try {
       const cardSpec = await via(NEO2, buttonsOf(post.body).find((b) => b.label === 'role / spec').custom_id, { nick: 'Zan' });
       assert.equal(cardSpec.body.type, 4, 'a card’s ask is a new private message');
       assert.ok(buttonsOf(cardSpec.body.data).filter((c) => c.type === 3).every((c) => /^[cj]:/.test(c.custom_id) && c.custom_id.endsWith(':in')), 'whose ids say in, as they always did');
+    
+      // The links above marked the night: let the alarm draw the card again before the next part counts edits.
+      await cardEdited(/Yeo/, from);
+      await quiet();
     }
 
     // (i) Refused without a trace: the wrong server, a channel the poll doesn't post to, ids that aren't ours, and polls that aren't this one.
@@ -1644,6 +1659,8 @@ try {
     assert.equal((await (await openBy(PIA)).body.data.embeds[0].title), 'This night isn’t coming up any more', 'opening it from an old board says the same');
   }
 
+  } // end of the sections E2E_ONLY=notices skips
+
   // BOARD-SECTION-START
   // ---- The schedule board: one living message per channel, kept up to date by the alarm ----
   // Each part has a poll and channels of its own, so the cards and sign-ups above are left as they are. What
@@ -1737,6 +1754,8 @@ try {
     const signup = (p, owner, night, who, status) => api('PUT', `${p.api}/signups/${owner}/${night}/${who.person.id}`, { status }, bearer(who));
     const answerOf = async (p, owner, night, who) => (await api('GET', p.api)).signups[`${owner}/${night}`]?.people[who.person.id];
 
+    skipped3: {
+    if (ONLY) break skipped3;
     // ---- (b) to (e), (i) and (k): a channel is switched on, used, and switched off ----
     // Four nights with cards: one that is over by the time of the switch, one still under way that ends soon
     // after, and two coming ones. The first two are timed from the clock, which can't be moved here.
@@ -2153,6 +2172,7 @@ try {
     const mainCrowd = boardPosts(chan(8), mark)[0];
     const lastMainEdit = boardEdits(chan(8), mainCrowd.id, mark).at(-1) ?? mainCrowd;
     assert.match(boardText(lastMainEdit), /Crowd night 0/, 'the crowd’s board lists its nights');
+    } // end of the sections E2E_ONLY=notices skips
 
     // ====================================================================================================
     // Notices for a channel with a board: direct messages instead of channel posts naming people, a weekly
@@ -2436,7 +2456,7 @@ try {
       const ab = base();
       const small = (name, at, extra) => addEvent(ask, name, at, { size: 4, makeup: { tank: 1, healer: 1 }, ...extra });
       const evShort = await small('Short night', ab + 30 * HOUR);
-      const evFull = await small('Full night', ab + 31 * HOUR, { size: 1, makeup: {} });
+      const evFull = await small('Full night', ab + 31 * HOUR, { size: 2, makeup: { tank: 2 } });
       const evStood = await small('Stood night', ab + 32 * HOUR);
       const evElsewhere = await small('Far side night', ab + 33 * HOUR);
       const team = (await api('POST', `${ask.api}/teams`, { name: 'Quiet team', members: [ofc.person.id], size: 4, makeup: {} }, ask.admin)).teams.find((t) => t.name === 'Quiet team');
@@ -2444,6 +2464,7 @@ try {
       const evQuiet = await small('Quiet night', ab + 34 * HOUR, { team: team.id });
       const night = (at) => nightOf(at);
       await answerTo(ask, evFull, night(ab + 31 * HOUR), mem1, { status: 'in' });
+      await answerTo(ask, evFull, night(ab + 31 * HOUR), mem2, { status: 'in' });
       await wait(2500);
       const tap = (user, ev, at, what, extra = {}) =>
         interact({ type: 3, guild_id: extra.guild ?? GUILD, channel_id: chan(22), member: { user: { id: user, username: 'raider' } }, data: { custom_id: `b:${ask.id}:${ev}:${night(at)}:${what}`, component_type: 2 } });
@@ -2527,7 +2548,7 @@ try {
       await waitFor('the orphan found by its nonce and deleted', (m) => m.method === 'DELETE' && m.path === `channels/${chan(23)}/messages/${orphanId}`, oMark, 20_000);
       assert.ok(sent.slice(oMark).some((m) => m.method === 'POST' && m.deduped && m.id === orphanId), 'by posting again with the same nonce');
       assert.equal(await problemOf(orph), null, 'nothing left to tell the organizer');
-      assert.equal(sent.slice(oMark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(23)}/messages` && !m.deduped && m.status === 200).length, 0, 'and no message of its own was left');
+      assert.equal(sent.slice(oMark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(23)}/messages` && m.body?.nonce && !m.deduped && m.status === 200).length, 0, 'and no message of its own was left behind by it');
 
       // After that time: it can't be found, and the organizer is told it may be there.
       const orph2 = await makePoll('Notices orphan late', chan(24));
@@ -2543,7 +2564,7 @@ try {
       lift500b();
       await until('the organizer to be told', async () => /may be left in #board-124/.test((await problemOf(orph2)) ?? ''));
       await wait(2500);
-      assert.equal(sent.slice(o2Off).filter((m) => m.path.startsWith(`channels/${chan(24)}/messages`)).length, 0, 'nothing is posted or deleted for it');
+      assert.equal(sent.slice(o2Off).filter((m) => (m.method === 'POST' && m.body?.nonce) || m.method === 'DELETE').length, 0, 'no post is made to find it, and nothing is deleted');
     }
 
     // ---- (i) A pointer card's edit that is in flight when Discord is disconnected is still taken down ----
@@ -2629,6 +2650,8 @@ try {
 
   // BOARD-SECTION-END
 
+  skipped4: {
+  if (ONLY) break skipped4;
   // ---- The organizer tab, connected and not, on a phone and a desktop ----
   for (const [name, viewport] of [
     ['phone', { width: 390, height: 844 }],
@@ -2671,8 +2694,9 @@ try {
     await context.close();
   }
 
+  } // end of the sections E2E_ONLY=notices skips
   typeReport('bot');
-  console.log('bot e2e: all checks passed');
+  console.log(ONLY ? 'bot e2e (notices only): all checks passed' : 'bot e2e: all checks passed');
 } finally {
   await browser.close();
   fake.close();

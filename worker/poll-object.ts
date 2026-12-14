@@ -2575,7 +2575,8 @@ export class PollObject extends DurableObject<Env> {
   private async asks(run: BoardRun, afford: (worst: number) => boolean): Promise<void> {
     const { env, link, poll, meter, here, boards } = run;
     const now = Date.now();
-    for (const [k, ask] of this.kv.list<AskRecord>({ prefix: 'ask:' })) {
+    // The list is read whole: what follows lists the people, and only one listing can be open at a time.
+    for (const [k, ask] of [...this.kv.list<AskRecord>({ prefix: 'ask:' })]) {
       if (ask.posted) {
         if (now - ask.at >= ASK_GAP_MS) this.kv.delete(k);
         continue;
