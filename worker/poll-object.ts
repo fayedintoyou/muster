@@ -2621,6 +2621,8 @@ export class PollObject extends DurableObject<Env> {
       try {
         await calls.post('here', channel, message, { nonce: `ask${channel.slice(-8)}${ask.at}` });
       } catch (e) {
+        // A lost connection is not a failed try.
+        if (e instanceof Unlinked) throw e;
         if (e instanceof DiscordError && e.status === 401) throw e;
         if (!here()) throw new Unlinked();
         const tries = (ask.tries ?? 0) + 1;

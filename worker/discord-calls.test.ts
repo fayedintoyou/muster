@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 // The Worker's own source is read as text. A raw call to Discord, anywhere but the one module that owns them,
 // is a call that isn't counted on the run's meter and isn't checked against the connection after it waits.
-const RAW = /\bdiscord\.(post|edit|remove|dm|pin|emojis)\(|(?<![.\w])fetch\(/;
+const RAW = /\bdiscord\.(post|edit|remove|dm|pin|emojis)\(|(?<![.\w])fetch\(|\b(globalThis|self)\.fetch\(/;
 const OWNER = 'discord-api.ts';
 /** The few places that may, each by file and the line's text, with the reason. */
 const ALLOWED: [file: string, line: string, why: string][] = [
