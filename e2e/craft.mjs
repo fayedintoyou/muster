@@ -41,6 +41,10 @@ const days = [0, 1, 2].map((d) => local(Date.now() + d * 86_400_000));
 const tomorrow = days[1];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** How long a Worker waits after a change before editing the board (CRAFT_BOARD_DELAY_MS), and before trying a refused call again. */
+const BOARD_DELAY = 300;
+/** A wait to see that nothing more happens: two of those, which is as long as the Worker's own pacing, not a fixed few seconds. */
+const quiet = () => sleep(2 * BOARD_DELAY);
 /** Waits for a state, not for a time. */
 async function waitUntil(test, what, timeout = 30_000) {
   for (let waited = 0; waited < timeout; waited += 50) {
@@ -136,7 +140,7 @@ async function startWrangler(discord, vars = []) {
       `DISCORD_ORIGIN:${discord.url}`,
       'DISCORD_BOT_TOKEN:test-token',
       `SITE_ORIGIN:http://127.0.0.1:${port}`,
-      'CRAFT_BOARD_DELAY_MS:300',
+      `CRAFT_BOARD_DELAY_MS:${BOARD_DELAY}`,
       ...vars,
     ];
     const proc = spawn(
@@ -536,7 +540,7 @@ try {
     await discord.waitFor((c) => c.method === 'DELETE' && c.path.endsWith('/800000000000000002'), 'the board taken down');
     const before = discord.calls.length;
     await run('faye', 'prof', 'set', { character: 'Thalia', profession: 'cooking', skill: 150 });
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await quiet();
     assert.equal(discord.calls.length, before, 'with no board, changes don’t call Discord');
   }
 
@@ -792,7 +796,7 @@ try {
     assert.equal(since((c) => c.path === `/channels/dm-${people.brakka.id}/messages` && /Salt Shaker/.test(c.body.content)).length, 0, 'not to the old owner');
     assert.match(nudge.body.content, /- \*\*Thalia\*\*: Tailoring 250/);
     assert.match(nudge.body.content, /`\/craft mine reminders:False` stops these/);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await quiet();
     assert.equal(
       since((c) => c.path === `/channels/dm-${people.brakka.id}/messages` && /haven’t changed/.test(c.body.content)).length,
       0,
@@ -821,11 +825,12 @@ try {
     discord.down = false;
     const messaged = (o) => discord.calls.filter((c) => c.path === `/channels/dm-${o.id}/messages` && /haven’t changed/.test(c.body?.content ?? ''));
     await waitUntil(() => owners.every((o) => messaged(o).length > 0), 'every owner messaged once Discord was back');
-    await new Promise((resolve) => setTimeout(resolve, 600)); // nothing is sent twice after that
+    await quiet(); // nothing is sent twice after that
     for (const o of owners) assert.equal(messaged(o).length, 1, `${o.name} was messaged once`);
     const runs = new Map();
     for (const c of discord.calls.slice(mark)) if (c.run && /recipient_id|dm-/.test(`${c.path}${JSON.stringify(c.body ?? '')}`)) runs.set(c.run, (runs.get(c.run) ?? 0) + 1);
     assert.ok(runs.size >= 2, `it took more than one run (${runs.size})`);
+    console.log(`the thirty messages took ${runs.size} runs, ${[...runs.values()].join(' and ')} calls each (the free plan allows 50)`);
     for (const [run, n] of runs) assert.ok(n <= 50, `run ${run} made ${n} calls: the free plan stops an invocation at 50`);
   }
 
