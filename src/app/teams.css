@@ -217,7 +217,7 @@
   line-height: 1.3;
   cursor: pointer;
 }
-.pick-add[draggable='true'] { cursor: grab; }
+.team-pool-list li[draggable='true'] .pick-add { cursor: grab; }
 .pick-add-word { flex: none; font-size: var(--text-m); color: var(--muted); text-decoration: underline; text-underline-offset: 0.2em; }
 .pick-add:hover { background: var(--wall-2); }
 .pick-add:hover .pick-add-word { color: var(--lamp); }

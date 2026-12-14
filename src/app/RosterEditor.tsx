@@ -112,16 +112,19 @@ export function RosterEditor({
   const add = (id: string) => {
     if (isOn(id)) return;
     const at = pool.findIndex((p) => p.id === id);
-    refocus.current = (pool[at + 1] ?? pool[at - 1])?.id ?? null;
+    // The next person in the pool, or, with the pool emptied, the one just added, now a row of the roster.
+    refocus.current = (pool[at + 1] ?? pool[at - 1])?.id ?? id;
     setMembers((list) => (list.includes(id) ? list : [...list, id]));
     setSaid(`added ${nameOf(id)}`);
   };
   const remove = (id: string, list: Person[]) => {
     if (!members.includes(id)) return;
-    const at = list.findIndex((p) => p.id === id);
-    refocus.current = (list[at + 1] ?? list[at - 1])?.id ?? null;
+    // The next row down the screen that can itself be removed; with none left, the person's new row in the pool.
+    const shown = cols.flatMap((role) => list.filter((p) => primaryRole(p) === role)).filter((p) => members.includes(p.id));
+    const at = shown.findIndex((p) => p.id === id);
+    refocus.current = (shown[at + 1] ?? shown[at - 1])?.id ?? id;
     setMembers((all) => all.filter((m) => m !== id));
-    setSaid(`removed ${nameOf(id)}`);
+    setSaid(inherited.has(id) ? `${nameOf(id)} is still on through a sub-group` : `removed ${nameOf(id)}`);
   };
   useEffect(() => {
     const id = refocus.current;
@@ -233,6 +236,8 @@ export function RosterEditor({
               placeholder="Filter by name or class…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              // Enter in a filter would otherwise save the whole team.
+              onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
             />
             <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-label="Filter by role">
               {(['all', ...ROLES] as const).map((r) => (
@@ -260,20 +265,12 @@ export function RosterEditor({
             {pool.map((p) => {
               const elsewhere = elsewhereOf(p.id);
               return (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    className="pick-add"
-                    data-pick={p.id}
-                    aria-label={`add ${p.name}`}
-                    draggable={fine}
-                    onDragStart={fine ? startDrag(p.id, 'pool') : undefined}
-                    onDragEnd={endDrag}
-                    onClick={() => add(p.id)}
-                  >
+                <li key={p.id} draggable={fine} onDragStart={fine ? startDrag(p.id, 'pool') : undefined} onDragEnd={endDrag}>
+                  {/* Named for what it does; what a person chooses by (spec, hours, other team) is its description. */}
+                  <button type="button" className="pick-add" data-pick={p.id} aria-label={`add ${p.name}`} aria-describedby={`pool-${p.id}`} onClick={() => add(p.id)}>
                     <span className="pick-who">
                       <span className="person-name">{p.name}</span>
-                      <span className="pick-meta">
+                      <span className="pick-meta" id={`pool-${p.id}`}>
                         <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                         <span className="muted">{freeHours(p, slot)}</span>
                         {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
