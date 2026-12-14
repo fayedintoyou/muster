@@ -4,6 +4,7 @@ import {
   BOARD_CALLS,
   BOARD_EDIT_GAP_MS,
   BOARD_EDIT_WORST,
+  BOARD_NONCE_WORST,
   BOARD_PIN_WORST,
   BOARD_POST_WORST,
   BOARD_REMOVE_WORST,
@@ -13,10 +14,12 @@ import {
   DM_CALLS,
   DM_RESERVE,
   MAX_TRIES,
+  NONCE_WINDOW_MS,
   PIN_MESSAGES_PERMISSION,
   PIN_TRIES,
   SUBREQUEST_CAP,
   SUBREQUEST_LIMIT,
+  URGENT,
   aboutOldNight,
   backoff,
   boardBackoff,
@@ -30,6 +33,7 @@ import {
   holdFor,
   inOrder,
   nextBoardEdit,
+  nonceFresh,
   noteFresh,
   noticeKey,
   pinRefused,
@@ -243,6 +247,69 @@ describe('messages about a night that has changed', () => {
   });
   it('never takes back a message that isn’t about one night', () => {
     expect(aboutOldNight({ kind: 'old', until: 5 }, undefined)).toBe(false);
+  });
+});
+
+describe('the notices of a night in a channel with a board', () => {
+  const night = { off: false, start: 1000, end: 2000 };
+  const called = { ...night, off: true };
+  it('are one row each for a person and night, so queueing them again is no new row', () => {
+    for (const kind of ['remind', 'off', 'time'] as const) {
+      expect(noticeKey(kind, 'raid/2026-12-15', '42')).toBe(noticeKey(kind, 'raid/2026-12-15', '42'));
+      expect(noticeKey(kind, 'raid/2026-12-15', '42')).not.toBe(noticeKey('nudge', 'raid/2026-12-15', '42'));
+      expect(noticeKey(kind, 'raid/2026-12-15', '42')).not.toBe(noticeKey(kind, 'raid/2026-12-15', '43'));
+      expect(noticeKey(kind, 'raid/2026-12-15', '42')).not.toBe(noticeKey(kind, 'raid/2026-12-16', '42'));
+    }
+    expect(new Set(['remind', 'off', 'time', 'nudge'].map((k) => noticeKey(k as 'remind', 'raid/2026-12-15', '42'))).size).toBe(4);
+  });
+  it('take a reminder back when the night moves, is called off or goes, like a nudge', () => {
+    const remind = { kind: 'remind' as const, until: 1000 };
+    expect(aboutOldNight(remind, night)).toBe(false);
+    expect(aboutOldNight(remind, called)).toBe(true);
+    expect(aboutOldNight(remind, undefined)).toBe(true);
+    expect(aboutOldNight(remind, { ...night, start: 1500 })).toBe(true);
+  });
+  it('take a new-time notice back when the night is called off or goes, but not when it moves again', () => {
+    const time = { kind: 'time' as const, until: 2000 };
+    expect(aboutOldNight(time, night)).toBe(false);
+    expect(aboutOldNight(time, { ...night, start: 1500 })).toBe(false);
+    expect(aboutOldNight(time, called)).toBe(true);
+    expect(aboutOldNight(time, undefined)).toBe(true);
+  });
+  it('never take a call-off notice back because the night is off or gone, only if the night comes back', () => {
+    const off = { kind: 'off' as const, until: 2000 };
+    expect(aboutOldNight(off, called)).toBe(false);
+    expect(aboutOldNight(off, undefined)).toBe(false);
+    expect(aboutOldNight(off, { ...called, start: 1500 })).toBe(false);
+    expect(aboutOldNight(off, night)).toBe(true);
+  });
+  it('go first, ahead of any number of nudges, each group in the order made', () => {
+    const rows = [
+      ...Array.from({ length: 45 }, (_, i) => ({ key: `n${String(i).padStart(2, '0')}`, row: { at: i, kind: 'nudge' as const } })),
+      { key: 'seat', row: { at: 50, kind: 'seat' as const } },
+      { key: 'off2', row: { at: 61, kind: 'off' as const } },
+      { key: 'remind', row: { at: 70, kind: 'remind' as const } },
+      { key: 'off1', row: { at: 60, kind: 'off' as const } },
+      { key: 'time', row: { at: 65, kind: 'time' as const } },
+    ];
+    const order = inOrder(rows).map((r) => r.key);
+    expect(order.slice(0, 4)).toEqual(['off1', 'off2', 'time', 'remind']);
+    expect(order.slice(4, 6)).toEqual(['n00', 'n01']);
+    expect(order.at(-1)).toBe('seat');
+    expect(URGENT).toEqual(['off', 'time', 'remind']);
+  });
+});
+
+describe('a board post that may have reached Discord without its answer', () => {
+  it('can be resolved by posting again with its nonce for a few minutes, and not after', () => {
+    expect(nonceFresh(1_000, 1_000 + NONCE_WINDOW_MS - 1)).toBe(true);
+    expect(nonceFresh(1_000, 1_000 + NONCE_WINDOW_MS)).toBe(false);
+    // The end-to-end run's faster clock shortens it the way it shortens every wait.
+    expect(nonceFresh(0, 4_000, 100)).toBe(false);
+    expect(nonceFresh(0, 2_000, 100)).toBe(true);
+  });
+  it('takes at most four calls to resolve: the post and the delete, each with a retry', () => {
+    expect(BOARD_NONCE_WORST).toBe(2 * BOARD_REMOVE_WORST);
   });
 });
 

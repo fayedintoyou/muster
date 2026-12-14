@@ -199,18 +199,28 @@ export interface BoardDay {
   entries: BoardEntry[];
 }
 
-/** The next `days` days in the guild's zone, today first, with each night that hasn't ended yet. Empty days are left out. */
-export function boardDays(entries: BoardEntry[], tz: string, now: number, days = BOARD_DAYS): BoardDay[] {
+/** The date a night is shown under: its own day, or today for one still under way from yesterday. Null when it is over or past the window. */
+function shownDate(e: Pick<BoardEntry, 'start' | 'end'>, tz: string, now: number, days: number): ReturnType<typeof today> | null {
+  if (e.end <= now) return null;
   const first = today(tz, now);
   const last = addDays(first, days - 1);
+  const t = localTime(e.start, tz);
+  const date = { y: t.y, m: t.m, d: t.d };
+  const shown = compareDates(date, first) < 0 ? first : date;
+  return compareDates(shown, last) > 0 ? null : shown;
+}
+
+/** Whether a night is within the days the board shows (and hasn't ended): the others appear on it once they are. */
+export function inBoardWindow(e: Pick<BoardEntry, 'start' | 'end'>, tz: string, now: number, days = BOARD_DAYS): boolean {
+  return shownDate(e, tz, now, days) !== null;
+}
+
+/** The next `days` days in the guild's zone, today first, with each night that hasn't ended yet. Empty days are left out. */
+export function boardDays(entries: BoardEntry[], tz: string, now: number, days = BOARD_DAYS): BoardDay[] {
   const byDate = new Map<string, BoardEntry[]>();
   for (const e of entries) {
-    if (e.end <= now) continue;
-    const t = localTime(e.start, tz);
-    const date = { y: t.y, m: t.m, d: t.d };
-    // A night still under way from yesterday shows under today.
-    const shown = compareDates(date, first) < 0 ? first : date;
-    if (compareDates(shown, last) > 0) continue;
+    const shown = shownDate(e, tz, now, days);
+    if (!shown) continue;
     const key = dateKey(shown);
     byDate.set(key, [...(byDate.get(key) ?? []), e]);
   }
@@ -298,14 +308,14 @@ export function parseEntryValue(value: string): { poll: string; owner: string; n
   return m && parseDate(m[3]) ? { poll: m[1], owner: m[2], night: m[3] } : null;
 }
 
-export function panelId(poll: string, owner: string, night: string, press: Press | 'refresh'): string {
+export function panelId(poll: string, owner: string, night: string, press: Press | 'refresh' | 'ask'): string {
   return `b:${poll}:${owner}:${night}:${press}`;
 }
 
-export function parsePanelId(id: string): { poll: string; owner: string; night: string; press: Press | 'refresh' } | null {
-  const m = id.match(/^b:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main|note|refresh)$/);
+export function parsePanelId(id: string): { poll: string; owner: string; night: string; press: Press | 'refresh' | 'ask' } | null {
+  const m = id.match(/^b:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main|note|refresh|ask)$/);
   if (!m || !parseDate(m[3])) return null;
-  const press = m[4] as Press | 'refresh';
+  const press = m[4] as Press | 'refresh' | 'ask';
   // Only the real "how late" steps, as parseCustomId in card.ts does.
   if (press.startsWith('late') && press !== 'late' && !LATE_STEPS.includes(Number(press.slice(4)))) return null;
   return { poll: m[1], owner: m[2], night: m[3], press };
@@ -495,6 +505,8 @@ export interface PanelInput {
   viewer: string | null;
   /** Officers also see out notes and, for a curated night, who is available but not picked. */
   officer: boolean;
+  /** Show the officer's "ask for people" button: the caller says so only for an officer, on a night that is short and still to come, whose raid pings a role. */
+  ask?: boolean;
   url: string;
   emojis?: EmojiMap;
 }
@@ -589,7 +601,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
     }
   }
 
-  const id = (press: Press | 'refresh') => panelId(entry.poll, entry.owner, entry.night, press);
+  const id = (press: Press | 'refresh' | 'ask') => panelId(entry.poll, entry.owner, entry.night, press);
   const on = (status: SignupStatus) => (own?.status === status ? STYLE.success : status === 'out' ? STYLE.secondary : STYLE.primary);
   const curated = entry.selection === 'curated';
   const components: object[] =
@@ -614,6 +626,8 @@ export function eventPanel(input: PanelInput): DiscordMessage {
               { type: BUTTON, style: STYLE.link, label: 'muster', url },
             ],
           },
+          // Only an officer's panel carries it, and only when the caller found the night short, still to come and its raid pinging a role.
+          ...(officer && input.ask ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'ask for people', custom_id: id('ask') }] }] : []),
         ];
   // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
   const title = clip(entry.state === 'off' ? `Called off: ${plain(entry.name)}` : plain(entry.name), 256);
@@ -686,6 +700,40 @@ export function weekOf(tz: string, now: number): string {
 /** The heads-up goes out on Monday from this many minutes after the guild's midnight (09:00). */
 export const DIGEST_MINUTES = 9 * 60;
 
+/** The first moment of the next week (Monday 00:00, the guild's zone): the heads-up counts the nights before it. */
+export function weekEnd(tz: string, now: number): number {
+  return zonedInstant(addDays(parseDate(weekOf(tz, now))!, 7), 0, tz);
+}
+
+/**
+ * When the heads-up is next due: this week's Monday 09:00 if it is still ahead, else next week's. The Monday is
+ * found by calendar date in the guild's zone, so a change to or from summer time in between moves the instant,
+ * not the hour.
+ */
+export function nextDigest(tz: string, now: number): number {
+  const monday = parseDate(weekOf(tz, now))!;
+  const here = zonedInstant(monday, DIGEST_MINUTES, tz);
+  return here > now ? here : zonedInstant(addDays(monday, 7), DIGEST_MINUTES, tz);
+}
+
+/**
+ * Role mentions as many as fit in `room` characters (at most Discord's 100), skipping repeats and anything that
+ * isn't a role id. Returns the ids written, the text, and nothing else: whatever is allowed to be mentioned is
+ * exactly what is written.
+ */
+export function roleMentions(ids: string[], room: number): { roles: string[]; text: string } {
+  const roles: string[] = [];
+  let text = '';
+  for (const id of ids) {
+    const mention = `<@&${id}>`;
+    if (roles.length >= 100 || roles.includes(id) || !SNOWFLAKE.test(id)) continue;
+    if (text.length + mention.length + (text ? 1 : 0) > room) break;
+    roles.push(id);
+    text += (text ? ' ' : '') + mention;
+  }
+  return { roles, text };
+}
+
 /**
  * The week's one heads-up, or null. Contract, for the caller that runs on every alarm:
  *
@@ -704,22 +752,33 @@ export function weeklyDigest(input: DigestInput): { message: DiscordMessage; wee
   const week = weekOf(input.tz, input.now);
   const t = localTime(input.now, input.tz);
   if (t.weekday !== 1 || t.minutes < DIGEST_MINUTES || input.lastWeek === week) return null;
-  const end = zonedInstant(addDays(parseDate(week)!, 7), 0, input.tz);
+  const end = weekEnd(input.tz, input.now);
   const nights = input.entries.filter((e) => e.state !== 'off' && e.end > input.now && e.start < end);
   if (!nights.length) return null;
   const open = nights.filter((e) => needsText(e).startsWith('needs') || (e.selection === 'curated' && !e.published)).length;
   const text = `${nights.length === 1 ? 'One night' : `${nights.length} nights`} this week${open ? `, ${open} still looking for people` : ''}: ${input.boardUrl}`;
   // The mentions get whatever room the text leaves, up to Discord's 100 roles: only ids written are allowed.
-  const room = LIMITS.content - text.length - 1;
-  const roles: string[] = [];
-  let mentions = '';
-  for (const id of input.roles) {
-    const mention = `<@&${id}>`;
-    if (roles.length >= 100 || roles.includes(id) || !SNOWFLAKE.test(id)) continue;
-    if (mentions.length + mention.length + (mentions ? 1 : 0) > room) break;
-    roles.push(id);
-    mentions += (mentions ? ' ' : '') + mention;
-  }
+  const { roles, text: mentions } = roleMentions(input.roles, LIMITS.content - text.length - 1);
   if (!roles.length) return null;
   return { message: { content: `${mentions}\n${text}`, allowed_mentions: { roles } }, week };
+}
+
+// The officer's "ask for people": one post in the night's channel, naming the raid's ping roles.
+
+/** An officer can ask the channel for people at most once in this long, for each night. */
+export const ASK_GAP_MS = 6 * 3_600_000;
+
+/** What a night still needs, in words ("1 healer, 2 dps"), or null when it is not short: curated nights, nights of any size and full ones are not. */
+export function stillNeeds(entry: BoardEntry): string | null {
+  if (entry.selection !== 'open' || !entry.size || entry.state === 'off') return null;
+  const text = needsText(entry);
+  return text.startsWith('needs ') ? text.slice('needs '.length) : null;
+}
+
+/** The ask itself: the raid's roles, what the night needs and the board. Null when no role fits. Mentions only those roles. */
+export function askMessage(input: { roles: string[]; title: string; needs: string; boardUrl: string }): DiscordMessage | null {
+  const text = `**${plain(input.title)}** still needs ${input.needs}: ${input.boardUrl}`;
+  const { roles, text: mentions } = roleMentions(input.roles, LIMITS.content - text.length - 1);
+  if (!roles.length) return null;
+  return { content: `${mentions}\n${text}`, allowed_mentions: { roles } };
 }

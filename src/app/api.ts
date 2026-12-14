@@ -289,7 +289,7 @@ export const api = {
     return call<{ link: BotLink }>(`/api/polls/${id}/bot`, { method: 'PUT', admin, body: JSON.stringify(settings) });
   },
   botPostNow(id: string, admin: string) {
-    return call<{ ok: true }>(`/api/polls/${id}/bot/post`, { method: 'POST', admin });
+    return call<{ ok: true; note?: string }>(`/api/polls/${id}/bot/post`, { method: 'POST', admin });
   },
   botDisconnect(id: string, admin: string) {
     return call<{ ok: true }>(`/api/polls/${id}/bot`, { method: 'DELETE', admin });

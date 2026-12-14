@@ -269,7 +269,7 @@ export async function botApi(request: Request, env: Env, id: string, rest: strin
   }
   if (rest.length === 1 && rest[0] === 'post' && method === 'POST') {
     const result = await poll.botPostNow(admin);
-    return result.ok ? json({ ok: true }) : fromFailure(result);
+    return result.ok ? json({ ok: true, ...(result.note ? { note: result.note } : {}) }) : fromFailure(result);
   }
   return error(404, 'Not found.');
 }

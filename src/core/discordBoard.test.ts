@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ASK_GAP_MS,
   type BoardEntry,
   type EntryInput,
+  askMessage,
   board,
   boardDays,
   boardTitle,
@@ -13,16 +15,21 @@ import {
   entryValue,
   eventPanel,
   fingerprint,
+  inBoardWindow,
   jumpUrl,
   movedCard,
   needsText,
+  nextDigest,
   nextRefresh,
   panelId,
   parseBoardOpenId,
   parseBoardSelectId,
   parseEntryValue,
   parsePanelId,
+  roleMentions,
   standing,
+  stillNeeds,
+  weekEnd,
   weekOf,
   weeklyDigest,
 } from './discordBoard';
@@ -620,5 +627,132 @@ describe('the old card once its channel has a board', () => {
     expect(buttons[0]).toMatchObject({ style: 5, url });
     expect(buttons.some((b) => b.custom_id)).toBe(false);
     expect(msg.allowed_mentions).toEqual({ parse: [] });
+  });
+});
+
+describe('the officer’s ask for people', () => {
+  const base = { poll, people, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x' };
+  const e = entryFrom(input(signups));
+  const rowsOf = (msg: { components?: object[] }) => msg.components as Row[];
+  const labelsOf = (msg: { components?: object[] }) => rowsOf(msg).flatMap((r) => r.components.map((c) => c.label));
+
+  it('has an id the panel reads, within Discord’s length', () => {
+    const id = panelId('abcdefgh', 'k3m9xq4a', '2026-12-17', 'ask');
+    expect(id).toBe('b:abcdefgh:k3m9xq4a:2026-12-17:ask');
+    expect(id.length).toBeLessThanOrEqual(100);
+    expect(parsePanelId(id)).toEqual({ poll: 'abcdefgh', owner: 'k3m9xq4a', night: '2026-12-17', press: 'ask' });
+    for (const bad of ['b:abcdefgh:raid:2026-12-17:ASK', 'b:abcdefgh:raid:2026-12-17:ask:b', 'b:abcdefgh:raid:2026-12-17:asks', 'b:abcdefgh:raid:2026-12-17:']) expect(parsePanelId(bad), bad).toBeNull();
+    // A card's ids never carry it.
+    expect(parseCustomId('m:abcdefgh:raid:2026-12-17:ask')).toBeNull();
+  });
+
+  it('is on an officer’s panel only when asked for, and never on a member’s', () => {
+    expect(labelsOf(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: true, ask: true }))).toContain('ask for people');
+    expect(labelsOf(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: true }))).not.toContain('ask for people');
+    expect(labelsOf(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: true, ask: false }))).not.toContain('ask for people');
+    // The caller can't hand it to a member: it is the panel that checks.
+    expect(labelsOf(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false, ask: true }))).not.toContain('ask for people');
+    const msg = eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: true, ask: true });
+    const ask = rowsOf(msg).flatMap((r) => r.components).find((c) => c.label === 'ask for people')!;
+    expect(parsePanelId(ask.custom_id!)?.press).toBe('ask');
+    expect(rowsOf(msg).length).toBeLessThanOrEqual(5);
+    // Called-off, there is nothing to ask for.
+    const off = entryFrom(input(signups, { night: { night: '2026-12-17', start: at(17, 20), end: at(17, 23), off: true } }));
+    expect(labelsOf(eventPanel({ ...base, entry: off, event: signups, viewer: 'tank1', officer: true, ask: true }))).toEqual(['open muster']);
+  });
+
+  it('knows what a night still needs, and that a full, sizeless or curated night needs nothing', () => {
+    expect(stillNeeds(entry({}))).toBe('1 tank, 2 healers, 4 dps');
+    expect(stillNeeds(entry({ filled: { tank: 2, healer: 3, dps: 4 }, seated: 9 }))).toBe('1 dps');
+    expect(stillNeeds(entry({ filled: { tank: 2, healer: 3, dps: 5 }, seated: 10 }))).toBeNull();
+    expect(stillNeeds(entry({ size: 0, want: {}, filled: {} }))).toBeNull();
+    expect(stillNeeds(entry({ selection: 'curated' }))).toBeNull();
+    expect(stillNeeds(entry({ state: 'off' }))).toBeNull();
+  });
+
+  it('mentions the raid’s roles and no one else, with what is needed and the board', () => {
+    const roles = ['900000000000000001', '900000000000000002'];
+    const msg = askMessage({ roles, title: 'Barrow Deeps · Thursday', needs: '1 healer, 2 dps', boardUrl: 'https://discord.com/channels/1/2/3' })!;
+    expect(msg.content).toBe('<@&900000000000000001> <@&900000000000000002>\n**Barrow Deeps · Thursday** still needs 1 healer, 2 dps: https://discord.com/channels/1/2/3');
+    expect(msg.allowed_mentions).toEqual({ roles });
+    // Nothing that could name everyone or a person gets through, however it is written.
+    const hostile = askMessage({ roles: ['everyone', '@everyone', '<@123456789012>', '900000000000000001'], title: '@everyone <@123456789012>', needs: '1 dps', boardUrl: 'https://x' })!;
+    expect(hostile.allowed_mentions).toEqual({ roles: ['900000000000000001'] });
+    expect(hostile.content).not.toMatch(/@everyone|<@1/);
+    expect(askMessage({ roles: [], title: 'x', needs: '1 dps', boardUrl: 'https://x' })).toBeNull();
+    expect(askMessage({ roles: ['nope'], title: 'x', needs: '1 dps', boardUrl: 'https://x' })).toBeNull();
+    const many = askMessage({ roles: Array.from({ length: 100 }, (_, i) => String(900000000000000000n + BigInt(i))), title: 'x', needs: '1 dps', boardUrl: 'https://x' })!;
+    expect(many.content!.length).toBeLessThanOrEqual(2000);
+    expect(many.content!.endsWith('still needs 1 dps: https://x')).toBe(true);
+  });
+
+  it('can be used once in six hours', () => {
+    expect(ASK_GAP_MS).toBe(6 * 3_600_000);
+  });
+});
+
+describe('role mentions', () => {
+  it('writes only ids that fit, once each', () => {
+    expect(roleMentions(['900000000000000001', '900000000000000001', 'x'], 100)).toEqual({ roles: ['900000000000000001'], text: '<@&900000000000000001>' });
+    expect(roleMentions(['900000000000000001'], 5)).toEqual({ roles: [], text: '' });
+  });
+});
+
+describe('when the heads-up is next due', () => {
+  it('is the coming Monday 09:00 in the guild’s zone, and the one after once this one has gone', () => {
+    expect(nextDigest(NY, NOW)).toBe(at(14, 9));
+    expect(nextDigest(NY, at(14, 8) + 59 * 60_000)).toBe(at(14, 9));
+    expect(nextDigest(NY, at(14, 9))).toBe(at(21, 9));
+    expect(nextDigest(NY, at(18, 12))).toBe(at(21, 9));
+    // 09:00 in Chicago is an hour after 09:00 in New York.
+    expect(nextDigest(CHI, at(14, 9))).toBe(at(14, 10));
+  });
+  it('is 09:00 by the clock on both sides of a change to summer time', () => {
+    // Summer time began on Sunday 14 March 2027 in New York: Monday 8 March is 09:00 at UTC−5, Monday 15 March at UTC−4.
+    const sat = zonedInstant({ y: 2027, m: 3, d: 13 }, 12 * 60, NY);
+    const mon8 = zonedInstant({ y: 2027, m: 3, d: 8 }, 9 * 60, NY);
+    const mon15 = zonedInstant({ y: 2027, m: 3, d: 15 }, 9 * 60, NY);
+    expect(mon15 - mon8).toBe(7 * 86_400_000 - 3_600_000);
+    expect(nextDigest(NY, sat)).toBe(mon15);
+    expect(nextDigest(NY, mon8)).toBe(mon15);
+    expect(new Date(mon15).toISOString()).toBe('2027-03-15T13:00:00.000Z');
+    expect(new Date(nextDigest(NY, mon8 - 1)).toISOString()).toBe('2027-03-08T14:00:00.000Z');
+    // And back, when it ends on Sunday 7 November 2027.
+    const mon1 = zonedInstant({ y: 2027, m: 11, d: 1 }, 9 * 60, NY);
+    const mon8n = zonedInstant({ y: 2027, m: 11, d: 8 }, 9 * 60, NY);
+    expect(mon8n - mon1).toBe(7 * 86_400_000 + 3_600_000);
+    expect(nextDigest(NY, mon1)).toBe(mon8n);
+    // A zone with no summer time keeps its hour all year.
+    const dubai = (d: number) => zonedInstant({ y: 2027, m: 3, d }, 9 * 60, 'Asia/Dubai');
+    expect(nextDigest('Asia/Dubai', dubai(8))).toBe(dubai(15));
+  });
+  it('wakes the alarm at a moment that is itself a Monday morning in the guild’s zone', () => {
+    for (const tz of [NY, CHI, 'Europe/London', 'Australia/Sydney', 'Pacific/Auckland']) {
+      for (let day = 0; day < 400; day += 13) {
+        const from = NOW + day * 86_400_000;
+        const due = nextDigest(tz, from);
+        expect(due).toBeGreaterThan(from);
+        expect(due - from).toBeLessThanOrEqual(7 * 86_400_000 + 3_600_000);
+        // The digest accepts exactly that moment, for a board never announced.
+        expect(weeklyDigest({ channel: '123456789012', roles: ['900000000000000001'], entries: [entry({ start: due + 3_600_000, end: due + 7_200_000 })], tz, now: due, boardUrl: 'https://x' })).not.toBeNull();
+        expect(weeklyDigest({ channel: '123456789012', roles: ['900000000000000001'], entries: [entry({ start: due + 3_600_000, end: due + 7_200_000 })], tz, now: due - 1, boardUrl: 'https://x' })).toBeNull();
+      }
+    }
+  });
+  it('ends the week at Monday 00:00 in the guild’s zone', () => {
+    expect(weekEnd(NY, at(14, 9))).toBe(at(21, 0));
+    expect(weekEnd(NY, at(20, 23))).toBe(at(21, 0));
+    expect(weekEnd(NY, at(13, 12))).toBe(at(14, 0));
+  });
+});
+
+describe('which nights the board shows', () => {
+  it('is those within fourteen days in the guild’s calendar, and not one that is over', () => {
+    const day = (d: number) => entry({ start: at(d, 20), end: at(d, 23) });
+    expect(inBoardWindow(day(14), NY, NOW)).toBe(true);
+    expect(inBoardWindow(day(26), NY, NOW)).toBe(true);
+    expect(inBoardWindow(day(27), NY, NOW)).toBe(false);
+    expect(inBoardWindow(entry({ start: at(13, 8), end: at(13, 10) }), NY, NOW)).toBe(false);
+    expect(inBoardWindow(entry({ start: at(13, 8), end: at(13, 14) }), NY, NOW)).toBe(true);
   });
 });
