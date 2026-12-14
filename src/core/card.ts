@@ -452,6 +452,7 @@ export function specAsk(
         ],
       },
     ],
+    allowed_mentions: { parse: [] },
   };
 }
 
@@ -482,6 +483,7 @@ export function altAsk(
         ],
       },
     ],
+    allowed_mentions: { parse: [] },
   };
 }
 
@@ -526,6 +528,7 @@ export function lateAsk(poll: string, owner: string, night: string, prefix: IdPr
         })),
       },
     ],
+    allowed_mentions: { parse: [] },
   };
 }
 

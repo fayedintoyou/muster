@@ -26,7 +26,7 @@ import {
   weekOf,
   weeklyDigest,
 } from './discordBoard';
-import { altAsk, lateAsk, noteModal, parseCustomId, specAsk } from './card';
+import { altAsk, joinSpecAsk, lateAsk, noteModal, onboardAsk, parseCustomId, specAsk } from './card';
 import { LATE_STEPS } from './signup';
 import type { EventSignups } from './signup';
 import type { Person } from './types';
@@ -561,6 +561,24 @@ describe('the asks, with the board’s prefix', () => {
       expect(m.map((id) => parsePanelId(id))).toEqual(m.map(() => null));
     });
   }
+});
+
+describe('the asks mention no one', () => {
+  const night = ['abcdefgh', 'raid', '2026-12-17'] as const;
+  const alts = [{ id: 'ab12', name: 'Alty', cls: 'priest', specs: ['holy'], roles: ['healer'], updated: 0 }] as unknown as Parameters<typeof altAsk>[4];
+  const onboard = { poll: night[0], owner: night[1], night: night[2], intent: 'in' as const, url: 'https://x', claimable: [], classes: ['mage'] };
+  it('says so on each, for the board’s panel and for the cards alike', () => {
+    for (const prefix of ['m', 'b'] as const) {
+      const asks = [
+        lateAsk(...night, prefix),
+        specAsk(...night, 'mage', undefined, undefined, prefix),
+        altAsk(...night, 'Faye', alts, undefined, prefix),
+        onboardAsk({ ...onboard, prefix }),
+        joinSpecAsk({ ...onboard, cls: 'mage', prefix }),
+      ];
+      for (const ask of asks) expect(ask.allowed_mentions).toEqual({ parse: [] });
+    }
+  });
 });
 
 describe('the board’s title', () => {
