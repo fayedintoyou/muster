@@ -252,6 +252,8 @@ describe('the private panel', () => {
     const member = JSON.stringify(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false }));
     expect(member).toContain('tank1 · warrior');
     expect(member).toContain('heal1 · priest (30m late)');
+    // Someone late reads that they're late, not a plain "in".
+    expect(JSON.stringify(eventPanel({ ...base, entry: e, event: signups, viewer: 'heal1', officer: false }))).toContain('You’re coming 30m late, with a seat.');
     expect(member).not.toContain('hard stop 11');
     expect(member).not.toContain('family thing');
     expect(member).toContain('1 can’t make it');

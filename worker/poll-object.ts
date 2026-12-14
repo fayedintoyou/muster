@@ -2732,7 +2732,8 @@ export class PollObject extends DurableObject<Env> {
             name: r.name,
             people: state.people,
             team: r.seats,
-            only: r.seats?.closed ? r.seats.name : undefined,
+            // Whose night it is: an event's seats carry the event's own name, so its teams are named instead.
+            only: r.seats?.closed ? ((r.teams?.length ? r.teams : r.team ? [r.team] : []).map((t) => t.name).join(' & ') || r.seats.name) : undefined,
             raid: r.raid,
             night: n,
             event: state.signups[key],
