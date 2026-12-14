@@ -1798,6 +1798,18 @@ try {
     for (let i = 1; i < flurryEdits.length; i++) assert.ok(flurryEdits[i].at - flurryEdits[i - 1].at >= 4_500, 'edits to one message are at least a few seconds apart');
     assert.match(lineFor(flurryEdits.at(-1), 'Ember Hall'), /· 2\/10/, 'the last edit shows where it ended');
 
+    // Answers spread over twelve seconds, each one alarm's wait apart, are gathered by the gap between edits as well.
+    mark = sent.length;
+    for (const status of ['in', 'tentative', 'in', 'tentative', 'in', 'out']) {
+      await signup(lamp, evUp1, up1Night, yul, status);
+      await wait(2000);
+    }
+    await wait(6500);
+    const spread = boardEdits(lamp.channel, boardId, mark);
+    assert.ok(spread.length >= 2 && spread.length <= 4, `six answers over twelve seconds lead to a few edits, not six (saw ${spread.length})`);
+    for (let i = 1; i < spread.length; i++) assert.ok(spread[i].at - spread[i - 1].at >= 4_500, 'at least a few seconds apart');
+    assert.match(lineFor(spread.at(-1), 'Ember Hall'), /· 2\/10/);
+
     // (d) Alarms that find nothing changed make no edit.
     mark = sent.length;
     for (let i = 0; i < 3; i++) {
@@ -1849,6 +1861,8 @@ try {
     assert.equal(soonCard.body.content, undefined, 'a card brought back pings no one');
     assert.deepEqual(soonCard.body.allowed_mentions, { parse: [] });
     assert.ok(buttonsOf(soonCard.body).some((b) => b.custom_id?.startsWith('m:')));
+    // Another alarm, since what a card brought back does next is looked at by the next one.
+    await settings(lamp, { lead: (await api('GET', `${lamp.api}/bot`, undefined, lamp.admin)).link.settings.lead });
     await wait(3000);
     assert.equal(editsTo(lamp.channel, cards['Past night'].id, mark).length, 0, 'the card of a night that is over is still left alone');
     assert.equal(editsTo(lamp.channel, cards['Ending night'].id, mark).length, 0, 'and so is the one that ended while the board was up');
