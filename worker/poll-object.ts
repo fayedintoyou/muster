@@ -1638,7 +1638,10 @@ export class PollObject extends DurableObject<Env> {
     }
     const stored = this.people().find((p) => p.discord?.id === actor.id);
     if (!stored) {
-      const intent: OnboardIntent = press === 'late' || press === 'tentative' || press === 'out' ? press : 'in';
+      // On a card any other tap counts as "in", as it always has. On a panel it is only an answer when it says so:
+      // role / spec, on my alt, add note and a late step link the account and land back on the panel with nothing recorded.
+      const answers = press === 'in' || press === 'late' || press === 'tentative' || press === 'out';
+      const intent: OnboardIntent = press === 'late' || press === 'tentative' || press === 'out' ? press : mode === 'panel' && !answers ? 'none' : 'in';
       const needle = nameKey(actor.name);
       const allowedMembers = raid.seats?.closed ? new Set(raid.seats.members) : null;
       const claimable = this.people()
@@ -1838,6 +1841,12 @@ export class PollObject extends DurableObject<Env> {
         this.bump();
         this.touch();
         return { replace: panel ? { ...lateAsk(poll.id, action.owner, action.night, 'b'), embeds: [] } : lateAsk(poll.id, action.owner, action.night) };
+      }
+      if (action.intent === 'none') {
+        // Linked, with nothing to record: the panel is as it was, now theirs.
+        this.bump();
+        this.touch();
+        return landed(`${intro}. Tap **in**, **late**, **maybe** or **out** to answer.`);
       }
       const key = eventKey(action.owner, action.night);
       const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };

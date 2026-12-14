@@ -59,7 +59,11 @@ function componentEmoji(emojis: EmojiMap | undefined, key: string, fallback = ''
 const LAMP = 0xf2c46d;
 const DIM = 0x5b6170;
 
-export type OnboardIntent = 'in' | 'late' | 'tentative' | 'out';
+/**
+ * What the tap that began a claim or join was. 'none' is a press that isn't an answer (role / spec, on my
+ * alt, add note, a late step) from a private panel: they link, and land on the panel with nothing recorded.
+ */
+export type OnboardIntent = 'in' | 'late' | 'tentative' | 'out' | 'none';
 
 /**
  * What a button does: sign up (in, late, tentative, out); late by so many minutes; ask which spec, then
@@ -126,7 +130,9 @@ export type OnboardAction =
   | { kind: 'joinSpec'; poll: string; owner: string; night: string; intent: OnboardIntent; cls: string; specIndex: number; panel?: true };
 
 export function parseOnboardId(id: string): OnboardAction | null {
-  const cj = id.match(/^([cj]):([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out)(:b)?$/);
+  const cj = id.match(/^([cj]):([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|none)(:b)?$/);
+  // A press that isn't an answer only comes from a panel: a card's ids never carry it.
+  if (cj && cj[5] === 'none' && !cj[6]) return null;
   if (cj) {
     return {
       kind: cj[1] === 'c' ? 'claim' : 'joinClass',
@@ -137,7 +143,8 @@ export function parseOnboardId(id: string): OnboardAction | null {
       ...(cj[6] ? { panel: true as const } : {}),
     };
   }
-  const s = id.match(/^s:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out):([a-z0-9 -]{1,16}):(\d)(:b)?$/);
+  const s = id.match(/^s:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|none):([a-z0-9 -]{1,16}):(\d)(:b)?$/);
+  if (s && s[4] === 'none' && !s[7]) return null;
   if (s) {
     return {
       kind: 'joinSpec',
