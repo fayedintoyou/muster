@@ -1,11 +1,12 @@
 import { readFileSync, readdirSync } from 'node:fs';
+import { sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// The Worker's own source is read as text. A raw call to Discord, anywhere but the one module that owns them,
+// The Worker's own source, in every folder under worker/, is read as text. A raw call to Discord, anywhere but the one module that owns them,
 // is a call that isn't counted on the run's meter and isn't checked against the connection after it waits.
 const RAW = /\bdiscord\.(post|edit|remove|dm|pin|emojis)\(|(?<![.\w])fetch\(|\b(globalThis|self)\.fetch\(/;
 const OWNER = 'discord-api.ts';
-/** The few places that may, each by file and the line's text, with the reason. */
+/** The few places that may, each by path under worker/ and the line's text, with the reason. */
 const ALLOWED: [file: string, line: string, why: string][] = [
   ['discord.ts', 'fetch(new URL(', "signing in with the person's own Discord account, not the bot"],
   ['index.ts', 'async fetch(', "the Worker's own entry point, not a call out"],
@@ -15,7 +16,8 @@ const ALLOWED: [file: string, line: string, why: string][] = [
 describe('the Worker reaches Discord only through discord-api.ts', () => {
   it('has no raw call elsewhere', () => {
     const found: string[] = [];
-    for (const file of readdirSync(__dirname).filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts') && !f.endsWith('.test.ts') && f !== OWNER)) {
+    const files = (readdirSync(__dirname, { recursive: true }) as string[]).map((f) => f.split(sep).join('/'));
+    for (const file of files.filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts') && !f.endsWith('.test.ts') && f !== OWNER)) {
       readFileSync(`${__dirname}/${file}`, 'utf8').split('\n').forEach((line, i) => {
         const text = line.trim();
         if (/^(\/\/|\/?\*)/.test(text) || !RAW.test(text) || ALLOWED.some(([f, l]) => f === file && text.includes(l))) return;

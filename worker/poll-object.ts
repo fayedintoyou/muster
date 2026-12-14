@@ -3289,6 +3289,23 @@ export class PollObject extends DurableObject<Env> {
     return { ok: true };
   }
 
+  /**
+   * For crafting's raid prep: the hub's name and how many people it has, and, for one night of one raid, how many
+   * of those are in or late. Read-only; `coming` is null when no night was asked about.
+   */
+  async headcount(owner: string | null, night: string | null): Promise<{ title: string; people: number; coming: number | null } | null> {
+    const poll = this.poll();
+    if (!poll) return null;
+    const people = this.people();
+    let coming: number | null = null;
+    if (owner && night) {
+      const ids = new Set(people.map((p) => p.id));
+      const answers = this.kv.get<EventSignups>(`s:${eventKey(owner, night)}`)?.people ?? {};
+      coming = Object.entries(answers).filter(([id, s]) => ids.has(id) && (s.status === 'in' || s.status === 'late')).length;
+    }
+    return { title: poll.title, people: people.length, coming };
+  }
+
   /** A short summary for link previews. */
   async summary(): Promise<{ poll: Poll; count: number; people: number; raid: Raid | null; teams: Team[]; events: OneOff[] } | null> {
     const poll = this.poll();
