@@ -11,21 +11,24 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/e/*", "/auth/*", "/discord/*"]
+    "run_worker_first": ["/api/*", "/e/*", "/craft/*", "/auth/*", "/discord/*"]
   },
 
   // One Durable Object per poll, holding the poll and everyone's answers in its own SQLite storage.
   // SQLite-backed objects are on the Workers Free plan, and need nothing created beforehand.
   // And one per Discord server, saying which poll each of its channels posts for.
+  // And one more per Discord server, holding its crafters, their recipes and the crafting board (worker/crafting/).
   "durable_objects": {
     "bindings": [
       { "name": "POLLS", "class_name": "PollObject" },
-      { "name": "GUILDS", "class_name": "GuildObject" }
+      { "name": "GUILDS", "class_name": "GuildObject" },
+      { "name": "CRAFTING", "class_name": "CraftingObject" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["PollObject"] },
-    { "tag": "v2", "new_sqlite_classes": ["GuildObject"] }
+    { "tag": "v2", "new_sqlite_classes": ["GuildObject"] },
+    { "tag": "v3", "new_sqlite_classes": ["CraftingObject"] }
   ],
 
   // Sign in with Discord, and the bot. The client secret, the bot's token and the app's public key are Worker
@@ -50,7 +53,8 @@
       "durable_objects": {
         "bindings": [
           { "name": "POLLS", "class_name": "PollObject" },
-          { "name": "GUILDS", "class_name": "GuildObject" }
+          { "name": "GUILDS", "class_name": "GuildObject" },
+          { "name": "CRAFTING", "class_name": "CraftingObject" }
         ]
       }
     }

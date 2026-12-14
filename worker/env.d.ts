@@ -12,4 +12,8 @@ interface Env {
   BOT_TEST_CLOCK?: string;
   /** Only the end-to-end run sets it: how many times faster the bot's short waits run (see `brief()` in poll-object.ts). Not in wrangler.jsonc. */
   BOT_QUICK_SPEED?: string;
+  /** Only the end-to-end run sets it: how many times LONGER crafting's cooldowns, staleness and daily checks are (a fraction shortens them); muster's `BOT_*_SPEED` divide durations instead. Not in wrangler.jsonc. */
+  CRAFT_TIME_SCALE?: string;
+  /** Only the end-to-end run sets it: how long (milliseconds) crafting waits after a change before editing the board, and before trying again after Discord said no for now. */
+  CRAFT_BOARD_DELAY_MS?: string;
 }
