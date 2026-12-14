@@ -638,6 +638,9 @@ export function PollPage({ id }: { id: string }) {
       }}>skip to content</button>
       <header className="topbar">
         <Wordmark />
+        <a className="made-by" href="https://fayelore.com">
+          by faye
+        </a>
         <div className="topbar-right">
           <DiscordAccountBar
             user={appDiscord}
@@ -1306,6 +1309,11 @@ export function PollPage({ id }: { id: string }) {
           </section>
         )}
       </main>
+      <footer className="footer">
+        <span>
+          muster is a small thing made at <a href="https://fayelore.com">fayelore.com</a>.
+        </span>
+      </footer>
       {touring && <Tour steps={ANSWER_TOUR} onClose={() => setTouring(false)} />}
     </div>
     </AbsencesContext.Provider>

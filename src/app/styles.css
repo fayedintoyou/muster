@@ -98,6 +98,11 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
 .wordmark .pane.half { fill: #8a5a2b; }
 .wordmark .pane.lit { fill: var(--lamp); }
 .corner-link { font-size: var(--text-m); color: var(--ink); }
+/* Who made it, beside the name: a way out to the room for anyone curious. */
+.made-by { font-size: var(--text-s); color: var(--muted); white-space: nowrap; }
+.made-by:hover { color: var(--lamp); }
+/* A phone's top bar has no room for it beside sign in and the time zone: the page's last line says it there. */
+@media (max-width: 560px) { .made-by { display: none; } }
 .topbar-right { display: inline-flex; align-items: center; gap: 0.75rem; min-width: 0; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .topbar-discord {
   display: inline-flex;
