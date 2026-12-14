@@ -1578,7 +1578,7 @@ export class PollObject extends DurableObject<Env> {
     // Boards come down (and the cards turned into pointers to them), best effort and after the disconnect: what is on the
     // list outlives the connection, and the alarm takes it down with the bot's own token.
     this.retireAllBoards();
-    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-dm-hold', 'bot-auth-hold', 'bot-dm-error']) this.kv.delete(k);
+    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-dm-hold', 'bot-auth-hold', 'bot-dm-error', 'bot-emojis']) this.kv.delete(k);
     for (const prefix of ['c:', 'q:', 'dm:']) for (const [k] of this.kv.list({ prefix })) this.kv.delete(k);
     this.bumpGen();
     this.bumpConn();
@@ -1660,6 +1660,9 @@ export class PollObject extends DurableObject<Env> {
       officer,
       // The officer's button: only on their panel, and only for a night that can be asked for.
       ask: officer && Boolean(link && this.askRoles(link, r, n, entry, Date.now())),
+      // The guild's own class and role emoji, without waiting on Discord for them: this isolate's copy, else the
+      // one the alarm last stored. With neither, plain ones are drawn.
+      emojis: discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis') ?? undefined,
       url,
     });
   }
@@ -2093,6 +2096,8 @@ export class PollObject extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(this.holdToken(e));
       return;
     }
+    // Kept for the private panels, which draw the icons without waiting on Discord for them.
+    if (this.bot() && JSON.stringify(this.kv.get<EmojiMap>('bot-emojis') ?? null) !== JSON.stringify(emojis)) this.kv.put('bot-emojis', emojis);
     // The link, the generation and what the run takes off its lists are read together, with no await between.
     const link = this.bot();
     const poll = this.poll();
