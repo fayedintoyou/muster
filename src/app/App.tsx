@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Home } from './Home';
 import { PollPage } from './PollPage';
 
-// Two pages, so no router: '/' makes a poll, '/e/<id>' is one.
+// Few pages, so no router: '/' makes a poll, '/e/<id>' is one, and '/craft/…' is the two crafting pages, which load
+// as a chunk of their own so a hub's first load doesn't carry the recipe data.
+const Crafting = lazy(() => import('./crafting/Crafting').then((m) => ({ default: m.Crafting })));
 
 export function navigate(path: string): void {
   if (path === location.pathname) return;
@@ -25,6 +27,21 @@ export function App() {
   const path = usePath();
   const poll = /^\/e\/([a-z0-9]+)\/?$/.exec(path);
   if (poll) return <PollPage key={poll[1]} id={poll[1]} />;
+  const craft = /^\/craft\/(edit\/)?(\d+)\/([a-z0-9]+)\/?$/.exec(path);
+  if (craft) {
+    return (
+      <Suspense
+        fallback={
+          <main className="page">
+            <Wordmark />
+            <p className="loading">{craft[1] ? 'Loading your recipes…' : 'Loading the guild…'}</p>
+          </main>
+        }
+      >
+        <Crafting key={path} edit={Boolean(craft[1])} id={craft[2]} token={craft[3]} />
+      </Suspense>
+    );
+  }
   if (path === '/' || path === '') return <Home />;
   return (
     <main className="page narrow">
