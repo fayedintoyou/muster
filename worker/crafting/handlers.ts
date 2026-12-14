@@ -178,10 +178,12 @@ export async function command(env: Env, i: Interaction, origin: string) {
     const raid = raidByKey(String(get(options, 'raid') ?? ''));
     if (!raid) return message('Pick a raid from the list.');
     const link = get(options, 'hub');
-    const raiders = Number(get(options, 'raiders') ?? 0);
+    // Discord offers 5 to 40, and only suggests it: the count is held to that here.
+    const asked = Math.trunc(Number(get(options, 'raiders') ?? 0));
+    const raiders = Number.isFinite(asked) && asked !== 0 ? Math.min(40, Math.max(5, asked)) : 0;
     // A hub is read when one is named, or, with neither `hub:` nor `raiders:`, the one connected to this channel.
     let from: Hub | undefined;
-    if (typeof link === 'string' && link.trim()) {
+    if (!raiders && typeof link === 'string' && link.trim()) {
       const parsed = parseHubLink(link);
       if (!parsed) return message('That doesn’t look like a hub link. It’s the hub’s address, like https://muster.fayelore.com/e/abcd2345.');
       const read = await readHub(env, parsed, raid);
@@ -193,7 +195,8 @@ export async function command(env: Env, i: Interaction, origin: string) {
       if (read && !('error' in read)) from = read;
     }
     const heads = raiders || from?.people || raid.size;
-    if (raiders) from = undefined;
+    // A hub nobody has joined gives no count: the raid's size stands, and isn't said to be signed up.
+    if (raiders || !from?.people) from = undefined;
     const { content, components } = raidPrep(raid, (await g.roster()).characters, heads, from);
     const posted = message(content, { ephemeral: false });
     return { ...posted, data: { ...posted.data, components } };

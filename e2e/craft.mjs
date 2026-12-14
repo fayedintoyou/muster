@@ -808,11 +808,12 @@ try {
     assert.match(fields.find((f) => f.name.startsWith('Requests')).value, /Mooncloth for Brakka’s player \(<@100000000000000002>\) · open/);
     assert.match(fields.find((f) => f.name === 'Cooldowns').value, /Thalia · Mooncloth · \*\*ready\*\*/);
 
-    // More due than one run can send: thirty people's month-old entries while Discord can't be reached. Every run
+    // More due than one run can send: sixty people's month-old entries while Discord can't be reached. Every run
     // takes only what its 50 calls allow, none is marked done before Discord answers, and once Discord is back
-    // each person is messaged once, over more than one run.
+    // each person is messaged once, over more than one run. While it is down the runs are spaced out, longer each
+    // time: a run that both failed and ran out of room must not run again at once.
     const MANY = '900000000000000077';
-    const owners = Array.from({ length: 30 }, (_, n) => ({ id: `1000000000001${String(n).padStart(2, '0')}`, name: `Owner ${n}`, permissions: '0' }));
+    const owners = Array.from({ length: 60 }, (_, n) => ({ id: `1000000000001${String(n).padStart(2, '0')}`, name: `Owner ${n}`, permissions: '0' }));
     const crafterName = (n) => `Cx${String.fromCharCode(97 + (n % 26))}${String.fromCharCode(97 + Math.floor(n / 26))}`;
     discord.down = true;
     for (const [n, o] of owners.entries()) {
@@ -820,7 +821,11 @@ try {
       await run(`owner${n}`, 'prof', 'set', { character: crafterName(n), profession: 'cooking', skill: 100 }, { guild: MANY });
     }
     const tried = (o) => discord.calls.filter((c) => c.path === '/users/@me/channels' && c.body.recipient_id === o.id && c.status === 503);
-    await waitUntil(() => owners.every((o) => tried(o).length > 0), 'every owner was due while Discord was down');
+    await waitUntil(() => owners.filter((o) => tried(o).length > 0).length >= 40, 'a run filled with failures while Discord was down');
+    const downFrom = discord.calls.length;
+    await sleep(8 * BOARD_DELAY);
+    const downRuns = new Set(discord.calls.slice(downFrom).filter((c) => c.status === 503).map((c) => c.run));
+    assert.ok(downRuns.size <= 4, `runs wait longer each time while Discord is down (${downRuns.size} in eight delays)`);
     const mark = discord.calls.length;
     discord.down = false;
     const messaged = (o) => discord.calls.filter((c) => c.path === `/channels/dm-${o.id}/messages` && /haven’t changed/.test(c.body?.content ?? ''));
@@ -830,7 +835,7 @@ try {
     const runs = new Map();
     for (const c of discord.calls.slice(mark)) if (c.run && /recipient_id|dm-/.test(`${c.path}${JSON.stringify(c.body ?? '')}`)) runs.set(c.run, (runs.get(c.run) ?? 0) + 1);
     assert.ok(runs.size >= 2, `it took more than one run (${runs.size})`);
-    console.log(`the thirty messages took ${runs.size} runs, ${[...runs.values()].join(' and ')} calls each (the free plan allows 50)`);
+    console.log(`the sixty messages took ${runs.size} runs, ${[...runs.values()].join(' and ')} calls each (the free plan allows 50)`);
     for (const [run, n] of runs) assert.ok(n <= 50, `run ${run} made ${n} calls: the free plan stops an invocation at 50`);
   }
 
