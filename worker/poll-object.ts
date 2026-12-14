@@ -74,6 +74,7 @@ import {
 import { Abandoned, DiscordError, type DmChannels, type Meter, discord, botReady } from './discord-api';
 import {
   AUTH_HOLD_MS,
+  BOARD_EDIT_GAP_MS,
   BOARD_EDIT_WORST,
   BOARD_NONCE_WORST,
   BOARD_PIN_WORST,
@@ -1348,7 +1349,7 @@ export class PollObject extends DurableObject<Env> {
     const dirty = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
     for (const k of keys ?? ['*']) dirty.add(k);
     this.kv.put('bot-dirty', [...dirty]);
-    this.wake(Date.now() + 1500);
+    this.wake(Date.now() + this.brief(1500));
   }
 
   /**
@@ -1390,6 +1391,19 @@ export class PollObject extends DurableObject<Env> {
   private speed(): number {
     const n = Number(this.env.BOT_WAIT_SPEED);
     return Number.isFinite(n) && n >= 1 ? Math.min(100, n) : 1;
+  }
+
+  /**
+   * One of the bot's short waits, in milliseconds: the second and a half it gathers changes for before editing, the
+   * five seconds between edits of one board, the half second before it looks again. Apart from `speed()`, which
+   * shortens the long ones (retries, holds) a hundredfold: these have to stay long enough for several changes
+   * to land inside one, which a test can do at five times but not at a hundred. Only the end-to-end run sets
+   * BOT_QUICK_SPEED, a variable wrangler.jsonc doesn't define and no request can reach. Unset, or 1, this returns
+   * `ms` itself: `ms / 1` is exact, so the waits in production are the same numbers as before.
+   */
+  private brief(ms: number): number {
+    const n = Number(this.env.BOT_QUICK_SPEED);
+    return ms / (Number.isFinite(n) && n >= 1 ? Math.min(100, n) : 1);
   }
 
   /** A person's Discord account goes (unlinked, unlocked, removed): the DM channel kept for it and what's queued for it go too. */
@@ -2128,7 +2142,7 @@ export class PollObject extends DurableObject<Env> {
     };
     // Stopped by a change to the connection: what this run took off the lists and didn't do goes back,
     // so the next alarm does it.
-    const giveBack = async (at = Date.now() + 500) => {
+    const giveBack = async (at = Date.now() + this.brief(500)) => {
       if (!this.bot()) {
         // Disconnected: nothing to give back, but what is on the list to take down (a board posted just as it
         // happened) still has to be done.
@@ -2453,11 +2467,11 @@ export class PollObject extends DurableObject<Env> {
     // A post Discord may have made anyway is tried again while it still remembers the nonce.
     if (problem) next = Math.min(next, now + (problem instanceof DiscordError && problem.status >= 500 ? 30_000 : 5 * 60_000));
     next = Math.min(next, now + 6 * 3_600_000);
-    if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, Date.now() + 1500);
+    if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, Date.now() + this.brief(1500));
     next = Math.min(next, boardWake, headsUpWake);
     // Messages still waiting: soon if they can go now, else when the first is due or the rate limit ends.
     const waiting = [...this.kv.list<Notice>({ prefix: 'q:' })].map(([, row]) => row);
-    next = Math.min(next, queueWake(waiting, Date.now(), this.kv.get<number>('bot-dm-hold') ?? 0));
+    next = Math.min(next, queueWake(waiting, Date.now(), this.kv.get<number>('bot-dm-hold') ?? 0, this.brief(1_500)));
     // A post asked for ahead of its lead time that this run had no room for is asked for again.
     if (short && postNow) this.kv.put('bot-post-now', Math.max(postNowAt, this.kv.get<number>('bot-post-now') ?? 0));
     if (short && postOwners.size) this.kv.put('bot-post-owners', [...new Set([...(this.kv.get<string[]>('bot-post-owners') ?? []), ...postOwners])]);
@@ -2659,7 +2673,7 @@ export class PollObject extends DurableObject<Env> {
     const last = this.kv.get<AskRecord>(`ask:${key}`);
     if (last && now - last.at < ASK_GAP_MS) return say(`You can ask again <t:${Math.floor((last.at + ASK_GAP_MS) / 1000)}:R>.`);
     this.kv.put(`ask:${key}`, { at: now } satisfies AskRecord);
-    this.wake(now + 500);
+    this.wake(now + this.brief(500));
     return say('Asking the channel.');
   }
 
@@ -2857,7 +2871,7 @@ export class PollObject extends DurableObject<Env> {
     let wake = Infinity;
     try {
       const done = await this.takeDown(this.env, meter, 0);
-      wake = done.short ? Date.now() + 1_500 : done.wake;
+      wake = done.short ? Date.now() + this.brief(1_500) : done.wake;
     } catch (e) {
       if (!(e instanceof BadToken)) throw e;
       wake = Date.now() + AUTH_HOLD_MS / this.speed();
@@ -2929,7 +2943,7 @@ export class PollObject extends DurableObject<Env> {
         continue;
       }
       if (action === 'edit' && record) {
-        const when = run.force ? now : nextBoardEdit(record.at, now);
+        const when = run.force ? now : nextBoardEdit(record.at, now, this.brief(BOARD_EDIT_GAP_MS));
         if (when > now) {
           at(when);
           continue;
@@ -3129,7 +3143,7 @@ export class PollObject extends DurableObject<Env> {
     const t = cardTitle({ poll, team: r.seats, night: n });
     const text = move === 'seat' ? `You’re seated for **${t}**.` : `You’re on standby for **${t}**. You’ll hear if a seat opens up.`;
     this.enqueue(move, eventKey(owner, night), user, text, n.end);
-    this.wake(Date.now() + 1500);
+    this.wake(Date.now() + this.brief(1500));
   }
 
   async destroy(admin: string | undefined): Promise<Outcome<object>> {

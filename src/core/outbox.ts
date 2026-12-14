@@ -126,8 +126,8 @@ export function boardFits(used: number, start: number, worst: number): boolean {
 export const BOARD_EDIT_GAP_MS = 5_000;
 
 /** When a board's edit that was just made lets the next one go: `at` is when it was made. */
-export function nextBoardEdit(at: number | undefined, now: number): number {
-  return at === undefined ? now : Math.max(now, at + BOARD_EDIT_GAP_MS);
+export function nextBoardEdit(at: number | undefined, now: number, gap = BOARD_EDIT_GAP_MS): number {
+  return at === undefined ? now : Math.max(now, at + gap);
 }
 
 /** What the board does after a call on its message or channel fails. */

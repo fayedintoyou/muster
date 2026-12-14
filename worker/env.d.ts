@@ -10,4 +10,6 @@ interface Env {
   SITE_ORIGIN?: string;
   /** '1' only in the end-to-end run, which can't move the date: it lets an organizer's settings carry a clock for the weekly heads-up. */
   BOT_TEST_CLOCK?: string;
+  /** Only the end-to-end run sets it: how many times faster the bot's short waits run (see `brief()` in poll-object.ts). Not in wrangler.jsonc. */
+  BOT_QUICK_SPEED?: string;
 }
