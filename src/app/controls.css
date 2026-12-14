@@ -139,7 +139,7 @@
 
 @media (max-width: 420px) {
   /* Stack row actions under the person on the narrowest phones so names never squeeze or break words. */
-  .organizer .org-people li {
+  .organizer .org-people > li {
     grid-template-columns: minmax(0, 1fr);
   }
   .organizer .org-person-actions {
