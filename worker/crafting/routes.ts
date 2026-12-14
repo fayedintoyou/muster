@@ -10,6 +10,7 @@ import { origin } from '../bot';
 // answers, nothing indexes them, and the page sends no referrer.
 
 const GUILD_ID = /^\d{5,25}$/;
+const MAX_BODY = 64 * 1024;
 const PAGE_KEY = /^[a-z0-9]{12}$/;
 const EDIT_TOKEN = /^[a-z0-9]{24}$/;
 
@@ -34,7 +35,17 @@ export async function craftApi(request: Request, env: Env, url: URL): Promise<Re
     return view ? json(view) : json({ error: 'expired' }, 404);
   }
   if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
-  const body = (await request.json().catch(() => null)) as { add?: unknown; remove?: unknown } | null;
+  // The most a save can carry (3,000 ids each way) is well under this; nothing larger is read or parsed.
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return json({ error: 'That request is too large.' }, 413);
+  const text = await request.text();
+  if (text.length > MAX_BODY) return json({ error: 'That request is too large.' }, 413);
+  let body: { add?: unknown; remove?: unknown } | null = null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') body = parsed;
+  } catch {
+    body = null;
+  }
   const ids = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)).slice(0, 3000) : []);
   if (!body) return json({ error: 'Bad request.' }, 400);
   const result = await g.editSave(key, ids(body.add), ids(body.remove));

@@ -5,7 +5,7 @@ import { professionName } from '../../src/core/crafting/professions';
 import { recipe as recipeById } from '../../src/core/crafting/recipes';
 import type { Actor } from './discord';
 import { DiscordError, Unlinked, Wire, botReady, type Calls, type DmChannels, type Guards } from '../discord-api';
-import { SUBREQUEST_CAP, dmWorstCost } from '../../src/core/outbox';
+import { AUTH_HOLD_MS, SUBREQUEST_CAP, dmWorstCost } from '../../src/core/outbox';
 import { boardMessage, type BoardExtras } from './board';
 import { COOLDOWNS, cooldown as cooldownByKey, hasCooldown } from '../../src/core/crafting/crafting';
 import { STALE_DAYS } from '../../src/core/crafting/stale';
@@ -75,9 +75,16 @@ const BOARD_DELAY_MS = 30_000;
 interface Leftover {
   /** Due items the run had no room for: the next run is at once. */
   deferred?: boolean;
-  /** A failure that may pass: the next run is after the usual delay. */
+  /** A failure that may pass: the next run waits, longer each time in a row it happens. */
   failed?: boolean;
+  /** Discord refused the bot's token: every call would fail the same way, so the next run waits out the hold. */
+  halt?: boolean;
+  /** Discord answered at least one call this run (took it, or refused it for good): it isn't down, so a failure
+   *  beside it (a rate limit, one item it won't take) doesn't lengthen the wait. */
+  answered?: boolean;
 }
+/** The longest wait between tries while Discord keeps failing, in board delays: ten minutes at the usual 30 seconds. */
+const MAX_RETRY_DELAYS = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Open requests older than this drop off the board. */
 const REQUEST_DAYS = 14;
@@ -609,10 +616,12 @@ export class CraftingObject extends DurableObject<Env> {
           { content: post.content, allowed_mentions: { parse: [] } },
           { nonce: `o${post.id}-${channel.slice(-12)}`, stale: done },
         );
+        left.answered = true;
         done();
       } catch (e) {
         if (e instanceof Unlinked) throw e;
         if (refusedForGood(e)) {
+          left.answered = true;
           done();
           continue;
         }
@@ -700,20 +709,31 @@ export class CraftingObject extends DurableObject<Env> {
   }
 
   /** The alarm's next run, decided at the end of each run from everything that's due, and set outright:
-   *  a run doesn't trust what getAlarm says about itself. What a run had no room for is due at once; what
-   *  Discord refused for now waits the usual delay. */
-  private nextAlarm(now: number, left: Leftover = {}): number | undefined {
+   *  a run doesn't trust what getAlarm says about itself. What a run had no room for is due at once. A run
+   *  that Discord failed waits instead, for everything already due and whether or not it also ran out of room:
+   *  the delay, doubling with each run in a row that Discord answered nothing of (`tries`) up to ten minutes, or
+   *  the hold after a refused token. Without that, a server with more due than one run can send would run back
+   *  to back for as long as Discord was down. Something that comes due sooner than the wait (a cooldown still
+   *  running, the digest) keeps its own time. */
+  private nextAlarm(now: number, left: Leftover = {}, tries = 1): number | undefined {
+    if (left.failed) {
+      if (left.halt) return Math.ceil(now + (AUTH_HOLD_MS * this.boardDelay) / BOARD_DELAY_MS);
+      const due = [now + this.boardDelay * Math.min(2 ** Math.max(0, tries - 1), MAX_RETRY_DELAYS)];
+      const coming = this.sql.exec<{ ends: number | null }>('SELECT MIN(ends) AS ends FROM cooldowns WHERE notified = 0 AND ends > ?', now).one().ends;
+      if (coming) due.push(coming);
+      const digest = Number(this.setting('digestAt') ?? 0);
+      if (digest > now && this.setting('boardChannel')) due.push(digest);
+      return Math.ceil(Math.min(...due));
+    }
     const due: number[] = [];
     if (this.setting('boardDirty')) due.push(now + this.boardDelay);
     if (this.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray().length) due.push(now + this.boardDelay);
     const cooldown = this.sql.exec<{ ends: number | null }>('SELECT MIN(ends) AS ends FROM cooldowns WHERE notified = 0').one().ends;
-    // One that is ready and still unsent is a retry, not something to run for at this instant again.
-    if (cooldown) due.push(cooldown > now || !left.failed ? cooldown : now + this.boardDelay);
+    if (cooldown) due.push(cooldown);
     const digestAt = Number(this.setting('digestAt') ?? 0);
     if (digestAt && this.setting('boardChannel')) due.push(digestAt);
     if (this.sql.exec('SELECT 1 FROM characters LIMIT 1').toArray().length) due.push(now + DAY_MS * this.scale);
     if (left.deferred) due.push(now);
-    if (left.failed) due.push(now + this.boardDelay);
     return due.length ? Math.ceil(Math.max(Math.min(...due), now)) : undefined;
   }
 
@@ -815,10 +835,12 @@ export class CraftingObject extends DurableObject<Env> {
     }
     try {
       await calls.edit('live', channel, message, boardMessage(this.snapshot(), url, this.boardExtras()));
+      left.answered = true;
       this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty' AND value = ?", seen);
     } catch (e) {
       if (e instanceof Unlinked) throw e;
       if (e instanceof DiscordError && (e.status === 403 || e.status === 404)) {
+        left.answered = true;
         if (this.setting('boardMessage') === message) this.clearBoard();
         this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty'");
         return;
@@ -862,11 +884,17 @@ export class CraftingObject extends DurableObject<Env> {
       else {
         console.error(e);
         left.failed = true;
+        if (e instanceof DiscordError && e.status === 401) left.halt = true;
       }
     } finally {
       // Always set the next run, even after a failure above: a run that threw here would otherwise leave
       // no alarm at all, and nothing would be due again until someone used the guild.
-      const next = this.nextAlarm(Date.now(), left);
+      // Runs in a row that Discord answered nothing of, for the wait before the next. A run it answered any
+      // part of starts the count again: it is up, and what failed beside that waits one delay.
+      const tries = left.failed ? (left.answered ? 1 : Number(this.setting('failedRuns') ?? 0) + 1) : 0;
+      if (tries) this.setSetting('failedRuns', String(tries));
+      else this.sql.exec("DELETE FROM settings WHERE name = 'failedRuns'");
+      const next = this.nextAlarm(Date.now(), left, tries);
       if (next !== undefined) await this.ctx.storage.setAlarm(next);
     }
   }
@@ -1015,11 +1043,16 @@ export class CraftingObject extends DurableObject<Env> {
   private async dm(calls: Calls, user: string, content: string, left: Leftover): Promise<{ done: boolean; stop: boolean }> {
     try {
       await calls.dm('regardless', user, { content, allowed_mentions: { parse: [] } }, this.dmChannels);
+      left.answered = true;
       return { done: true, stop: false };
     } catch (e) {
-      if (refusedForGood(e)) return { done: true, stop: false };
+      if (refusedForGood(e)) {
+        left.answered = true;
+        return { done: true, stop: false };
+      }
       console.error(e);
       left.failed = true;
+      if (e instanceof DiscordError && e.status === 401) left.halt = true;
       return { done: false, stop: e instanceof DiscordError && (e.status === 401 || e.status === 429) };
     }
   }

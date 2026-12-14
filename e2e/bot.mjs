@@ -2554,7 +2554,10 @@ try {
 
     // ---- (c) A new time, twice before it is sent: the later replaces the earlier. A call-off is not taken back by what takes the others back. ----
     lap('(c) A new time, twice before it is sent: the later replaces the earlier. A call-off is not taken back by what takes the others back.');
-    const callAt = base() + 30 * HOUR;
+    // Both new times must fall on the night people answered for: late in the realm's afternoon, 30 hours on
+    // is an evening whose next two hours cross midnight into a night nobody has answered.
+    let callAt = base() + 30 * HOUR;
+    if (nightOf(callAt + 2 * HOUR) !== nightOf(callAt)) callAt += 3 * HOUR;
     const evC = await addEvent(nt, 'Call night', callAt);
     const cNight = nightOf(callAt);
     await answerTo(nt, evC, cNight, P1, { status: 'in' });
