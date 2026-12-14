@@ -3,9 +3,10 @@
 Status: **built, off by default**. The message builders and their tests are in `src/core/discordBoard.ts` and
 `src/core/discordBoard.test.ts`. The Worker answers a board's menu and button and a panel's buttons and note
 form (`worker/bot.ts`, `PollObject.openNight` and `press`), and the alarm posts, edits and takes down boards
-(`PollObject.boardStep`). A channel gets one only when its id is in `settings.boards`; no organizer control sets
-that yet, so it can be set only through the settings API. Every other channel still gets a card per night
-(`raidCard` in `src/core/card.ts`).
+(`PollObject.boardStep`), sends a board night's reminders, call-offs and new times as direct messages, and posts
+the weekly heads-up (`PollObject.headsUp`). A channel gets one only when its id is in `settings.boards`; no
+organizer control sets that yet, so it can be set only through the settings API. Every other channel still gets
+a card per night (`raidCard` in `src/core/card.ts`), with every text, ping and timing it had.
 
 ## The problem today
 
@@ -102,10 +103,12 @@ out or none. The panel and any future direct message use the same words.
 | Claim your name / join with a class for unlinked accounts | Unchanged: opening a night as an unknown account shows `onboardAsk` first |
 | Roster by role, standby, maybe, out | On the panel. Members see counts for out; officers see names and notes |
 | Seat / bench by officers, with a private message to the person | Unchanged |
-| Reminder before the night | **A direct message to those coming**, not a channel post naming them |
-| Nudge to those who haven't answered | Unchanged (already a direct message) |
-| Call-off / move notice naming everyone signed up | A direct message to each person signed up. The board line is struck through or marked "new time" |
+| Reminder before the night | **A direct message to each person coming** (in or late, seated or standby, and maybe), not a channel post naming them. Once each, and never after the night has started (see "Direct messages" below) |
+| Nudge to those who haven't answered | A direct message, as before; on a board night it points at the schedule message and the page instead of "a button on the raid post" |
+| Call-off / move notice naming everyone signed up | **A direct message to each person signed up** (in, late or maybe). The board line is struck through or marked "new time" |
 | Ping on each new card (role or `members`) | **One weekly heads-up** (`weeklyDigest`), roles only, on Monday from 09:00 in the guild's zone: "3 nights this week, 2 still looking for people: <board link>". `members` and `none` post nothing in the channel |
+| A short night | An officer's **ask for people** (a button on their panel), at most once in six hours for a night |
+| Post now | Brings the board up to date at once; a raid whose next night is more than two weeks off is not on it yet, and the answer says so |
 | Per-team channel override | Each channel gets its own board, listing the nights routed to it by `channelOf` |
 | Calendar feed, page sign-up | Unchanged |
 
@@ -138,8 +141,8 @@ the poll's officers list, looked up at press time, never from the custom id.
   schedule" on the poll's main channel (and on a channel several teams share, or a team's override that is the
   connected channel). It is `boardTitle` in `src/core/discordBoard.ts`.
 - **No automatic "short of people" ping.** A night that is short is shown as short on the board and in the
-  weekly heads-up's counts; there is no ping that fires by itself when one is. An officer can trigger one (to be
-  built in the next pull request), and nothing else pings for it.
+  weekly heads-up's counts; there is no ping that fires by itself when one is. An officer can trigger one (see
+  "The officer's ask for people"), and nothing else pings for it.
 
 ## Lifecycle
 
@@ -169,13 +172,92 @@ the poll's officers list, looked up at press time, never from the custom id.
 5. **Emptied, not deleted**, when nothing is planned: "Nothing planned in the next two weeks." and just
    the muster link. It is taken down (best effort, from a list that outlives the connection) when the channel
    is removed from `boards`, its team's override is removed or changed, its team is deleted, the poll moves to
-   another channel, or Discord is disconnected.
+   another channel, or Discord is disconnected. What comes down with it:
+   - **Pointer cards.** A card turned into a pointer to the board is edited back to a card if its night is still to
+     come. One for a night that has ended has nothing to go back to, so it is taken down. A pointer is marked in the
+     night's record *before* its edit is sent, so a disconnect while Discord is making the edit still finds it.
+   - **A post that may have reached Discord.** A board's post carries a nonce stored before the call. If the channel is
+     switched off or Discord disconnected while that post's answer is missing, the nonce goes on the same list: posting
+     again with it gives back the message's id (Discord remembers a nonce for a few minutes; muster counts on five), and
+     it is deleted. After that time it can't be found, and the organizer is told a schedule message may be left in the
+     channel.
+   - **Retries wait.** A failed take-down is tried again after 30 seconds, 2 minutes, 8, 32, whatever else wakes the
+     alarm, and given up after five tries.
 6. **Overflow**: past 4 menus of 25 nights, or Discord's 6000 characters for an embed, the extra nights
    are counted in "N more on muster." Both limits are tested with 126 nights in a fortnight.
 
 Presses on a panel answer by **updating that panel** (interaction response 7 on the ephemeral
 message) and mark the board dirty. A press never trusts what the panel showed: its ids name the poll, owner
 and night, and the Worker rebuilds the panel from current state.
+
+## Direct messages
+
+For a night whose channel is in `boards`, what was a channel post naming people is a direct message through the queue
+(`src/core/outbox.ts`), one row for each person and night. Their text is the channel post's, said to one person. The rows
+and the night's flag (`reminded`, or `gone` and `start` for a change) are written in the same synchronous step, so they can
+neither be lost nor made twice, and queueing one again is no new row.
+
+| Notice | Who | Row | Taken back when |
+|---|---|---|---|
+| Reminder (`remind`) | Everyone coming at the guild's chosen time before the start: in, late, standby, and **maybe**. A maybe is included because the channel reminder named them, and a maybe is the one who forgets; the text is the same for all, so an answer that changes in between doesn't make it wrong | until the start | the night moves, is called off or goes; the person answers out or takes their answer back |
+| Called off (`off`) | In, late or maybe | until the night would have ended | only when the night comes back on. **Not** by the night being off: it is about that |
+| New time (`time`) | In, late or maybe | until the night ends; a newer one replaces an unsent older one, and says the new time as a Discord timestamp | the night is called off or goes |
+| "No longer on" (`off`) | As called off, when a raid is taken down | six hours past its start | the night comes back |
+
+- **Order.** Call-off, new-time and reminder rows go before every other row (nudges, seats, standby notices), each group in
+  the order made, so 45 queued nudges can't delay a call-off by the runs it takes to send them.
+- **Budget.** Unchanged: 44 Discord calls a run, of which the messages get at most 30 and at least 12 (`DM_CALLS`,
+  `DM_RESERVE`). A person whose channel isn't open costs two calls, one whose is open costs one.
+- **How long a reminder to 45 people takes.** At most 8 runs, in the worst case: nothing cached (two calls each), and the
+  cards using their whole 32 calls, which leaves 12 for messages, or six people a run. Runs follow each other 1.5 seconds
+  apart and make at most 44 calls, so the worst case is about a minute; with the channels open and the cards idle it is two
+  runs, a few seconds. A person who takes no messages (50007) is skipped; a 429 holds the whole queue for what Discord says.
+- **It can't arrive after the start.** The shortest lead the settings allow is 15 minutes, so the rows are made at least that
+  long before, and a row is dropped, not sent, once its night has started (`stale`), including a row held by a 429 or a backoff.
+  The one send already in flight when the start passes is the only gap, and it is a request already on its way.
+- A person who answers in after the reminders were made is not reminded: the flag says it was done. A night that moves after
+  some were reminded leaves the reminder of the old time withdrawn and the flag set; those people hear of the new time instead.
+
+## The weekly heads-up
+
+Once a week, on or after Monday 09:00 in the guild's zone, each board channel gets one message with `weeklyDigest`: the
+roles of the raids that have a night this week (their ping setting, per raid, as a card's ping used it), a count of the nights
+this week still to come and not called off, and a link to the board. `members` and `none` have no role, so they post nothing.
+It is not sent when there is no such night.
+
+- `bw:<channel>` holds the week (the Monday's date) last announced. A board switched on stores the week it is switched on in,
+  so nothing is said that day or that week; the next Monday it can be. A board with no stored week (one switched on before
+  this existed) is given the current one the first time the alarm looks.
+- The post carries a nonce made from the week, so a run cut off after Discord took it and run again within minutes gets the
+  same message back.
+- The alarm wakes for the next Monday 09:00 (`nextDigest`), found by calendar date in the guild's zone, so the hour holds
+  across a change to or from summer time. The alarm also comes round at least every six hours, which catches a Monday that
+  was missed for a few hours.
+- A night is counted once it is in the week, wherever it was made. A dated one-off event more than 14 days out is posted
+  nowhere when it is made (a board shows two weeks, and a channel with a board has no card); it is on the board once it is
+  within two weeks and in the heads-up's count in the week it falls in. **The page is where far-off events are seen.**
+- The end-to-end run can't move the date, so it sets the heads-up's clock through `digestClock` in the settings. That is
+  honoured only when the Worker runs with `BOT_TEST_CLOCK=1`, which only `e2e/bot.mjs` sets.
+
+## The officer's ask for people
+
+On an **officer's** panel, and no one else's, a night that is short of seated people, still to come, and whose raid pings a
+role has a button, "ask for people". Pressing it makes the alarm post one message in the night's channel mentioning that
+raid's ping role or roles (never `@everyone`, never a person), saying what the night still needs, and linking the board:
+"**Ember Hall · Tuesday, Dec 15** still needs 1 healer, 2 dps: <board>". Where the raid's ping is `members` or `none` there is
+no role to ask, and no button.
+
+- **Authorized at press time** by the poll's officers list, as every panel's officer view is; a press of the id by a member, by
+  an officer stood down since the panel was opened, or from another server, changes nothing and is answered in words.
+- **At most once in six hours for a night**, kept in the Durable Object (`ask:<night>`), written in the same step as the check,
+  so two presses can't both go out. A second press updates the panel with when the button can be used again and posts nothing.
+- The post is made by the alarm, from the night as it is then: if the night has filled, started or been called off by
+  then, nothing is posted. A post that keeps failing is given up on after five tries and the officer may ask again.
+- The id is `b:<poll>:<owner>:<night>:ask` (33 characters).
+
+## Not in this pull request
+
+No `curation` is passed to any builder, and there is no organizer control for any of it.
 
 ## Rollout
 
@@ -266,16 +348,10 @@ The pull requests, in order:
      calls, inside the cards' `CARD_CAP`), and the guards after each await are as in the Lifecycle above. A card
      press on a channel with a board marks the night, so the count follows; a press on a card already turned into a
      pointer answers with the pointer, not the buttons.
-     **Until 4b, for a channel with a board, reminders, nudges and call-off or move notices work as they do for a
-     card:** the reminder before a night is still a channel post naming those coming; a nudge is still a direct
-     message; a night called off or moved still gets a channel post naming those signed up (and the board line is
-     struck through or marked "new time"); a night whose raid was taken down still gets its "no longer on" post.
-     What is missing without a card: no ping when a night is added (there is no card to ping from, and the weekly
-     heads-up is 4b), and nothing is edited on the card of a night called off, since the board shows it. The old
-     `bot-outbox`, the queue and the weekly heads-up are unchanged.
-   - **4b, direct messages and the heads-up** (next): reminders and call-off or move notices as queued direct
-     messages; the weekly heads-up (Monday from 09:00 in the guild's zone; switching a board on stores the current
-     week as already announced, so it says nothing that week); an officer-triggered "short of people" ping.
+     (Until 4b, a channel with a board still had its reminders and call-off notices as channel posts naming people; 4b
+     replaced them.)
+   - **4b, direct messages, the heads-up and the officer's ask** (built). For a channel in `boards`; every other channel is
+     as it was. See "Direct messages", "The weekly heads-up" and "The officer's ask for people" below.
 5. **The organizer's switch** in `DiscordPanel.tsx`, with screenshots, and the pilot in one channel.
 
 Left for the later pull requests by the review of the first (the first two were settled in pull request 3,
@@ -283,14 +359,14 @@ as written there):
 
 - Deleting a team leaves its channel in `boards` until the next settings save (pruned in 4a: `deleteTeam` drops the
   team's override and prunes `boards`).
-- `nextRefresh` doesn't know about Monday 09:00; the alarm has to wake for the heads-up itself.
+- `nextRefresh` doesn't know about Monday 09:00; the alarm wakes for the heads-up itself (`nextDigest`).
 
 `e2e/bot.mjs` (mock Discord) cases the output review will look for: nothing changes with the setting off;
 switch-over posts one board with no mentions and edits upcoming cards; the whole panel flow including
 late, spec, alt and note; an unlinked account is not signed up by looking; a member's panel hides others'
 notes and who is out, an officer's shows them, and standing an officer down takes effect on the next
 press; a press on a called-off night; reminders, call-offs and moves to 40 or more people across several
-alarms with no duplicates, one blocked person, and a 429; the heads-up once a week; a deleted board, a
+alarms with no duplicates, one blocked person, and a 429; the heads-up once a week; the officer's ask; a deleted board, a
 deleted channel and a lost permission; a channel override added and removed; and turning the setting off
 with every answer kept and no second reminder.
 

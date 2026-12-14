@@ -8,4 +8,6 @@ interface Env {
   DISCORD_PUBLIC_KEY?: string;
   /** Where the site is, when that isn't the request's own origin: `wrangler dev` reports the live route's. */
   SITE_ORIGIN?: string;
+  /** '1' only in the end-to-end run, which can't move the date: it lets an organizer's settings carry a clock for the weekly heads-up. */
+  BOT_TEST_CLOCK?: string;
 }

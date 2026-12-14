@@ -9,8 +9,14 @@
 // message in the same gap, which is worse for a raid notice. So the gap is kept as short as the code can:
 // the message's POST doesn't read Discord's reply body, and the delete is the very next statement.
 
-/** What a message is for; part of its key, so the same notice twice is one row. */
-export type NoticeKind = 'seat' | 'bench' | 'nudge' | 'old';
+/**
+ * What a message is for; part of its key, so the same notice twice is one row. 'remind', 'off' and 'time' are the
+ * notices of a night in a channel with a schedule board: the reminder to those coming, the call-off, and a new time.
+ */
+export type NoticeKind = 'seat' | 'bench' | 'nudge' | 'old' | 'remind' | 'off' | 'time';
+
+/** The kinds that go out before the rest (see `inOrder`): a call-off, a new time and a reminder can't wait behind a queue of nudges. */
+export const URGENT: readonly NoticeKind[] = ['off', 'time', 'remind'];
 
 /** One queued message to one person. */
 export interface Notice {
@@ -35,7 +41,8 @@ export interface Notice {
 /**
  * A row's storage key. A person's seat or bench notice for a night is one row: a second one before the
  * first has gone out replaces it, so someone moved back and forth hears the last word once. A nudge is
- * per night and person, written together with the night's `nudged` flag, so it can't be queued twice.
+ * per night and person, written together with the night's `nudged` flag, so it can't be queued twice. So is
+ * a reminder (with `reminded`) and a call-off (with `gone`); a new time replaces an unsent earlier one.
  */
 export function noticeKey(kind: NoticeKind, night: string, user: string, unique = ''): string {
   const group = kind === 'seat' || kind === 'bench' ? 'move' : kind;
@@ -153,6 +160,21 @@ export function boardBackoff(tries: number, speed = 1): number {
   return Math.min(3_600_000, 30_000 * 4 ** Math.max(0, tries - 1)) / speed;
 }
 
+/** The most calls it takes to learn a lost post's message and delete it: post and delete, each with one 429 retry. */
+export const BOARD_NONCE_WORST = 4;
+
+/**
+ * How long Discord remembers a post's nonce, as far as muster relies on it: it says "a few minutes". Past this, posting
+ * again with the nonce can't be trusted to give the first message back, so a board that may be orphaned is left for the
+ * organizer to remove. `speed` shortens it, as `backoff` does; only the end-to-end run sets it above 1.
+ */
+export const NONCE_WINDOW_MS = 5 * 60_000;
+
+/** Whether a nonce made at `at` can still be used, at `now`, to get its message back. */
+export function nonceFresh(at: number, now: number, speed = 1): boolean {
+  return now - at < NONCE_WINDOW_MS / speed;
+}
+
 /** Pin permission Discord asks for (PIN_MESSAGES, 1 << 51); Manage Messages no longer pins. */
 export const PIN_MESSAGES_PERMISSION = 2n ** 51n;
 
@@ -215,14 +237,18 @@ export function noteFresh(at: number, now: number): boolean {
 }
 
 /**
- * Whether a queued message about a night no longer fits it: the night is gone or called off, or, for a nudge,
- * now starts at another time than when it was queued (its words count down to the start). A seat or bench
- * notice names only the date, so a changed time leaves it true. `night` is the night as it is now, or none.
+ * Whether a queued message about a night no longer fits it: the night is gone or called off, or, for a nudge or a
+ * reminder, now starts at another time than when it was queued (its words count down to the start). A seat or
+ * bench notice names only the date, so a changed time leaves it true. A new-time notice is moot once the night is
+ * off or gone. A call-off notice is the opposite: it is about the night being off, so only the night coming back
+ * on takes it back (and one for a raid that was taken down stays, since that night is gone). `night` is the night
+ * as it is now, or none.
  */
 export function aboutOldNight(row: Pick<Notice, 'kind' | 'until'>, night: { off: boolean; start: number; end: number } | undefined): boolean {
-  if (row.kind !== 'nudge' && row.kind !== 'seat' && row.kind !== 'bench') return false;
+  if (row.kind === 'off') return Boolean(night && !night.off);
+  if (row.kind !== 'nudge' && row.kind !== 'seat' && row.kind !== 'bench' && row.kind !== 'remind' && row.kind !== 'time') return false;
   if (!night || night.off) return true;
-  return row.kind === 'nudge' && row.until !== night.start;
+  return (row.kind === 'nudge' || row.kind === 'remind') && row.until !== night.start;
 }
 
 /** A rate limit's wait, in milliseconds: at least half a second, and an hour at most. */
@@ -256,9 +282,13 @@ export function queueWake(rows: Pick<Notice, 'notBefore'>[], now: number, hold: 
   return at <= now ? now + soon : at;
 }
 
-/** Rows in the order they were made. */
-export function inOrder<T extends { row: Pick<Notice, 'at'>; key: string }>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => a.row.at - b.row.at || (a.key < b.key ? -1 : 1));
+/**
+ * Rows in the order they go out: call-offs, new times and reminders first, each group in the order made. Without
+ * this, 45 queued nudges would hold a call-off back for as many runs as it takes to send them.
+ */
+export function inOrder<T extends { row: Pick<Notice, 'at'> & { kind?: NoticeKind }; key: string }>(rows: T[]): T[] {
+  const first = (r: T) => (r.row.kind && URGENT.includes(r.row.kind) ? 0 : 1);
+  return [...rows].sort((a, b) => first(a) - first(b) || a.row.at - b.row.at || (a.key < b.key ? -1 : 1));
 }
 
 // ---- The old outbox ----

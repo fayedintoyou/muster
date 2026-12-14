@@ -13,6 +13,8 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 const POLL_RAID = 'raid';
+/** `E2E_ONLY=notices` runs only the section for notices in a channel with a board (and the sections it shares no state with). */
+const ONLY = process.env.E2E_ONLY === 'notices';
 import { chromium } from 'playwright-core';
 import { typeCheck, typeReport } from './type.mjs';
 
@@ -112,7 +114,8 @@ const fake = createServer((req, res) => {
     }
     if (path === 'users/@me/channels') return reply(200, { id: `dm-${body.recipient_id}` });
     if (req.method === 'POST' && /^channels\/[\w-]+\/messages$/.test(path)) {
-      const nonceKey = body?.nonce && body.enforce_nonce ? `${path}:${body.nonce}` : null;
+      // One bot posts everywhere, so a nonce is remembered across channels, as Discord remembers it per author.
+      const nonceKey = body?.nonce && body.enforce_nonce ? String(body.nonce) : null;
       if (nonceKey && nonces.has(nonceKey)) {
         call.id = nonces.get(nonceKey);
         call.deduped = true;
@@ -153,6 +156,7 @@ const vars = {
   DISCORD_PUBLIC_KEY: PUBLIC_HEX,
   SITE_ORIGIN: BASE,
   BOT_WAIT_SPEED: '100', // the bot's own retry and token-hold waits run 100 times faster, so giving up shows in seconds
+  BOT_TEST_CLOCK: '1', // lets a test set the clock the weekly heads-up goes by (settings `digestClock`, in milliseconds): the date can't be moved here
 };
 const server = spawn(
   'npx',
@@ -307,11 +311,16 @@ try {
   assert.equal(info.link.guildName, 'Lamplight');
   assert.deepEqual(info.roles, [{ id: ROLE, name: 'Thursday 10' }], 'roles to ping, without @everyone or the bot’s own');
 
+  // Kept outside the skipped sections, since the ones after them use them.
+  let mark;
+  let alt;
+  skipped1: {
+  if (ONLY) break skipped1;
   // ---- A team that pings its role, and its raid tomorrow: posted at once, inside the 6-day lead ----
   let state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Thursday 10', members: [ana.person.id, bo.person.id], size: 10, makeup: { tank: 2, healer: 3 } }, adminHeaders);
   const team = state.teams[0];
   await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [team.id]: ROLE } }, adminHeaders);
-  let mark = sent.length;
+  mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/teams/${team.id}/raid`, { start: `${tomorrow}/1200`, minutes: 180 }, adminHeaders);
   const teamPost = await waitFor('the team’s raid post', (m) => m.method === 'POST' && m.path === `channels/${CHANNEL}/messages` && embedText(m).includes('Thursday 10'), mark);
   assert.equal(teamPost.body.content, `<@&${ROLE}>`, 'the new post pings the team’s role');
@@ -399,7 +408,7 @@ try {
   state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Alt run', members: [ana.person.id, bo.person.id, cy.person.id, fay.person.id], size: 10, makeup: {} }, adminHeaders);
   // Cy is away these days, so isn't nudged.
   await api('PUT', `/api/polls/${pollId}/people/${cy.person.id}/absences`, { absences: [{ from: days[0], to: days[2], note: '' }] }, { authorization: `Bearer ${cy.token}` });
-  const alt = state.teams.find((t) => t.name === 'Alt run');
+  alt = state.teams.find((t) => t.name === 'Alt run');
   await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [alt.id]: 'none' }, channels: { [alt.id]: ALT_CHANNEL } }, adminHeaders);
   // ---- The per-channel boards setting is kept and checked by the Worker; nothing reads it yet ----
   const botPath = `/api/polls/${pollId}/bot`;
@@ -725,6 +734,8 @@ try {
   assert.equal(sent.slice(mark).filter((m) => m.path.endsWith(`/${teamMessage}`)).length, 0, 'the deleted post isn’t tried again');
   assert.equal((await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders)).problem, null, 'and the bot isn’t stuck on it');
 
+  } // end of the sections E2E_ONLY=notices skips
+
   // ---- Private messages go through a queue that survives failures ----
   // A second poll with 45 people linked to Discord, in a channel of its own. What the bot sends is read
   // from the stand-in's record: `at` says when each call arrived, `status` how it was answered, and `run`
@@ -780,6 +791,8 @@ try {
       })
     ).body.data.content;
 
+  skipped2: {
+  if (ONLY) break skipped2;
   const q = await api('POST', '/api/polls', {
     title: 'Queue night',
     mode: 'dates',
@@ -1498,6 +1511,51 @@ try {
     assert.equal(res.body.type, 7, 'now linked: how late, on the panel');
     assertAsk(res, 'late after linking');
 
+    // (h2) A press that isn't an answer (add note, role / spec, a late step) from an account muster doesn't know: they link, and land
+    // on the panel with nothing recorded. A tap on "in" still signs them in. The card's own buttons keep what they do.
+    {
+      const names = {};
+      for (const name of ['Vic', 'Win', 'Xan', 'Yeo']) names[name] = await api('POST', `${pApi}/people`, { add: true, name, cls: 'mage', specs: ['frost'] }, pAdmin);
+      const [V, W, X, Y] = ['41', '51', '52', '53'].map((n) => `10000000000000${n}`);
+      const unlinkedTap = async (user, press, nick) => {
+        const asked = await via(user, panelId(press), { nick });
+        assert.equal(asked.body.type, 7, `${press}: the panel becomes the question`);
+        const claimSelect = buttonsOf(asked.body.data).find((c) => c.custom_id?.startsWith('c:'));
+        return { asked, claimSelect };
+      };
+      for (const [user, nick, who, press, intent] of [
+        [V, 'Vic', 'Vic', 'note', 'none'],
+        [W, 'Win', 'Win', 'spec', 'none'],
+        [X, 'Xan', 'Xan', 'late30', 'none'],
+        [Y, 'Yeo', 'Yeo', 'in', 'in'],
+      ]) {
+        const { claimSelect } = await unlinkedTap(user, press, nick);
+        assert.ok(claimSelect.custom_id.endsWith(`:${intent}:b`), `${press}: the claim carries ${intent}, from a panel (${claimSelect.custom_id})`);
+        assert.ok(claimSelect.custom_id.length <= 100);
+        const claimed = await via(user, claimSelect.custom_id, { values: [names[who].person.id], nick });
+        assert.equal(claimed.body.type, 7, `${press}: back on the panel`);
+        assert.match(claimed.body.data.content, new RegExp(`Linked as \\*\\*${who}\\*\\*`));
+        assert.equal(buttonsOf(claimed.body.data).filter((b) => b.custom_id).every((b) => b.custom_id.startsWith('b:')), true, `${press}: the panel’s own buttons`);
+        const mine = await signupOf(names[who]);
+        if (intent === 'none') {
+          assert.equal(mine, undefined, `${press}: nothing recorded for ${who}`);
+          assert.match(claimed.body.data.content, /Tap \*\*in\*\*, \*\*late\*\*, \*\*maybe\*\* or \*\*out\*\* to answer\./, `${press}: told to answer`);
+          assert.match(words(claimed.body), /You haven’t answered yet/, `${press}: the panel says so`);
+        } else {
+          assert.equal(mine.status, 'in', 'a tap on in signs them in');
+          assert.match(words(claimed.body), /You’re in/);
+        }
+      }
+      // The same buttons on a card are what they were: the claim says "in", and no panel mark.
+      const cardSpec = await via(NEO2, buttonsOf(post.body).find((b) => b.label === 'role / spec').custom_id, { nick: 'Zan' });
+      assert.equal(cardSpec.body.type, 4, 'a card’s ask is a new private message');
+      assert.ok(buttonsOf(cardSpec.body.data).filter((c) => c.type === 3).every((c) => /^[cj]:/.test(c.custom_id) && c.custom_id.endsWith(':in')), 'whose ids say in, as they always did');
+    
+      // The links above marked the night: let the alarm draw the card again before the next part counts edits.
+      await cardEdited(/Yeo/, from);
+      await quiet();
+    }
+
     // (i) Refused without a trace: the wrong server, a channel the poll doesn't post to, ids that aren't ours, and polls that aren't this one.
     const other = await api('POST', '/api/polls', { title: 'Not connected', mode: 'dates', days, start: 0, end: 0, slot: 15, tz: TZ, realm: TZ, roles: ['tank', 'healer', 'dps'], classes: ['warrior'], size: 10, makeup: {} });
     const otherState = await api('GET', `/api/polls/${other.id}`);
@@ -1602,6 +1660,8 @@ try {
     assert.equal((await (await openBy(PIA)).body.data.embeds[0].title), 'This night isn’t coming up any more', 'opening it from an old board says the same');
   }
 
+  } // end of the sections E2E_ONLY=notices skips
+
   // BOARD-SECTION-START
   // ---- The schedule board: one living message per channel, kept up to date by the alarm ----
   // Each part has a poll and channels of its own, so the cards and sign-ups above are left as they are. What
@@ -1655,9 +1715,11 @@ try {
     const lampUsers = [WES, XIA, YUL];
     const dmsAfter = (from) => sent.slice(from).filter((m) => m.method === 'POST' && lampUsers.some((u) => m.path === `channels/dm-${u}/messages`));
     const reminders = (ch, from = 0) => sent.slice(from).filter((m) => m.method === 'POST' && m.path === `channels/${ch}/messages` && /starts <t:\d+:R>/.test(m.body?.content ?? ''));
+    /** Reminders sent as private messages to the poll's people. */
+    const dmReminders = (from = 0) => dmsAfter(from).filter((m) => /starts <t:\d+:R>/.test(m.body?.content ?? ''));
     const boardCall = (ids) => (m) => (m.method === 'POST' && isBoardBody(m)) || (m.method === 'PATCH' && isBoardBody(m)) || (m.method === 'PUT' && /\/pins\//.test(m.path)) || (m.method === 'DELETE' && ids.has(m.path.split('/').pop()));
 
-    const makePoll = async (title, channel) => {
+    const makePoll = async (title, channel, tz = TZ) => {
       const made = await api('POST', '/api/polls', {
         title,
         mode: 'dates',
@@ -1665,7 +1727,7 @@ try {
         start: 0,
         end: 0,
         slot: 15,
-        tz: TZ,
+        tz,
         realm: TZ,
         roles: ['tank', 'healer', 'dps'],
         classes: ['warrior', 'priest', 'mage', 'rogue'],
@@ -1693,6 +1755,8 @@ try {
     const signup = (p, owner, night, who, status) => api('PUT', `${p.api}/signups/${owner}/${night}/${who.person.id}`, { status }, bearer(who));
     const answerOf = async (p, owner, night, who) => (await api('GET', p.api)).signups[`${owner}/${night}`]?.people[who.person.id];
 
+    skipped3: {
+    if (ONLY) break skipped3;
     // ---- (b) to (e), (i) and (k): a channel is switched on, used, and switched off ----
     // Four nights with cards: one that is over by the time of the switch, one still under way that ends soon
     // after, and two coming ones. The first two are timed from the clock, which can't be moved here.
@@ -1828,7 +1892,7 @@ try {
     await waitFor('the board with Wes counted for Barrow Deeps', (m) => m.method === 'PATCH' && m.path === `channels/${lamp.channel}/messages/${boardId}` && /Barrow Deeps\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
     assert.equal((await answerOf(lamp, evUp2, up2Night, wes)).status, 'in', 'and the answer is kept');
 
-    // A night made while the board is on has no card; a reminder comes as it does now, once.
+    // A night made while the board is on has no card; the reminder is a private message to those coming, once.
     mark = sent.length;
     const soonAt = floorMinute(Date.now()) + 100 * MIN;
     const evSoon = await addEvent(lamp, 'Soon night', soonAt);
@@ -1837,20 +1901,24 @@ try {
     await signup(lamp, evSoon, soonNight, wes, 'in');
     await waitFor('the board with the new night', (m) => m.method === 'PATCH' && m.path === `channels/${lamp.channel}/messages/${boardId}` && /Soon night/.test(boardText(m)), mark);
     assert.equal(cardPosts(lamp.channel, 'Soon night', mark).length, 0, 'a new night in a channel with a board gets no card');
-    const reminder = await waitFor('the reminder for Soon night', (m) => m.method === 'POST' && m.path === `channels/${lamp.channel}/messages` && /starts <t:\d+:R>/.test(m.body?.content ?? ''), mark);
-    assert.deepEqual(reminder.body.allowed_mentions, { users: [WES] }, 'the reminder is the channel post it is today, naming those coming');
+    const reminder = await waitFor('the reminder for Soon night', (m) => m.method === 'POST' && m.path === `channels/dm-${WES}/messages` && /starts <t:\d+:R>/.test(m.body?.content ?? ''), mark);
+    assert.deepEqual(reminder.body.allowed_mentions, { parse: [] }, 'the reminder is a private message to Wes');
     await until('the nudges for Soon night', () => dmsAfter(mark).filter((m) => m.body.content.includes(`night=${soonNight}`)).length >= 2);
     await wait(2500);
-    assert.equal(reminders(lamp.channel, mark).length, 1, 'one reminder');
+    assert.equal(dmReminders(mark).length, 1, 'one reminder');
+    assert.equal(reminders(lamp.channel, mark).length, 0, 'and nothing in the channel naming anyone');
 
     // (i) Switching the channel off takes the board down and brings the cards back, with every answer kept and
     // nothing said twice.
     await wait(1500);
     const dmsBefore = dmsAfter(0).length;
-    const remindersBefore = reminders(lamp.channel).length;
+    const remindersBefore = dmReminders().length;
     mark = sent.length;
     await settings(lamp, { boards: [] });
     await waitFor('the board taken down', (m) => m.method === 'DELETE' && m.path === `channels/${lamp.channel}/messages/${boardId}`, mark);
+    // The pointer of the night that ended while the board was up has nothing to be edited back to: it comes down with the board, not left linking to nothing.
+    await waitFor('the pointer of the night that ended taken down', (m) => m.method === 'DELETE' && m.path === `channels/${lamp.channel}/messages/${cards['Ending night'].id}`, mark);
+    assert.equal(deletes(lamp.channel, mark).filter((m) => [cards['Ember Hall'].id, cards['Barrow Deeps'].id].some((id) => m.path.endsWith(`/${id}`))).length, 0, 'while the coming nights’ cards are brought back, not deleted');
     for (const name of ['Ember Hall', 'Barrow Deeps']) {
       const back = await waitFor(`${name}’s card back`, (m) => m.method === 'PATCH' && m.path === `channels/${lamp.channel}/messages/${cards[name].id}` && !isMoved(m), mark);
       assert.ok(buttonsOf(back.body).some((b) => b.custom_id?.startsWith('m:')), `${name}: its sign-up buttons are back`);
@@ -1866,7 +1934,7 @@ try {
     await wait(3000);
     assert.equal(editsTo(lamp.channel, cards['Past night'].id, mark).length, 0, 'the card of a night that is over is still left alone');
     assert.equal(editsTo(lamp.channel, cards['Ending night'].id, mark).length, 0, 'and so is the one that ended while the board was up');
-    assert.equal(reminders(lamp.channel).length, remindersBefore, 'no second reminder');
+    assert.equal(dmReminders().length, remindersBefore, 'no second reminder');
     assert.equal(dmsAfter(0).length, dmsBefore, 'no second nudge');
     assert.equal(boardPosts(lamp.channel, mark).length, 0);
     assert.equal(cardPosts(lamp.channel, 'Soon night', mark).length, 1, 'one card for it, not one per alarm');
@@ -1885,7 +1953,7 @@ try {
     await until('the cards turned into pointers again', () => ['Ember Hall', 'Barrow Deeps'].every((name) => editsTo(lamp.channel, cards[name].id, mark).some(isMoved)));
     await wait(2500);
     assert.equal(boardPosts(lamp.channel, mark).length, 1);
-    assert.equal(reminders(lamp.channel).length, remindersBefore, 'still no second reminder');
+    assert.equal(dmReminders().length, remindersBefore, 'still no second reminder');
     assert.equal(dmsAfter(0).length, dmsBefore, 'and no second nudge');
     await settings(lamp, { boards: [] });
     await waitFor('the second board taken down', (m) => m.method === 'DELETE' && m.path === `channels/${lamp.channel}/messages/${again.id}`, mark);
@@ -2105,10 +2173,486 @@ try {
     const mainCrowd = boardPosts(chan(8), mark)[0];
     const lastMainEdit = boardEdits(chan(8), mainCrowd.id, mark).at(-1) ?? mainCrowd;
     assert.match(boardText(lastMainEdit), /Crowd night 0/, 'the crowd’s board lists its nights');
+    } // end of the sections E2E_ONLY=notices skips
+
+    // ====================================================================================================
+    // Notices for a channel with a board: direct messages instead of channel posts naming people, a weekly
+    // heads-up, an officer's ask for people, and the take-down fixes. A poll of its own for each part.
+    // ====================================================================================================
+    const person = (n) => String(310000000000000000n + BigInt(n));
+    const base = () => floorMinute(Date.now());
+    const reply429 = (seconds) => ({ status: 429, body: { retry_after: seconds, message: 'You are being rate limited.' }, headers: { 'retry-after': String(Math.ceil(seconds)) } });
+    /** The first private message the bot posts to anyone gets a 429: the whole queue waits `seconds`, so rows made meanwhile are still unsent. */
+    const holdQueue = (seconds, users) => {
+      const rule = { test: (m) => m.method === 'POST' && users.some((u) => m.path === `channels/dm-${u}/messages`), times: 1, respond: () => reply429(seconds) };
+      rules.push(rule);
+      return rule;
+    };
+    const isDmMessage = (m) => m.method === 'POST' && /^channels\/dm-\d+\/messages$/.test(m.path);
+    const dmsOf = (users, from = 0, test = () => true) => sent.slice(from).filter((m) => isDmMessage(m) && users.some((u) => m.path === `channels/dm-${u}/messages`) && test(m));
+    const delivered = (user, from, test) => dmsOf([user], from, (m) => m.status === 200 && (test ?? (() => true))(m));
+    const remindText = /^\*\*[^*]+\*\* starts <t:\d+:R>\.$/;
+    const answerTo = (p, owner, night, who, body) => api('PUT', `${p.api}/signups/${owner}/${night}/${who.person.id}`, body, bearer(who));
+    const channelPosts = (ch, from = 0) => sent.slice(from).filter((m) => m.method === 'POST' && m.path === `channels/${ch}/messages` && !isBoardBody(m));
+    const eventBody = (name, at, extra = {}) => ({ name, at, minutes: 120, size: 10, makeup: { tank: 2, healer: 3 }, team: null, note: '', ...extra });
+    const linkedPeople = async (p, ids, names = []) => {
+      const out = [];
+      for (const [i, id] of ids.entries()) out.push(await joinLinked(p.id, id, { name: names[i] ?? `Raider ${i + 1}`, cls: 'warrior', specs: ['protection'] }));
+      return out;
+    };
+    const dueOnce = async (p) => {
+      // Another alarm, or two, since a flag that wasn't kept would show as another message.
+      for (let i = 0; i < 2; i++) {
+        await settings(p, { lead: (await api('GET', `${p.api}/bot`, undefined, p.admin)).link.settings.lead });
+        await wait(1800);
+      }
+    };
+
+    // ---- A night that starts before its reminder can arrive: nothing is sent late. (Started now; checked at the end.) ----
+    const late = await makePoll('Notices late', chan(30));
+    const [lp1, lp2] = await linkedPeople(late, [person(901), person(902)], ['Lia', 'Lou']);
+    await settings(late, { boards: [chan(30)] });
+    await firstBoard(chan(30), 0);
+    const lateStart = base() + 2 * MIN;
+    const evLate = await addEvent(late, 'Short notice', lateStart, { minutes: 15 });
+    const lateNight = nightOf(lateStart);
+    await answerTo(late, evLate, lateNight, lp1, { status: 'in' });
+    await answerTo(late, evLate, lateNight, lp2, { status: 'in' });
+    const lateMark = sent.length;
+    // The queue is held for longer than the night has before it starts, so the rows are still waiting when it begins.
+    const lateHold = holdQueue(Math.max(130, Math.ceil((lateStart - Date.now()) / 1000) + 12), [person(901), person(902)]);
+    await settings(late, { remind: 120 });
+    await until('the first reminder to be refused', () => sent.slice(lateMark).some((m) => m.status === 429));
+    const lateHeldAt = Date.now();
+
+    // ---- (b) The reminder: a private message to each person coming, once, none in the channel; withdrawn when someone answers out ----
+    const nt = await makePoll('Notice night', chan(20));
+    const people = await linkedPeople(nt, [1, 2, 3, 4, 5, 6, 7].map(person), ['Pat', 'Quo', 'Ren', 'Sib', 'Tor', 'Ula', 'Vex']);
+    const [P1, P2, P3, P4, P5, P6, P7] = people;
+    const U = (i) => person(i);
+    await settings(nt, { boards: [chan(20)] });
+    const ntBoard = await firstBoard(chan(20), 0);
+    const remindAt = base() + 100 * MIN;
+    const evR = await addEvent(nt, 'Reminder night', remindAt, { size: 2, makeup: {} });
+    const rNight = nightOf(remindAt);
+    await answerTo(nt, evR, rNight, P1, { status: 'in' });
+    await answerTo(nt, evR, rNight, P2, { status: 'late', late: 30 });
+    await answerTo(nt, evR, rNight, P3, { status: 'tentative' });
+    await answerTo(nt, evR, rNight, P4, { status: 'out' });
+    await answerTo(nt, evR, rNight, P6, { status: 'in' });
+    await answerTo(nt, evR, rNight, P7, { status: 'in' });
+    // P1 and P2 are seated, P6 and P7 on standby, P3 a maybe, P4 out, P5 hasn't answered.
+    const rMark = sent.length;
+    holdQueue(3.5, [1, 2, 3, 4, 5, 6, 7].map(person));
+    await settings(nt, { remind: 120 });
+    await until('the first reminder to be refused', () => sent.slice(rMark).some((m) => m.status === 429 && isDmMessage(m)));
+    // While the queue waits: Ula answers out (her reminder is taken back), Tor answers in late (too late for one).
+    await answerTo(nt, evR, rNight, P7, { status: 'out' });
+    await answerTo(nt, evR, rNight, P5, { status: 'in' });
+    await until('the reminders', () => [1, 2, 3, 6].every((i) => delivered(U(i), rMark, (m) => remindText.test(m.body.content)).length >= 1), 30_000);
+    await dueOnce(nt);
+    for (const i of [1, 2, 3, 6]) {
+      const got = delivered(U(i), rMark, (m) => remindText.test(m.body.content));
+      assert.equal(got.length, 1, `person ${i} is reminded exactly once`);
+      assert.deepEqual(got[0].body.allowed_mentions, { parse: [] });
+      assert.match(got[0].body.content, /^\*\*Reminder night · [^*]+\*\* starts <t:\d+:R>\.$/);
+    }
+    for (const i of [4, 5, 7]) assert.equal(dmsOf([U(i)], rMark, (m) => remindText.test(m.body.content)).filter((m) => m.status === 200).length, 0, `person ${i} (out, unanswered, or took it back) is not reminded`);
+    assert.equal(channelPosts(chan(20), rMark).length, 0, 'nothing is said in the channel, naming anyone');
+    assert.equal(sent.slice(rMark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(20)}/messages` && /<@/.test(m.body?.content ?? '')).length, 0);
+    assert.equal(await problemOf(nt), null);
+
+    // ---- (c) A new time, twice before it is sent: the later replaces the earlier. A call-off is not taken back by what takes the others back. ----
+    const callAt = base() + 30 * HOUR;
+    const evC = await addEvent(nt, 'Call night', callAt);
+    const cNight = nightOf(callAt);
+    await answerTo(nt, evC, cNight, P1, { status: 'in' });
+    await answerTo(nt, evC, cNight, P2, { status: 'late', late: 15 });
+    await answerTo(nt, evC, cNight, P3, { status: 'tentative' });
+    await answerTo(nt, evC, cNight, P4, { status: 'out' });
+    await answerTo(nt, evC, cNight, P6, { status: 'in' });
+    await wait(2500);
+    const coming = [1, 2, 3, 6];
+    let cMark = sent.length;
+    holdQueue(4.5, [1, 2, 3, 4, 5, 6, 7].map(person));
+    const firstTime = callAt + HOUR;
+    await api('PUT', `${nt.api}/events/${evC}`, eventBody('Call night', firstTime), nt.admin);
+    await until('the new time to be queued and refused', () => sent.slice(cMark).some((m) => m.status === 429 && isDmMessage(m)));
+    const secondTime = callAt + 2 * HOUR;
+    await api('PUT', `${nt.api}/events/${evC}`, eventBody('Call night', secondTime), nt.admin);
+    await until('the new time, once, to each', () => coming.every((i) => delivered(U(i), cMark, (m) => /now starts/.test(m.body.content)).length >= 1), 30_000);
+    await dueOnce(nt);
+    for (const i of coming) {
+      const got = delivered(U(i), cMark, (m) => /now starts/.test(m.body.content));
+      assert.equal(got.length, 1, `person ${i} is told of the new time once`);
+      assert.ok(got[0].body.content.includes(`<t:${secondTime / 1000}:F>`), 'with the latest time, as a Discord timestamp');
+      assert.ok(!got[0].body.content.includes(`<t:${firstTime / 1000}:`), 'not the one that was replaced');
+      assert.deepEqual(got[0].body.allowed_mentions, { parse: [] });
+    }
+    for (const i of [4, 5]) assert.equal(dmsOf([U(i)], cMark, (m) => /now starts/.test(m.body.content)).length, 0, 'those who are out or haven’t answered are not told');
+    assert.equal(channelPosts(chan(20), cMark).length, 0, 'and nothing is said in the channel');
+    assert.equal(sent.slice(cMark).filter((m) => m.method === 'PATCH' && m.path === `channels/${chan(20)}/messages/${ntBoard.id}` && /new time/.test(boardText(m))).length >= 1, true, 'the board line says new time');
+
+    cMark = sent.length;
+    holdQueue(4.5, [1, 2, 3, 4, 5, 6, 7].map(person));
+    await api('PUT', `${nt.api}/events/${evC}`, eventBody('Call night', secondTime, { off: true }), nt.admin);
+    await until('the call-off to be queued and refused', () => sent.slice(cMark).some((m) => m.status === 429 && isDmMessage(m)));
+    // Something that touches every night, while the call-off waits: it takes back reminders and nudges for a night that is off, and must leave this.
+    await api('PUT', `${nt.api}/people/${P5.person.id}`, { note: 'still here' }, bearer(P5));
+    await api('PUT', `${nt.api}/people/${P5.person.id}`, { note: 'still here too' }, bearer(P5));
+    await until('the call-off, once, to each', () => coming.every((i) => delivered(U(i), cMark, (m) => /is called off\.$/.test(m.body.content)).length >= 1), 30_000);
+    await dueOnce(nt);
+    for (const i of coming) {
+      const got = delivered(U(i), cMark, (m) => /is called off\.$/.test(m.body.content));
+      assert.equal(got.length, 1, `person ${i} is told it is called off, once`);
+      assert.match(got[0].body.content, /^\*\*Call night · [^*]+\*\* is called off\.$/);
+      assert.deepEqual(got[0].body.allowed_mentions, { parse: [] });
+    }
+    for (const i of [4, 5]) assert.equal(dmsOf([U(i)], cMark, (m) => /called off/.test(m.body.content)).length, 0, 'those who are out or haven’t answered are not told');
+    assert.equal(channelPosts(chan(20), cMark).length, 0, 'nothing is said in the channel');
+    assert.equal(await problemOf(nt), null);
+
+    // ---- (d) and (e) A crowd: 45 people. With nudges queued, a call-off goes first; then a reminder to all 45 drains inside the budget. ----
+    const crowd2 = await makePoll('Notices crowd', chan(21));
+    const crowdPeople = await linkedPeople(crowd2, Array.from({ length: 45 }, (_, i) => person(100 + i)), Array.from({ length: 45 }, (_, i) => `Crowd ${String(i).padStart(2, '0')}`));
+    await settings(crowd2, { boards: [chan(21)] });
+    const crowdBoard = await firstBoard(chan(21), 0);
+    const cb = base();
+    const evN = await addEvent(crowd2, 'Crowd night', cb + 100 * MIN);
+    const evM = await addEvent(crowd2, 'Nudge night', cb + 105 * MIN);
+    const evK = await addEvent(crowd2, 'Cut night', cb + 110 * MIN);
+    const nNight = nightOf(cb + 100 * MIN);
+    const mNight = nightOf(cb + 105 * MIN);
+    const kNight = nightOf(cb + 110 * MIN);
+    for (const who of crowdPeople) await answerTo(crowd2, evN, nNight, who, { status: 'in' });
+    for (const who of crowdPeople.slice(0, 3)) await answerTo(crowd2, evK, kNight, who, { status: 'in' });
+    await wait(2000);
+    const crowdUsers = Array.from({ length: 45 }, (_, i) => person(100 + i));
+    let dMark = sent.length;
+    holdQueue(6, crowdUsers);
+    await settings(crowd2, { nudge: 12 });
+    await until('the queue to be held with nudges waiting', () => sent.slice(dMark).some((m) => m.status === 429 && isDmMessage(m)));
+    const heldAt = sent.slice(dMark).find((m) => m.status === 429 && isDmMessage(m)).at;
+    await api('PUT', `${crowd2.api}/events/${evK}`, eventBody('Cut night', cb + 110 * MIN, { off: true }), crowd2.admin);
+    await until('every nudge for the other night', () => crowdUsers.every((u) => delivered(u, dMark, (m) => /Coming\?/.test(m.body.content) && m.body.content.includes('Nudge night')).length >= 1), 60_000);
+    const afterHold = sent.slice(dMark).filter((m) => isDmMessage(m) && m.status === 200 && m.at > heldAt);
+    const offAt = afterHold.findIndex((m) => /is called off/.test(m.body.content));
+    assert.equal(offAt, 0, 'the first message to go once the queue is free is a call-off');
+    const offs = afterHold.filter((m) => /is called off/.test(m.body.content));
+    assert.equal(offs.length, 3, 'three people were signed up for the night that was called off, and each is told once');
+    assert.equal(new Set(offs.map((m) => m.run)).size, 1, 'in the one run, the next one');
+    assert.ok(afterHold.slice(0, 3).every((m) => /is called off/.test(m.body.content)), 'ahead of every nudge, though they were queued later');
+    assert.ok(afterHold.length >= 45, 'with the nudges still to go, behind it');
+    assert.equal(crowdUsers.filter((u) => delivered(u, dMark, (m) => m.body.content.includes('Cut night') && /Coming\?/.test(m.body.content)).length > 0).length, 0, 'nobody is nudged for a night that was called off meanwhile');
+    for (const u of crowdUsers) assert.equal(delivered(u, dMark, (m) => /Coming\?/.test(m.body.content) && m.body.content.includes('Nudge night')).length, 1, 'each is nudged once');
+    // The nudge points at the schedule and the page, not a raid post.
+    const nudgeSample = delivered(crowdUsers[5], dMark, (m) => /Coming\?/.test(m.body.content))[0];
+    assert.match(nudgeSample.body.content, new RegExp(`^\\*\\*Nudge night · [^*]+\\*\\* is <t:\\d+:R>\\. Coming\\? Answer on the \\[schedule\\]\\(https://discord\\.com/channels/${GUILD}/${chan(21)}/${crowdBoard.id}\\) or on muster: http://[^ ]+\\?raid=${evM}&night=${mNight}$`));
+    assert.doesNotMatch(nudgeSample.body.content, /raid post/);
+
+    // (e) A reminder to 45, one of whom takes no messages (50007) and one who is rate limited (429).
+    for (let i = 0; i < 2; i++) await dueOnce(crowd2);
+    const blocked = crowdUsers[10];
+    const limited = crowdUsers[20];
+    failCalls(blocked, 403, { code: 50007, message: 'Cannot send messages to this user' }, { times: 99 });
+    failCalls(limited, 429, { message: 'You are being rate limited.', retry_after: 2.5, global: false }, { headers: { 'retry-after': '3' } });
+    const eMark = sent.length;
+    await settings(crowd2, { remind: 120 });
+    await until('every reminder', () => crowdUsers.filter((u) => u !== blocked).every((u) => delivered(u, eMark, (m) => remindText.test(m.body.content)).length >= 1), 60_000);
+    await dueOnce(crowd2);
+    for (const u of crowdUsers) {
+      const n = delivered(u, eMark, (m) => remindText.test(m.body.content)).length;
+      assert.equal(n, u === blocked ? 0 : 1, `${u === blocked ? 'the one who takes no messages is never reached' : 'each hears exactly once'} (${u})`);
+    }
+    assert.equal(dmsOf([blocked], eMark, (m) => remindText.test(m.body.content)).length, 1, 'and is tried once, not again');
+    assert.equal(dmsOf([limited], eMark, (m) => remindText.test(m.body.content)).length, 2, 'the rate limited one is tried twice: the 429, then the message');
+    const reminderRuns = runsOf(sent.slice(eMark));
+    for (const run of reminderRuns) {
+      assert.ok(run.filter(isDmCall).length <= BUDGET.dmCalls, `a run makes at most ${BUDGET.dmCalls} private message calls (saw ${run.filter(isDmCall).length})`);
+      assert.ok(run.length <= BUDGET.allCalls, `and at most ${BUDGET.allCalls} calls in all (saw ${run.length})`);
+    }
+    assert.ok(reminderRuns.filter((run) => run.some((m) => isDmMessage(m) && m.status === 200)).length >= 2, '45 reminders take more than one run');
+    assert.equal(channelPosts(chan(21), eMark).length, 0, 'none of it in the channel');
+
+    // ---- (f) The heads-up ----
+    {
+      const DUBAI = 'Asia/Dubai';
+      const dubaiAt = (date, minutes) => Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), 0, minutes) - 4 * HOUR;
+      const addDate = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+      let mon2 = addDate(new Intl.DateTimeFormat('en-CA', { timeZone: DUBAI }).format(Date.now()), 1);
+      while (new Date(`${mon2}T00:00:00Z`).getUTCDay() !== 1) mon2 = addDate(mon2, 1);
+      const [w2, w3, w4, w6] = [0, 7, 14, 28].map((n) => addDate(mon2, n));
+      /** The shift that makes the heads-up's clock read this moment in Dubai, now. */
+      const clockAt = (date, hour, minute = 0, second = 0) => dubaiAt(date, hour * 60 + minute) + second * 1000 - Date.now();
+      const heads = async (title, ch, pings) => {
+        const p = await makePoll(title, ch, DUBAI);
+        if (pings) await settings(p, { pings });
+        return p;
+      };
+      const roleOne = await heads('Heads roles', chan(40), { raid: ROLE });
+      const membersOne = await heads('Heads members', chan(41));
+      const noneOne = await heads('Heads none', chan(42), { raid: 'none' });
+      const polls = [roleOne, membersOne, noneOne];
+      const evAt = (date, h) => dubaiAt(date, h * 60);
+      for (const p of polls) {
+        await addEvent(p, 'Opening night', evAt(w2, 12));
+        await addEvent(p, 'Second week night', evAt(w3, 12));
+        await addEvent(p, 'Second week late night', evAt(addDate(w3, 1), 20));
+        await addEvent(p, 'Far night', evAt(w6, 12));
+      }
+      const headUps = (p, from) => channelPosts(p.channel, from).filter((m) => /this week/.test(m.body?.content ?? ''));
+      const at = async (label, date, hour, minute = 0, second = 0) => {
+        const shift = clockAt(date, hour, minute, second);
+        const from = sent.length;
+        for (const p of polls) await settings(p, { digestClock: shift });
+        await wait(2800);
+        return { label, from };
+      };
+      // The boards are switched on at the clock that reads Monday 10:00 of the first week: a Monday, after 09:00, with a night this week and a role.
+      for (const p of polls) await settings(p, { boards: [p.channel], digestClock: clockAt(w2, 10) });
+      for (const p of polls) await firstBoard(p.channel, 0);
+      await wait(3000);
+      for (const p of polls) assert.equal(headUps(p, 0).length, 0, `${p.id}: nothing the day its board is switched on, though it is a Monday morning with a night to come`);
+      const total = (p) => headUps(p, 0).length;
+      // The week after, a minute and a half before nine: not yet.
+      await at('Monday before nine', w3, 8, 58, 30);
+      for (const p of polls) assert.equal(total(p), 0, 'not before 09:00 in the guild’s zone');
+      // From nine: one post, with the role and no one else, linking the board.
+      const nine = await at('Monday at nine', w3, 9, 0, 30);
+      await until('the heads-up', () => total(roleOne) >= 1);
+      const first = headUps(roleOne, 0)[0];
+      assert.match(first.body.content, new RegExp(`^<@&${ROLE}>\\n2 nights this week, 2 still looking for people: https://discord\\.com/channels/${GUILD}/${chan(40)}/m\\d+$`));
+      assert.deepEqual(first.body.allowed_mentions, { roles: [ROLE] }, 'only the role');
+      const board40 = sent.find((m) => m.method === 'POST' && m.path === `channels/${chan(40)}/messages` && isBoardBody(m));
+      assert.ok(first.body.content.endsWith(`/${board40.id}`), 'linking the board message');
+      for (const p of [membersOne, noneOne]) assert.equal(total(p), 0, 'a raid that pings its members, or no one, has no role to mention: no post');
+      await dueOnce(roleOne);
+      await at('Monday afternoon', w3, 15);
+      assert.equal(total(roleOne), 1, 'once in the week, however many alarms');
+      await at('Tuesday', addDate(w3, 1), 12);
+      assert.equal(total(roleOne), 1, 'and not on a Tuesday');
+      // The next week has no night yet: nothing. Then one is made, and the week after is announced.
+      await at('Monday, nothing planned', w4, 10);
+      assert.equal(total(roleOne), 1, 'no night this week, no post');
+      await addEvent(roleOne, 'Week four night', evAt(w4, 14));
+      await wait(3000);
+      await until('the next week’s heads-up', () => total(roleOne) >= 2);
+      assert.match(headUps(roleOne, 0)[1].body.content, /^<@&\d+>\n1 night this week, still looking for people: /, 'a night more than a fortnight off was not counted before its week');
+      // A night more than two weeks away is counted only once it is within the week.
+      await at('Monday of the far night', w6, 10);
+      await until('the far night’s heads-up', () => total(roleOne) >= 3);
+      assert.match(headUps(roleOne, 0)[2].body.content, /^<@&\d+>\n1 night this week, still looking for people: /);
+      for (const p of [membersOne, noneOne]) assert.equal(total(p), 0, 'never, for a raid with no role');
+      assert.equal(await problemOf(roleOne), null);
+    }
+
+    // ---- (g) The officer's ask for people ----
+    {
+      const ask = await makePoll('Notices ask', chan(22));
+      const [ofc, mem1, mem2] = await linkedPeople(ask, [person(201), person(202), person(203)], ['Opal', 'Mox', 'Nan']);
+      const maker = ask.admin;
+      await api('PUT', `${ask.api}/officers/${ofc.person.id}`, undefined, maker);
+      await settings(ask, { boards: [chan(22)], pings: { raid: ROLE } });
+      const askBoard = await firstBoard(chan(22), 0);
+      const ab = base();
+      const small = (name, at, extra) => addEvent(ask, name, at, { size: 4, makeup: { tank: 1, healer: 1 }, ...extra });
+      const evShort = await small('Short night', ab + 30 * HOUR);
+      const evFull = await small('Full night', ab + 31 * HOUR, { size: 2, makeup: { tank: 2 } });
+      const evStood = await small('Stood night', ab + 32 * HOUR);
+      const evElsewhere = await small('Far side night', ab + 33 * HOUR);
+      const team = (await api('POST', `${ask.api}/teams`, { name: 'Quiet team', members: [ofc.person.id], size: 4, makeup: {} }, ask.admin)).teams.find((t) => t.name === 'Quiet team');
+      await settings(ask, { pings: { [team.id]: 'none' } });
+      const evQuiet = await small('Quiet night', ab + 34 * HOUR, { team: team.id });
+      const night = (at) => nightOf(at);
+      await answerTo(ask, evFull, night(ab + 31 * HOUR), mem1, { status: 'in' });
+      await answerTo(ask, evFull, night(ab + 31 * HOUR), mem2, { status: 'in' });
+      await wait(2500);
+      const tap = (user, ev, at, what, extra = {}) =>
+        interact({ type: 3, guild_id: extra.guild ?? GUILD, channel_id: chan(22), member: { user: { id: user, username: 'raider' } }, data: { custom_id: `b:${ask.id}:${ev}:${night(at)}:${what}`, component_type: 2 } });
+      const open = (user, ev, at) =>
+        interact({ type: 3, guild_id: GUILD, channel_id: chan(22), member: { user: { id: user, username: 'raider' } }, data: { custom_id: `bs:${chan(22)}:${ask.id}:${ev}:${night(at)}`, component_type: 2 } });
+      const labelsIn = (res) => buttonsOf(res.body.data).map((b) => b.label);
+      const asks = (from = 0) => channelPosts(chan(22), from).filter((m) => m.body?.allowed_mentions?.roles);
+      const OFC = U(201);
+      const MEM1 = U(202);
+
+      // The button is the officer's, and only on a night that is short, to come, and pings a role.
+      assert.ok(!labelsIn(await open(MEM1, evShort, ab + 30 * HOUR)).includes('ask for people'), 'a member never sees it');
+      assert.ok(labelsIn(await open(OFC, evShort, ab + 30 * HOUR)).includes('ask for people'), 'an officer sees it on a short night');
+      assert.ok(!labelsIn(await open(OFC, evFull, ab + 31 * HOUR)).includes('ask for people'), 'not on a night that is full');
+      assert.ok(!labelsIn(await open(OFC, evQuiet, ab + 34 * HOUR)).includes('ask for people'), 'nor where the raid pings its members or no one');
+      const idOf = (res) => buttonsOf(res.body.data).find((b) => b.label === 'ask for people').custom_id;
+      assert.ok(idOf(await open(OFC, evShort, ab + 30 * HOUR)).length <= 100);
+
+      // A member who sends the id anyway, a full night, and a raid with no role are each refused, and nothing is posted.
+      let mark2 = sent.length;
+      let res = await tap(MEM1, evShort, ab + 30 * HOUR, 'ask');
+      assert.equal(res.body.type, 7);
+      assert.match(res.body.data.content, /Only officers can ask the channel\./);
+      res = await tap(OFC, evFull, ab + 31 * HOUR, 'ask');
+      assert.match(res.body.data.content, /This night has everyone it needs\./);
+      res = await tap(OFC, evQuiet, ab + 34 * HOUR, 'ask');
+      assert.match(res.body.data.content, /No Discord role is set to ping for this raid\./);
+      res = await tap(OFC, evElsewhere, ab + 33 * HOUR, 'ask', { guild: '900000000000000099' });
+      assert.equal(res.body.type, 4, 'from another server: refused with a private note');
+      assert.match(res.body.data.content, /isn’t connected to this server/);
+      await wait(3000);
+      assert.equal(asks(mark2).length, 0, 'none of those posted anything');
+
+      // The first press posts once, mentioning the raid's role and no one else.
+      mark2 = sent.length;
+      res = await tap(OFC, evShort, ab + 30 * HOUR, 'ask');
+      assert.equal(res.body.type, 7, 'the panel is updated');
+      assert.match(res.body.data.content, /^Asking the channel\.$/);
+      const post = await waitFor('the ask', (m) => m.method === 'POST' && m.path === `channels/${chan(22)}/messages` && m.body?.allowed_mentions?.roles, mark2);
+      assert.deepEqual(post.body.allowed_mentions, { roles: [ROLE] }, 'only the role');
+      assert.match(post.body.content, new RegExp(`^<@&${ROLE}>\\n\\*\\*Short night · [^*]+\\*\\* still needs 1 tank, 1 healer, \\d+ dps: https://discord\\.com/channels/${GUILD}/${chan(22)}/${askBoard.id}$`));
+      assert.doesNotMatch(post.body.content, /@everyone|@here/);
+      // A second press in the six hours posts nothing and says when it can be used again.
+      const firstAt = post.at;
+      mark2 = sent.length;
+      res = await tap(OFC, evShort, ab + 30 * HOUR, 'ask');
+      assert.equal(res.body.type, 7);
+      const again = Number(res.body.data.content.match(/^You can ask again <t:(\d+):R>\.$/)?.[1]);
+      assert.ok(Math.abs(again * 1000 - (firstAt + 6 * HOUR)) < 15_000, `six hours after the first (${again * 1000 - firstAt - 6 * HOUR} ms off)`);
+      await wait(3000);
+      assert.equal(asks(mark2).length, 0, 'nothing is posted the second time');
+      assert.equal(asks(0).length, 1, 'one ask in all');
+
+      // Stood down between presses: refused.
+      const stoodNight = ab + 32 * HOUR;
+      assert.ok(labelsIn(await open(OFC, evStood, stoodNight)).includes('ask for people'), 'still an officer, and shown it');
+      await api('DELETE', `${ask.api}/officers/${ofc.person.id}`, undefined, maker);
+      mark2 = sent.length;
+      res = await tap(OFC, evStood, stoodNight, 'ask');
+      assert.match(res.body.data.content, /Only officers can ask the channel\./, 'stood down, the next press is refused');
+      assert.ok(!labelsIn(res).includes('ask for people'), 'and the panel is a member’s again');
+      await wait(3000);
+      assert.equal(asks(mark2).length, 0);
+      assert.equal(await problemOf(ask), null);
+    }
+
+    // ---- (i) Board posts that may have reached Discord without their answer, when their channel is switched off ----
+    {
+      // Within the few minutes Discord remembers the nonce: it is found and deleted.
+      const orph = await makePoll('Notices orphan', chan(23));
+      await addEvent(orph, 'Lost night', base() + 30 * HOUR);
+      rules.push({ test: (m) => m.method === 'POST' && m.path === `channels/${chan(23)}/messages` && isBoardBody(m), times: 1, respond: (call) => void (call.dropAnswer = true) });
+      const lift500 = answerWith((m) => m.method === 'POST' && m.path === `channels/${chan(23)}/messages` && m.body?.nonce, { status: 500, body: { message: 'Internal Server Error' } });
+      const oMark = sent.length;
+      await settings(orph, { boards: [chan(23)] });
+      await until('a second try at the post', () => sent.slice(oMark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(23)}/messages` && isBoardBody(m)).length >= 2);
+      const orphanId = sent.slice(oMark).find((m) => m.method === 'POST' && m.path === `channels/${chan(23)}/messages` && isBoardBody(m)).id;
+      assert.ok(orphanId, 'Discord made the message, and the bot never heard');
+      await settings(orph, { boards: [] });
+      lift500();
+      await waitFor('the orphan found by its nonce and deleted', (m) => m.method === 'DELETE' && m.path === `channels/${chan(23)}/messages/${orphanId}`, oMark, 20_000);
+      assert.ok(sent.slice(oMark).some((m) => m.method === 'POST' && m.deduped && m.id === orphanId), 'by posting again with the same nonce');
+      assert.equal(await problemOf(orph), null, 'nothing left to tell the organizer');
+      assert.equal(sent.slice(oMark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(23)}/messages` && m.body?.nonce && !m.deduped && m.status === 200).length, 0, 'and no message of its own was left behind by it');
+
+      // After that time: it can't be found, and the organizer is told it may be there.
+      const orph2 = await makePoll('Notices orphan late', chan(24));
+      await addEvent(orph2, 'Lost night two', base() + 30 * HOUR);
+      rules.push({ test: (m) => m.method === 'POST' && m.path === `channels/${chan(24)}/messages` && isBoardBody(m), times: 1, respond: (call) => void (call.dropAnswer = true) });
+      const lift500b = answerWith((m) => m.method === 'POST' && m.path === `channels/${chan(24)}/messages` && m.body?.nonce, { status: 500, body: { message: 'Internal Server Error' } });
+      const o2Mark = sent.length;
+      await settings(orph2, { boards: [chan(24)] });
+      await until('a second try at the post', () => sent.slice(o2Mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(24)}/messages` && isBoardBody(m)).length >= 2);
+      await wait(4000); // the nonce is only good for 3 seconds in this run (5 minutes at 100 times)
+      const o2Off = sent.length;
+      await settings(orph2, { boards: [] });
+      lift500b();
+      await until('the organizer to be told', async () => /may be left in #board-124/.test((await problemOf(orph2)) ?? ''));
+      await wait(2500);
+      assert.equal(sent.slice(o2Off).filter((m) => (m.method === 'POST' && m.body?.nonce) || m.method === 'DELETE').length, 0, 'no post is made to find it, and nothing is deleted');
+    }
+
+    // ---- (i) A pointer card's edit that is in flight when Discord is disconnected is still taken down ----
+    {
+      const ptr = await makePoll('Notices pointer', chan(25));
+      const evPtr = await addEvent(ptr, 'Pointer night', base() + 30 * HOUR);
+      const card = await cardPost(chan(25), 'Pointer night', 0);
+      const heldEdit = hold((m) => m.method === 'PATCH' && m.path === `channels/${chan(25)}/messages/${card.id}` && isMoved(m));
+      const pMark = sent.length;
+      await settings(ptr, { boards: [chan(25)] });
+      await heldEdit.arrivedAt;
+      await api('DELETE', `${ptr.api}/bot`, undefined, ptr.admin);
+      heldEdit.release();
+      await waitFor('the pointer card taken down', (m) => m.method === 'DELETE' && m.path === `channels/${chan(25)}/messages/${card.id}`, pMark, 20_000);
+      assert.ok(evPtr);
+    }
+
+    // ---- (i) Taking a board down is tried again after a wait that grows, not all at once ----
+    {
+      const dn = await makePoll('Notices take down', chan(27));
+      await addEvent(dn, 'Down night', base() + 30 * HOUR);
+      await settings(dn, { boards: [chan(27)] });
+      const dnBoard = await firstBoard(chan(27), 0);
+      await wait(1500);
+      const lift = answerWith((m) => m.method === 'DELETE' && m.path === `channels/${chan(27)}/messages/${dnBoard.id}`, { status: 500, body: { message: 'Internal Server Error' } });
+      const dMark2 = sent.length;
+      await settings(dn, { boards: [] });
+      // Every alarm in the next few seconds would try again, if nothing held it back.
+      const stop = Date.now() + 8_000;
+      let n = 0;
+      while (Date.now() < stop) {
+        await settings(dn, { lead: 5 + (n++ % 2) });
+        await wait(120);
+      }
+      const tries = sent.slice(dMark2).filter((m) => m.method === 'DELETE' && m.path === `channels/${chan(27)}/messages/${dnBoard.id}`).map((m) => m.at);
+      assert.ok(tries.length >= 3, `it keeps trying (${tries.length} tries)`);
+      assert.ok(tries.length <= 4, `but not on every alarm (${tries.length} tries in 8 seconds, with ${n} alarms asked for)`);
+      for (let i = 1; i < tries.length; i++) assert.ok(tries[i] - tries[i - 1] >= 250 * 4 ** (i - 1) * 0.8, `each wait is longer than the last (${tries[i] - tries[i - 1]} ms before try ${i + 1})`);
+      lift();
+    }
+
+    // ---- (j) "Post now" with a board ----
+    {
+      const pn = await makePoll('Notices post now', chan(28));
+      const [pnA, pnB] = await linkedPeople(pn, [person(301), person(302)], ['Ima', 'Jun']);
+      await settings(pn, { boards: [chan(28)] });
+      const pnBoard = await firstBoard(chan(28), 0);
+      const near = await addEvent(pn, 'Near night', base() + 30 * HOUR);
+      const nearNight = nightOf(base() + 30 * HOUR);
+      await wait(2500);
+      const noFar = await api('POST', `${pn.api}/bot/post`, undefined, pn.admin);
+      assert.equal(noFar.note, undefined, 'a night inside the two weeks: nothing to add');
+      const mark3 = sent.length;
+      const farAt = base() + 20 * 24 * HOUR;
+      await addEvent(pn, 'Far night', farAt);
+      await wait(3500);
+      assert.equal(channelPosts(chan(28), mark3).length, 0, 'a night more than two weeks off is not posted when it is made');
+      assert.equal(boardEdits(chan(28), pnBoard.id, mark3).filter((m) => /Far night/.test(boardText(m))).length, 0, 'and isn’t on the board');
+      const farAnswer = await api('POST', `${pn.api}/bot/post`, undefined, pn.admin);
+      assert.equal(farAnswer.note, '**Far night** isn’t on the schedule yet. Nights appear two weeks ahead.');
+      // The board is brought up to date at once, not after the gap between edits.
+      await wait(5500);
+      const mark4 = sent.length;
+      await answerTo(pn, near, nearNight, pnA, { status: 'in' });
+      const firstEdit = await waitFor('the board with Ima counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(28)}/messages/${pnBoard.id}` && /Near night\*\*[^"]*· 1\/10/.test(boardText(m)), mark4);
+      await answerTo(pn, near, nearNight, pnB, { status: 'in' });
+      await wait(1700);
+      assert.equal(boardEdits(chan(28), pnBoard.id, mark4).length, 1, 'the second answer waits for the gap');
+      await api('POST', `${pn.api}/bot/post`, undefined, pn.admin);
+      const secondEdit = await waitFor('the board with Jun counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(28)}/messages/${pnBoard.id}` && /Near night\*\*[^"]*· 2\/10/.test(boardText(m)), mark4);
+      assert.ok(secondEdit.at - firstEdit.at < 4_000, `posted now: the board is edited at once (${secondEdit.at - firstEdit.at} ms after the last edit, the gap is 5000)`);
+      assert.equal(channelPosts(chan(28), mark4).length, 0, 'and no card is posted');
+    }
+
+    // ---- The night that started before its reminder could go: nothing arrived after the start ----
+    await until('the night to start and the hold to end', () => Date.now() > Math.max(lateStart, lateHeldAt + 130_000) + 4_000, 200_000);
+    await wait(2500);
+    assert.equal(dmsOf([person(901), person(902)], lateMark, (m) => m.status === 200).length, 0, 'a reminder that could not go before the night began is never sent');
+    assert.equal(dmsOf([person(901), person(902)], lateMark).length, 1, 'only the one that was refused was tried');
+    assert.equal(lateHold.times, 0);
+    assert.equal(await problemOf(late), null);
   }
 
   // BOARD-SECTION-END
 
+  skipped4: {
+  if (ONLY) break skipped4;
   // ---- The organizer tab, connected and not, on a phone and a desktop ----
   for (const [name, viewport] of [
     ['phone', { width: 390, height: 844 }],
@@ -2151,8 +2695,9 @@ try {
     await context.close();
   }
 
+  } // end of the sections E2E_ONLY=notices skips
   typeReport('bot');
-  console.log('bot e2e: all checks passed');
+  console.log(ONLY ? 'bot e2e (notices only): all checks passed' : 'bot e2e: all checks passed');
 } finally {
   await browser.close();
   fake.close();

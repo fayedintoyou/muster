@@ -749,6 +749,21 @@ describe('claim and join ids from a card and from a panel', () => {
     expect(ids(joinSpecAsk({ ...args, cls: 'warrior' })).every((id) => parseOnboardId(id) && !parseOnboardId(id)?.panel)).toBe(true);
   });
 
+  it('reads the intent of a press that isn’t an answer, from a panel only, and every old id as before', () => {
+    const base = { poll: 'abcdefgh', owner: 'raid', night: '2026-12-09' };
+    expect(parseOnboardId('c:abcdefgh:raid:2026-12-09:none:b')).toEqual({ kind: 'claim', ...base, intent: 'none', panel: true });
+    expect(parseOnboardId('j:abcdefgh:raid:2026-12-09:none:b')).toEqual({ kind: 'joinClass', ...base, intent: 'none', panel: true });
+    expect(parseOnboardId('s:abcdefgh:raid:2026-12-09:none:paladin:2:b')).toMatchObject({ kind: 'joinSpec', intent: 'none', cls: 'paladin', specIndex: 2, panel: true });
+    // A card never carries it.
+    for (const id of ['c:abcdefgh:raid:2026-12-09:none', 'j:abcdefgh:raid:2026-12-09:none', 's:abcdefgh:raid:2026-12-09:none:paladin:2']) expect(parseOnboardId(id), id).toBeNull();
+    // Ids posted before it existed read as they did.
+    expect(parseOnboardId('c:abcdefgh:raid:2026-12-09:in')).toEqual({ kind: 'claim', ...base, intent: 'in' });
+    expect(parseOnboardId('c:abcdefgh:raid:2026-12-09:late:b')).toEqual({ kind: 'claim', ...base, intent: 'late', panel: true });
+    expect(parseOnboardId('j:abcdefgh:raid:2026-12-09:out')).toEqual({ kind: 'joinClass', ...base, intent: 'out' });
+    expect(claimSelectId('abcdefgh', 'raid', '2026-12-09', 'none', 'b')).toBe('c:abcdefgh:raid:2026-12-09:none:b');
+    for (const id of [claimSelectId('abcdefgh', 'k3m9xq4a', '2026-12-09', 'tentative', 'b'), joinSpecId('abcdefgh', 'k3m9xq4a', '2026-12-09', 'none', 'death knight', 3, 'b')]) expect(id.length).toBeLessThanOrEqual(100);
+  });
+
   it('knows which channels a poll posts to', () => {
     const link = { channel: '900000000000000002', settings: { ...DEFAULT_SETTINGS, channels: { team1: '900000000000000008' } } };
     expect(postsTo(link, '900000000000000002')).toBe(true);
