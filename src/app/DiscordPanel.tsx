@@ -349,7 +349,7 @@ function Connected({
                       )}
                     </div>
                     {boards.includes(channelOf(link, r.owner)) && ['members', 'none'].includes(pingOf(s, r.owner)) && (
-                      <p className="hint">On the schedule: not in the weekly heads-up, and no “ask for people” button.</p>
+                      <p className="hint">Pick a role to put this raid in the weekly heads-up and show “ask for people”.</p>
                     )}
                   </div>
                 ))}
