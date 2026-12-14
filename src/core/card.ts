@@ -232,7 +232,7 @@ export function cardTitle(input: Pick<CardInput, 'poll' | 'team' | 'night'>): st
 }
 
 export function raidCard(input: CardInput): DiscordMessage {
-  const { poll, people, team, night, url, emojis } = input;
+  const { poll, people, team, night, emojis } = input;
   const s = Math.floor(night.start / 1000);
   const e = Math.floor(night.end / 1000);
   const server = poll.realm ? ` · ${formatRange(night.start, night.end, poll.realm, true)} server time` : '';
@@ -245,12 +245,11 @@ export function raidCard(input: CardInput): DiscordMessage {
       embeds: [
         {
           title: `${input.gone === 'off' ? 'Called off' : 'Moved'}: ${input.title ?? cardTitle(input)}`,
-          description: `~~${lines[0]}~~\n${input.gone === 'off' ? 'This night is off.' : 'This raid has a new time: see muster.'}`,
+          description: `~~${lines[0]}~~\n${input.gone === 'off' ? 'This night is off.' : 'This raid has a new time: check the Raider menu.'}`,
           color: DIM,
-          url,
         },
       ],
-      components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }] }],
+      components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }] }],
       allowed_mentions: { parse: [] },
     };
   }
@@ -307,11 +306,10 @@ export function raidCard(input: CardInput): DiscordMessage {
     embeds: [
       {
         title: cardTitle(input),
-        url,
         description: lines.join('\n'),
         color: LAMP,
         fields,
-        footer: { text: `${footer} · tap below, or answer on muster` },
+        footer: { text: `${footer} · answer here in Discord` },
       },
     ],
     components: [
@@ -322,7 +320,7 @@ export function raidCard(input: CardInput): DiscordMessage {
           { type: BUTTON, style: STYLE.primary, label: 'late', emoji: { name: '⏰' }, custom_id: id('late') },
           { type: BUTTON, style: STYLE.secondary, label: 'maybe', emoji: { name: '❓' }, custom_id: id('tentative') },
           { type: BUTTON, style: STYLE.secondary, label: 'out', emoji: { name: '❌' }, custom_id: id('out') },
-          { type: BUTTON, style: STYLE.link, label: 'muster', url },
+          { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
         ],
       },
       {
@@ -331,6 +329,7 @@ export function raidCard(input: CardInput): DiscordMessage {
           { type: BUTTON, style: STYLE.secondary, label: 'role / spec', emoji: { name: '🔄' }, custom_id: id('spec') },
           { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
           { type: BUTTON, style: STYLE.secondary, label: 'add note', emoji: { name: '💬' }, custom_id: id('note') },
+          { type: BUTTON, style: STYLE.secondary, label: 'Getting started', custom_id: 'raider-help' },
         ],
       },
     ],
@@ -351,7 +350,7 @@ export function onboardAsk(opts: {
   /** 'b' when it follows a press on a private panel, so the claim comes back to the panel. */
   prefix?: IdPrefix;
 }): DiscordMessage {
-  const { poll, owner, night, intent, url, claimable, classes, emojis, prefix } = opts;
+  const { poll, owner, night, intent, claimable, classes, emojis, prefix } = opts;
   const components: object[] = [];
   if (claimable.length > 0) {
     components.push({
@@ -397,15 +396,21 @@ export function onboardAsk(opts: {
   }
   components.push({
     type: ROW,
-    components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }],
+    components: [
+      { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
+      { type: BUTTON, style: STYLE.secondary, label: 'Getting started', custom_id: 'raider-help' },
+    ],
   });
-  const more = claimable.length > 25 ? ' Don’t see your name? Tap **open muster** below to link Discord.' : '';
-  const intro =
-    claimable.length && classes.length
-      ? `muster doesn’t know your Discord account yet. Claim your name from the availability chart below, or pick your class to join right here—after that, these buttons are one tap.${more}`
-      : claimable.length
-        ? `muster doesn’t know your Discord account yet. Claim your name from the roster below to link Discord and sign up—after that, these buttons are one tap.${more}`
-        : 'muster doesn’t know your Discord account yet. Pick your class below to sign up right here—after that, these buttons are one tap.';
+  const more = claimable.length > 25 ? ' Don’t see your name? Choose Raider menu → Claim my character.' : '';
+  const intro = [
+    'Muster doesn’t know your Discord account yet.',
+    claimable.length ? 'Already listed? Claim your name below.' + more : '',
+    classes.length ? 'New here? Pick a class to join with your Discord display name, or use Raider menu → Join to enter a character name.' : '',
+    intent === 'none' ? 'Linking here leaves your RSVP blank.'
+      : intent === 'late' ? 'After linking below, choose how late you’ll be.'
+      : `Linking below also records **${intent === 'tentative' ? 'maybe' : intent}** for this night.`,
+    'Getting started explains the steps without changing your answer.',
+  ].filter(Boolean).join('\n');
   return {
     flags: EPHEMERAL,
     content: intro,

@@ -336,10 +336,10 @@ export interface BoardInput {
 
 /**
  * The channel's one board message. Mentions nobody, whatever it contains. Days are fields; the menus list
- * every night that's on, in order, 25 to a menu, up to four menus, with the link to muster last.
+ * every night that's on, in order, 25 to a menu, up to four menus, with the Raider menu last.
  */
 export function board(input: BoardInput): DiscordMessage {
-  const { tz, realm, url, now } = input;
+  const { tz, realm, now } = input;
   const days = boardDays(input.entries, tz, now, input.days ?? BOARD_DAYS);
   // Discord caps a whole embed at 6000 characters: days fill in order, and whatever doesn't fit is counted.
   const title = clip(plain(input.title ?? 'Raids and events'), 256);
@@ -391,7 +391,13 @@ export function board(input: BoardInput): DiscordMessage {
       ],
     };
   });
-  components.push({ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }] });
+  components.push({
+    type: ROW,
+    components: [
+      { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
+      { type: BUTTON, style: STYLE.secondary, label: 'Getting started', custom_id: 'raider-help' },
+    ],
+  });
   const description = days.length
     ? unlisted > 0
       ? `${unlisted} more on muster.`
@@ -401,7 +407,6 @@ export function board(input: BoardInput): DiscordMessage {
     embeds: [
       {
         title,
-        url,
         color: LAMP,
         ...(description ? { description } : {}),
         fields,
@@ -443,14 +448,14 @@ const DIM = 0x5b6170;
 
 /**
  * An old card once its channel has a board: one line saying signing up has moved to the schedule, linking to
- * the board's message, and only the muster link. No sign-up buttons, no mention. Edited over the card, whose
+ * the board's message, and only the Raider menu. No sign-up buttons, no mention. Edited over the card, whose
  * own words and ping text are cleared with it.
  */
 export function movedCard(input: { title: string; board: string; url: string }): DiscordMessage {
   return {
     content: '',
     embeds: [{ description: `**${plain(input.title)}** · signing up has moved to the [schedule](${input.board}).`, color: DIM }],
-    components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url: input.url }] }],
+    components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }] }],
     allowed_mentions: { parse: [] },
   };
 }
@@ -544,7 +549,7 @@ const STANDING_TEXT: Record<Standing, string> = {
 
 /** The night's details and buttons, only for whoever opened it. */
 export function eventPanel(input: PanelInput): DiscordMessage {
-  const { entry, poll, people, event, viewer, officer, url } = input;
+  const { entry, poll, people, event, viewer, officer } = input;
   const s = Math.floor(entry.start / 1000);
   const e = Math.floor(entry.end / 1000);
   const server = poll.realm ? ` · ${formatRange(entry.start, entry.end, poll.realm, true)} server time` : '';
@@ -608,7 +613,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
   const curated = entry.selection === 'curated';
   const components: object[] =
     entry.state === 'off'
-      ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }] }]
+      ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }] }]
       : [
           {
             type: ROW,
@@ -625,7 +630,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
               { type: BUTTON, style: STYLE.secondary, label: 'role / spec', emoji: { name: '🔄' }, custom_id: id('spec') },
               { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
               { type: BUTTON, style: STYLE.secondary, label: own?.note ? 'change note' : 'add note', emoji: { name: '💬' }, custom_id: id('note') },
-              { type: BUTTON, style: STYLE.link, label: 'muster', url },
+              { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
             ],
           },
           // Only an officer's panel carries it, and only when the caller found the night short, still to come and its raid pinging a role.
@@ -651,7 +656,6 @@ export function eventPanel(input: PanelInput): DiscordMessage {
     embeds: [
       {
         title,
-        url,
         description,
         color: LAMP,
         fields: fields.map((f, i) => ({ name: f.name, value: f.text ?? values.get(i)!, ...(f.inline ? { inline: true } : {}) })),
@@ -663,11 +667,11 @@ export function eventPanel(input: PanelInput): DiscordMessage {
 }
 
 /** What a panel becomes when its night is no longer one of the raid's: nothing to answer, only the way to muster. */
-export function goneNightPanel(url: string): DiscordMessage {
+export function goneNightPanel(_url: string): DiscordMessage {
   return {
     flags: EPHEMERAL,
-    embeds: [{ title: 'This night isn’t coming up any more', description: 'It moved or was taken off the schedule. See what’s coming on muster.', color: LAMP }],
-    components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url }] }],
+    embeds: [{ title: 'This night isn’t coming up any more', description: 'It moved or was taken off the schedule. Check the Raider menu for upcoming dates.', color: LAMP }],
+    components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }] }],
     allowed_mentions: { parse: [] },
   };
 }

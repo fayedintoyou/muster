@@ -31,6 +31,21 @@ in their own time zone, and muster ranks the best windows.
 - **Edit later**: the browser that made the poll can change its name, nights, times or roles, remove
   people, or delete it, and can copy a private link to do the same from another device.
 
+## Playing entirely in Discord
+
+Start with `/raider-help` or **Getting started** for a private guide to your first RSVP and every raider command.
+Use `/raider` in a connected raid channel or tap **Raider menu** on a raid post. The menu is private.
+Choose **Join** to enter a character name, class and up to two specs, or **Claim my character** for
+an existing unlocked entry. Ask an officer for help with a protected character. Never share a password.
+
+- **Characters** manages your main, alts, level and standing note.
+- **Availability** saves ranges in the chart’s time zone. Pick the night the run starts on, even after midnight.
+  Use **Absences** to manage specific dates away. Only you and organizers see those dates.
+- **Teams** shows schedules, openings, contacts and how your characters and hours fit.
+- **My raids** lists your usual nights and ones you answered. **Browse raids** includes open runs.
+  Choose a night to see the roster and RSVP. Joining the guild alone leaves your answer blank.
+- **Guild availability** shows shared hours. **Best times** compares raid lengths.
+
 ## How it's built
 
 - `src/core/`: plain TypeScript with no DOM: time zones (Intl only), the grid, best windows,

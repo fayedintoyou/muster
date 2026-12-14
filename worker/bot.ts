@@ -110,6 +110,48 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
   if (!actor) return say('Something went wrong. Try again.');
   const user = actor.id;
 
+  const control = i.data?.custom_id ?? '';
+  const postMenu = i.type === COMMAND && i.data?.name === 'raider-menu';
+  const help = (i.type === COMMAND && i.data?.name === 'raider-help') || (i.type === COMPONENT && control === 'raider-help');
+  const launch = help || (i.type === COMMAND && i.data?.name === 'raider') || (i.type === COMPONENT && control === 'raider');
+  if (postMenu || launch || ((i.type === COMPONENT || i.type === MODAL_SUBMIT) && control.startsWith('r:') && control.length <= MAX_ID)) {
+    if (!i.guild_id || !i.channel_id) return say('Use this in your guild’s raid channel.');
+    const pollId = await env.GUILDS.getByName(i.guild_id).pollFor(i.channel_id, true);
+    if (!pollId) return say('Open the Raider menu in a connected raid channel.');
+    if (postMenu) {
+      // Discord restricts this command to event managers. Never include the caller’s own menu here.
+      return json({
+        type: REPLY,
+        data: {
+          content: [
+            '**Raid signups**',
+            'Everything you need works directly in Discord. No external website, downloads or separate account required.',
+            'New here? Choose **Getting started**. Both buttons open privately.',
+          ].join('\n\n'),
+          components: [{ type: 1, components: [
+            { type: 2, style: 1, label: 'Raider menu', custom_id: 'raider' },
+            { type: 2, style: 2, label: 'Getting started', custom_id: 'raider-help' },
+          ] }],
+          allowed_mentions: { parse: [] },
+        },
+      });
+    }
+    const hub = env.POLLS.getByName(pollId);
+    const fields =
+      i.type === MODAL_SUBMIT
+        ? Object.fromEntries(
+            (i.data?.components ?? []).flatMap((row) => row.components ?? []).map((c) => [c.custom_id ?? '', c.value ?? '']),
+          )
+        : undefined;
+    if (control === 'r:addaway' && fields)
+      return answer(
+        await hub.awayFromDiscord(actor, i.guild_id, { add: { first: fields.first, last: fields.last, note: fields.note } }),
+      );
+    const result = await hub.raiderMenu(actor, i.guild_id, help ? 'help' : launch ? 'home' : control.slice(2), i.data?.values?.[0], fields);
+    // Public launch buttons always create a private reply. Only private controls may edit their message.
+    return answer(launch && 'replace' in result ? { reply: result.replace } : result);
+  }
+
   if (i.type === COMMAND && i.data?.name === 'muster') {
     const sub = i.data.options?.[0];
     if (!i.guild_id || !i.channel_id) return say('Use this in the server channel where raid posts should go.');

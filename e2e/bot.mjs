@@ -449,10 +449,89 @@ try {
   const teamPost = await waitFor('the team’s raid post', (m) => m.method === 'POST' && m.path === `channels/${CHANNEL}/messages` && embedText(m).includes('Thursday 10'), mark);
   assert.equal(teamPost.body.content, `<@&${ROLE}>`, 'the new post pings the team’s role');
   assert.deepEqual(teamPost.body.allowed_mentions, { roles: [ROLE] }, 'and only that role');
+  // A new player can do this before ever opening a site or answering a raid.
+  const posted = await interact({
+    type: 2, guild_id: GUILD, channel_id: CHANNEL, member: { user: { id: ANA } }, data: { name: 'raider-menu' },
+  });
+  assert.deepEqual(buttonsOf(posted.body.data).map(b => b.custom_id), ['raider', 'raider-help']);
+  assert.ok(posted.body.data.content.includes(
+    'Everything you need works directly in Discord. No external website, downloads or separate account required.',
+  ));
+  assert.doesNotMatch(JSON.stringify(posted.body.data), /Ana|https?:/);
+  const rookie = '100000000000000078';
+  const submit = async (custom_id, fields) =>
+    interact({
+      type: 5,
+      guild_id: GUILD,
+      channel_id: CHANNEL,
+      member: { user: { id: rookie, username: 'Discord alias' } },
+      data: {
+        custom_id,
+        components: Object.entries(fields).map(([id, value]) => ({ type: 1, components: [{ type: 4, custom_id: id, value }] })),
+      },
+    });
+  const welcome = await interact({
+    type: 2,
+    guild_id: GUILD,
+    channel_id: CHANNEL,
+    member: { user: { id: rookie } },
+    data: { name: 'raider' },
+  });
+  const guide = await interact({
+    type: 2, guild_id: GUILD, channel_id: CHANNEL, member: { user: { id: rookie } }, data: { name: 'raider-help' },
+  });
+  assert.equal(guide.body.type, 4);
+  assert.equal(guide.body.data.flags, 64);
+  assert.deepEqual((await press(rookie, 'raider-help')).body, guide.body);
+  assert.match(guide.body.data.content, /Claim my character/);
+  assert.match(guide.body.data.content, /away first:fri/);
+  assert.equal((await press(rookie, 'r:help')).body.type, 7);
+  const unrelated = await interact({
+    type: 2,
+    guild_id: GUILD,
+    channel_id: '100000000000000096',
+    member: { user: { id: rookie } },
+    data: { name: 'raider' },
+  });
+  assert.match(unrelated.body.data.content, /connected raid channel/);
+  assert.equal(welcome.body.type, 4);
+  assert.equal(welcome.body.data.flags, 64);
+  assert.deepEqual((await press(rookie, 'raider')).body, welcome.body);
+  assert.equal((await press(rookie, 'r:join')).body.type, 9);
+  assert.match((await submit('r:claim', { name: 'Ana' })).body.data.content, /protected/);
+  assert.match((await submit('r:join', { name: 'Sage', cls: 'priest', specs: 'holy, shadow' })).body.data.content, /Welcome/);
+  const character = async () => (await api('GET', `/api/polls/${pollId}`)).people.find((p) => p.name === 'Sage');
+  assert.match((await press(rookie, 'raider-help')).body.data.content, /linked as \*\*Sage/);
+  assert.deepEqual((await character()).specs, ['holy', 'shadow']);
+  await submit('r:alt', { name: 'Thorn', cls: 'mage', specs: 'frost' });
+  const other = (await character()).alts[0];
+  assert.equal(other.name, 'Thorn');
+  await submit('r:alt:' + other.id, { name: 'Thorn', cls: 'mage', specs: 'fire' });
+  assert.deepEqual((await character()).alts[0].specs, ['fire']);
+  await press(rookie, 'r:delete:' + other.id);
+  assert.equal((await character()).alts.length, 0);
+  assert.equal((await press(rookie, 'r:away')).body.data.flags, 64);
+  const range = `r:range:${tomorrow}:`;
+  assert.equal((await press(rookie, range + '2')).body.type, 9);
+  await submit(range + '2', { from: '20:00', to: '21:00' });
+  await submit(range + '1', { from: '20:15', to: '20:30' });
+  await submit(range + '0', { from: '20:30', to: '21:00' });
+  assert.deepEqual((await character()).marks, { [tomorrow + '/1200']: 2, [tomorrow + '/1215']: 1 });
+  assert.match((await press(rookie, 'r:group', { values: [tomorrow] })).body.data.content, /Sage/);
+  assert.match((await press(rookie, 'r:team:0', { values: [team.id] })).body.data.content, /Thursday 10/);
+  const agenda = (await press(rookie, 'r:raids')).body.data;
+  assert.match(agenda.content, /unanswered/);
+  const night = buttonsOf(agenda)[0].options[0].value;
+  const panel = (await press(rookie, 'r:night', { values: [night] })).body.data;
+  assert.equal(panel.flags, 64);
+  await press(rookie, buttonsOf(panel).find((b) => b.label === 'in').custom_id);
+  assert.match((await press(rookie, 'r:mine')).body.data.content, /seated|standby/);
+  await api('DELETE', `/api/polls/${pollId}/people/${(await character()).id}`, undefined, adminHeaders);
+
   const teamButtons = buttonsOf(teamPost.body);
-  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'muster', 'role / spec', 'on my alt', 'add note']);
+  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'Raider menu', 'role / spec', 'on my alt', 'add note', 'Getting started']);
   assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
-  assert.match(teamPost.body.embeds[0].url, new RegExp(`\\?raid=${team.id}&night=${tomorrow}$`), 'card links directly to the raid and night');
+  assert.equal(teamPost.body.embeds[0].url, undefined);
   assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
   assert.match(embedText(teamPost), /<t:\d+:F>/, 'times as Discord timestamps');
   assert.match(embedText(teamPost), /8–11pm server time/, 'and in server time');
@@ -493,12 +572,14 @@ try {
   assert.equal(stranger.body.data.flags, 64);
   assert.match(stranger.body.data.content, /doesn’t know your Discord account/, 'someone not linked is offered claim or join');
   const strangerControls = buttonsOf(stranger.body.data);
+  assert.ok(strangerControls.some(c => c.custom_id === 'raider-help'));
+  assert.equal((await press(STRANGER, 'raider-help')).body.type, 4);
   const claimMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('c:'));
   const joinMenu = strangerControls.find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
   assert.ok(claimMenu && joinMenu, 'shows both claim-existing-name and pick-class menus');
   assert.ok(claimMenu.options.some((o) => o.value === pim.person.id), 'with the person the organizer added among the names');
   await api('DELETE', `/api/polls/${pollId}/people/${pim.person.id}`, undefined, adminHeaders);
-  assert.equal(strangerControls.find((c) => c.url)?.url, `${BASE}/e/${pollId}?raid=${team.id}&night=${tomorrow}`);
+  assert.ok(strangerControls.some(c => c.custom_id === 'raider'));
   // Walk-up claim: someone already on the poll links their Discord account and signs up right in Discord.
   mark = sent.length;
   const claimed = await press(STRANGER, claimMenu.custom_id, { nick: 'Dee', values: [dee.person.id] });
@@ -844,10 +925,10 @@ try {
   assert.equal((await absencesOf()).length, 1, 'Cy pressing Bo’s button leaves it');
   const removed = await press(BO, awayButton.custom_id);
   assert.equal(removed.body.type, 7, 'Bo’s own press updates the message');
-  assert.deepEqual(removed.body.data.components, []);
+  assert.deepEqual(buttonsOf(removed.body.data).map(b=>b.label), ['Add absence','Raider menu']);
   assert.deepEqual(await absencesOf(), [], 'and takes it off');
   const peopleBefore = (await api('GET', `/api/polls/${pollId}`)).people.length;
-  assert.match((await away('100000000000000077', { first: days[2] })).body.data.content, new RegExp(`/e/${pollId}`), 'someone not on the hub gets the way in');
+  assert.match((await away('100000000000000077', { first: days[2] })).body.data.content, /raider/, 'someone not on the hub gets the way in');
   assert.equal((await api('GET', `/api/polls/${pollId}`)).people.length, peopleBefore, 'and is not added');
 
   // ---- An event for two teams pings each the way that team is set, and says itself who can sign up ----
@@ -1031,7 +1112,7 @@ try {
     assert.ok(run.length <= BUDGET.allCalls, `and at most ${BUDGET.allCalls} calls in all, the emojis and cards counted (saw ${run.length})`);
   }
   assert.equal(sent.slice(mark).filter((m) => m.path === 'users/@me/channels').length, 45, 'each person’s DM channel is opened once');
-  assert.match(arrived(raiders[0].user, mark)[0].body.content, /^\*\*Queue night[^*]*\*\* is <t:\d+:R>\. Coming\? Tap a button on the raid post, or answer here: .*\/e\/\w+\?raid=raid&night=\d{4}-\d\d-\d\d$/, 'the nudge reads as before');
+  assert.match(arrived(raiders[0].user, mark)[0].body.content, /^\*\*Queue night[^*]*\*\* is <t:\d+:R>\. Coming\? Tap a button on the raid post or use \/raider\.$/, 'the nudge reads as before');
   assert.deepEqual(arrived(raiders[0].user, mark)[0].body.allowed_mentions, { parse: [] });
   // Two more alarms with nothing left to send.
   mark = sent.length;
@@ -1490,7 +1571,7 @@ try {
       assert.equal(res.body.type, 7, `${what}: updates the panel in place`);
       assert.equal(res.body.data.content, '', `${what}: no words left from an ask`);
       assert.equal(res.body.data.embeds.length, 1, `${what}: one embed`);
-      assert.ok(buttonsOf(res.body.data).filter((b) => b.custom_id).every((b) => b.custom_id.startsWith('b:')), `${what}: buttons are the panel’s`);
+      assert.ok(buttonsOf(res.body.data).filter((b) => b.custom_id && b.custom_id !== 'raider').every((b) => b.custom_id.startsWith('b:')), `${what}: buttons are the panel’s`);
     };
     /** An ask that takes the panel's place: its own words, and the roster embed cleared. */
     const assertAsk = (res, what) => {
@@ -1531,8 +1612,8 @@ try {
     assert.equal(opened.body.data.flags, 64, 'only the opener sees it');
     assert.match(words(opened.body), /Panel night/);
     assert.match(words(opened.body), /You haven’t answered yet/);
-    assert.deepEqual(labels(opened.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'muster']);
-    assert.ok(buttonsOf(opened.body.data).filter((b) => b.custom_id).every((b) => /^b:[a-z0-9]{8}:raid:\d{4}-\d{2}-\d{2}:/.test(b.custom_id)), 'whose buttons are panel presses');
+    assert.deepEqual(labels(opened.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu']);
+    assert.ok(buttonsOf(opened.body.data).filter((b) => b.custom_id && b.custom_id !== 'raider').every((b) => /^b:[a-z0-9]{8}:raid:\d{4}-\d{2}-\d{2}:/.test(b.custom_id)), 'whose buttons are panel presses');
     const oneNight = await via(PIA, `bs:${PANEL_CHANNEL}:${night}`);
     assert.equal(oneNight.body.type, 4);
     assert.equal(oneNight.body.data.flags, 64);
@@ -1648,7 +1729,7 @@ try {
     res = await openBy(NEO, { nick: 'Neo' });
     assert.equal(res.body.type, 4);
     assert.match(words(res.body), /You haven’t answered yet/, 'sees the night, with no answer of their own');
-    assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'muster']);
+    assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu']);
     assert.doesNotMatch(words(res.body), /family thing|Sol/);
     assert.equal(await version(), versionBefore, 'looking changes nothing');
     assert.equal((await api('GET', pApi)).people.length, peopleBefore, 'and links no one');
@@ -1666,7 +1747,7 @@ try {
     assert.equal(res.body.type, 7);
     assert.match(res.body.data.content, /Linked as \*\*Tam\*\* and signed you in/);
     assert.match(words(res.body), /You’re in/, 'back on the panel, signed in');
-    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.custom_id).map((b) => b.custom_id.slice(0, 2)), ['b:', 'b:', 'b:', 'b:', 'b:', 'b:', 'b:']);
+    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.custom_id !== 'raider').map((b) => b.custom_id.slice(0, 2)), ['b:', 'b:', 'b:', 'b:', 'b:', 'b:', 'b:']);
     assert.equal((await signupOf(tam)).status, 'in', 'recorded as the button they pressed');
     await cardEdited(/Tam · mage/, from);
     // Joining with a class, from a panel, as "maybe".
@@ -1715,7 +1796,7 @@ try {
         const claimed = await via(user, claimSelect.custom_id, { values: [names[who].person.id], nick });
         assert.equal(claimed.body.type, 7, `${press}: back on the panel`);
         assert.match(claimed.body.data.content, new RegExp(`Linked as \\*\\*${who}\\*\\*`));
-        assert.equal(buttonsOf(claimed.body.data).filter((b) => b.custom_id).every((b) => b.custom_id.startsWith('b:')), true, `${press}: the panel’s own buttons`);
+        assert.equal(buttonsOf(claimed.body.data).filter((b) => b.custom_id && b.custom_id !== 'raider').every((b) => b.custom_id.startsWith('b:')), true, `${press}: the panel’s own buttons`);
         const mine = await signupOf(names[who]);
         if (intent === 'none') {
           assert.equal(mine, undefined, `${press}: nothing recorded for ${who}`);
@@ -1729,7 +1810,7 @@ try {
       // The same buttons on a card are what they were: the claim says "in", and no panel mark.
       const cardSpec = await via(NEO2, buttonsOf(post.body).find((b) => b.label === 'role / spec').custom_id, { nick: 'Zan' });
       assert.equal(cardSpec.body.type, 4, 'a card’s ask is a new private message');
-      assert.ok(buttonsOf(cardSpec.body.data).filter((c) => c.type === 3).every((c) => /^[cj]:/.test(c.custom_id) && c.custom_id.endsWith(':in')), 'whose ids say in, as they always did');
+      assert.deepEqual(buttonsOf(cardSpec.body.data).map(c => c.custom_id), ['raider'], 'profile access cannot RSVP');
     
       // The links above marked the night: let the alarm draw the card again before the next part counts edits.
       await cardEdited(/Yeo/, from);
@@ -1819,7 +1900,7 @@ try {
       res = await via(PIA, panelId(press));
       assert.equal(res.body.type, 7, `${press} after the night was called off: updates the panel`);
       assert.match(words(res.body), /Called off: Panel night/, `${press}: the called-off view`);
-      assert.deepEqual(buttonsOf(res.body.data).map((b) => b.label), ['open muster'], `${press}: only the way to muster`);
+      assert.deepEqual(buttonsOf(res.body.data).map((b) => b.label), ['Raider menu'], `${press}: only the way to muster`);
       assert.equal(await version(), calledOffVersion, `${press}: nothing recorded`);
     }
     assert.equal((await submit(PIA, panelId('note'), 'late news')).body.type, 7);
@@ -1833,7 +1914,7 @@ try {
       res = await via(PIA, panelId(press));
       assert.equal(res.body.type, 7, `${press} after the night was taken off the schedule`);
       assert.match(words(res.body), /This night isn’t coming up any more/);
-      assert.deepEqual(buttonsOf(res.body.data).map((b) => b.label), ['open muster']);
+      assert.deepEqual(buttonsOf(res.body.data).map((b) => b.label), ['Raider menu']);
     }
     assert.equal((await submit(PIA, panelId('note'), 'late news')).body.type, 7);
     assert.deepEqual(await signupOf(pia), answerBefore, 'still nothing recorded');
@@ -1996,8 +2077,8 @@ try {
       assert.equal(edit.body.content, '', `${name}: its ping text is cleared`);
       assert.deepEqual(edit.body.allowed_mentions, { parse: [] });
       const buttons = buttonsOf(edit.body);
-      assert.deepEqual(buttons.map((b) => b.label), ['open muster'], `${name}: only the muster link is left`);
-      assert.ok(buttons.every((b) => !b.custom_id), `${name}: no sign-up buttons`);
+      assert.deepEqual(buttons.map((b) => b.label), ['Raider menu'], `${name}: only the Raider menu is left`);
+      assert.ok(buttons.every((b) => b.custom_id === 'raider'), `${name}: no sign-up buttons`);
       assert.ok(!embedText(edit).includes('\\n'), `${name}: one line`);
     }
     await until('the pin', () => pinsOf(lamp.channel, mark).length >= 1);
@@ -2070,7 +2151,7 @@ try {
     const stale = await press(WES, buttonOf(cards['Barrow Deeps'], 'in'));
     assert.equal(stale.body.type, 7);
     assert.match(JSON.stringify(stale.body.data.embeds), /signing up has moved/, 'the old card answers with the pointer');
-    assert.ok(buttonsOf(stale.body.data).every((b) => !b.custom_id), 'not with its buttons');
+    assert.ok(buttonsOf(stale.body.data).every((b) => b.custom_id === 'raider'), 'not with its buttons');
     await waitFor('the board with Wes counted for Barrow Deeps', (m) => m.method === 'PATCH' && m.path === `channels/${lamp.channel}/messages/${boardId}` && /Barrow Deeps\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
     assert.equal((await answerOf(lamp, evUp2, up2Night, wes)).status, 'in', 'and the answer is kept');
 
@@ -2085,7 +2166,7 @@ try {
     assert.equal(cardPosts(lamp.channel, 'Soon night', mark).length, 0, 'a new night in a channel with a board gets no card');
     const reminder = await waitFor('the reminder for Soon night', (m) => m.method === 'POST' && m.path === `channels/dm-${WES}/messages` && /starts <t:\d+:R>/.test(m.body?.content ?? ''), mark);
     assert.deepEqual(reminder.body.allowed_mentions, { parse: [] }, 'the reminder is a private message to Wes');
-    await until('the nudges for Soon night', () => dmsAfter(mark).filter((m) => m.body.content.includes(`night=${soonNight}`)).length >= 2);
+    await until('the nudges for Soon night', () => dmsAfter(mark).filter((m) => m.body.content.includes('Soon night') && m.body.content.includes('Coming?') && m.body.content.includes('/raider')).length >= 2);
     await wait(2500);
     assert.equal(dmReminders(mark).length, 1, 'one reminder');
     assert.equal(reminders(lamp.channel, mark).length, 0, 'and nothing in the channel naming anyone');
@@ -2547,7 +2628,7 @@ try {
     for (const u of crowdUsers) assert.equal(delivered(u, dMark, (m) => /Coming\?/.test(m.body.content) && m.body.content.includes('Nudge night')).length, 1, 'each is nudged once');
     // The nudge points at the schedule and the page, not a raid post.
     const nudgeSample = delivered(crowdUsers[5], dMark, (m) => /Coming\?/.test(m.body.content))[0];
-    assert.match(nudgeSample.body.content, new RegExp(`^\\*\\*Nudge night · [^*]+\\*\\* is <t:\\d+:R>\\. Coming\\? Answer on the \\[schedule\\]\\(https://discord\\.com/channels/${GUILD}/${chan(21)}/${crowdBoard.id}\\) or on muster: http://[^ ]+\\?raid=${evM}&night=${mNight}$`));
+    assert.match(nudgeSample.body.content, new RegExp(`^\\*\\*Nudge night · [^*]+\\*\\* is <t:\\d+:R>\\. Coming\\? Answer on the \\[schedule\\]\\(https://discord\\.com/channels/${GUILD}/${chan(21)}/${crowdBoard.id}\\) or use /raider[.]$`));
     assert.doesNotMatch(nudgeSample.body.content, /raid post/);
 
     // (e) A reminder to 45, one of whom takes no messages (50007) and one who is rate limited (429).
