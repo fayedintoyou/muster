@@ -6,7 +6,11 @@
   or what a weekly key's number means: saved answers would point at the wrong times.
 - The Worker's rules are the real ones (`src/core/validate.ts`, enforced in `worker/poll-object.ts`);
   the page only explains them early. In the Durable Object, keep reads and writes of one change free of
-  any `await` between them, as now, so two people saving at once can't lose answers.
+  any `await` between them, as now, so two people saving at once can't lose answers. The alarm talks
+  to Discord only through `Calls` (`worker/discord-api.ts`): each call is counted on the run's meter and
+  takes the guard (`live`, `here`) to check once Discord has answered, so nothing after it can write
+  past a connection that changed. A message must carry `allowed_mentions`, and `discord-calls.test.ts`
+  fails on a raw call.
 - Renaming or replacing the Durable Object class needs a new entry in `migrations` in `wrangler.jsonc`.
   After changing bindings, run `npm run types`.
 - Before pushing: `npm test`, `npm run typecheck`, and `npm run test:e2e`. For any change to how a page
