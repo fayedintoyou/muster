@@ -61,7 +61,9 @@ describe('Private raider controls', () => {
     expect(guide.replace.content!.length).toBeLessThanOrEqual(2000);
     expect(JSON.stringify(guide.replace.components)).not.toContain('r:join');
     expect(JSON.stringify(guide.replace.components)).toContain('r:claim');
-    expect(raider(state, me, [], 'help')).toMatchObject({ replace: { content: expect.stringContaining('linked as **Sage**') } });
+    expect(raider(state, me, [], 'help')).toMatchObject({
+      replace: { content: expect.stringContaining('linked as **Sage**') },
+    });
   });
   it('keeps the original weekly night through midnight and leaves other days alone', () => {
     const marks = { 'w3/1200': 1, 'w2/1410': 2, 'w2/1440': 2, 'w2/1470': 2 };
@@ -101,5 +103,39 @@ describe('Private raider controls', () => {
     const people = [{ ...me, marks: { 'w2/1200': 2 as const, 'w2/1230': 1 as const } }];
     const result = raider({ ...state, people }, me, [], 'best', '', { length: '60' });
     expect(result).toMatchObject({ replace: { content: expect.stringContaining('Sage · if needed') } });
+  });
+});
+
+describe('Discord availability picker', () => {
+  const full = { ...state, poll: { ...state.poll, start: 0, end: 0, slot: 15 as const } };
+  it('offers every quarter hour and keeps the shortcuts in the fifth row', () => {
+    const picker = raider(full, me, [], 'pick:w2:2');
+    if (!('replace' in picker)) throw Error('expected picker');
+    const rows = picker.replace.components as { components: { custom_id: string; options?: { value: string }[] }[] }[];
+    expect(rows).toHaveLength(5);
+    const options = rows.flatMap((row) => row.components[0].options ?? []);
+    expect(options.map((o) => Number(o.value))).toEqual(Array.from({ length: 96 }, (_, i) => i * 15));
+    expect(new Set(rows.map((row) => row.components[0].custom_id)).size).toBe(5);
+    expect(raider(full, me, [], 'from:w2:2:72', '1425')).toMatchObject({
+      replace: { content: expect.stringContaining('11:45pm') },
+    });
+    expect(raider(full, me, [], 'until:w2:2:1425:0', '1440')).toMatchObject({ save: { marks: { 'w2/1425': 2 } } });
+  });
+  it('keeps equal times from silently filling a day and confirms whole-day changes', () => {
+    expect(raider(full, me, [], 'range:w2:2', '', { from: '00:00', to: 'midnight' })).not.toHaveProperty('save');
+    expect(raider(full, me, [], 'whole:w2:2')).not.toHaveProperty('save');
+    const result = raider(full, me, [], 'apply:w2:2:0:1440');
+    if (!('save' in result)) throw Error('expected whole day');
+    expect(Object.keys(result.save.marks as object)).toHaveLength(97);
+    expect(raider(state, me, [], 'apply:w2:2:0:1440')).not.toHaveProperty('save');
+  });
+  it('accepts familiar times, validates them and keeps after-midnight slots on their original night', () => {
+    const set = (from: string, to: string) => raider(state, me, [], 'range:w2:1', '', { from, to });
+    expect(set('11:30 PM', '12:30am')).toEqual(set('23:30', '00:30'));
+    expect(set('11:30 PM', 'midnight')).toMatchObject({ save: { marks: { 'w2/1410': 1 } } });
+    expect(set('25pm', '1am')).not.toHaveProperty('save');
+    expect(raider(full, me, [], 'range:w2:2', '', { from: 'noon', to: '1pm' })).toMatchObject({
+      save: { marks: { 'w2/720': 2 } },
+    });
   });
 });

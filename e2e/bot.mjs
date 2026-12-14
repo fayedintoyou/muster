@@ -513,7 +513,14 @@ try {
   assert.equal((await press(rookie, 'r:away')).body.data.flags, 64);
   const range = `r:range:${tomorrow}:`;
   assert.equal((await press(rookie, range + '2')).body.type, 9);
-  await submit(range + '2', { from: '20:00', to: '21:00' });
+  const dayView = (await press(rookie, 'r:day', { values: [tomorrow] })).body.data;
+  const openPicker = buttonsOf(dayView).find(b => b.label === 'Available').custom_id;
+  const starts = (await press(rookie, openPicker)).body.data;
+  const chooseTime = (view, minute) => buttonsOf(view).find(b => b.options?.some(o => o.value === minute)).custom_id;
+  const ends = (await press(rookie, chooseTime(starts, '1200'), { values: ['1200'] })).body.data;
+  assert.deepEqual((await character()).marks, {});
+  const savedHours = (await press(rookie, chooseTime(ends, '1260'), { values: ['1260'] })).body.data;
+  assert.match(savedHours.content, /8pm – 9pm · Available/);
   await submit(range + '1', { from: '20:15', to: '20:30' });
   await submit(range + '0', { from: '20:30', to: '21:00' });
   assert.deepEqual((await character()).marks, { [tomorrow + '/1200']: 2, [tomorrow + '/1215']: 1 });
