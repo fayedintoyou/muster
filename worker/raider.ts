@@ -1,3 +1,4 @@
+import { formatMinute } from '../src/core/format';
 import { bestWindows } from '../src/core/best';
 import { buildGrid } from '../src/core/grid';
 import { slotKey, slotMinutes } from '../src/core/slots';
@@ -26,7 +27,40 @@ const home = button('Raider menu', 'home');
 const stamp = (ms: number) => `<t:${Math.floor(ms / 1000)}:f>`;
 const dayName = (day: string) =>
   ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(day.match(/^w(\d)$/)?.[1])] ?? day;
-const clock = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+const clock = (minute: number) => (minute % 1440 === 0 ? 'midnight' : formatMinute(minute, true));
+const timeLabel = (minute: number) => clock(minute) + (minute >= 1440 ? ' next day' : '');
+const spanLabel = (from: number, to: number) =>
+  from === 0 && to === 1440 ? 'All day' : `${timeLabel(from)} – ${timeLabel(to)}`;
+
+function readTime(text = ''): number | undefined {
+  const input = text.trim().toLowerCase();
+  if (input === 'midnight') return 0;
+  if (input === 'noon') return 720;
+  const match = /^(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?$/.exec(input);
+  if (!match) return;
+  const hour = Number(match[1]);
+  const period = match[3];
+  if (period ? hour < 1 || hour > 12 : hour > 23 || !match[2]) return;
+  return (period ? (hour % 12) + (period === 'pm' ? 12 : 0) : hour) * 60 + Number(match[2] ?? 0);
+}
+
+// A day has at most 96 quarter hours. Keep every choice visible in at most four selects,
+// leaving the fifth Discord row for shortcuts. Values are poll-local minutes, including after midnight.
+function timeMenus(id: string, prompt: string, times: number[]) {
+  const rows = [];
+  for (let i = 0; i < times.length; i += 24) {
+    const group = times.slice(i, i + 24);
+    const range = group.length === 1 ? timeLabel(group[0]) : spanLabel(group[0], group[group.length - 1]);
+    rows.push(
+      menu(
+        `${id}:${i}`,
+        `${prompt} · ${range}`,
+        group.map((m) => ({ label: timeLabel(m), value: String(m) })),
+      ),
+    );
+  }
+  return rows;
+}
 const field = (custom_id: string, label: string, max_length: number, value = '', required = true, placeholder = '') =>
   row({ type: 4, style: 1, custom_id, label, max_length, value, required, ...(placeholder ? { placeholder } : {}) });
 const form = (id: string, title: string, ...components: object[]): Action => ({
@@ -127,7 +161,12 @@ export function raider(
       ].join('\n\n'),
       [
         me
-          ? row(button('My raids', 'mine', 1), button('Characters', 'profile'), button('Availability', 'days'), button('Absences', 'away'))
+          ? row(
+              button('My raids', 'mine', 1),
+              button('Characters', 'profile'),
+              button('Availability', 'days'),
+              button('Absences', 'away'),
+            )
           : row(...(poll.closed ? [] : [button('Join', 'join', 1)]), button('Claim my character', 'claim')),
         row(button('Browse raids', 'raids'), button('Teams', 'teams'), home),
       ],
@@ -237,31 +276,95 @@ export function raider(
       ],
     );
   }
-  if (op === 'day' || op === 'group' || op === 'range') {
-    const day = op === 'range' ? arg : value || arg;
+  if (['day', 'group', 'pick', 'from', 'until', 'range', 'whole', 'apply'].includes(op)) {
+    const day = arg || value;
     if (!poll.days.includes(day)) return start();
     const minutes = slotMinutes(poll);
     const end = minutes[minutes.length - 1] + poll.slot;
-    const title = `${dayName(day)} · ${poll.tz} · ${clock(poll.start)}–${clock(end)}${end >= 1440 ? ' (+1 day)' : ''}`;
-    if (op === 'range' && me) {
-      if (!fields)
-        return form(
-          action,
-          `${dayName(day)} · ${poll.tz}`.slice(0, 45),
-          field('from', 'From · 24-hour time', 5, clock(poll.start)),
-          field('to', 'Until · 24-hour time', 5, clock(end)),
-        );
-      const from = minutes.findIndex((n) => clock(n) === fields.from);
-      const to = minutes.findIndex((n, i) => i >= from && clock(n + poll.slot) === fields.to);
-      if (from < 0 || to < from)
-        return privateView(`Choose a range within ${title}, in ${poll.slot}-minute steps.`, [
-          row(button('Try again', action), home),
+    const zone = poll.tz.replace(/^America\//, '').replaceAll('_', ' ');
+    const title = `${dayName(day)} · ${zone} time${poll.start === 0 && end === 1440 ? '' : ' · ' + spanLabel(poll.start, end)}`;
+    if (me && op !== 'day' && op !== 'group') {
+      const status = page === '2' ? 'Available' : page === '1' ? 'If needed' : 'Clear';
+      if (!['0', '1', '2'].includes(page)) return start();
+      const key = `${day}:${page}`;
+      const back = button('Back to ' + dayName(day), 'day:' + day);
+      const retry = button('Pick times', 'pick:' + key);
+      const type = button('Type times', 'range:' + key);
+      const all = poll.start === 0 && end === 1440 ? 'All day' : 'Whole window';
+      const heading = `**${dayName(day)} · ${status}** · ${zone} time`;
+      if (op === 'pick') {
+        return privateView(`${heading}\n**1 of 2** · Choose a start time. You can also type both times.`, [
+          ...timeMenus('from:' + key, 'Start', minutes),
+          row(button(all, 'whole:' + key), type, back),
         ]);
+      }
+      if (op === 'from') {
+        const first = Number(value);
+        if (!value || !minutes.includes(first))
+          return privateView('That start time is no longer available.', [row(retry, back)]);
+        const ends = minutes.filter((m) => m >= first).map((m) => m + poll.slot);
+        return privateView(`${heading}\n**2 of 2** · Starting at **${timeLabel(first)}**. Choose an end time to save.`, [
+          ...timeMenus(`until:${key}:${first}`, 'End', ends),
+          row(button('Change start', 'pick:' + key), type, back),
+        ]);
+      }
+      if (op === 'whole') {
+        return privateView(
+          `**${title}**\n${status === 'Clear' ? 'Clear all saved times' : 'Replace all saved times with **' + status + '**'} for this window?`,
+          [row(button('Confirm', `apply:${key}:${poll.start}:${end}`, page === '0' ? 4 : 3), back)],
+        );
+      }
+      let first: number | undefined;
+      let last: number | undefined;
+      const parts = action.split(':');
+      if (op === 'range') {
+        if (!fields) {
+          const example = poll.start === 0 && end === 1440 ? 19 * 60 : poll.start;
+          const finish = Math.min(example + 4 * 60, end);
+          return form(
+            action,
+            `${dayName(day)} · ${status} · ${zone}`.slice(0, 45),
+            field('from', 'Start time', 16, '', true, `${clock(example)} or ${formatMinute(example, false)}`),
+            field('to', 'End time', 16, '', true, `${clock(finish)} or ${formatMinute(finish, false)}`),
+          );
+        }
+        const from = readTime(fields.from);
+        const to = readTime(fields.to);
+        if (from === undefined || to === undefined)
+          return privateView('Use a time like **7pm**, **7:30 pm**, **19:00**, **noon** or **midnight**.', [
+            row(type, retry, back),
+          ]);
+        if (from === to)
+          return privateView(`Start and end are the same. Choose different times or select **${all}**.`, [
+            row(button(all, 'whole:' + key), type, retry, back),
+          ]);
+        first = minutes.find((m) => m % 1440 === from);
+        last = minutes.map((m) => m + poll.slot).find((m) => m % 1440 === to);
+      } else if (op === 'until' && value) {
+        first = Number(parts[3]);
+        last = Number(value);
+      } else if (op === 'apply' && Number(parts[3]) === poll.start && Number(parts[4]) === end) {
+        first = poll.start;
+        last = end;
+      }
+      if (
+        first === undefined ||
+        last === undefined ||
+        !minutes.includes(first) ||
+        !minutes.includes(last - poll.slot) ||
+        last <= first
+      ) {
+        const hint =
+          first !== undefined && last !== undefined && last < first && end === 1440
+            ? 'For an overnight range, end at midnight and enter the remaining hours on the next day.'
+            : `Choose a start and a later end in ${poll.slot}-minute steps.`;
+        return privateView(`**${title}**\n${hint}`, [row(retry, type, back)]);
+      }
       const marks = { ...me.marks };
-      for (const minute of minutes.slice(from, to + 1)) {
+      for (let minute = first; minute < last; minute += poll.slot) {
         const k = slotKey(day, minute);
-        if (page === '2' || page === '1') marks[k] = Number(page) as 1 | 2;
-        else delete marks[k];
+        if (page === '0') delete marks[k];
+        else marks[k] = page === '2' ? 2 : 1;
       }
       return { save: { marks }, next: 'day:' + day };
     }
@@ -269,7 +372,7 @@ export function raider(
       const lines = minutes.flatMap((m) => {
         const key = slotKey(day, m);
         return [
-          `**${clock(m)}**`,
+          `**${timeLabel(m)}**`,
           ...[2, 1].flatMap((mark) => {
             const names = people.filter((p) => p.marks[key] === mark).map((p) => plain(p.name));
             return names.length
@@ -289,21 +392,20 @@ export function raider(
       minutes.forEach((m, i) => {
         const mark = me.marks[slotKey(day, m)];
         if (i + 1 === minutes.length || mark !== me.marks[slotKey(day, minutes[i + 1])]) {
-          if (mark)
-            lines.push(`${clock(minutes[first])}–${clock(m + poll.slot)} · ${mark === 2 ? 'Available' : 'If needed'}`);
+          if (mark) lines.push(`${spanLabel(minutes[first], m + poll.slot)} · ${mark === 2 ? 'Available' : 'If needed'}`);
           first = i + 1;
         }
       });
       return pages(
-        intro + title + ' · ' + poll.slot + ' min steps',
-        lines.length ? lines : ['No times marked. Choose a range below.'],
+        intro + title,
+        lines.length ? lines : ['When can you play? Choose **Available** or **If needed**, then pick your hours.'],
         'day:' + day,
         +page,
         [
           row(
-            button('Available', 'range:' + day + ':2', 3),
-            button('If needed', 'range:' + day + ':1'),
-            button('Clear range', 'range:' + day + ':0'),
+            button('Available', 'pick:' + day + ':2', 3),
+            button('If needed', 'pick:' + day + ':1'),
+            button('Clear range', 'pick:' + day + ':0'),
             button('Other nights', 'days'),
           ),
         ],
