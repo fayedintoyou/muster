@@ -454,6 +454,9 @@ try {
     type: 2, guild_id: GUILD, channel_id: CHANNEL, member: { user: { id: ANA } }, data: { name: 'raider-menu' },
   });
   assert.deepEqual(buttonsOf(posted.body.data).map(b => b.custom_id), ['raider', 'raider-help']);
+  assert.ok(posted.body.data.content.includes(
+    'Everything you need works directly in Discord. No external website, downloads or separate account required.',
+  ));
   assert.doesNotMatch(JSON.stringify(posted.body.data), /Ana|https?:/);
   const rookie = '100000000000000078';
   const submit = async (custom_id, fields) =>

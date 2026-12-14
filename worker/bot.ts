@@ -123,7 +123,11 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
       return json({
         type: REPLY,
         data: {
-          content: '**Raid signups** · Join, set your hours or answer a raid right here in Discord. The menu opens privately.',
+          content: [
+            '**Raid signups**',
+            'Everything you need works directly in Discord. No external website, downloads or separate account required.',
+            'New here? Choose **Getting started**. Both buttons open privately.',
+          ].join('\n\n'),
           components: [{ type: 1, components: [
             { type: 2, style: 1, label: 'Raider menu', custom_id: 'raider' },
             { type: 2, style: 2, label: 'Getting started', custom_id: 'raider-help' },
