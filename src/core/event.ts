@@ -214,28 +214,19 @@ const ZONE_ABBR: Record<string, string> = {
 };
 
 /**
- * A date and a time as people type them in Discord ("sat", "tomorrow", "Dec 12", "12/12", "2026-12-12";
- * "8pm", "8:30 pm", "20:00", or with a zone like "9pm ET"), defaulting to `zone` (server time).
+ * A day as people type it in Discord ("sat", "tomorrow", "Dec 12", "12/12", "2026-12-12"), counted in `zone`.
+ * A month and day with no year is the next one: this year's, or next year's once it's passed, except that
+ * one no more than `grace` days gone stays this year (an absence that began yesterday is still this year's).
+ * `weekday` says a weekday name was used, which a caller with a time of day may roll to next week.
  */
-export function parseWhen(dateText: string, timeText: string, zone: string, now = Date.now()): Result<number> {
-  const rawTime = timeText.trim().toLowerCase();
-  const tm = rawTime.match(/^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?(?:\s*(et|est|edt|ct|cst|cdt|mt|mst|mdt|pt|pst|pdt|utc|gmt|st|server))?$/);
-  if (!tm) return fail(`muster can’t read “${timeText.trim()}” as a time. Try “8pm”, “20:00” or “9pm ET”.`);
-  const useZone = tm[4] && tm[4] !== 'st' && tm[4] !== 'server' ? ZONE_ABBR[tm[4]] : zone;
-  let hour = Number(tm[1]);
-  const minute = Number(tm[2] ?? 0);
-  const half = tm[3]?.[0];
-  if (minute > 59 || (half ? hour < 1 || hour > 12 : hour > 23)) return fail(`“${timeText.trim()}” isn’t a time of day.`);
-  if (half === 'p' && hour < 12) hour += 12;
-  if (half === 'a' && hour === 12) hour = 0;
-
-  const d = dateText.trim().toLowerCase().replace(/[,.]/g, ' ').replace(/\s+/g, ' ');
-  const t0 = today(useZone, now);
-  // A date with no year is the next one: this year's, or next year's once it's passed.
+export function parseDay(text: string, zone: string, now = Date.now(), grace = 0): Result<{ date: YMD; weekday: boolean }> {
+  const d = text.trim().toLowerCase().replace(/[,.]/g, ' ').replace(/\s+/g, ' ');
+  const t0 = today(zone, now);
+  const cutoff = addDays(t0, -grace);
   const ahead = (m: number, day: number, y?: number): YMD | null => {
     const year = y ?? t0.y;
     const date = parseDate(`${year}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
-    if (!date || y !== undefined || compareDates(date, t0) >= 0) return date;
+    if (!date || y !== undefined || compareDates(date, cutoff) >= 0) return date;
     return parseDate(`${year + 1}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
   };
   let date: YMD | null = null;
@@ -255,7 +246,30 @@ export function parseWhen(dateText: string, timeText: string, zone: string, now 
   } else if ((m = d.match(/^(\d{1,2})(?:st|nd|rd|th)? ([a-z]+)(?: (\d{4}))?$/)) && nameIn(MONTHS, m[2]) >= 0) {
     date = ahead(nameIn(MONTHS, m[2]) + 1, Number(m[1]), m[3] ? Number(m[3]) : undefined);
   }
-  if (!date) return fail(`muster can’t read “${dateText.trim()}” as a date. Try “sat”, “Dec 12” or “2026-12-12”.`);
+  if (!date) return fail(`muster can’t read “${text.trim()}” as a date. Try “sat”, “Dec 12” or “2026-12-12”.`);
+  return { ok: true, value: { date, weekday } };
+}
+
+/**
+ * A date and a time as people type them in Discord ("sat", "tomorrow", "Dec 12", "12/12", "2026-12-12";
+ * "8pm", "8:30 pm", "20:00", or with a zone like "9pm ET"), defaulting to `zone` (server time).
+ */
+export function parseWhen(dateText: string, timeText: string, zone: string, now = Date.now()): Result<number> {
+  const rawTime = timeText.trim().toLowerCase();
+  const tm = rawTime.match(/^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?(?:\s*(et|est|edt|ct|cst|cdt|mt|mst|mdt|pt|pst|pdt|utc|gmt|st|server))?$/);
+  if (!tm) return fail(`muster can’t read “${timeText.trim()}” as a time. Try “8pm”, “20:00” or “9pm ET”.`);
+  const useZone = tm[4] && tm[4] !== 'st' && tm[4] !== 'server' ? ZONE_ABBR[tm[4]] : zone;
+  let hour = Number(tm[1]);
+  const minute = Number(tm[2] ?? 0);
+  const half = tm[3]?.[0];
+  if (minute > 59 || (half ? hour < 1 || hour > 12 : hour > 23)) return fail(`“${timeText.trim()}” isn’t a time of day.`);
+  if (half === 'p' && hour < 12) hour += 12;
+  if (half === 'a' && hour === 12) hour = 0;
+
+  const day = parseDay(dateText, useZone, now);
+  if (!day.ok) return day;
+  let { date } = day.value;
+  const { weekday } = day.value;
 
   // "sat 2pm" said on a Saturday afternoon means next Saturday.
   if (weekday && zonedInstant(date, hour * 60 + minute, useZone) < now) date = addDays(date, 7);

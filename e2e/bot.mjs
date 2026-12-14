@@ -818,6 +818,38 @@ try {
   const pugOff = await waitFor('the event’s called-off notice', (m) => m.method === 'POST' && /Pug night.*is called off/.test(m.body?.content ?? ''), mark);
   assert.deepEqual(pugOff.body.allowed_mentions, { users: [CY] });
 
+  // /away: a linked person adds dates and takes them off by button; nobody else's press changes them.
+  const away = (user, options) =>
+    interact({
+      type: 2,
+      guild_id: GUILD,
+      channel_id: CHANNEL,
+      member: { user: { id: user } },
+      data: { name: 'away', options: Object.entries(options).map(([name, value]) => ({ name, value })) },
+    });
+  const absencesOf = async () => (await api('GET', `/api/polls/${pollId}/absences`, undefined, adminHeaders)).absences[bo.person.id] ?? [];
+  const weekdayOfDate = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  const awayLast = local(now + 8 * 86_400_000).date;
+  // "last" is read from "first": tomorrow's weekday name, said with a first night the day after, is six days on.
+  const away1 = await away(BO, { first: days[2], last: weekdayOfDate(days[1]), note: 'family' });
+  assert.equal(away1.body.data.flags, 64, 'only Bo sees the reply');
+  assert.deepEqual(away1.body.data.allowed_mentions, { parse: [] });
+  assert.match(away1.body.data.content, /Saved\./);
+  assert.deepEqual(await absencesOf(), [{ from: days[2], to: awayLast, note: 'family' }], 'the dates are saved, with the weekday read from the first night');
+  const awayButton = buttonsOf(away1.body.data)[0];
+  assert.match(awayButton.label, /^remove /);
+  assert.ok(awayButton.custom_id.length <= 100);
+  // Someone else's press removes nothing of Bo's.
+  assert.equal((await press(CY, awayButton.custom_id)).body.type, 7);
+  assert.equal((await absencesOf()).length, 1, 'Cy pressing Bo’s button leaves it');
+  const removed = await press(BO, awayButton.custom_id);
+  assert.equal(removed.body.type, 7, 'Bo’s own press updates the message');
+  assert.deepEqual(removed.body.data.components, []);
+  assert.deepEqual(await absencesOf(), [], 'and takes it off');
+  const peopleBefore = (await api('GET', `/api/polls/${pollId}`)).people.length;
+  assert.match((await away('100000000000000077', { first: days[2] })).body.data.content, new RegExp(`/e/${pollId}`), 'someone not on the hub gets the way in');
+  assert.equal((await api('GET', `/api/polls/${pollId}`)).people.length, peopleBefore, 'and is not added');
+
   // ---- An event for two teams pings each the way that team is set, and says itself who can sign up ----
   lap('An event for two teams pings each the way that team is set, and says itself who can sign up');
   const bothAt = new Date(now + 2 * 86_400_000);

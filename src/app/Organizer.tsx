@@ -1,8 +1,13 @@
 import { moveChoice } from './moveChoice';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
+import { type Absence, currentAbsences } from '../core/absence';
+import { awayNights } from '../core/awayNights';
+import { raidsOf } from '../core/event';
+import { addDays, dateKey, today } from '../core/time';
 import { LIMITS } from '../core/validate';
-import { plural } from '../core/format';
+import { absenceRange, formatDay, plural } from '../core/format';
+import { AbsenceEditor, AbsencesContext } from './Absences';
 import { api } from './api';
 import { navigate } from './App';
 import { ClassName, ClassPicker } from './ClassPicker';
@@ -27,6 +32,7 @@ export function Organizer({
   onState,
   onPerson,
   onRemove,
+  onAbsences,
 }: {
   state: PollState;
   admin: string;
@@ -36,8 +42,13 @@ export function Organizer({
   onState: (s: PollState) => void;
   onPerson: (person: Person) => void;
   onRemove: (id: string) => Promise<void>;
+  onAbsences: (personId: string, list: Absence[]) => void;
 }) {
   const { poll, people } = state;
+  const absences = useContext(AbsencesContext);
+  const now = today(poll.tz);
+  const current = Object.fromEntries(people.map((p) => [p.id, currentAbsences(absences[p.id], now)] as const));
+  const [awayWindow, setAwayWindow] = useState<'soon' | 'all'>('soon');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -101,6 +112,7 @@ export function Organizer({
       <nav className="org-jump" aria-label="Organizer sections">
         <a href="#org-answers">availability</a>
         <a href="#org-people">people ({people.length})</a>
+        {Object.values(current).some((l) => l.length > 0) && <a href="#org-away">away</a>}
         {maker && <a href="#org-officers">officers</a>}
         <a href="#org-discord">discord</a>
         <a href="#org-share">sharing</a>
@@ -277,11 +289,25 @@ export function Organizer({
                 onState={onState}
                 onRemove={onRemove}
                 onStatus={setStatus}
+                absences={current[p.id] ?? []}
+                onAbsences={(list) => onAbsences(p.id, list)}
               />
             ))}
           </ul>
         )}
       </section>
+
+      <AwayList
+        state={state}
+        current={current}
+        window={awayWindow}
+        onWindow={setAwayWindow}
+        onOpen={(id) => {
+          setSearch('');
+          setFilter('all');
+          window.requestAnimationFrame(() => document.getElementById(`org-person-${id}`)?.scrollIntoView({ block: 'center' }));
+        }}
+      />
 
       {maker && <Officers state={state} admin={admin} onState={onState} onStatus={setStatus} />}
 
@@ -339,6 +365,8 @@ function OrgPerson({
   onState,
   onRemove,
   onStatus,
+  absences,
+  onAbsences,
 }: {
   poll: Poll;
   admin: string;
@@ -349,9 +377,12 @@ function OrgPerson({
   onState: (s: PollState) => void;
   onRemove: (id: string) => Promise<void>;
   onStatus: (message: string) => void;
+  absences: Absence[];
+  onAbsences: (list: Absence[]) => void;
 }) {
   const pollId = poll.id;
-  const [doing, setDoing] = useState<'change' | 'unlock' | 'remove' | null>(null);
+  const [doing, setDoing] = useState<'change' | 'unlock' | 'remove' | 'away' | null>(null);
+  const awayButtonRef = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -360,16 +391,17 @@ function OrgPerson({
   // Your own lock you change under your times; unlocking yourself here would sign you out.
   const locked = (p.hasPassword || p.discord) && !isMe;
 
-  const closeAction = (focusTarget: 'edit' | 'unlock' | 'remove') => {
+  const closeAction = (focusTarget: 'edit' | 'unlock' | 'remove' | 'away') => {
     setDoing(null);
     window.requestAnimationFrame(() => {
       if (focusTarget === 'unlock' && unlockButtonRef.current) unlockButtonRef.current.focus();
+      else if (focusTarget === 'away' && awayButtonRef.current) awayButtonRef.current.focus();
       else if (focusTarget === 'remove' && removeButtonRef.current) removeButtonRef.current.focus();
       else editButtonRef.current?.focus();
     });
   };
 
-  const run = async (work: () => Promise<void>, afterFocus?: 'edit' | 'unlock' | 'remove') => {
+  const run = async (work: () => Promise<void>, afterFocus?: 'edit' | 'unlock' | 'remove' | 'away') => {
     setBusy(true);
     setError('');
     try {
@@ -384,10 +416,11 @@ function OrgPerson({
   };
 
   return (
-    <li>
+    <li id={`org-person-${p.id}`}>
       <span className="org-name">
         {p.name}
         {isMe && <span className="muted"> (you)</span>}
+        {absences.length > 0 && <span className="muted"> · away {absences.map(absenceRange).join(', ')}</span>}
       </span>
       <span className="person-meta org-meta">
         <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
@@ -410,6 +443,20 @@ function OrgPerson({
             closeAction('edit');
           }}
         />
+      ) : doing === 'away' ? (
+        <div className="org-away-edit">
+          <AbsenceEditor
+            poll={poll}
+            personId={p.id}
+            auth={{ admin }}
+            absences={absences}
+            onSaved={onAbsences}
+            intro={`${p.name} sees these too.`}
+          />
+          <button type="button" className="text-button" onClick={() => closeAction('away')}>
+            done
+          </button>
+        </div>
       ) : doing === 'unlock' ? (
         <p className="org-do">
           Take off {p.name}’s {p.hasPassword && p.discord ? 'password and Discord link' : p.hasPassword ? 'password' : 'Discord link'}{' '}
@@ -464,6 +511,15 @@ function OrgPerson({
           >
             edit
           </button>
+          <button
+            ref={awayButtonRef}
+            type="button"
+            className="text-button"
+            onClick={() => setDoing('away')}
+            aria-label={`dates away for ${p.name}`}
+          >
+            dates away
+          </button>
           {locked && (
             <button
               ref={unlockButtonRef}
@@ -492,6 +548,80 @@ function OrgPerson({
         </p>
       )}
     </li>
+  );
+}
+
+/** Everyone with an absence not yet over, soonest first, with the raid nights it takes them out of. */
+function AwayList({
+  state,
+  current,
+  window: view,
+  onWindow,
+  onOpen,
+}: {
+  state: PollState;
+  current: Record<string, Absence[]>;
+  window: 'soon' | 'all';
+  onWindow: (w: 'soon' | 'all') => void;
+  onOpen: (personId: string) => void;
+}) {
+  const { poll, people } = state;
+  const rows = people
+    .flatMap((p) => (current[p.id] ?? []).map((a) => ({ person: p, a })))
+    .sort((x, y) => (x.a.from < y.a.from ? -1 : x.a.from > y.a.from ? 1 : x.person.name.localeCompare(y.person.name)));
+  if (rows.length === 0) return null;
+  const soon = dateKey(addDays(today(poll.tz), 14));
+  const far = rows.some((r) => r.a.from > soon);
+  const shown = far && view === 'soon' ? rows.filter((r) => r.a.from <= soon) : rows;
+  const raids = raidsOf(state, people.map((p) => p.id));
+  return (
+    <section className="org-section" aria-labelledby="org-away">
+      <h3 className="org-title" id="org-away">
+        Away
+      </h3>
+      {far && (
+        <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Away window">
+          <button type="button" role="radio" tabIndex={view === 'soon' ? 0 : -1} aria-checked={view === 'soon'} onClick={() => onWindow('soon')}>
+            next 2 weeks
+          </button>
+          <button type="button" role="radio" tabIndex={view === 'all' ? 0 : -1} aria-checked={view === 'all'} onClick={() => onWindow('all')}>
+            all
+          </button>
+        </div>
+      )}
+      <ul className="org-away">
+        {shown.map(({ person, a }) => {
+          const nights = awayNights(poll, raids, state.signups, person.id, a);
+          const first = nights.slice(0, nights.length > 4 ? 3 : 4);
+          const owners = [...new Set(first.map((n) => n.raid.owner))];
+          const text = [
+            ...owners.map((o) => {
+              const mine = first.filter((n) => n.raid.owner === o);
+              return `${mine[0].raid.name} ${mine.map((n) => formatDay(n.night)).join(', ')}`;
+            }),
+            ...(nights.length > 4 ? [`+${nights.length - 3} more`] : []),
+          ].join('; ');
+          return (
+            <li key={`${person.id}/${a.from}/${a.to}`}>
+              <span>
+                <a
+                  href={`#org-person-${person.id}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpen(person.id);
+                  }}
+                >
+                  {person.name}
+                </a>{' '}
+                {absenceRange(a)}
+                {a.note && <span className="muted"> · {a.note}</span>}
+              </span>
+              {text && <span className="muted org-away-nights">{text}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

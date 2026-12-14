@@ -1,8 +1,8 @@
 import { createContext, useEffect, useState } from 'react';
-import type { Person, Poll } from '../core/types';
+import type { Poll } from '../core/types';
 import { ABSENCE_LIMITS, type Absence, validateAbsences } from '../core/absence';
-import { formatDate, weekdayName } from '../core/format';
-import { addDays, dateKey, parseDate, today, weekdayOf } from '../core/time';
+import { absenceRange } from '../core/format';
+import { addDays, dateKey, today } from '../core/time';
 import { api } from './api';
 
 // Dated absences: "away December 22 to January 2", on the person, so every raid night in the span counts
@@ -33,39 +33,34 @@ export function useAbsences(pollId: string, auth: Auth, version: number | undefi
       alive = false;
     };
   }, [pollId, token, admin, version]);
-  const setOwn = (personId: string, list: Absence[]) =>
+  const setFor = (personId: string, list: Absence[]) =>
     setAbsences((prev) => {
       const next = { ...prev };
       if (list.length) next[personId] = list;
       else delete next[personId];
       return next;
     });
-  return [absences, setOwn] as const;
+  return [absences, setFor] as const;
 }
 
-function day(key: string): string {
-  const d = parseDate(key);
-  return d ? `${weekdayName(weekdayOf(d))} ${formatDate(d)}` : key;
-}
-
-/** "Tue Dec 22 – Sat Jan 2", or one night. */
-export function absenceRange(a: Pick<Absence, 'from' | 'to'>): string {
-  return a.from === a.to ? day(a.from) : `${day(a.from)} – ${day(a.to)}`;
-}
-
-/** Your own absences, under your times: add one, change one, take one off. */
-export function MyAbsences({
+/**
+ * Someone's absences: add one, change one, take one off. Under your own times it saves with your sign-in;
+ * from an organizer's people list, with the organizer's key.
+ */
+export function AbsenceEditor({
   poll,
-  me,
-  token,
+  personId,
+  auth,
   absences,
   onSaved,
+  intro,
 }: {
   poll: Poll;
-  me: Person;
-  token?: string;
+  personId: string;
+  auth: Auth;
   absences: Absence[];
   onSaved: (list: Absence[]) => void;
+  intro: string;
 }) {
   // The absence being edited: its place in the list, or -1 for a new one.
   const [editing, setEditing] = useState<number | null>(null);
@@ -85,7 +80,7 @@ export function MyAbsences({
     setBusy(true);
     setError('');
     try {
-      const saved = await api.setAbsences(poll.id, me.id, { token }, checked.value);
+      const saved = await api.setAbsences(poll.id, personId, auth, checked.value);
       onSaved(saved.absences);
       setEditing(null);
     } catch (err) {
@@ -103,10 +98,7 @@ export function MyAbsences({
 
   return (
     <div className="my-away">
-      <p className="muted">
-        Away for a while? Every raid night in those dates counts you out, for every team. Only organizers see
-        this.
-      </p>
+      <p className="muted">{intro}</p>
       {absences.length > 0 && (
         <ul className="my-away-list">
           {absences.map((a, i) => (
