@@ -29,7 +29,7 @@ export interface BotSettings {
   /**
    * Channels whose posts are one living board message instead of a card per night (see
    * docs/ux/discord-board.md). Each is the poll's connected channel or one of the `channels` overrides.
-   * Left out or empty: every channel gets cards, as before. Nothing reads this yet.
+   * Left out or empty: every channel gets cards, as before. 
    */
   boards?: string[];
 }

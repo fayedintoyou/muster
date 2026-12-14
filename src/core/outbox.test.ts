@@ -1,16 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import {
   AUTH_HOLD_MS,
+  BOARD_CALLS,
+  BOARD_EDIT_GAP_MS,
+  BOARD_EDIT_WORST,
+  BOARD_PIN_WORST,
+  BOARD_POST_WORST,
+  BOARD_REMOVE_WORST,
   CARD_CAP,
   CARD_WORST,
   DELIVERY_NOTE_MS,
   DM_CALLS,
   DM_RESERVE,
   MAX_TRIES,
+  PIN_MESSAGES_PERMISSION,
+  PIN_TRIES,
   SUBREQUEST_CAP,
   SUBREQUEST_LIMIT,
   aboutOldNight,
   backoff,
+  boardBackoff,
+  boardFits,
+  boardOutcome,
   cardFits,
   classify,
   dmRoom,
@@ -18,8 +29,10 @@ import {
   fromOutbox,
   holdFor,
   inOrder,
+  nextBoardEdit,
   noteFresh,
   noticeKey,
+  pinRefused,
   queueWake,
   retryAfterMs,
   stale,
@@ -237,5 +250,96 @@ describe('the note about an undelivered message', () => {
   it('is shown for a day', () => {
     expect(noteFresh(1000, 1000 + DELIVERY_NOTE_MS - 1)).toBe(true);
     expect(noteFresh(1000, 1000 + DELIVERY_NOTE_MS)).toBe(false);
+  });
+});
+
+describe('the boards’ share of the calls', () => {
+  it('leaves the cards and the messages their room whatever the boards did', () => {
+    // The emojis take 1; after the boards' share the cards still fit a night's worst case, and the messages keep their reserve.
+    expect(1 + BOARD_CALLS + CARD_WORST).toBeLessThanOrEqual(CARD_CAP);
+    expect(dmRoom(CARD_CAP, 0)).toBeGreaterThanOrEqual(DM_RESERVE);
+  });
+  it('fits each piece of board work in a fresh run, so a run always makes progress', () => {
+    for (const worst of [BOARD_POST_WORST, BOARD_EDIT_WORST, BOARD_REMOVE_WORST, BOARD_PIN_WORST]) {
+      expect(boardFits(1, 1, worst)).toBe(true);
+      expect(worst).toBeLessThanOrEqual(BOARD_CALLS);
+    }
+    // A repost after "unknown message" is an edit and a post with a pin, each with a retry at worst.
+    expect(BOARD_EDIT_WORST).toBeGreaterThanOrEqual(2 + BOARD_POST_WORST);
+  });
+  it('starts work only while its worst case fits, in the board share and in the run', () => {
+    expect(boardFits(1 + BOARD_CALLS - 3, 1, 3)).toBe(true);
+    expect(boardFits(1 + BOARD_CALLS - 2, 1, 3)).toBe(false);
+    // The cards used nearly everything before the boards began: the run's cap still holds.
+    expect(boardFits(CARD_CAP - 2, CARD_CAP - 2, 3)).toBe(false);
+    expect(boardFits(CARD_CAP - 3, CARD_CAP - 3, 3)).toBe(true);
+  });
+  it('gets through more channels than one run holds, in several runs, none over the cap', () => {
+    let left = 25; // channels each needing a post and a pin
+    let runs = 0;
+    while (left > 0) {
+      let used = 1;
+      const start = used;
+      while (left > 0 && boardFits(used, start, BOARD_POST_WORST)) {
+        used += 2;
+        left -= 1;
+      }
+      expect(used).toBeLessThanOrEqual(CARD_CAP);
+      expect(used - start).toBeLessThanOrEqual(BOARD_CALLS + 1);
+      runs += 1;
+      expect(runs).toBeLessThan(20);
+    }
+    expect(runs).toBeGreaterThan(1);
+  });
+});
+
+describe('what an error means for a board', () => {
+  it('reposts only when Discord says the message is unknown', () => {
+    expect(boardOutcome({ status: 404, code: 10008 })).toBe('gone');
+    expect(boardOutcome({ status: 404, code: 10003 })).toBe('access');
+    expect(boardOutcome({ status: 404 })).toBe('retry');
+  });
+  it('keeps the record when the channel is missing or the permission is gone', () => {
+    expect(boardOutcome({ status: 403 })).toBe('access');
+    expect(boardOutcome({ status: 403, code: 50013 })).toBe('access');
+    expect(boardOutcome({ status: 403, code: 50001 })).toBe('access');
+    expect(boardOutcome({ status: 404, code: 10003 })).toBe('access');
+  });
+  it('backs off on Discord’s limit for edits to old messages, and treats it as nothing lost', () => {
+    expect(boardOutcome({ status: 400, code: 30046 })).toBe('later');
+  });
+  it('waits on a 429, halts on a 401, and tries again after trouble on Discord’s side', () => {
+    expect(boardOutcome({ status: 429 })).toBe('wait');
+    expect(boardOutcome({ status: 401 })).toBe('halt');
+    expect(boardOutcome({ status: 502 })).toBe('retry');
+    expect(boardOutcome({})).toBe('retry');
+  });
+  it('backs off 30 seconds, 2 minutes, 8, 32, then an hour', () => {
+    expect([1, 2, 3, 4, 5, 9].map((n) => boardBackoff(n))).toEqual([30_000, 120_000, 480_000, 1_920_000, 3_600_000, 3_600_000]);
+    expect(boardBackoff(2, 100)).toBe(1_200);
+  });
+});
+
+describe('gathering edits', () => {
+  it('lets the first edit go at once and holds the next until the gap has passed', () => {
+    expect(nextBoardEdit(undefined, 1_000)).toBe(1_000);
+    expect(nextBoardEdit(1_000, 2_000)).toBe(1_000 + BOARD_EDIT_GAP_MS);
+    expect(nextBoardEdit(1_000, 1_000 + BOARD_EDIT_GAP_MS + 1)).toBe(1_000 + BOARD_EDIT_GAP_MS + 1);
+  });
+  it('is several seconds, as Discord’s limit on edits to old messages needs', () => {
+    expect(BOARD_EDIT_GAP_MS).toBeGreaterThanOrEqual(3_000);
+  });
+});
+
+describe('pinning', () => {
+  it('asks for the Pin Messages permission, which Manage Messages no longer covers', () => {
+    expect(PIN_MESSAGES_PERMISSION).toBe(0x0008000000000000n);
+  });
+  it('stops asking after a refusal or a full channel, and after a few other failures', () => {
+    expect(pinRefused({ status: 403, code: 50013 })).toBe(true);
+    expect(pinRefused({ status: 403 })).toBe(true);
+    expect(pinRefused({ status: 400, code: 30003 })).toBe(true);
+    expect(pinRefused({ status: 502 })).toBe(false);
+    expect(PIN_TRIES).toBeGreaterThan(1);
   });
 });

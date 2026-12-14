@@ -4,6 +4,7 @@ import {
   type EntryInput,
   board,
   boardDays,
+  boardTitle,
   boardOpenId,
   boardSync,
   dayHeading,
@@ -12,6 +13,8 @@ import {
   entryValue,
   eventPanel,
   fingerprint,
+  jumpUrl,
+  movedCard,
   needsText,
   nextRefresh,
   panelId,
@@ -558,4 +561,46 @@ describe('the asks, with the board’s prefix', () => {
       expect(m.map((id) => parsePanelId(id))).toEqual(m.map(() => null));
     });
   }
+});
+
+describe('the board’s title', () => {
+  const teams = [
+    { id: 'ember', name: 'Ember Hall' },
+    { id: 'barrow', name: 'Barrow Deeps' },
+  ];
+  const base = { main: 'M', teams, pollTitle: 'Lamplight' };
+  it('names the poll in the connected channel', () => {
+    expect(boardTitle({ ...base, channel: 'M', overrides: { ember: 'E' } })).toBe('Lamplight · schedule');
+  });
+  it('names the team in its own channel', () => {
+    expect(boardTitle({ ...base, channel: 'E', overrides: { ember: 'E' } })).toBe('Ember Hall · schedule');
+  });
+  it('names the poll when a team’s override is the connected channel, or two teams share one', () => {
+    expect(boardTitle({ ...base, channel: 'M', overrides: { ember: 'M' } })).toBe('Lamplight · schedule');
+    expect(boardTitle({ ...base, channel: 'E', overrides: { ember: 'E', barrow: 'E' } })).toBe('Lamplight · schedule');
+  });
+  it('is the title the board shows, cleaned of markup like any other', () => {
+    const msg = board({ channel: 'E', tz: NY, realm: CHI, title: boardTitle({ ...base, channel: 'E', overrides: { ember: 'E' }, teams: [{ id: 'ember', name: '*Ember* Hall' }] }), url: 'https://x', entries: [], now: NOW });
+    expect((msg.embeds![0] as { title: string }).title).toBe('Ember Hall · schedule');
+  });
+});
+
+describe('the old card once its channel has a board', () => {
+  const url = 'https://muster.example/e/abcdefgh?raid=raid&night=2026-12-17';
+  const msg = movedCard({ title: 'Barrow Deeps · Thursday, Dec 17', board: jumpUrl('1', '2', '3'), url });
+  it('is one line with a link to the board, and clears the card’s ping text', () => {
+    expect(msg.content).toBe('');
+    const [embed] = msg.embeds as { description: string; title?: string; fields?: unknown }[];
+    expect(embed.description).toBe('**Barrow Deeps · Thursday, Dec 17** · signing up has moved to the [schedule](https://discord.com/channels/1/2/3).');
+    expect(embed.description).not.toContain('\n');
+    expect(embed.title).toBeUndefined();
+    expect(embed.fields).toBeUndefined();
+  });
+  it('keeps only the muster link, no sign-up buttons, and mentions nobody', () => {
+    const buttons = (msg.components as { components: { custom_id?: string; url?: string; style: number }[] }[]).flatMap((r) => r.components);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toMatchObject({ style: 5, url });
+    expect(buttons.some((b) => b.custom_id)).toBe(false);
+    expect(msg.allowed_mentions).toEqual({ parse: [] });
+  });
 });

@@ -7,7 +7,8 @@ import { classLabel } from './classes';
 import { formatRange } from './format';
 import { addDays, compareDates, dateKey, localTime, parseDate, today, zonedInstant } from './time';
 
-// PROTOTYPE, not wired into the Worker. See docs/ux/discord-board.md.
+// The Worker's alarm posts and keeps these (PollObject.boardStep); a channel gets a board only when it is in
+// `settings.boards`. See docs/ux/discord-board.md.
 //
 // The board: one living message per Discord channel in place of a card per night. It lists the next two
 // weeks of that channel's raids and events by day, with counts and needs but no names and no mentions, and
@@ -398,6 +399,48 @@ export function board(input: BoardInput): DiscordMessage {
       },
     ],
     components,
+    allowed_mentions: { parse: [] },
+  };
+}
+
+/**
+ * The board's title. On a team's own channel (one team's override, and not the poll's connected channel) it is
+ * "<team name> · schedule"; anywhere else, the poll's main channel or one several teams share, it is
+ * "<poll title> · schedule". `board` cleans the words and cuts the title to Discord's length.
+ */
+export function boardTitle(input: {
+  channel: string;
+  /** The poll's connected channel. */
+  main: string;
+  /** Team overrides, by team id. */
+  overrides: Record<string, string> | undefined;
+  teams: { id: string; name: string }[];
+  pollTitle: string;
+}): string {
+  const own =
+    input.channel === input.main
+      ? []
+      : input.teams.filter((t) => input.overrides?.[t.id] === input.channel);
+  return `${own.length === 1 ? own[0].name : input.pollTitle} · schedule`;
+}
+
+/** The address of a message in Discord, for a link to the board from an old card. */
+export function jumpUrl(guild: string, channel: string, message: string): string {
+  return `https://discord.com/channels/${guild}/${channel}/${message}`;
+}
+
+const DIM = 0x5b6170;
+
+/**
+ * An old card once its channel has a board: one line saying signing up has moved to the schedule, linking to
+ * the board's message, and only the muster link. No sign-up buttons, no mention. Edited over the card, whose
+ * own words and ping text are cleared with it.
+ */
+export function movedCard(input: { title: string; board: string; url: string }): DiscordMessage {
+  return {
+    content: '',
+    embeds: [{ description: `**${plain(input.title)}** · signing up has moved to the [schedule](${input.board}).`, color: DIM }],
+    components: [{ type: ROW, components: [{ type: BUTTON, style: STYLE.link, label: 'open muster', url: input.url }] }],
     allowed_mentions: { parse: [] },
   };
 }
