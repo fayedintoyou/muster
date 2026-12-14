@@ -31,7 +31,8 @@
   // Sign in with Discord, and the bot. The client secret, the bot's token and the app's public key are Worker
   // secrets (wrangler secret put DISCORD_CLIENT_SECRET, DISCORD_BOT_TOKEN, DISCORD_PUBLIC_KEY);
   // DISCORD_ORIGIN and BOT_WAIT_SPEED are only changed by the end-to-end run, which stands in for Discord
-  // and runs the bot's own retry waits faster (1 is real time).
+  // and runs the bot's own retry waits faster (1 is real time). The end-to-end run also sets BOT_QUICK_SPEED for the
+  // short waits (see `brief` in worker/poll-object.ts); it isn't listed here, so nothing deployed carries it.
   "vars": { "DISCORD_CLIENT_ID": "1575719104306880626", "DISCORD_ORIGIN": "https://discord.com", "BOT_WAIT_SPEED": "1" },
 
   // wrangler deploy attaches the subdomain and creates its DNS record, since fayelore.com is on Cloudflare.
