@@ -114,7 +114,8 @@ const fake = createServer((req, res) => {
     }
     if (path === 'users/@me/channels') return reply(200, { id: `dm-${body.recipient_id}` });
     if (req.method === 'POST' && /^channels\/[\w-]+\/messages$/.test(path)) {
-      const nonceKey = body?.nonce && body.enforce_nonce ? `${path}:${body.nonce}` : null;
+      // One bot posts everywhere, so a nonce is remembered across channels, as Discord remembers it per author.
+      const nonceKey = body?.nonce && body.enforce_nonce ? String(body.nonce) : null;
       if (nonceKey && nonces.has(nonceKey)) {
         call.id = nonces.get(nonceKey);
         call.deduped = true;
@@ -2279,16 +2280,16 @@ try {
     await until('the new time to be queued and refused', () => sent.slice(cMark).some((m) => m.status === 429 && isDmMessage(m)));
     const secondTime = callAt + 2 * HOUR;
     await api('PUT', `${nt.api}/events/${evC}`, eventBody('Call night', secondTime), nt.admin);
-    await until('the new time, once, to each', () => coming.every((i) => delivered(U(i), cMark, (m) => /has moved/.test(m.body.content)).length >= 1), 30_000);
+    await until('the new time, once, to each', () => coming.every((i) => delivered(U(i), cMark, (m) => /now starts/.test(m.body.content)).length >= 1), 30_000);
     await dueOnce(nt);
     for (const i of coming) {
-      const got = delivered(U(i), cMark, (m) => /has moved/.test(m.body.content));
+      const got = delivered(U(i), cMark, (m) => /now starts/.test(m.body.content));
       assert.equal(got.length, 1, `person ${i} is told of the new time once`);
       assert.ok(got[0].body.content.includes(`<t:${secondTime / 1000}:F>`), 'with the latest time, as a Discord timestamp');
       assert.ok(!got[0].body.content.includes(`<t:${firstTime / 1000}:`), 'not the one that was replaced');
       assert.deepEqual(got[0].body.allowed_mentions, { parse: [] });
     }
-    for (const i of [4, 5]) assert.equal(dmsOf([U(i)], cMark, (m) => /has moved/.test(m.body.content)).length, 0, 'those who are out or haven’t answered are not told');
+    for (const i of [4, 5]) assert.equal(dmsOf([U(i)], cMark, (m) => /now starts/.test(m.body.content)).length, 0, 'those who are out or haven’t answered are not told');
     assert.equal(channelPosts(chan(20), cMark).length, 0, 'and nothing is said in the channel');
     assert.equal(sent.slice(cMark).filter((m) => m.method === 'PATCH' && m.path === `channels/${chan(20)}/messages/${ntBoard.id}` && /new time/.test(boardText(m))).length >= 1, true, 'the board line says new time');
 
@@ -2346,7 +2347,7 @@ try {
     for (const u of crowdUsers) assert.equal(delivered(u, dMark, (m) => /Coming\?/.test(m.body.content) && m.body.content.includes('Nudge night')).length, 1, 'each is nudged once');
     // The nudge points at the schedule and the page, not a raid post.
     const nudgeSample = delivered(crowdUsers[5], dMark, (m) => /Coming\?/.test(m.body.content))[0];
-    assert.match(nudgeSample.body.content, new RegExp(`^\\*\\*Nudge night · [^*]+\\*\\* is <t:\\d+:R>\\. Coming\\? Answer on the \\[schedule\\]\\(https://discord\\.com/channels/${GUILD}/${chan(21)}/${crowdBoard.id}\\), or here: http://[^ ]+\\?raid=${evM}&night=${mNight}$`));
+    assert.match(nudgeSample.body.content, new RegExp(`^\\*\\*Nudge night · [^*]+\\*\\* is <t:\\d+:R>\\. Coming\\? Answer on the \\[schedule\\]\\(https://discord\\.com/channels/${GUILD}/${chan(21)}/${crowdBoard.id}\\) or on muster: http://[^ ]+\\?raid=${evM}&night=${mNight}$`));
     assert.doesNotMatch(nudgeSample.body.content, /raid post/);
 
     // (e) A reminder to 45, one of whom takes no messages (50007) and one who is rate limited (429).
@@ -2436,11 +2437,11 @@ try {
       await addEvent(roleOne, 'Week four night', evAt(w4, 14));
       await wait(3000);
       await until('the next week’s heads-up', () => total(roleOne) >= 2);
-      assert.match(headUps(roleOne, 0)[1].body.content, /^<@&\d+>\nOne night this week, 1 still looking for people: /, 'a night more than a fortnight off was not counted before its week');
+      assert.match(headUps(roleOne, 0)[1].body.content, /^<@&\d+>\n1 night this week, still looking for people: /, 'a night more than a fortnight off was not counted before its week');
       // A night more than two weeks away is counted only once it is within the week.
       await at('Monday of the far night', w6, 10);
       await until('the far night’s heads-up', () => total(roleOne) >= 3);
-      assert.match(headUps(roleOne, 0)[2].body.content, /^<@&\d+>\nOne night this week, 1 still looking for people: /);
+      assert.match(headUps(roleOne, 0)[2].body.content, /^<@&\d+>\n1 night this week, still looking for people: /);
       for (const p of [membersOne, noneOne]) assert.equal(total(p), 0, 'never, for a raid with no role');
       assert.equal(await problemOf(roleOne), null);
     }
@@ -2491,7 +2492,7 @@ try {
       res = await tap(OFC, evFull, ab + 31 * HOUR, 'ask');
       assert.match(res.body.data.content, /This night has everyone it needs\./);
       res = await tap(OFC, evQuiet, ab + 34 * HOUR, 'ask');
-      assert.match(res.body.data.content, /This raid has no role to ask\./);
+      assert.match(res.body.data.content, /No Discord role is set to ping for this raid\./);
       res = await tap(OFC, evElsewhere, ab + 33 * HOUR, 'ask', { guild: '900000000000000099' });
       assert.equal(res.body.type, 4, 'from another server: refused with a private note');
       assert.match(res.body.data.content, /isn’t connected to this server/);
@@ -2624,7 +2625,7 @@ try {
       assert.equal(channelPosts(chan(28), mark3).length, 0, 'a night more than two weeks off is not posted when it is made');
       assert.equal(boardEdits(chan(28), pnBoard.id, mark3).filter((m) => /Far night/.test(boardText(m))).length, 0, 'and isn’t on the board');
       const farAnswer = await api('POST', `${pn.api}/bot/post`, undefined, pn.admin);
-      assert.equal(farAnswer.note, 'Not on the schedule yet: Far night. A night appears on it two weeks ahead.');
+      assert.equal(farAnswer.note, '**Far night** isn’t on the schedule yet. Nights appear two weeks ahead.');
       // The board is brought up to date at once, not after the gap between edits.
       await wait(5500);
       const mark4 = sent.length;

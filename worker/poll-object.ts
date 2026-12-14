@@ -1592,7 +1592,7 @@ export class PollObject extends DurableObject<Env> {
         return next && !inBoardWindow(next, poll.tz, now);
       })
       .map((r) => plain(r.name));
-    return far.length ? { ok: true, note: `Not on the schedule yet: ${far.join(', ')}. A night appears on it two weeks ahead.` } : { ok: true };
+    return far.length ? { ok: true, note: `${far.map((name) => `**${name}**`).join(', ')} ${far.length === 1 ? 'isn’t' : 'aren’t'} on the schedule yet. Nights appear two weeks ahead.` } : { ok: true };
   }
 
   private url(): string {
@@ -2313,7 +2313,7 @@ export class PollObject extends DurableObject<Env> {
                 }
               } else if (!n.off && record.start !== n.start) {
                 const s = Math.floor(n.start / 1000);
-                const text = `**${t}** has moved: it now starts <t:${s}:F> (<t:${s}:R>).`;
+                const text = boarded ? `**${t}** now starts <t:${s}:F> (<t:${s}:R>).` : `**${t}** has moved: it now starts <t:${s}:F> (<t:${s}:R>).`;
                 if (boarded) {
                   this.tellComing('time', owner, n.night, text, n.end);
                 } else {
@@ -2322,6 +2322,9 @@ export class PollObject extends DurableObject<Env> {
                 }
               }
               if (!n.off && record.start !== n.start) record.shifted = true;
+              // A board night's reminder is a message of its own, withdrawn with the old time: it is made again
+              // for the new one, unless that is already so close the new-time notice says it.
+              if (boarded && !n.off && record.start !== n.start && n.start - link.settings.remind * 60_000 > now) delete record.reminded;
               record.gone = n.off ? 'off' : undefined;
               record.start = n.start;
               if (!record.gone) delete record.gone;
@@ -2365,7 +2368,7 @@ export class PollObject extends DurableObject<Env> {
                 const up = boarded ? this.kv.get<StoredBoard>(`b:${target}`) : undefined;
                 const where = up && !up.lost ? jumpUrl(link.guild, target, up.message) : `https://discord.com/channels/${link.guild}/${target}`;
                 const text = boarded
-                  ? `**${title(r, n)}** is <t:${s}:R>. Coming? Answer on the [schedule](${where}), or here: ${this.raidUrl(owner, n.night)}`
+                  ? `**${title(r, n)}** is <t:${s}:R>. Coming? Answer on the [schedule](${where}) or on muster: ${this.raidUrl(owner, n.night)}`
                   : `**${title(r, n)}** is <t:${s}:R>. Coming? Tap a button on the raid post, or answer here: ${this.raidUrl(owner, n.night)}`;
                 this.enqueue('nudge', key, user, text, n.start);
               }
@@ -2400,7 +2403,7 @@ export class PollObject extends DurableObject<Env> {
             const t =
               record.title ??
               cardTitle({ poll, team: this.teams().find((x) => x.id === owner) ?? null, night: { night, start: record.start, end: record.start, off: true } });
-            const text = `**${t}** is no longer on: the raid was taken down. See muster for what’s next.`;
+            const text = direct ? `**${t}** was removed from the schedule.` : `**${t}** is no longer on: the raid was taken down. See muster for what’s next.`;
             if (direct) {
               // Its length is no longer known: the notice is good for a few hours after the night would have started.
               this.tellComing('off', owner, night, text, record.start + 6 * 3_600_000);
@@ -2447,7 +2450,8 @@ export class PollObject extends DurableObject<Env> {
     const undelivered = this.kv.get<{ at: number }>('bot-dm-error');
     if (undelivered && !noteFresh(undelivered.at, Date.now())) this.kv.delete('bot-dm-error');
     // Try what failed again in a few minutes, and look again at least every few hours as the weeks roll on.
-    if (problem) next = Math.min(next, now + 5 * 60_000);
+    // A post Discord may have made anyway is tried again while it still remembers the nonce.
+    if (problem) next = Math.min(next, now + (problem instanceof DiscordError && problem.status >= 500 ? 30_000 : 5 * 60_000));
     next = Math.min(next, now + 6 * 3_600_000);
     if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, Date.now() + 1500);
     next = Math.min(next, boardWake, headsUpWake);
@@ -2559,7 +2563,9 @@ export class PollObject extends DurableObject<Env> {
       const digest = weeklyDigest({ channel, roles, entries, tz: poll.tz, now, lastWeek: this.kv.get<string>(`bw:${channel}`), boardUrl: this.boardLink(link, channel) });
       if (!digest) continue;
       if (!afford(2)) return wake;
-      await discord.post(env, channel, digest.message, meter, `wk${digest.week.replaceAll('-', '')}`);
+      // One bot posts for every poll and channel, and Discord answers a repeated nonce from the same bot with the
+      // first message: the channel is in it, or a second board's heads-up would never be posted.
+      await discord.post(env, channel, digest.message, meter, `wk${channel.slice(-12)}${digest.week.replaceAll('-', '')}`);
       // Discord has it: the week is stored with no await before it.
       if (!here()) throw new Unlinked();
       this.kv.put(`bw:${channel}`, digest.week);
@@ -2591,12 +2597,13 @@ export class PollObject extends DurableObject<Env> {
       const channel = found && this.channelFor(link, found.r);
       const message = found && roles && needs && channel && boards.has(channel) ? askMessage({ roles, title: cardTitle({ poll, team: found.r.seats, night: found.n }), needs, boardUrl: this.boardLink(link, channel) }) : null;
       if (!message || !channel) {
-        this.kv.put(k, { ...ask, posted: true });
+        // Nothing to ask for any more: the officer isn't held to six hours for an ask that was never posted.
+        this.kv.delete(k);
         continue;
       }
       if (!afford(2)) return;
       try {
-        await discord.post(env, channel, message, meter, `ask${ask.at}`);
+        await discord.post(env, channel, message, meter, `ask${channel.slice(-8)}${ask.at}`);
       } catch (e) {
         if (e instanceof DiscordError && e.status === 401) throw e;
         if (!here()) throw new Unlinked();
@@ -2647,7 +2654,7 @@ export class PollObject extends DurableObject<Env> {
     const now = Date.now();
     const entry = this.entryOfNight(poll, found.r, found.n);
     if (!stillNeeds(entry)) return say('This night has everyone it needs.');
-    if (!this.askRoles(link, found.r, found.n, entry, now)) return say('This raid has no role to ask.');
+    if (!this.askRoles(link, found.r, found.n, entry, now)) return say('No Discord role is set to ping for this raid.');
     const key = eventKey(owner, night);
     const last = this.kv.get<AskRecord>(`ask:${key}`);
     if (last && now - last.at < ASK_GAP_MS) return say(`You can ask again <t:${Math.floor((last.at + ASK_GAP_MS) / 1000)}:R>.`);

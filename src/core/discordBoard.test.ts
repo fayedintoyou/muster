@@ -331,7 +331,7 @@ describe('pings', () => {
     const msg = weeklyDigest({ ...base, now: monday });
     expect(msg).toEqual({
       message: {
-        content: '<@&555555555555>\nOne night this week, 1 still looking for people: https://discord.com/channels/1/2/3',
+        content: '<@&555555555555>\n1 night this week, still looking for people: https://discord.com/channels/1/2/3',
         allowed_mentions: { roles: ['555555555555'] },
       },
       week: '2026-12-14',

@@ -756,7 +756,8 @@ export function weeklyDigest(input: DigestInput): { message: DiscordMessage; wee
   const nights = input.entries.filter((e) => e.state !== 'off' && e.end > input.now && e.start < end);
   if (!nights.length) return null;
   const open = nights.filter((e) => needsText(e).startsWith('needs') || (e.selection === 'curated' && !e.published)).length;
-  const text = `${nights.length === 1 ? 'One night' : `${nights.length} nights`} this week${open ? `, ${open} still looking for people` : ''}: ${input.boardUrl}`;
+  const short = nights.length === 1 ? ', still looking for people' : `, ${open} still looking for people`;
+  const text = `${nights.length === 1 ? '1 night' : `${nights.length} nights`} this week${open ? short : ''}: ${input.boardUrl}`;
   // The mentions get whatever room the text leaves, up to Discord's 100 roles: only ids written are allowed.
   const { roles, text: mentions } = roleMentions(input.roles, LIMITS.content - text.length - 1);
   if (!roles.length) return null;
