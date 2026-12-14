@@ -4,9 +4,9 @@ Status: **built, off by default**. The message builders and their tests are in `
 `src/core/discordBoard.test.ts`. The Worker answers a board's menu and button and a panel's buttons and note
 form (`worker/bot.ts`, `PollObject.openNight` and `press`), and the alarm posts, edits and takes down boards
 (`PollObject.boardStep`), sends a board night's reminders, call-offs and new times as direct messages, and posts
-the weekly heads-up (`PollObject.headsUp`). A channel gets one only when its id is in `settings.boards`; no
-organizer control sets that yet, so it can be set only through the settings API. Every other channel still gets
-a card per night (`raidCard` in `src/core/card.ts`), with every text, ping and timing it had.
+the weekly heads-up (`PollObject.headsUp`). A channel gets one only when its id is in `settings.boards`, which an
+organizer sets for each channel in the Discord settings (`DiscordPanel.tsx`: "a card per raid" or "one schedule").
+Every other channel still gets a card per night (`raidCard` in `src/core/card.ts`), with every text, ping and timing it had.
 
 ## The problem today
 
@@ -352,7 +352,11 @@ The pull requests, in order:
      replaced them.)
    - **4b, direct messages, the heads-up and the officer's ask** (built). For a channel in `boards`; every other channel is
      as it was. See "Direct messages", "The weekly heads-up" and "The officer's ask for people" below.
-5. **The organizer's switch** in `DiscordPanel.tsx`, with screenshots, and the pilot in one channel.
+5. **The organizer's switch** in `DiscordPanel.tsx` (built): a choice for each channel the bot posts in, the connected
+   one and each distinct team channel, saved through the settings as the full `boards` list. When any channel has a
+   schedule the panel says in one line what changes for people, and under the ping of a raid whose channel has one and
+   whose ping is its people or no one it says that raid is left out of the heads-up and has no "ask for people" button.
+   Then the pilot in one channel.
 
 Left for the later pull requests by the review of the first (the first two were settled in pull request 3,
 as written there):

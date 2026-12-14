@@ -241,8 +241,12 @@ const stopWorker = () => {
   }
 };
 process.on('SIGTERM', () => (stopWorker(), rmSync(store, { recursive: true, force: true }), process.exit(1)));
-// The parts of a run each start a Worker at the same moment, and two can be handed the same port for wrangler's own
-// sockets: that one says so at once, and starts again on others.
+// The parts of a run each start a Worker at the same moment, and so can another checkout's suite on this machine. Of
+// everything wrangler listens on, only two sockets have a port of ours to choose: the Worker's, taken from the OS just
+// before it starts, and the inspector's, which is 9229 unless told otherwise (then the next free one it finds, which two
+// starting together both find: "Address already in use (socket "direct:1:default")"). Nothing here uses the inspector,
+// so it is given port 0 and the OS picks one when workerd binds it. A port handed out and then taken before wrangler
+// binds it still says so at once, and starts again on others.
 for (let attempt = 1; ; attempt++) {
   const port = await freePort();
   BASE = `http://127.0.0.1:${port}`;
@@ -259,7 +263,7 @@ for (let attempt = 1; ; attempt++) {
   logs = '';
   server = spawn(
     'npx',
-    ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
+    ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
   );
   const started = await new Promise((resolve) => {
@@ -2829,7 +2833,7 @@ try {
   lap('The organizer tab, connected and not, on a phone and a desktop');
   for (const [name, viewport] of [
     ['phone', { width: 390, height: 844 }],
-    ['desktop', { width: 1280, height: 900 }],
+    ['desktop', { width: 1366, height: 900 }],
   ]) {
     const context = await browser.newContext({ viewport, timezoneId: TZ, deviceScaleFactor: 2 });
     await context.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
@@ -2849,6 +2853,40 @@ try {
     await page.locator('.org-discord').scrollIntoViewIfNeeded();
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-connected-${name}.png` });
     await typeCheck(page, `bot-connected-${name}`);
+
+    // The organizer switches the connected channel to one schedule through the page: the setting is stored, Discord gets a
+    // board, and the page says what changes for people and for a raid that pings no role. Then back: the board comes down.
+    const boardsOf = async () => (await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders)).link.settings.boards;
+    const mainChoice = page.getByRole('radiogroup', { name: '#raids' });
+    const altChoice = page.getByRole('radiogroup', { name: '#alt-raids' });
+    const channelNote = page.locator('.org-discord .org-bot-group', { hasText: 'Channels' }).locator('.hint');
+    const pingNote = (raid) => page.locator('.org-bot-raid', { has: page.locator(`label:has-text("New posts for ${raid} ping")`) }).locator('.hint');
+    assert.equal(await mainChoice.getByRole('radio', { name: 'a card per raid' }).getAttribute('aria-checked'), 'true', 'cards unless a schedule is chosen');
+    assert.equal(await channelNote.count(), 0, 'nothing to say while every channel has cards');
+    assert.equal(await pingNote('Barrow Deeps').count(), 0, 'and no note on a ping');
+    const switchMark = sent.length;
+    await mainChoice.getByRole('radio', { name: 'one schedule' }).click();
+    await mainChoice.locator('button[aria-checked=true]:text("one schedule")').waitFor();
+    assert.deepEqual(await boardsOf(), [CHANNEL], 'the choice is stored');
+    const board = await waitFor('a schedule in the connected channel', (m) => m.method === 'POST' && m.path === `channels/${CHANNEL}/messages` && (m.body?.embeds?.[0]?.title ?? '').endsWith('· schedule') && m.id, switchMark);
+    assert.equal(await altChoice.getByRole('radio', { name: 'a card per raid' }).getAttribute('aria-checked'), 'true', 'the team’s own channel keeps its cards');
+    assert.match(await channelNote.innerText(), /schedule’s menu.*direct message/s, 'what changes for people');
+    assert.match(await pingNote('Barrow Deeps').innerText(), /weekly heads-up.*ask for people/, 'a raid that pings no role says what it loses');
+    assert.equal(await pingNote('Thursday 10').count(), 0, 'a role keeps the heads-up, so no note');
+    assert.equal(await pingNote('Alt run').count(), 0, 'and a raid in a channel with cards has none');
+    await page.locator('.org-discord').scrollIntoViewIfNeeded();
+    await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-schedule-${name}.png` });
+    await typeCheck(page, `bot-schedule-${name}`);
+    // A team's channel changed in this panel: the channels to choose for follow.
+    await altCh.selectOption('default');
+    await altChoice.waitFor({ state: 'detached' });
+    await altCh.selectOption(ALT_CHANNEL);
+    await altChoice.waitFor();
+    await mainChoice.getByRole('radio', { name: 'a card per raid' }).click();
+    await mainChoice.locator('button[aria-checked=true]:text("a card per raid")').waitFor();
+    assert.equal(await boardsOf(), undefined, 'switched back, nothing stored');
+    assert.equal(await channelNote.count(), 0, 'and nothing left to say');
+    await waitFor('the schedule taken down', (m) => m.method === 'DELETE' && m.path === `channels/${CHANNEL}/messages/${board.id}`, switchMark);
 
     const { id: freshId, admin: freshAdmin } = await api('POST', '/api/polls', { title: 'Onyxia', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: TZ });
     await page.goto(`${BASE}/e/${freshId}#admin=${freshAdmin}`);

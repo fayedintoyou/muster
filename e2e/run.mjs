@@ -62,7 +62,7 @@ if (!BASE) {
     '--var',
     `SITE_ORIGIN:${BASE}`,
   ];
-  server = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', store, ...discordVars], {
+  server = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...discordVars], {
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
     stdio: ['ignore', 'pipe', 'pipe'],
     // Its own process group, so stopping it stops wrangler and workerd under npx too.
