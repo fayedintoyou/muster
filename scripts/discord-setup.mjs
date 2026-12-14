@@ -32,6 +32,22 @@ const app = await discord('GET', 'applications/@me');
 console.log(`app ${app.name} (${app.id})`);
 console.log(`DISCORD_PUBLIC_KEY=${app.verify_key}`);
 
+// `--craft <server id>`: adds `/craft` to that one server (a POST to that server's own commands, which leaves its
+// other commands and the global list alone), then stops. Nothing else registers `/craft`, so until this is run no
+// server shows it. The server talks to the live Worker, since the app's interactions address is production's.
+const craftAt = process.argv.indexOf('--craft');
+if (craftAt !== -1) {
+  const server = process.argv[craftAt + 1] ?? '';
+  if (!/^\d{5,25}$/.test(server)) {
+    console.error('Give the server’s id: --craft <server id>.');
+    process.exit(1);
+  }
+  const { COMMAND } = await import('../worker/crafting/commands.ts');
+  await discord('POST', `applications/${app.id}/guilds/${server}/commands`, COMMAND);
+  console.log(`registered /craft in server ${server}`);
+  process.exit(0);
+}
+
 const raider = { name: 'raider', description: 'Private raid signups, characters, availability and teams', contexts: [0] };
 const help = { name: 'raider-help', description: 'Getting started, first raid signup and raider commands', contexts: [0] };
 const postMenu = {
