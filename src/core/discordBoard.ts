@@ -1,7 +1,7 @@
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
 import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, playing, roster } from './signup';
-import { type DiscordMessage, type EmojiMap, EPHEMERAL, type Press, plain } from './card';
+import { type DiscordMessage, type EmojiMap, EPHEMERAL, type Press, classIcon, plain, roleIcon } from './card';
 import { SNOWFLAKE } from './bot';
 import { classLabel } from './classes';
 import { formatRange } from './format';
@@ -560,7 +560,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
     const late = signups[id]?.status === 'late' ? ` (${signups[id].late}m late)` : '';
     // Notes are private to the person and the officers: the panel is ephemeral, but members see each other's.
     const note = signups[id]?.note && (officer || id === viewer) ? ` — *${plain(signups[id].note!)}*` : '';
-    return `${label}${cls ? ` · ${cls}` : ''}${late}${note}`;
+    return `${classIcon(input.emojis, now.cls)}${label}${cls ? ` · ${cls}` : ''}${late}${note}`;
   };
   // Each field keeps its raw lines until the embed's final size is known, then is cut once (see fitLines).
   // `text` is a fixed value that is never cut.
@@ -578,14 +578,14 @@ export function eventPanel(input: PanelInput): DiscordMessage {
       const seated = r.seating.seated.filter((x) => x.role === role);
       const want = r.seating.want[role];
       fields.push({
-        name: `${ROLE_LABEL[role] ?? (role || 'Coming')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
+        name: `${roleIcon(input.emojis, role)}${ROLE_LABEL[role] ?? (role || 'Coming')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
         lines: seated.map((x) => name(x.id)),
         inline: true,
       });
     }
-    if (r.standby.length) fields.push({ name: `Standby ${r.standby.length}`, lines: r.standby.map(name) });
-    if (r.tentative.length) fields.push({ name: `Maybe ${r.tentative.length}`, lines: r.tentative.map(name) });
-    if (r.out.length) fields.push({ name: `Out ${r.out.length}`, ...(officer ? { lines: r.out.map(name) } : { text: `${r.out.length} can’t make it` }) });
+    if (r.standby.length) fields.push({ name: `🪑 Standby ${r.standby.length}`, lines: r.standby.map(name) });
+    if (r.tentative.length) fields.push({ name: `❓ Maybe ${r.tentative.length}`, lines: r.tentative.map(name) });
+    if (r.out.length) fields.push({ name: `❌ Out ${r.out.length}`, ...(officer ? { lines: r.out.map(name) } : { text: `${r.out.length} can’t make it` }) });
   } else {
     const c = curatedPicks(input);
     if (entry.published || officer) {
@@ -613,18 +613,18 @@ export function eventPanel(input: PanelInput): DiscordMessage {
           {
             type: ROW,
             components: [
-              { type: BUTTON, style: on('in'), label: curated ? 'available' : 'in', custom_id: id('in') },
-              { type: BUTTON, style: on('late'), label: 'late', custom_id: id('late') },
-              { type: BUTTON, style: on('tentative'), label: 'maybe', custom_id: id('tentative') },
-              { type: BUTTON, style: on('out'), label: curated ? 'can’t' : 'out', custom_id: id('out') },
+              { type: BUTTON, style: on('in'), label: curated ? 'available' : 'in', emoji: { name: '✅' }, custom_id: id('in') },
+              { type: BUTTON, style: on('late'), label: 'late', emoji: { name: '⏰' }, custom_id: id('late') },
+              { type: BUTTON, style: on('tentative'), label: 'maybe', emoji: { name: '❓' }, custom_id: id('tentative') },
+              { type: BUTTON, style: on('out'), label: curated ? 'can’t' : 'out', emoji: { name: '❌' }, custom_id: id('out') },
             ],
           },
           {
             type: ROW,
             components: [
-              { type: BUTTON, style: STYLE.secondary, label: 'role / spec', custom_id: id('spec') },
-              { type: BUTTON, style: STYLE.secondary, label: 'on my alt', custom_id: id('alt') },
-              { type: BUTTON, style: STYLE.secondary, label: own?.note ? 'change note' : 'add note', custom_id: id('note') },
+              { type: BUTTON, style: STYLE.secondary, label: 'role / spec', emoji: { name: '🔄' }, custom_id: id('spec') },
+              { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
+              { type: BUTTON, style: STYLE.secondary, label: own?.note ? 'change note' : 'add note', emoji: { name: '💬' }, custom_id: id('note') },
               { type: BUTTON, style: STYLE.link, label: 'muster', url },
             ],
           },

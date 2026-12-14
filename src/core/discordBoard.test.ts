@@ -252,6 +252,11 @@ describe('the private panel', () => {
     const member = JSON.stringify(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false }));
     expect(member).toContain('tank1 · warrior');
     expect(member).toContain('heal1 · priest (30m late)');
+    // Icons as on the cards: the guild's own emoji for a class or role when it has one, a plain one otherwise.
+    const iconed = JSON.stringify(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false, emojis: { warrior: { id: '1', name: 'muster_warrior' }, tank: { id: '2', name: 'muster_tank' } } }));
+    expect(iconed).toContain('<:muster_warrior:1> tank1 · warrior');
+    expect(iconed).toContain('<:muster_tank:2> Tanks');
+    expect(member).toContain('✨ heal1 · priest');
     // Someone late reads that they're late, not a plain "in".
     expect(JSON.stringify(eventPanel({ ...base, entry: e, event: signups, viewer: 'heal1', officer: false }))).toContain('You’re coming 30m late, with a seat.');
     expect(member).not.toContain('hard stop 11');
@@ -380,7 +385,7 @@ describe('the panel counts what it cuts', () => {
       let cut = 0;
       for (const f of embed.fields) {
         expect(f.value.length).toBeLessThanOrEqual(1024);
-        const total = f.name.match(/^(?:Tanks|Healers|DPS|Standby|Maybe|Out) (\d+)/);
+        const total = f.name.match(/(?:Tanks|Healers|DPS|Standby|Maybe|Out) (\d+)/);
         if (!total || f.value.endsWith('can’t make it')) continue;
         const lines = f.value.split('\n');
         const more = lines.at(-1)!.match(/^…and (\d+) more on muster$/);
@@ -414,11 +419,11 @@ describe('the panel counts what it cuts', () => {
     const ev: EventSignups = { people: Object.fromEntries(thirty.map((p, i) => [p.id, { status: 'in' as const, at: i, note: 'n'.repeat(100) }])), moves: {} };
     const e = { ...input(ev), people: thirty, poll: { ...poll, size: 40, makeup: { tank: 4, healer: 10 } } };
     const msg = eventPanel({ poll: e.poll, people: thirty, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', entry: entryFrom(e), event: ev, viewer: 'd1', officer: true });
-    const dps = (msg.embeds![0] as PanelEmbed).fields.find((f) => f.name.startsWith('DPS'))!;
+    const dps = (msg.embeds![0] as PanelEmbed).fields.find((f) => f.name.includes('DPS'))!;
     const lines = dps.value.split('\n');
     expect(lines.at(-1)).toMatch(/^…and \d+ more on muster$/);
-    expect(lines[0]).toMatch(/^…and ok/);
-    expect(lines.length - 1 + Number(lines.at(-1)!.match(/\d+/)![0])).toBe(Number(dps.name.match(/^DPS (\d+)/)![1]));
+    expect(lines[0]).toMatch(/^\S+ …and ok/);
+    expect(lines.length - 1 + Number(lines.at(-1)!.match(/\d+/)![0])).toBe(Number(dps.name.match(/DPS (\d+)/)![1]));
   });
 
   it('keeps a long title and long event notes inside Discord’s limits', () => {

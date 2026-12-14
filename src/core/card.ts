@@ -49,6 +49,16 @@ function emojiTag(emojis: EmojiMap | undefined, key: string, fallback = ''): str
   return fallback;
 }
 
+/** A class's icon and a role's, as the cards draw them: the guild's own emoji when there is one, else a plain one. Followed by a space, or empty. */
+export function classIcon(emojis: EmojiMap | undefined, cls: string | undefined): string {
+  const icon = cls ? emojiTag(emojis, cls, CLASS_FALLBACK[cls] ?? '') : '';
+  return icon ? `${icon} ` : '';
+}
+export function roleIcon(emojis: EmojiMap | undefined, role: string): string {
+  const icon = emojiTag(emojis, role, ROLE_FALLBACK[role] ?? '');
+  return icon ? `${icon} ` : '';
+}
+
 function componentEmoji(emojis: EmojiMap | undefined, key: string, fallback = ''): { id: string; name: string } | { name: string } | undefined {
   const custom = emojis?.[key];
   if (custom) return { id: custom.id, name: custom.name };
