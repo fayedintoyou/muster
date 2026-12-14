@@ -6,3 +6,5 @@ e2e/shots/
 *.log
 .DS_Store
 worker/worker-configuration.d.ts
+.wowhead-cache.json
+audit-report.json
