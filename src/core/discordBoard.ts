@@ -7,7 +7,8 @@ import { classLabel } from './classes';
 import { formatRange } from './format';
 import { addDays, compareDates, dateKey, localTime, parseDate, today, zonedInstant } from './time';
 
-// PROTOTYPE, not wired into the Worker. See docs/ux/discord-board.md.
+// The Worker's alarm posts and keeps these (PollObject.boardStep); a channel gets a board only when it is in
+// `settings.boards`. See docs/ux/discord-board.md.
 //
 // The board: one living message per Discord channel in place of a card per night. It lists the next two
 // weeks of that channel's raids and events by day, with counts and needs but no names and no mentions, and
