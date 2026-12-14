@@ -1166,7 +1166,7 @@ button.row-head:hover { color: var(--lamp); }
 .org-status { color: var(--lamp); }
 .org-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0 0 0.5rem; }
 .org-people { list-style: none; margin: 0; padding: 0; }
-.org-people li {
+.org-people > li {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 0.15rem 1rem;

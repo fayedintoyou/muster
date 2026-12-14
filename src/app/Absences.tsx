@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import type { Poll } from '../core/types';
 import { ABSENCE_LIMITS, type Absence, validateAbsences } from '../core/absence';
 import { absenceRange } from '../core/format';
@@ -54,6 +54,7 @@ export function AbsenceEditor({
   absences,
   onSaved,
   intro,
+  focusOnOpen = false,
 }: {
   poll: Poll;
   personId: string;
@@ -61,7 +62,14 @@ export function AbsenceEditor({
   absences: Absence[];
   onSaved: (list: Absence[]) => void;
   intro: string;
+  /** Take focus when it appears, for an editor opened by a button that then goes away. */
+  focusOnOpen?: boolean;
 }) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (focusOnOpen) rootRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    // Only when it first appears.
+  }, []);
   // The absence being edited: its place in the list, or -1 for a new one.
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState<Absence>({ from: '', to: '', note: '' });
@@ -97,7 +105,7 @@ export function AbsenceEditor({
   };
 
   return (
-    <div className="my-away">
+    <div className="my-away" ref={rootRef}>
       <p className="muted">{intro}</p>
       {absences.length > 0 && (
         <ul className="my-away-list">

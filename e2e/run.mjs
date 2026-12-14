@@ -964,14 +964,14 @@ try {
   await t10Maker.locator('.event-nights button').nth(0).click();
   assert.match(await t10Maker.locator('.event-roster').innerText(), /Bo/, 'an answer for the night wins over the absence');
 
-  // The organizer's away list: Bo, with the raid nights it touches but not the one he answered for, and an
+  // The organizer's away list: Bo, with the raid nights it touches but not a night answered for, and an
   // absence an officer sets for Cy from the people row, starting three weeks out and running 41 days.
   {
     const tFirst = (await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json())).teams.find((t) => t.name === 'Thursday 10');
     const t10First = Object.keys((await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json())).groups).find((k) => k.startsWith(`${tFirst.id}/`)).split('/')[1];
     const plusDays = (key, n) => new Date(Date.parse(`${key}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
     const cyFrom = plusDays(t10First, 21);
-    // He answered for the second night of his absence, so that night isn't counted against him.
+    // Cy answers for the second night of Cy's absence, so that night isn't counted.
     const asOrganizer = { 'content-type': 'application/json', 'x-admin-token': await p1.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId) };
     const cyId = (await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json())).people.find((x) => x.name === 'Cy').id;
     assert.equal((await fetch(`${BASE}/api/polls/${pollId}/signups/${tFirst.id}/${plusDays(cyFrom, 7)}/${cyId}`, { method: 'PUT', headers: asOrganizer, body: JSON.stringify({ status: 'in' }) })).status, 200);
@@ -980,10 +980,10 @@ try {
     const awayList = p1.locator('section[aria-labelledby="org-away"]');
     const boLine = awayList.locator('li', { hasText: 'Bo' });
     await boLine.waitFor();
-    assert.match(await boLine.innerText(), /holidays/, 'the list shows his note');
-    assert.match(await boLine.locator('.org-away-nights').innerText(), /\+\d+ more/, 'the raid nights it takes him out of, cut with a count');
+    assert.match(await boLine.innerText(), /holidays/, 'the list shows Bo’s note');
+    assert.match(await boLine.locator('.org-away-nights').innerText(), /\+\d+ more/, 'the raid nights it takes Bo out of, cut with a count');
     assert.equal(await awayList.locator('[role="radiogroup"]').count(), 0, 'no window choice while every absence starts soon');
-    // An officer enters Cy's dates from his row.
+    // An officer enters Cy's dates from Cy's row.
     const cyRow = p1.locator('.org-people li', { hasText: 'Cy' }).first();
     await cyRow.locator('button:text("dates away")').click();
     assert.match(await cyRow.locator('.my-away > .muted').innerText(), /^Cy sees these too\.$/);
@@ -999,12 +999,12 @@ try {
     assert.equal(await awayList.locator('li', { hasText: 'Cy' }).count(), 0, 'Cy isn’t in the next two weeks');
     await awayList.locator('button[role="radio"]:text-is("all")').click();
     const cyLine = awayList.locator('li', { hasText: 'Cy' });
-    assert.match(await cyLine.locator('.org-away-nights').innerText(), /\+14 more$/, 'three raids’ six Thursdays, less the night he answered for, found well past four');
+    assert.match(await cyLine.locator('.org-away-nights').innerText(), /\+14 more$/, 'three raids’ six Thursdays, less the night Cy answered for, found well past four');
     await shot(p1, '06j-away-list-phone');
     await goTab(p1, 'raids');
     await openCard(t10Maker);
     await t10Maker.locator('.event-nights button').nth(3).click();
-    assert.match(await t10Maker.locator('.event-line:has-text("away")').innerText(), /Cy/, 'and he is away on that night’s roster');
+    assert.match(await t10Maker.locator('.event-line:has-text("away")').innerText(), /Cy/, 'and Cy is away on that night’s roster');
   }
 
   // Nobody else sees it: not a browser that isn't signed in, and not the poll's state.

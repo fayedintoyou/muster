@@ -452,6 +452,7 @@ function OrgPerson({
             absences={absences}
             onSaved={onAbsences}
             intro={`${p.name} sees these too.`}
+            focusOnOpen
           />
           <button type="button" className="text-button" onClick={() => closeAction('away')}>
             done

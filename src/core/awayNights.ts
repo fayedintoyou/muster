@@ -14,8 +14,8 @@ export interface AwayNight {
   night: string;
 }
 
-/** Enough nights to cover the longest absence (60 days) of even a raid that runs every few days. */
-const NIGHTS = 70;
+/** A weekly raid's nights over the longest absence (60 days), with room to spare. */
+const NIGHTS = 10;
 
 /**
  * The nights of `raids` inside `absence` that it takes `personId` out of, soonest first: called-off nights
@@ -28,10 +28,12 @@ export function awayNights(
   signups: Record<string, EventSignups>,
   personId: string,
   absence: Pick<Absence, 'from' | 'to'>,
+  now = Date.now(),
 ): AwayNight[] {
   const first = parseDate(absence.from);
   if (!first) return [];
-  const since = zonedInstant(first, 0, poll.tz);
+  // Nights already over don't count: from the first night away, or from now for one under way.
+  const since = Math.max(zonedInstant(first, 0, poll.tz), now);
   const out: AwayNight[] = [];
   for (const raid of raids) {
     if (raid.seats && !raid.seats.members.includes(personId)) continue;

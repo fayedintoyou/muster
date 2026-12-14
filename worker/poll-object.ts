@@ -1158,6 +1158,7 @@ export class PollObject extends DurableObject<Env> {
     if (!person) return say(`You’re not on this hub yet. Join or sign in with Discord here: ${this.url()}`);
     const since = addDays(today(poll.tz), -1);
     let list = currentAbsences(person.absences, since);
+    const before = list.length;
     let done = '';
     if ('add' in input) {
       const first = parseDay(input.add.first, poll.tz, Date.now(), 1);
@@ -1177,14 +1178,17 @@ export class PollObject extends DurableObject<Env> {
       const { from, to } = input.remove;
       list = list.filter((a) => !(a.from === from && a.to === to));
     }
-    if (list.length) person.absences = list;
-    else delete person.absences;
-    this.kv.put(`p:${person.id}`, person);
-    this.bump();
+    // A remove that matched nothing (pressed twice, or already gone) changes nothing, so no page refetches.
+    if (list.length !== before) {
+      if (list.length) person.absences = list;
+      else delete person.absences;
+      this.kv.put(`p:${person.id}`, person);
+      this.bump();
+    }
     const lines = list.map((a) => `${absenceRange(a)}${a.note ? ` · ${plain(a.note)}` : ''}`);
     const content = list.length
       ? `${done ? `${done} ` : ''}You’re away:\n${lines.join('\n')}`
-      : `${done ? `${done} ` : ''}You have no dates away. See them on the hub: ${this.url()}`;
+      : `${done ? `${done} ` : ''}You have no dates away. Change them on the hub: ${this.url()}`;
     const buttons = list.map((a) => ({
       type: 2,
       style: 2,

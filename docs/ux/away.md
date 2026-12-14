@@ -158,8 +158,8 @@ these additions must add no more than 30 seconds.
 ### Tests, revised
 
 - `run.mjs`: the officer-added absence starts on the Thursday of the 10-player raid and runs about 40 days,
-  so a four-nights-ahead bug fails. Assert the "+n more" count. Assert that Bo's first night, which he
-  answered "late", is not in his list of touched nights.
+  so a four-nights-ahead bug fails. Assert the "+n more" count. Assert that a night the person answered
+  for is not in their list of touched nights.
 - `bot.mjs`: in the `/muster event` section, cover `/away` add, then remove by button. Add one assertion
   that a press from another Discord user is refused, and one that an unlinked user gets the hub link.
 - `parseDay`: three cases in the existing `parseWhen` tests: "dec 13" on Dec 14 stays this year, "fri" on
