@@ -183,13 +183,14 @@ describe('the board', () => {
     expect(select.options!.map((o) => o.label)).toEqual(['today · Sunday clears', 'Thu Dec 17 · Barrow Deeps', 'Sat Dec 26 · Last day in view']);
     expect(select.options![1].description).toBe('7–10pm server · needs 1 tank, 2 healers, 4 dps');
     expect(parseEntryValue(select.options![1].value)).toEqual({ poll: 'abcdefgh', owner: 'raid', night: '2026-12-17' });
+    expect(rows[1].components[2]).toEqual({ type: 2, style: 5, label: 'Open website (optional)', url: 'https://muster.fayelore.com/e/abcdefgh' });
     expect(rows[1].components[1]).toMatchObject({ label: 'Getting started', custom_id: 'raider-help' });
     expect(rows[1].components[0]).toMatchObject({ style: 2, label: 'Raider menu', custom_id: 'raider' });
   });
 
   it('says so when nothing is planned', () => {
     const msg = board({ channel: '123456789012', tz: NY, realm: '', url: 'https://x', entries: [], now: NOW });
-    expect((msg.embeds![0] as { description: string }).description).toBe('Nothing planned in the next two weeks.');
+    expect((msg.embeds![0] as { description: string }).description).toContain('Nothing planned in the next two weeks.');
     expect(msg.components).toHaveLength(1);
   });
 
@@ -209,7 +210,7 @@ describe('the board', () => {
     for (const f of embed.fields) expect(f.value.length).toBeLessThanOrEqual(1024);
     const total = embed.title.length + (embed.description ?? '').length + embed.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
     expect(total).toBeLessThanOrEqual(6000);
-    expect(embed.description).toMatch(/^\d+ more on muster\.$/);
+    expect(embed.description).toMatch(/\n\n\d+ more on muster\.$/);
   });
 
   it('is edited only when something people see changed', () => {
@@ -514,7 +515,7 @@ describe('a channel with one night to open', () => {
   it('gets a button that names the night, not a menu with one option', () => {
     const msg = mk([entry({}), entry({ night: '2026-12-14', start: at(14, 21), end: at(14, 23), name: 'Pug night', owner: 'pug001', state: 'off' })]);
     const row = (msg.components as Row[])[0];
-    expect(types(msg)).toEqual([2, 2, 2]);
+    expect(types(msg)).toEqual([2, 2, 2, 2]);
     expect(row.components[0]).toMatchObject({ style: 1, label: 'sign up or see who’s coming' });
     const id = row.components[0].custom_id!;
     expect(id.length).toBeLessThanOrEqual(100);
@@ -527,8 +528,8 @@ describe('a channel with one night to open', () => {
   });
 
   it('keeps the menu for two nights, and offers nothing to open when all are called off', () => {
-    expect(types(mk([entry({}), entry({ night: '2026-12-18', start: at(18, 20), end: at(18, 23), owner: 'team1' })]))).toEqual([3, 2, 2]);
-    expect(types(mk([entry({ state: 'off' })]))).toEqual([2, 2]);
+    expect(types(mk([entry({}), entry({ night: '2026-12-18', start: at(18, 20), end: at(18, 23), owner: 'team1' })]))).toEqual([3, 2, 2, 2]);
+    expect(types(mk([entry({ state: 'off' })]))).toEqual([2, 2, 2]);
   });
 });
 

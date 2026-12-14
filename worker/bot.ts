@@ -1,7 +1,7 @@
 import { ID_PATTERN } from './crypto';
 import { auth, error, fromFailure, json } from './http';
 import { botReady, discord } from './discord-api';
-import { parseCustomId, parseOnboardId } from '../src/core/card';
+import { RAIDER_WELCOME, parseCustomId, parseOnboardId } from '../src/core/card';
 import { parseBoardOpenId, parseBoardSelectId, parseEntryValue, parsePanelId } from '../src/core/discordBoard';
 import type { PressReply } from './poll-object';
 
@@ -125,7 +125,7 @@ export async function interactions(request: Request, env: Env, url: URL): Promis
         data: {
           content: [
             '**Raid signups**',
-            'Everything you need works directly in Discord. No external website, downloads or separate account required.',
+            RAIDER_WELCOME,
             'New here? Choose **Getting started**. Both buttons open privately.',
           ].join('\n\n'),
           components: [{ type: 1, components: [
