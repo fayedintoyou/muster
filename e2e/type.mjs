@@ -202,9 +202,10 @@ function inPage() {
     // A long character name in the sign-up list ends in an ellipsis, asked for in the styles.
     if (need > room + 1 && !el.matches('.signup select')) add('cut', el, el.selectedOptions[0].text, `${Math.round(need)} in ${Math.round(room)}`);
   }
-  // Text from two different places printed over each other.
+  // Text from two different places printed over each other. The checklist's save bar floats over its list on
+  // purpose, on a background that hides what's under it.
   const boxes = items
-    .filter((i) => !i.pseudo && !(i.el instanceof SVGElement) && !i.el.closest('.tour-card, .zone-panel, .heat-glance'))
+    .filter((i) => !i.pseudo && !(i.el instanceof SVGElement) && !i.el.closest('.tour-card, .zone-panel, .heat-glance, .craft-save'))
     .filter(() => !tour && !document.querySelector('.zone-panel'))
     .flatMap((i) => [...(i.range?.getClientRects() ?? [])].map((r) => ({ ...i, r })))
     // Anything scrolled out of its own frame isn't printed.

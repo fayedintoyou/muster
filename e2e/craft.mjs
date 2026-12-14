@@ -2,8 +2,8 @@
 // guild routes) against `wrangler dev`: ported from anvil's e2e/run.mjs. Discord is played by this script. It
 // signs interactions with its own key, as Discord does, for three people in one server, and a small server plays
 // Discord's REST API, recording what the bot posts, edits and sends. A hub made through muster's own API stands in
-// for the one /craft raid counts heads from. The pages themselves (the guild page and the checklist in Chrome,
-// at phone and desktop sizes, with shots in e2e/shots/) are slice 2: search for "Slice 2" below for where they go.
+// for the one /craft raid counts heads from. The pages themselves, the guild page and the checklist, are opened in
+// Chrome at phone and desktop sizes, with shots in e2e/shots/ that go through type.mjs's check.
 //
 // Two Workers start together: the first on real time, the second where a day is 86 ms (CRAFT_TIME_SCALE), for what
 // takes time in Discord: a cooldown coming ready, a month-old entry, the digest. Needs a built UI (npm run build).
@@ -12,11 +12,22 @@ import { spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createPortProbe } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
 import { COMMAND, HELP_TOPICS } from '../worker/crafting/commands.ts';
+import { typeCheck, typeReport } from './type.mjs';
+
+const CHROME =
+  process.env.CHROME ??
+  (process.platform === 'darwin'
+    ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    : '/usr/bin/google-chrome');
+const SHOTS = new URL('./shots/', import.meta.url).pathname;
+const DIST = new URL('../dist/', import.meta.url).pathname;
+mkdirSync(SHOTS, { recursive: true });
 
 const POLL_RAID = 'raid';
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -313,6 +324,7 @@ const SILK_BOLT = '3839'; // tailoring 100, trainer
 const FIELD_GUIDE = '1262985'; // skinning 140, campsite: a blueprint, so it's logged rather than counted
 const HELM_OF_FIRE = '10632'; // leatherworking 250, taught only by Elemental Leatherworking's trainers
 
+let browser;
 try {
   // Discord's own checks: a wrong signature is refused, and a ping is answered.
   assert.equal((await post({ type: 1 }, { signature: '00'.repeat(64) })).status, 401, 'bad signatures are refused');
@@ -498,7 +510,49 @@ try {
   assert.equal((await fetch(`${pageUrl.slice(0, -12)}aaaaaaaaaaaa`)).status, 404, 'a wrong key shows nothing');
   assert.equal((await fetch(`${BASE}/api/craft/g/${GUILD}/aaaaaaaaaaaa`)).status, 404);
 
-  // Slice 2: the page itself in Chrome (the search, the missing list, phone and desktop shots 01–04) goes here.
+  // The recipe data is the pages' own chunk: the one every hub page loads must not hold it.
+  const built = readdirSync(`${DIST}assets`).filter((f) => f.endsWith('.js'));
+  const entry = /src="\/assets\/([^"]+\.js)"/.exec(readFileSync(`${DIST}index.html`, 'utf8'))?.[1];
+  const holdsRecipes = built.filter((f) => readFileSync(`${DIST}assets/${f}`, 'utf8').includes('Mooncloth Robe'));
+  assert.ok(holdsRecipes.length > 0 && !holdsRecipes.includes(entry), `the main chunk (${entry}) holds no recipe data; ${holdsRecipes} do`);
+
+  // The guild's page, in Chrome at desktop and phone sizes.
+  browser = await chromium.launch({ executablePath: CHROME });
+  const errors = [];
+  const watch = (page, who) => {
+    page.on('console', (m) => m.type() === 'error' && errors.push(`${who}: ${m.text()}`));
+    page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
+  };
+  const shot = async (page, name, fullPage = true) => {
+    await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage });
+    await typeCheck(page, name);
+  };
+  const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await desk.newPage();
+  watch(page, 'desk');
+  await page.goto(pageUrl);
+  await page.waitForSelector('h1.title:text("Lamplight Crafters")');
+  assert.equal(await page.locator('.craft-prof[data-prof="tailoring"] li').count(), 2);
+  assert.equal(await page.locator('.craft-prof.none').count(), 12 - 5, 'professions nobody has are shown dimmed');
+  await shot(page, 'craft-01-guild-desk');
+  await page.fill('.craft-search', 'moonc');
+  await page.click('.craft-matches button:has-text("Mooncloth")');
+  await page.waitForSelector('.craft-answer[data-recipe="18560"]');
+  assert.match(await page.locator('.craft-answer').innerText(), /Thalia[\s\S]*logged/);
+  await page.click('.craft-missing details[data-prof="tailoring"] summary');
+  const missing = await page.locator('.craft-missing details[data-prof="tailoring"]').innerText();
+  assert.ok(missing.includes('Mooncloth Robe'), 'unlogged recipes are listed');
+  assert.ok(!/\nMooncloth\n/.test(missing), 'logged ones aren’t');
+  await shot(page, 'craft-02-search-missing-desk');
+
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const p2 = await phone.newPage();
+  watch(p2, 'phone');
+  await p2.goto(pageUrl);
+  await p2.waitForSelector('.craft-profs');
+  const overflow = await p2.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(overflow <= 0, `nothing runs off a phone's screen (${overflow}px)`);
+  await shot(p2, 'craft-03-guild-phone');
 
   // The board: one message in a channel, edited as things change. Only with this run's own wrangler dev,
   // whose Discord API is the stand-in above.
@@ -588,6 +642,11 @@ try {
   assert.equal((await fetch(wrongToken)).status, 404, 'a wrong or expired link shows nothing');
   assert.equal((await fetch(wrongToken, { method: 'POST', body: '{"add":[1]}' })).status, 404, 'and saves nothing');
   assert.equal((await fetch(`${BASE}/api/craft/e/${'1'.repeat(18)}/${editPath.split('/').pop()}`)).status, 404, 'a link from one server does nothing in another');
+  // An expired link's 404 is expected here, so this page isn't watched for console errors.
+  const expired = await phone.newPage();
+  await expired.goto(`${BASE}/craft/edit/${GUILD}/${'a'.repeat(24)}`);
+  await expired.waitForSelector('h1.title:text("This link has expired")');
+  await shot(expired, 'craft-06-edit-expired-phone', false);
 
   // Asking for something: the people who can make it are pinged, and nobody else.
   r = await run('brakka', 'want', null, { recipe: '17635', note: 'I have the mats' });
@@ -834,11 +893,46 @@ try {
     for (const [run, n] of runs) assert.ok(n <= 50, `run ${run} made ${n} calls: the free plan stops an invocation at 50`);
   }
 
+  // The checklist page, last because its save changes what the raid prep above counts: Elixir of the Mongoose is off
+  // and Red Linen Robe on, as the API's save left them. The link is the first Worker's, whichever one BASE names now.
+  const editPage = await phone.newPage();
+  watch(editPage, 'edit');
+  await editPage.goto(editUrl);
+  await editPage.waitForSelector('h1.title:text("Ysolde’s recipes")');
+  assert.ok(await editPage.locator('input[data-recipe="17635"]').isChecked(), 'what’s logged is ticked');
+  assert.equal(await editPage.locator('input[data-recipe="22902"]').count(), 0, 'what needs more skill isn’t listed');
+  assert.equal(await editPage.locator('input[data-recipe="3839"]').count(), 0, 'nor trainer recipes');
+  // Essentials first, open, with a count; everything else behind "show the rest".
+  assert.match(await editPage.locator('[data-essentials]').innerText(), /^Essentials: \d+ of \d+ ticked/);
+  assert.ok(await editPage.locator('section[data-prof="alchemy"] > .craft-ticks input[data-recipe="17635"]').isVisible(), 'an essential is open');
+  assert.equal(await editPage.locator('section[data-prof="tailoring"] details.craft-rest').getAttribute('open'), null, 'the rest starts closed');
+  await shot(editPage, 'craft-05-edit-start-phone', false);
+  const editDesk = await desk.newPage();
+  await editDesk.goto(editUrl);
+  await editDesk.waitForSelector('[data-essentials]');
+  await shot(editDesk, 'craft-05-edit-start-desk', false); // its save bar is fixed to the window, so not a whole-page shot
+  await editDesk.close();
+  await editPage.locator('input[data-recipe="17571"]').check();
+  await editPage.fill('.craft-search', 'linen robe');
+  assert.notEqual(await editPage.locator('section[data-prof="tailoring"] details.craft-rest').getAttribute('open'), null, 'a filter opens the rest');
+  await editPage.locator('input[data-recipe="2389"]').uncheck();
+  assert.match(await editPage.locator('.craft-save').innerText(), /2 changes to save/);
+  await shot(editPage, 'craft-05-edit-phone', false);
+  await editPage.click('.craft-save button');
+  await editPage.waitForSelector('.craft-save:has-text("Saved: logged 1, took off 1.")');
+  const kept = await (await fetch(editApi)).json();
+  assert.ok(kept.character.recipes.includes(17571) && !kept.character.recipes.includes(2389), 'the page’s save is kept');
+  const overflowEdit = await editPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(overflowEdit <= 0, `the checklist fits a phone (${overflowEdit}px)`);
+
+  assert.deepEqual(errors, [], 'Chrome logged no errors on the pages');
+  typeReport('craft');
   console.log(`ok: ${pageUrl}`);
 } catch (e) {
   for (const [n, s] of servers.entries()) console.error(`\n--- wrangler dev ${n + 1}, last lines ---\n${s.log.join('\n')}`);
   throw e;
 } finally {
+  await browser?.close();
   discord.close();
   for (const s of servers) s.stop();
 }
