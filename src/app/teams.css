@@ -203,13 +203,14 @@
   .team-pick li:not(:hover):not(:focus-within) .pick-remove { opacity: 0; }
 }
 
-.team-pool-list { max-height: 30rem; overflow-y: auto; overscroll-behavior: contain; }
 .team-pool-list li { border-bottom: 1px solid var(--line); }
 .pick-add {
-  display: grid;
-  gap: 0.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   width: 100%;
-  padding: 0.35rem 0;
+  padding: 0.35rem 0.4rem 0.35rem 0;
   border: 0;
   background: none;
   text-align: left;
@@ -217,14 +218,14 @@
   cursor: pointer;
 }
 .pick-add[draggable='true'] { cursor: grab; }
-.pick-add:hover .person-name { color: var(--lamp); }
+.pick-add-word { flex: none; font-size: var(--text-m); color: var(--muted); text-decoration: underline; text-underline-offset: 0.2em; }
+.pick-add:hover { background: var(--wall-2); }
+.pick-add:hover .pick-add-word { color: var(--lamp); }
+/* An unfilled seat: a row's height with a dashed rule, and nothing to read. */
+.team-pick li.pick-open { min-height: 2.6rem; border-bottom: 1px dashed var(--line-strong); }
 .pick-add:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse), (max-width: 720px) {
   .team-pick li { min-height: 2.75rem; }
   .pick-remove, .pick-add { min-height: 2.75rem; }
   .pick-remove { padding-inline: 0.5rem; margin-right: -0.5rem; }
-}
-/* On a phone the page itself scrolls, so the pool doesn't keep a scroll of its own. */
-@media (max-width: 719px) {
-  .team-pool-list { max-height: none; overflow: visible; }
 }

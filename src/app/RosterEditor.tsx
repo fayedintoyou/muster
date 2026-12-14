@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from 'react';
 import type { Person } from '../core/types';
 import { ROLES, rolesFor } from '../core/classes';
-import { formatDuration, plural } from '../core/format';
+import { formatDuration } from '../core/format';
 import { primaryRole } from '../core/teamview';
 import { moveChoice } from './moveChoice';
 import { ClassName } from './ClassPicker';
@@ -44,6 +44,9 @@ type Drag = { id: string; from: 'pool' | 'roster' };
  * columns; the pool is everyone else, most hours free first. A tap on a pool row adds that person, a tap on
  * "remove" takes one off; with a mouse a row can be dragged across instead.
  */
+/** How many empty seats a short column draws; a 40's DPS column doesn't need twenty-six of them. */
+const OPEN_SHOWN = 3;
+
 export function RosterEditor({
   people,
   members,
@@ -209,12 +212,16 @@ export function RosterEditor({
                       </li>
                     );
                   })}
+                  {/* A seat still to fill is drawn as an empty row, so a short column shows its gap and where a drop lands. */}
+                  {Array.from({ length: Math.min(OPEN_SHOWN, Math.max(0, (target ?? 0) - rows.length)) }, (_, i) => (
+                    <li key={`open-${i}`} className="pick-open" aria-hidden="true" />
+                  ))}
                 </ul>
               </section>
             );
           })}
         </div>
-        {roster.length === 0 && <p className="empty">No one yet.</p>}
+        {roster.length === 0 && !want && <p className="empty">No one yet.</p>}
       </fieldset>
       <section className="team-pool" aria-label="Add people" data-landing={drag?.from === 'roster'} {...dropsOn('roster', (id) => remove(id, roster))}>
         <h4 className="team-pool-head">Add people</h4>
@@ -245,7 +252,7 @@ export function RosterEditor({
         )}
         {hiddenCount > 0 && (
           <button type="button" className="toggle team-pick-others" aria-pressed={showOthers} onClick={() => setShowOthers(!showOthers)}>
-            {plural(hiddenCount, 'person', 'people')} on other teams
+            include other teams ({hiddenCount})
           </button>
         )}
         {pool.length > 0 && (
@@ -264,11 +271,16 @@ export function RosterEditor({
                     onDragEnd={endDrag}
                     onClick={() => add(p.id)}
                   >
-                    <span className="person-name">{p.name}</span>
-                    <span className="pick-meta">
-                      <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
-                      <span className="muted">{freeHours(p, slot)}</span>
-                      {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
+                    <span className="pick-who">
+                      <span className="person-name">{p.name}</span>
+                      <span className="pick-meta">
+                        <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
+                        <span className="muted">{freeHours(p, slot)}</span>
+                        {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
+                      </span>
+                    </span>
+                    <span className="pick-add-word" aria-hidden="true">
+                      add
                     </span>
                   </button>
                 </li>

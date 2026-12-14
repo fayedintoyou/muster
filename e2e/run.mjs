@@ -700,7 +700,7 @@ try {
   assert.equal(await altForm.locator('.team-pool-list li', { hasText: 'Bo' }).count(), 0, 'Bo, on Thursday 10, isn’t among the people to add');
   assert.equal(await altForm.locator('.team-pool-list li', { hasText: 'Faye' }).count(), 1, 'Faye, on no team, is');
   assert.equal(await altForm.locator('.team-pick li').count(), 0, 'and no one is on the roster yet');
-  await p1.click('.team-form button:text-is("3 people on other teams")');
+  await p1.click('.team-form button:text-is("include other teams (3)")');
   assert.match(await altForm.locator('.team-pool-list li', { hasText: 'Bo' }).innerText(), /on Thursday 10/, 'the pool shows who is already on a team');
   for (const name of ['Bo', 'Cy']) await addPerson(altForm, name);
   // By keyboard: Enter on a row adds the person, and focus carries on to the next row.
@@ -713,7 +713,7 @@ try {
   await altForm.locator('.team-pick li', { hasText: 'Dee' }).locator('button.pick-remove').click();
   await altForm.locator('.team-pool-list li', { hasText: 'Dee' }).waitFor();
   assert.equal(await altForm.locator('.team-pick li', { hasText: 'Dee' }).count(), 0, 'and someone removed goes back to the pool');
-  await p1.click('.team-form button:text-is("1 person on other teams")');
+  await p1.click('.team-form button:text-is("include other teams (1)")');
   assert.equal(await altForm.locator('.team-pick li', { hasText: 'Bo' }).count(), 1, 'someone added stays on the roster');
   assert.equal(await altForm.locator('.team-pool-list li', { hasText: 'Dee' }).count(), 0);
   await shot(p1, '06c-team-form-roles-phone');
