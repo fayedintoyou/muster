@@ -6,15 +6,69 @@
 
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { createServer as createPortProbe } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
+const startedAt = Date.now();
 const POLL_RAID = 'raid';
-/** `E2E_ONLY=notices` runs only the section for notices in a channel with a board (and the sections it shares no state with). */
-const ONLY = process.env.E2E_ONLY === 'notices';
+
+// The sections that share no state, each with a poll and channels of its own. Some wait on the real clock (a
+// night that must start or end, which takes up to two minutes whatever the Worker's speed), so a run is one
+// process per part, each with its own stand-in for Discord and its own Worker, all at once: the run takes as long
+// as the slowest part. `E2E_ONLY=<part>` runs one part alone, with its output as it goes.
+const PARTS = {
+  cards: 'cards, taps and notices for the poll’s raids, then the organizer tab in Chrome (it reads what they left)',
+  queue: 'private messages, retries and the schedule board’s private panel',
+  board: 'the schedule board from switching it on to switching it off',
+  boards: 'a team’s board, what Discord says about a board, changes while one is posted, and many nights',
+  notices: 'reminders, the weekly heads-up, the officer’s ask, and taking boards down',
+};
+const ONLY = process.env.E2E_ONLY;
+if (ONLY !== undefined && !(ONLY in PARTS)) throw new Error(`E2E_ONLY is one of ${Object.keys(PARTS).join(', ')}`);
+/** Whether this process runs the part. */
+const inPart = (part) => ONLY === part;
+
+if (!ONLY) {
+  // The driver: one process per part, output of each shown as the part ends, and the rest stopped at the first failure.
+  const children = Object.keys(PARTS).map((part) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, E2E_ONLY: part }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const mine = { part, child, out: '', started: Date.now() };
+    child.stdout.on('data', (d) => (mine.out += d));
+    child.stderr.on('data', (d) => (mine.out += d));
+    mine.done = new Promise((resolve) => child.on('close', (code, signal) => resolve({ ...mine, code: signal ? 1 : code, seconds: (Date.now() - mine.started) / 1000 })));
+    return mine;
+  });
+  const stopAll = () =>
+    children.forEach((c) => {
+      if (c.child.exitCode !== null || c.child.signalCode !== null) return;
+      c.stopped = true;
+      c.child.kill('SIGTERM');
+    });
+  process.on('SIGINT', () => (stopAll(), process.exit(130)));
+  let failed = false;
+  const results = [];
+  await Promise.all(
+    children.map(async (c) => {
+      const r = await c.done;
+      const verdict = r.code === 0 ? 'passed' : c.stopped ? 'stopped, another part failed' : 'FAILED';
+      if (r.code !== 0 && !c.stopped) {
+        failed = true;
+        stopAll();
+      }
+      results.push({ ...r, verdict });
+      console.log(`\n===== ${r.part}: ${verdict} in ${r.seconds.toFixed(1)}s =====\n${r.out.trimEnd()}`);
+    }),
+  );
+  console.log(`\n${results.map((r) => `${r.seconds.toFixed(1).padStart(7)}s  ${r.part}${r.code === 0 ? '' : ` (${r.verdict})`}`).join('\n')}`);
+  console.log(`${((Date.now() - startedAt) / 1000).toFixed(1).padStart(7)}s  total, the parts at once`);
+  console.log(failed ? 'bot e2e: FAILED' : 'bot e2e: all checks passed');
+  process.exit(failed ? 1 : 0);
+}
 import { chromium } from 'playwright-core';
 import { typeCheck, typeReport } from './type.mjs';
 
@@ -25,6 +79,24 @@ const CHROME =
     : '/usr/bin/google-chrome');
 const SHOTS = new URL('./shots/', import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
+
+// The Worker runs the bot's waits on a faster clock here (BOT_WAIT_SPEED and BOT_QUICK_SPEED in worker/poll-object.ts),
+// so what a test waits for shows in seconds. The long ones (retry backoffs, the token hold, how long Discord remembers a
+// nonce) run WAIT_SPEED times faster. The short ones (the 1.5 seconds it gathers changes for, the 5 between edits of one
+// board) only QUICK_SPEED times: several presses must still land inside one, and a hundredfold would leave 15 ms.
+const WAIT_SPEED = 100;
+const QUICK_SPEED = 5;
+const DEBOUNCE = 1500 / QUICK_SPEED; // how long the alarm waits after a change before it acts on it
+const EDIT_GAP = 5000 / QUICK_SPEED; // how long after an edit of a board message the next may go
+const NONCE_MS = (5 * 60_000) / WAIT_SPEED; // how long the bot trusts a post's nonce to find it again in Discord
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A test's own pacing, scaled as the bot's short waits are: presses that were 2 s apart against its 1.5 s wait. */
+const pace = (ms) => ms / QUICK_SPEED;
+/**
+ * A wait to see that nothing more happens: the bot's own short wait, shortened as the Worker shortens it, plus a
+ * fixed margin for the bot's calls to the stand-in and a busy machine.
+ */
+const nap = (ms) => sleep(pace(ms) + 400);
 
 const GUILD = '900000000000000001';
 const CHANNEL = '900000000000000002';
@@ -147,35 +219,65 @@ const fake = createServer((req, res) => {
 await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
 
 const store = mkdtempSync(join(tmpdir(), 'muster-bot-e2e-'));
-const port = 9000 + Math.floor(Math.random() * 200);
-const BASE = `http://127.0.0.1:${port}`;
-const vars = {
-  DISCORD_ORIGIN: `http://127.0.0.1:${fake.address().port}`,
-  DISCORD_CLIENT_SECRET: 'e2e-secret',
-  DISCORD_BOT_TOKEN: 'e2e-bot-token',
-  DISCORD_PUBLIC_KEY: PUBLIC_HEX,
-  SITE_ORIGIN: BASE,
-  BOT_WAIT_SPEED: '100', // the bot's own retry and token-hold waits run 100 times faster, so giving up shows in seconds
-  BOT_TEST_CLOCK: '1', // lets a test set the clock the weekly heads-up goes by (settings `digestClock`, in milliseconds): the date can't be moved here
-};
-const server = spawn(
-  'npx',
-  ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
-  { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
-);
+/** A port nothing is listening on. */
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createPortProbe();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port: free } = probe.address();
+      probe.close(() => resolve(free));
+    });
+  });
+let BASE;
+let server;
 let logs = '';
-await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error('wrangler dev did not start')), 60_000);
-  const onData = (d) => {
-    logs += d;
-    if (String(d).includes('Ready on')) {
-      clearTimeout(timer);
-      resolve();
-    }
+// When the driver stops this part (another failed), the Worker goes with it.
+const stopWorker = () => {
+  try {
+    process.kill(-server.pid, 'SIGTERM');
+  } catch {
+    // Already gone.
+  }
+};
+process.on('SIGTERM', () => (stopWorker(), rmSync(store, { recursive: true, force: true }), process.exit(1)));
+// The parts of a run each start a Worker at the same moment, and two can be handed the same port for wrangler's own
+// sockets: that one says so at once, and starts again on others.
+for (let attempt = 1; ; attempt++) {
+  const port = await freePort();
+  BASE = `http://127.0.0.1:${port}`;
+  const vars = {
+    DISCORD_ORIGIN: `http://127.0.0.1:${fake.address().port}`,
+    DISCORD_CLIENT_SECRET: 'e2e-secret',
+    DISCORD_BOT_TOKEN: 'e2e-bot-token',
+    DISCORD_PUBLIC_KEY: PUBLIC_HEX,
+    SITE_ORIGIN: BASE,
+    BOT_WAIT_SPEED: String(WAIT_SPEED), // the bot's own retry and token-hold waits run 100 times faster, so giving up shows in seconds
+    BOT_QUICK_SPEED: String(QUICK_SPEED), // and its short ones five times
+    BOT_TEST_CLOCK: '1', // lets a test set the clock the weekly heads-up goes by (settings `digestClock`, in milliseconds): the date can't be moved here
   };
-  server.stdout.on('data', onData);
-  server.stderr.on('data', onData);
-});
+  logs = '';
+  server = spawn(
+    'npx',
+    ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
+    { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
+  );
+  const started = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve('did not start in 60 seconds'), 60_000);
+    const onData = (d) => {
+      logs += d;
+      if (String(d).includes('Ready on')) resolve('');
+      else if (/Address already in use/.test(logs)) resolve('address already in use');
+      else return;
+      clearTimeout(timer);
+    };
+    server.stdout.on('data', onData);
+    server.stderr.on('data', onData);
+  });
+  if (!started) break;
+  stopWorker();
+  if (attempt === 4 || started !== 'address already in use') throw new Error(`wrangler dev ${started}\n${logs.slice(-3000)}`);
+}
 
 // ---- Helpers ----
 const api = async (method, path, body, headers = {}) => {
@@ -221,7 +323,7 @@ async function waitFor(what, test, after = 0, ms = 15_000) {
   while (Date.now() < until) {
     const hit = sent.slice(after).find(test);
     if (hit) return hit;
-    await new Promise((r) => setTimeout(r, 150));
+    await sleep(50);
   }
   throw new Error(`the bot never sent ${what}.\nSent: ${JSON.stringify(sent.map((s) => `${s.method} ${s.path}`))}\n${logs.slice(-3000)}`);
 }
@@ -257,9 +359,24 @@ const tomorrow = days[1];
 const soon = local(now + 75 * 60_000);
 const soonSlot = `${soon.date}/${soon.minute - (soon.minute % 15)}`;
 
-const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
+// Seconds each section takes, one line per section as it ends and a table at the end, so what is slow shows.
+const laps = [];
+let lapName = 'start';
+let lapAt = Date.now();
+function lap(next) {
+  const seconds = (Date.now() - lapAt) / 1000;
+  if (lapName !== 'start') {
+    laps.push([lapName, seconds]);
+    console.log(`${seconds.toFixed(1).padStart(7)}s  ${lapName}`);
+  }
+  lapName = next;
+  lapAt = Date.now();
+}
+
+const browser = inPart('cards') ? await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] }) : null;
 try {
   // ---- A poll, three people linked to Discord and one who isn't ----
+  lap('A poll, three people linked to Discord and one who isn\'t');
   const { id: pollId, admin } = await api('POST', '/api/polls', {
     title: 'Barrow Deeps',
     mode: 'dates',
@@ -282,11 +399,13 @@ try {
   const fay = await api('POST', `/api/polls/${pollId}/people`, { name: 'Fay', cls: 'rogue', specs: ['combat'] });
 
   // ---- Discord's checks: a bad signature is turned away, a PING answered ----
+  lap('Discord\'s checks: a bad signature is turned away, a PING answered');
   assert.equal((await interact({ type: 1 }, { badSignature: true })).status, 401, 'a bad signature is refused');
   assert.equal((await interact({ type: 1 }, { at: Date.now() - 3_600_000 })).status, 401, 'an old one, replayed, is refused');
   assert.deepEqual((await interact({ type: 1 })).body, { type: 1 }, 'PING gets PONG');
 
   // ---- Connecting: the organizer gets a code, and /muster connect in the channel uses it ----
+  lap('Connecting: the organizer gets a code, and /muster connect in the channel uses it');
   const before = await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders);
   assert.equal(before.link, null, 'not connected yet');
   assert.match(before.invite, /scope=bot\+applications\.commands/, 'an invite to add the bot');
@@ -315,8 +434,9 @@ try {
   let mark;
   let alt;
   skipped1: {
-  if (ONLY) break skipped1;
+  if (!inPart('cards')) break skipped1;
   // ---- A team that pings its role, and its raid tomorrow: posted at once, inside the 6-day lead ----
+  lap('A team that pings its role, and its raid tomorrow: posted at once, inside the 6-day lead');
   let state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Thursday 10', members: [ana.person.id, bo.person.id], size: 10, makeup: { tank: 2, healer: 3 } }, adminHeaders);
   const team = state.teams[0];
   await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [team.id]: ROLE } }, adminHeaders);
@@ -336,6 +456,7 @@ try {
   const button = (label) => teamButtons.find((b) => b.label === label).custom_id;
 
   // ---- The poll's own raid, which pings everyone here linked to Discord ----
+  lap('The poll\'s own raid, which pings everyone here linked to Discord');
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/raid`, { start: `${tomorrow}/1140`, minutes: 120 }, adminHeaders);
   const pollPost = await waitFor('the poll raid’s post', (m) => m.method === 'POST' && embedText(m).includes('Barrow Deeps'), mark);
@@ -343,6 +464,7 @@ try {
   assert.equal((await api('GET', `/api/polls/${pollId}`)).signups[`raid/${tomorrow}`], undefined, 'posting signs no one up');
 
   // ---- Taps: in, late with how late, someone muster doesn't know ----
+  lap('Taps: in, late with how late, someone muster doesn\'t know');
   const anaIn = await press(ANA, button('in'));
   assert.equal(anaIn.body.type, 7, 'a tap edits the card in place');
   assert.match(embedText(anaIn.body.data), /Tanks 1\/2.*Ana · warrior/, 'Ana is seated as a tank');
@@ -393,11 +515,13 @@ try {
   await waitFor('the card edited for newcomer Erin', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Erin · warrior'), mark);
 
   // ---- The web and the card stay in step: Cy signs up on the page ----
+  lap('The web and the card stay in step: Cy signs up on the page');
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/signups/${team.id}/${tomorrow}/${cy.person.id}`, { status: 'in' }, { authorization: `Bearer ${cy.token}` });
   await waitFor('the card edited for Cy', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Cy · mage'), mark);
 
   // ---- An organizer benches Cy: Cy hears privately ----
+  lap('An organizer benches Cy: Cy hears privately');
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/moves/${team.id}/${tomorrow}/${cy.person.id}`, { move: 'bench' }, adminHeaders);
   const dm = await waitFor('a private message to Cy', (m) => m.path === `channels/dm-${CY}/messages`, mark);
@@ -405,12 +529,14 @@ try {
   await waitFor('the card showing Cy on standby', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && /Standby 1/.test(embedText(m)), mark);
 
   // ---- A raid within the hour: a reminder to those coming, a private nudge, and a per-team channel override ----
+  lap('A raid within the hour: a reminder to those coming, a private nudge, and a per-team channel override');
   state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Alt run', members: [ana.person.id, bo.person.id, cy.person.id, fay.person.id], size: 10, makeup: {} }, adminHeaders);
   // Cy is away these days, so isn't nudged.
   await api('PUT', `/api/polls/${pollId}/people/${cy.person.id}/absences`, { absences: [{ from: days[0], to: days[2], note: '' }] }, { authorization: `Bearer ${cy.token}` });
   alt = state.teams.find((t) => t.name === 'Alt run');
   await api('PUT', `/api/polls/${pollId}/bot`, { pings: { [alt.id]: 'none' }, channels: { [alt.id]: ALT_CHANNEL } }, adminHeaders);
   // ---- The per-channel boards setting is kept and checked by the Worker; nothing reads it yet ----
+  lap('The per-channel boards setting is kept and checked by the Worker; nothing reads it yet');
   const botPath = `/api/polls/${pollId}/bot`;
   const settingsNow = async () => (await api('GET', botPath, undefined, adminHeaders)).link.settings;
   assert.equal((await settingsNow()).boards, undefined, 'no boards unless asked for');
@@ -435,13 +561,14 @@ try {
   assert.deepEqual(reminder.body.allowed_mentions, { users: [ANA] }, 'the reminder pings only those coming');
   const nudge = await waitFor('a nudge to Bo', (m) => m.path === `channels/dm-${BO}/messages` && /Alt run/.test(m.body?.content ?? ''), mark);
   assert.match(nudge.body.content, /Coming\?/);
-  await new Promise((r) => setTimeout(r, 1500));
+  await nap(1500);
   assert.equal(sent.slice(mark).filter((m) => /starts <t:/.test(m.body?.content ?? '')).length, 1, 'one reminder, not one per alarm');
   assert.equal(sent.slice(mark).filter((m) => m.path === `channels/dm-${ANA}/messages`).length, 0, 'no nudge for someone who answered');
   assert.equal(sent.slice(mark).filter((m) => m.path === `channels/dm-${CY}/messages`).length, 0, 'no nudge for someone away');
   assert.equal(sent.slice(mark).filter((m) => m.path.includes('dm-') && m.path.includes('Fay')).length, 0, 'Fay isn’t on Discord');
 
   // ---- Calling a night off, moving a raid, and unlocking one: cards change and people are told ----
+  lap('Calling a night off, moving a raid, and unlocking one: cards change and people are told');
   mark = sent.length;
   await api('PUT', `/api/polls/${pollId}/teams/${team.id}/raid`, { start: `${tomorrow}/1200`, minutes: 180, skips: [tomorrow] }, adminHeaders);
   await waitFor('the called-off card', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && /Called off/.test(embedText(m)), mark);
@@ -548,6 +675,7 @@ try {
   assert.ok(!embedText(laterPost).includes(`<t:${laterAt - 7 * 86_400}:`), 'and not for a week before it');
 
   // ---- Change spec for a night: Bo, a holy priest, plays shadow ----
+  lap('Change spec for a night: Bo, a holy priest, plays shadow');
   const pollButton = (label) => buttonsOf(pollPost.body).find((b) => b.label === label).custom_id;
   const specs = await press(BO, pollButton('role / spec'));
   assert.equal(specs.body.data.flags, 64, 'which spec is asked privately');
@@ -564,6 +692,7 @@ try {
   assert.match(embedText(shadowCard), /DPS 1\/5[^}]*Bo · shadow priest/, 'Bo is seated as dps for the night');
 
   // ---- Optional signup note via Discord modal ----
+  lap('Optional signup note via Discord modal');
   const noRsvpNote = await press(CY, pollButton('add note'));
   assert.equal(noRsvpNote.body.type, 4, 'unanswered user is asked to RSVP before adding a note');
   assert.match(noRsvpNote.body.data.content, /Tap \*\*in\*\*/);
@@ -600,6 +729,7 @@ try {
   assert.deepEqual(state.signups[`raid/${tomorrow}`].people[bo.person.id].specs, ['shadow'], 'the page sees the spec');
 
   // ---- On an alt: Ana has none, adds one on the page, then picks it ----
+  lap('On an alt: Ana has none, adds one on the page, then picks it');
   const noAlt = await press(ANA, pollButton('on my alt'));
   assert.match(noAlt.body.data.content, /haven’t added an alt/, 'no alts yet: told where to add one');
   const saved = await api('PUT', `/api/polls/${pollId}/people/${ana.person.id}`, { alts: [{ name: 'Anabel', cls: 'priest', specs: ['holy'] }] }, { authorization: `Bearer ${ana.token}` });
@@ -631,6 +761,7 @@ try {
   assert.equal(state.signups[`raid/${tomorrow}`].people[ana.person.id].as, undefined, 'and back on her main');
 
   // ---- Team only: a closed run turns away anyone not on it ----
+  lap('Team only: a closed run turns away anyone not on it');
   state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Closed run', members: [ana.person.id], size: 10, makeup: {}, closed: true }, adminHeaders);
   const closed = state.teams.find((t) => t.name === 'Closed run');
   assert.equal(closed.closed, true);
@@ -649,6 +780,7 @@ try {
   assert.equal((await press(ANA, buttonsOf(closedPost.body).find((b) => b.label === 'in').custom_id)).body.type, 7, 'its own people sign up');
 
   // ---- /muster event: a one-off pug night, made in the channel, posted at once ----
+  lap('/muster event: a one-off pug night, made in the channel, posted at once');
   const makeEvent = (options) =>
     interact({
       type: 2,
@@ -683,6 +815,7 @@ try {
   assert.deepEqual(pugOff.body.allowed_mentions, { users: [CY] });
 
   // ---- An event for two teams pings each the way that team is set, and says itself who can sign up ----
+  lap('An event for two teams pings each the way that team is set, and says itself who can sign up');
   const bothAt = new Date(now + 2 * 86_400_000);
   bothAt.setUTCSeconds(0, 0);
   const both = { name: 'Both teams night', at: bothAt.getTime(), minutes: 120, size: 20, makeup: {}, teams: [team.id, closed.id], closed: true, note: '' };
@@ -705,6 +838,7 @@ try {
   await api('DELETE', `/api/polls/${pollId}/events/${bothId}`, undefined, adminHeaders);
 
   // ---- A night under way, or over, isn't "no longer on" when it leaves the coming nights ----
+  lap('A night under way, or over, isn\'t "no longer on" when it leaves the coming nights');
   state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Late run', members: [ana.person.id], size: 10, makeup: {} }, adminHeaders);
   const lateRun = state.teams.find((t) => t.name === 'Late run');
   const started = local(Date.now());
@@ -714,10 +848,11 @@ try {
   await press(ANA, buttonsOf(latePost.body).find((b) => b.label === 'in').custom_id);
   mark = sent.length;
   await api('DELETE', `/api/polls/${pollId}/teams/${lateRun.id}/raid`, undefined, adminHeaders);
-  await new Promise((r) => setTimeout(r, 2500));
+  await nap(2500);
   assert.equal(sent.slice(mark).filter((m) => /Late run.*no longer on/.test(m.body?.content ?? '')).length, 0, 'no notice for a night already under way');
 
   // ---- One post deleted in Discord doesn't hold up the rest, and is left alone after ----
+  lap('One post deleted in Discord doesn\'t hold up the rest, and is left alone after');
   deleted.add(teamMessage);
   mark = sent.length;
   state = await api('POST', `/api/polls/${pollId}/teams`, { name: 'Friday 10', members: [ana.person.id, cy.person.id], size: 10, makeup: {} }, adminHeaders);
@@ -730,13 +865,14 @@ try {
   mark = sent.length;
   await api('POST', `/api/polls/${pollId}/teams`, { name: 'Spare', members: [], size: 10, makeup: {} }, adminHeaders);
   await waitFor('the other cards edited', (m) => m.method === 'PATCH' && m.path.endsWith(`/${fridayMessage}`), mark);
-  await new Promise((r) => setTimeout(r, 1000));
+  await nap(1000);
   assert.equal(sent.slice(mark).filter((m) => m.path.endsWith(`/${teamMessage}`)).length, 0, 'the deleted post isn’t tried again');
   assert.equal((await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders)).problem, null, 'and the bot isn’t stuck on it');
 
-  } // end of the sections E2E_ONLY=notices skips
+  } // end of the part
 
   // ---- Private messages go through a queue that survives failures ----
+  lap('Private messages go through a queue that survives failures');
   // A second poll with 45 people linked to Discord, in a channel of its own. What the bot sends is read
   // from the stand-in's record: `at` says when each call arrived, `status` how it was answered, and `run`
   // which alarm run made it: the Worker sends a run's name in an x-muster-run header on every call it makes
@@ -754,7 +890,7 @@ try {
     const stop = Date.now() + ms;
     while (Date.now() < stop) {
       if (await test()) return;
-      await new Promise((r) => setTimeout(r, 150));
+      await sleep(50);
     }
     throw new Error(`gave up waiting for ${what}.\nSent: ${JSON.stringify(sent.slice(-40).map((s) => `${s.method} ${s.path} ${s.status}`))}\n${logs.slice(-2000)}`);
   };
@@ -792,7 +928,7 @@ try {
     ).body.data.content;
 
   skipped2: {
-  if (ONLY) break skipped2;
+  if (!inPart('queue')) break skipped2;
   const q = await api('POST', '/api/polls', {
     title: 'Queue night',
     mode: 'dates',
@@ -833,7 +969,7 @@ try {
   const isPollCard = (m) => m.method === 'POST' && m.path === `channels/${QUEUE_CHANNEL}/messages` && /Queue night/.test(embedText(m)) && !/Queue team/.test(embedText(m));
   const botInfo = () => api('GET', `${qApi}/bot`, undefined, qAdmin);
   const moveTo = (who, move) => api('PUT', `${qApi}/moves/${POLL_RAID}/${night}/${who.id}`, { move }, qAdmin);
-  const still = (ms) => new Promise((r) => setTimeout(r, ms));
+  const still = nap;
   // Connects the channel afresh (after a disconnect, settings are the defaults) and waits for the poll's card; returns its message id.
   const reconnect = async () => {
     const at = sent.length;
@@ -988,6 +1124,7 @@ try {
   }
 
   // ---- Messages about a night that changed, a refused token, and giving up ----
+  lap('Messages about a night that changed, a refused token, and giving up');
   // Eight more people, for the teams and single messages below (the 45 were all nudged above).
   for (let i = 45; i < 53; i++) {
     const user = `2000000000000000${String(10 + i).padStart(2, '0')}`;
@@ -1116,7 +1253,7 @@ try {
     await api('DELETE', `${qApi}/bot`, undefined, qAdmin);
     held.release();
     await until('the message already on its way', () => nudged(slow, mark, run.name).length === 1);
-    await new Promise((r) => setTimeout(r, 2500));
+    await nap(2500);
     for (const m of run.members) assert.ok(dmTo(m.user, mark, (x) => x.body.content.includes(run.name)).length <= 1, 'nobody is sent to twice');
     assert.deepEqual(
       run.members.filter((m) => nudged(m, mark, run.name).length > 0).map((m) => m.user),
@@ -1127,6 +1264,7 @@ try {
   }
 
   // ---- Disconnecting and reconnecting while the alarm waits on Discord ----
+  lap('Disconnecting and reconnecting while the alarm waits on Discord');
   let cardId = await reconnect();
 
   // Called off while the card edit waits, then disconnected: the called-off notice isn't posted afterwards.
@@ -1227,7 +1365,13 @@ try {
     assert.equal((await botInfo()).problem, null);
   }
 
+  } // end of the part
+
+  // The panel opens nights of the first poll's teams, so it runs where those are made.
+  skipped2b: {
+  if (!inPart('cards')) break skipped2b;
   // ---- The schedule board's private panel: opening a night, answering on it, and what it keeps private ----
+  lap('The schedule board\'s private panel: opening a night, answering on it, and what it keeps private');
   // Nothing posts a board yet, so these ids can't arrive from Discord; the interactions are sent the way
   // Discord would send them from a board (`bs:` ids) and from the panel it opens (`b:` ids). A poll of its own,
   // in a channel of its own, so the cards and sign-ups above are left as they are.
@@ -1236,7 +1380,7 @@ try {
     const NOT_A_CHANNEL_OF_THE_POLL = '900000000000000032';
     const ELSEWHERE = '900000000000000099';
     const [PIA, QUIN, RUE, SOL, NEO, NEW, GHOST, NEO2] = [41, 42, 43, 44, 45, 46, 47, 48].map((n) => `1000000000000000${n}`);
-    const quiet = () => new Promise((r) => setTimeout(r, 1800)); // longer than the 1.5s the alarm waits before editing
+    const quiet = () => nap(1800); // longer than the 1.5s the alarm waits before editing
 
     const created = await api('POST', '/api/polls', {
       title: 'Panel night',
@@ -1660,10 +1804,11 @@ try {
     assert.equal((await (await openBy(PIA)).body.data.embeds[0].title), 'This night isn’t coming up any more', 'opening it from an old board says the same');
   }
 
-  } // end of the sections E2E_ONLY=notices skips
+  } // end of the part
 
   // BOARD-SECTION-START
   // ---- The schedule board: one living message per channel, kept up to date by the alarm ----
+  lap('The schedule board: one living message per channel, kept up to date by the alarm');
   // Each part has a poll and channels of its own, so the cards and sign-ups above are left as they are. What
   // the bot sends is read from the stand-in's record (`sent`); `x-muster-run` says which alarm run made a call.
   {
@@ -1673,12 +1818,12 @@ try {
     const WES = '100000000000000101';
     const XIA = '100000000000000102';
     const YUL = '100000000000000103';
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const wait = nap;
     const until = async (what, test, ms = 30_000) => {
       const stop = Date.now() + ms;
       while (Date.now() < stop) {
         if (await test()) return;
-        await wait(150);
+        await sleep(50);
       }
       throw new Error(`gave up waiting for ${what}.\nSent: ${JSON.stringify(sent.slice(-40).map((s) => `${s.method} ${s.path} ${s.status}`))}\n${logs.slice(-2000)}`);
     };
@@ -1756,8 +1901,9 @@ try {
     const answerOf = async (p, owner, night, who) => (await api('GET', p.api)).signups[`${owner}/${night}`]?.people[who.person.id];
 
     skipped3: {
-    if (ONLY) break skipped3;
+    if (!inPart('board')) break skipped3;
     // ---- (b) to (e), (i) and (k): a channel is switched on, used, and switched off ----
+    lap('(b) to (e), (i) and (k): a channel is switched on, used, and switched off');
     // Four nights with cards: one that is over by the time of the switch, one still under way that ends soon
     // after, and two coming ones. The first two are timed from the clock, which can't be moved here.
     const lamp = await makePoll('Lamplight board', chan(1));
@@ -1765,9 +1911,9 @@ try {
     const xia = await joinLinked(lamp.id, XIA, { name: 'Xia', cls: 'priest', specs: ['holy'] });
     const yul = await joinLinked(lamp.id, YUL, { name: 'Yul', cls: 'mage', specs: ['frost'] });
     await api('POST', `${lamp.api}/people`, { name: 'Zed', cls: 'rogue', specs: ['combat'] });
-    // The first night must still be on for twenty-five seconds, so that its card goes up; it is over a minute before the second.
+    // The first night must still be on for ten seconds, so that its card goes up; it is over a minute before the second.
     let pastAt = floorMinute(Date.now()) - 14 * MIN;
-    if (pastAt + 15 * MIN - Date.now() < 25_000) pastAt += MIN;
+    if (pastAt + 15 * MIN - Date.now() < 10_000) pastAt += MIN;
     const pastEnd = pastAt + 15 * MIN;
     const endingAt = pastAt + MIN;
     const endingEnd = endingAt + 15 * MIN;
@@ -1859,19 +2005,19 @@ try {
     await wait(7000);
     const flurryEdits = boardEdits(lamp.channel, boardId, mark);
     assert.ok(flurryEdits.length >= 1 && flurryEdits.length <= 3, `ten answers lead to few edits (saw ${flurryEdits.length})`);
-    for (let i = 1; i < flurryEdits.length; i++) assert.ok(flurryEdits[i].at - flurryEdits[i - 1].at >= 4_500, 'edits to one message are at least a few seconds apart');
+    for (let i = 1; i < flurryEdits.length; i++) assert.ok(flurryEdits[i].at - flurryEdits[i - 1].at >= EDIT_GAP * 0.9, 'edits to one message are at least the gap apart');
     assert.match(lineFor(flurryEdits.at(-1), 'Ember Hall'), /· 2\/10/, 'the last edit shows where it ended');
 
-    // Answers spread over twelve seconds, each one alarm's wait apart, are gathered by the gap between edits as well.
+    // Answers spread over twelve seconds (at the real clock), each one alarm's wait apart, are gathered by the gap between edits as well.
     mark = sent.length;
     for (const status of ['in', 'tentative', 'in', 'tentative', 'in', 'out']) {
       await signup(lamp, evUp1, up1Night, yul, status);
-      await wait(2000);
+      await sleep(pace(2000));
     }
     await wait(6500);
     const spread = boardEdits(lamp.channel, boardId, mark);
     assert.ok(spread.length >= 2 && spread.length <= 4, `six answers over twelve seconds lead to a few edits, not six (saw ${spread.length})`);
-    for (let i = 1; i < spread.length; i++) assert.ok(spread[i].at - spread[i - 1].at >= 4_500, 'at least a few seconds apart');
+    for (let i = 1; i < spread.length; i++) assert.ok(spread[i].at - spread[i - 1].at >= EDIT_GAP * 0.9, 'at least the gap apart');
     assert.match(lineFor(spread.at(-1), 'Ember Hall'), /· 2\/10/);
 
     // (d) Alarms that find nothing changed make no edit.
@@ -1958,7 +2104,14 @@ try {
     await settings(lamp, { boards: [] });
     await waitFor('the second board taken down', (m) => m.method === 'DELETE' && m.path === `channels/${lamp.channel}/messages/${again.id}`, mark);
 
+    } // end of the part
+
+    skipped3b: {
+    if (!inPart('boards')) break skipped3b;
+    const flo = floorMinute(Date.now());
+    let mark = sent.length;
     // ---- (f) A team's own channel gets its own board; removing the override, or deleting the team, takes it away ----
+    lap('(f) A team\'s own channel gets its own board; removing the override, or deleting the team, takes it away');
     const guild2 = await makePoll('Lamplight teams', chan(2));
     const ash = await joinLinked(guild2.id, '100000000000000111', { name: 'Ash', cls: 'warrior', specs: ['protection'] });
     const teamState = await api('POST', `${guild2.api}/teams`, { name: 'Ember Hall', members: [ash.person.id], size: 10, makeup: {} }, guild2.admin);
@@ -2003,6 +2156,7 @@ try {
     assert.equal(await problemOf(guild2), null);
 
     // ---- (g) What Discord says about a board, by its code ----
+    lap('(g) What Discord says about a board, by its code');
     const oops = await makePoll('Lamplight oops', chan(4));
     const ola = await joinLinked(oops.id, '100000000000000121', { name: 'Ola', cls: 'warrior', specs: ['protection'] });
     const oev = await addEvent(oops, 'Oops night', flo + 30 * HOUR);
@@ -2079,6 +2233,7 @@ try {
     assert.equal(boardPosts(chan(4), mark).length, 0);
 
     // ---- (h) Changes while a board is being posted ----
+    lap('(h) Changes while a board is being posted');
     // Settings saved in the middle of the post: no second board, and nothing lost.
     const mid = await makePoll('Lamplight mid-post', chan(5));
     await addEvent(mid, 'Mid night', flo + 30 * HOUR);
@@ -2144,6 +2299,7 @@ try {
     assert.equal(await problemOf(lost), null);
 
     // ---- (j) More nights and channels than one run can carry ----
+    lap('(j) More nights and channels than one run can carry');
     const crowd = await makePoll('Lamplight crowd', chan(8));
     const teamIds = [];
     for (let i = 0; i < 6; i++) {
@@ -2173,8 +2329,10 @@ try {
     const mainCrowd = boardPosts(chan(8), mark)[0];
     const lastMainEdit = boardEdits(chan(8), mainCrowd.id, mark).at(-1) ?? mainCrowd;
     assert.match(boardText(lastMainEdit), /Crowd night 0/, 'the crowd’s board lists its nights');
-    } // end of the sections E2E_ONLY=notices skips
+    } // end of the part
 
+    skipped5: {
+    if (!inPart('notices')) break skipped5;
     // ====================================================================================================
     // Notices for a channel with a board: direct messages instead of channel posts naming people, a weekly
     // heads-up, an officer's ask for people, and the take-down fixes. A poll of its own for each part.
@@ -2209,23 +2367,27 @@ try {
     };
 
     // ---- A night that starts before its reminder can arrive: nothing is sent late. (Started now; checked at the end.) ----
+    lap('A night that starts before its reminder can arrive: nothing is sent late. (Started now; checked at the end.)');
     const late = await makePoll('Notices late', chan(30));
     const [lp1, lp2] = await linkedPeople(late, [person(901), person(902)], ['Lia', 'Lou']);
     await settings(late, { boards: [chan(30)] });
     await firstBoard(chan(30), 0);
-    const lateStart = base() + 2 * MIN;
+    // It starts in 20 to 80 seconds: the next minute, or the one after when that is under 20 seconds off.
+    const lateStart = base() + (Date.now() % MIN > 40_000 ? 2 : 1) * MIN;
     const evLate = await addEvent(late, 'Short notice', lateStart, { minutes: 15 });
     const lateNight = nightOf(lateStart);
     await answerTo(late, evLate, lateNight, lp1, { status: 'in' });
     await answerTo(late, evLate, lateNight, lp2, { status: 'in' });
     const lateMark = sent.length;
     // The queue is held for longer than the night has before it starts, so the rows are still waiting when it begins.
-    const lateHold = holdQueue(Math.max(130, Math.ceil((lateStart - Date.now()) / 1000) + 12), [person(901), person(902)]);
+    const lateHoldSeconds = Math.ceil((lateStart - Date.now()) / 1000) + 12;
+    const lateHold = holdQueue(lateHoldSeconds, [person(901), person(902)]);
     await settings(late, { remind: 120 });
     await until('the first reminder to be refused', () => sent.slice(lateMark).some((m) => m.status === 429));
-    const lateHeldAt = Date.now();
+    const lateHoldEnds = Date.now() + lateHoldSeconds * 1000;
 
     // ---- (b) The reminder: a private message to each person coming, once, none in the channel; withdrawn when someone answers out ----
+    lap('(b) The reminder: a private message to each person coming, once, none in the channel; withdrawn when someone answers out');
     const nt = await makePoll('Notice night', chan(20));
     const people = await linkedPeople(nt, [1, 2, 3, 4, 5, 6, 7].map(person), ['Pat', 'Quo', 'Ren', 'Sib', 'Tor', 'Ula', 'Vex']);
     const [P1, P2, P3, P4, P5, P6, P7] = people;
@@ -2263,6 +2425,7 @@ try {
     assert.equal(await problemOf(nt), null);
 
     // ---- (c) A new time, twice before it is sent: the later replaces the earlier. A call-off is not taken back by what takes the others back. ----
+    lap('(c) A new time, twice before it is sent: the later replaces the earlier. A call-off is not taken back by what takes the others back.');
     const callAt = base() + 30 * HOUR;
     const evC = await addEvent(nt, 'Call night', callAt);
     const cNight = nightOf(callAt);
@@ -2313,6 +2476,7 @@ try {
     assert.equal(await problemOf(nt), null);
 
     // ---- (d) and (e) A crowd: 45 people. With nudges queued, a call-off goes first; then a reminder to all 45 drains inside the budget. ----
+    lap('(d) and (e) A crowd: 45 people. With nudges queued, a call-off goes first; then a reminder to all 45 drains inside the budget.');
     const crowd2 = await makePoll('Notices crowd', chan(21));
     const crowdPeople = await linkedPeople(crowd2, Array.from({ length: 45 }, (_, i) => person(100 + i)), Array.from({ length: 45 }, (_, i) => `Crowd ${String(i).padStart(2, '0')}`));
     await settings(crowd2, { boards: [chan(21)] });
@@ -2375,6 +2539,7 @@ try {
     assert.equal(channelPosts(chan(21), eMark).length, 0, 'none of it in the channel');
 
     // ---- (f) The heads-up ----
+    lap('(f) The heads-up');
     {
       const DUBAI = 'Asia/Dubai';
       const dubaiAt = (date, minutes) => Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), 0, minutes) - 4 * HOUR;
@@ -2447,6 +2612,7 @@ try {
     }
 
     // ---- (g) The officer's ask for people ----
+    lap('(g) The officer\'s ask for people');
     {
       const ask = await makePoll('Notices ask', chan(22));
       const [ofc, mem1, mem2] = await linkedPeople(ask, [person(201), person(202), person(203)], ['Opal', 'Mox', 'Nan']);
@@ -2533,6 +2699,7 @@ try {
     }
 
     // ---- (i) Board posts that may have reached Discord without their answer, when their channel is switched off ----
+    lap('(i) Board posts that may have reached Discord without their answer, when their channel is switched off');
     {
       // Within the few minutes Discord remembers the nonce: it is found and deleted.
       const orph = await makePoll('Notices orphan', chan(23));
@@ -2559,7 +2726,7 @@ try {
       const o2Mark = sent.length;
       await settings(orph2, { boards: [chan(24)] });
       await until('a second try at the post', () => sent.slice(o2Mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(24)}/messages` && isBoardBody(m)).length >= 2);
-      await wait(4000); // the nonce is only good for 3 seconds in this run (5 minutes at 100 times)
+      await sleep(NONCE_MS + 1000); // the nonce is only good for 3 seconds in this run (5 minutes at 100 times)
       const o2Off = sent.length;
       await settings(orph2, { boards: [] });
       lift500b();
@@ -2569,6 +2736,7 @@ try {
     }
 
     // ---- (i) A pointer card's edit that is in flight when Discord is disconnected is still taken down ----
+    lap('(i) A pointer card\'s edit that is in flight when Discord is disconnected is still taken down');
     {
       const ptr = await makePoll('Notices pointer', chan(25));
       const evPtr = await addEvent(ptr, 'Pointer night', base() + 30 * HOUR);
@@ -2584,6 +2752,7 @@ try {
     }
 
     // ---- (i) Taking a board down is tried again after a wait that grows, not all at once ----
+    lap('(i) Taking a board down is tried again after a wait that grows, not all at once');
     {
       const dn = await makePoll('Notices take down', chan(27));
       await addEvent(dn, 'Down night', base() + 30 * HOUR);
@@ -2594,20 +2763,21 @@ try {
       const dMark2 = sent.length;
       await settings(dn, { boards: [] });
       // Every alarm in the next few seconds would try again, if nothing held it back.
-      const stop = Date.now() + 8_000;
+      const stop = Date.now() + 3_000;
       let n = 0;
       while (Date.now() < stop) {
         await settings(dn, { lead: 5 + (n++ % 2) });
-        await wait(120);
+        await sleep(50);
       }
       const tries = sent.slice(dMark2).filter((m) => m.method === 'DELETE' && m.path === `channels/${chan(27)}/messages/${dnBoard.id}`).map((m) => m.at);
       assert.ok(tries.length >= 3, `it keeps trying (${tries.length} tries)`);
-      assert.ok(tries.length <= 4, `but not on every alarm (${tries.length} tries in 8 seconds, with ${n} alarms asked for)`);
+      assert.ok(tries.length <= 4, `but not on every alarm (${tries.length} tries in 3 seconds, with ${n} alarms asked for)`);
       for (let i = 1; i < tries.length; i++) assert.ok(tries[i] - tries[i - 1] >= 250 * 4 ** (i - 1) * 0.8, `each wait is longer than the last (${tries[i] - tries[i - 1]} ms before try ${i + 1})`);
       lift();
     }
 
     // ---- (j) "Post now" with a board ----
+    lap('(j) "Post now" with a board');
     {
       const pn = await makePoll('Notices post now', chan(28));
       const [pnA, pnB] = await linkedPeople(pn, [person(301), person(302)], ['Ima', 'Jun']);
@@ -2632,28 +2802,31 @@ try {
       await answerTo(pn, near, nearNight, pnA, { status: 'in' });
       const firstEdit = await waitFor('the board with Ima counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(28)}/messages/${pnBoard.id}` && /Near night\*\*[^"]*· 1\/10/.test(boardText(m)), mark4);
       await answerTo(pn, near, nearNight, pnB, { status: 'in' });
-      await wait(1700);
+      await sleep((DEBOUNCE + EDIT_GAP) / 2); // past the wait before the alarm acts, inside the gap before it may edit
       assert.equal(boardEdits(chan(28), pnBoard.id, mark4).length, 1, 'the second answer waits for the gap');
       await api('POST', `${pn.api}/bot/post`, undefined, pn.admin);
       const secondEdit = await waitFor('the board with Jun counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(28)}/messages/${pnBoard.id}` && /Near night\*\*[^"]*· 2\/10/.test(boardText(m)), mark4);
-      assert.ok(secondEdit.at - firstEdit.at < 4_000, `posted now: the board is edited at once (${secondEdit.at - firstEdit.at} ms after the last edit, the gap is 5000)`);
+      assert.ok(secondEdit.at - firstEdit.at < EDIT_GAP * 0.8, `posted now: the board is edited at once (${secondEdit.at - firstEdit.at} ms after the last edit, the gap is ${EDIT_GAP})`);
       assert.equal(channelPosts(chan(28), mark4).length, 0, 'and no card is posted');
     }
 
     // ---- The night that started before its reminder could go: nothing arrived after the start ----
-    await until('the night to start and the hold to end', () => Date.now() > Math.max(lateStart, lateHeldAt + 130_000) + 4_000, 200_000);
+    lap('The night that started before its reminder could go: nothing arrived after the start');
+    await until('the night to start and the hold to end', () => Date.now() > Math.max(lateStart, lateHoldEnds) + 4_000, 120_000);
     await wait(2500);
     assert.equal(dmsOf([person(901), person(902)], lateMark, (m) => m.status === 200).length, 0, 'a reminder that could not go before the night began is never sent');
     assert.equal(dmsOf([person(901), person(902)], lateMark).length, 1, 'only the one that was refused was tried');
     assert.equal(lateHold.times, 0);
     assert.equal(await problemOf(late), null);
+    } // end of the part
   }
 
   // BOARD-SECTION-END
 
   skipped4: {
-  if (ONLY) break skipped4;
+  if (!inPart('cards')) break skipped4;
   // ---- The organizer tab, connected and not, on a phone and a desktop ----
+  lap('The organizer tab, connected and not, on a phone and a desktop');
   for (const [name, viewport] of [
     ['phone', { width: 390, height: 844 }],
     ['desktop', { width: 1280, height: 900 }],
@@ -2695,11 +2868,13 @@ try {
     await context.close();
   }
 
-  } // end of the sections E2E_ONLY=notices skips
-  typeReport('bot');
-  console.log(ONLY ? 'bot e2e (notices only): all checks passed' : 'bot e2e: all checks passed');
+  } // end of the part
+  lap('end');
+  console.log(`${((Date.now() - startedAt) / 1000).toFixed(1).padStart(7)}s  total`);
+  if (inPart('cards')) typeReport('bot');
+  console.log(`bot e2e (${ONLY} only): all checks passed`);
 } finally {
-  await browser.close();
+  await browser?.close();
   fake.close();
   try {
     process.kill(-server.pid, 'SIGTERM');
