@@ -1,9 +1,11 @@
 # Discord board · one living schedule per channel
 
-Status: **prototype**. The message builders and their tests are in `src/core/discordBoard.ts` and
+Status: **built, off by default**. The message builders and their tests are in `src/core/discordBoard.ts` and
 `src/core/discordBoard.test.ts`. The Worker answers a board's menu and button and a panel's buttons and note
-form (`worker/bot.ts`, `PollObject.openNight` and `press`), but nothing posts a board yet, so those ids can't
-arrive from Discord. The bot still posts a card per night (`raidCard` in `src/core/card.ts`).
+form (`worker/bot.ts`, `PollObject.openNight` and `press`), and the alarm posts, edits and takes down boards
+(`PollObject.boardStep`). A channel gets one only when its id is in `settings.boards`; no organizer control sets
+that yet, so it can be set only through the settings API. Every other channel still gets a card per night
+(`raidCard` in `src/core/card.ts`).
 
 ## The problem today
 
@@ -109,7 +111,7 @@ out or none. The panel and any future direct message use the same words.
 
 ## Permissions
 
-The bot needs these in each board channel:
+The bot needs these in each board channel (the invite's permissions are unchanged by the alarm pull request):
 
 - **View Channel, Send Messages, Embed Links**: post the board.
 - **Read Message History**: edit its own message after a restart (it is addressed by id; no reads
@@ -117,8 +119,11 @@ The bot needs these in each board channel:
 - **Mention @everyone, @here, and All Roles** only if a guild picks a role for the heads-up that isn't
   mentionable. The board itself sends `allowed_mentions: { parse: [] }` always, and the heads-up allows
   only the listed role ids.
-- **Manage Messages** (optional): pin the board. Without it, officers pin it by hand. The bot never
-  deletes anyone else's messages.
+- **Pin Messages** (optional, `1 << 51`): pin the board. Pinning has its own permission and its own route
+  (`PUT channels/<id>/messages/pins/<message>`) since Discord split it out of Manage Messages; Manage Messages
+  no longer pins. The bot asks once per board; a refusal (403, or the 250-pin limit, 30003) is remembered and it
+  never asks again for that board, and officers pin it by hand. The invite's permission number does not include
+  it yet. The bot never deletes anyone else's messages.
 
 No new OAuth scopes. Ephemeral replies and direct messages already work with the interaction
 token and the bot's existing DM path.
@@ -127,21 +132,44 @@ Who can do what stays the same: anyone can open the menu. The Worker checks ever
 poll, as `validateSignup` / `checkPlaying` do now. Whether a panel shows officer detail comes from
 the poll's officers list, looked up at press time, never from the custom id.
 
+## Decisions the owner has made
+
+- **The board's title** is "<team name> · schedule" on a team's own override channel and "<poll title> ·
+  schedule" on the poll's main channel (and on a channel several teams share, or a team's override that is the
+  connected channel). It is `boardTitle` in `src/core/discordBoard.ts`.
+- **No automatic "short of people" ping.** A night that is short is shown as short on the board and in the
+  weekly heads-up's counts; there is no ping that fires by itself when one is. An officer can trigger one (to be
+  built in the next pull request), and nothing else pings for it.
+
 ## Lifecycle
 
-1. **Created** when a channel first has a night within 14 days: `boardSync(undefined, msg) → 'post'`.
-   The message id is stored per channel (`BoardRecord { channel, message, fingerprint }`) in the poll's
-   Durable Object, beside today's `CardRecord`s.
-2. **Edited** when a sign-up, move, call-off or new event changes what the board shows. The edit is
-   skipped when the fingerprint is unchanged. All of a channel's changes in one alarm run become one
-   edit.
+1. **Created** when a channel is switched on (even with nothing planned: it shows the empty state):
+   `boardSync(undefined, msg) → 'post'`. The message id is stored per channel (`b:<channel>`:
+   `BoardRecord { channel, message, fingerprint }` plus when it was last edited and whether pinning was
+   refused) in the poll's Durable Object, beside today's per-night `c:` records. The id is recorded in the
+   statement after the post returns. The post carries a nonce (`enforce_nonce`), stored before the call, so a run cut
+   off between Discord taking the post and the record sends it again and gets the same message back. That holds
+   for the few minutes Discord remembers a nonce; a retry after that, or a message posted for a channel dropped in
+   the meantime, can leave a second board, which is why every board a run posts that it can't record is put on a
+   list to take down.
+2. **Edited** when a sign-up, move, call-off or new event changes what the board shows. Every alarm run builds each
+   board again from the poll and compares fingerprints, so a board needs no dirty list: the edit is skipped when
+   nothing changed, and all of a channel's changes in one run become one edit. Edits to one message are at
+   least 5 seconds apart, so a flurry of presses is a few edits.
 3. **Refreshed on its own** at `nextRefresh`: the next night's end (it drops off) or the guild's
    midnight (headings shift; day 14 comes into view). A night's start needs no edit, because Discord
    renders the relative timestamps.
-4. **Reposted** if the message was deleted (a 404 marks the record `lost`, and the next run posts a new
-   one). Unlike today's lost cards, a board is never abandoned, because it's the channel's only way in.
+4. **Reposted** if the message was deleted: only Discord's "unknown message" (10008) on an edit means that. The
+   record is marked `lost` and a new board is posted once. A missing channel (10003) or a lost permission (403)
+   keeps the record, tells the organizer (the problem shown with the other bot problems), backs off 30 seconds, 2
+   minutes, 8, 32, then an hour, and edits the old message when access returns: never a second board. "Too many
+   edits to an old message" (30046) backs off the same way without a note, a 429 stops the boards until Discord
+   says go on, and a refused token takes the existing halt path. Unlike today's lost cards, a board is never
+   abandoned, because it's the channel's only way in.
 5. **Emptied, not deleted**, when nothing is planned: "Nothing planned in the next two weeks." and just
-   the muster link. It's removed only when Discord is disconnected or the channel unlinked.
+   the muster link. It is taken down (best effort, from a list that outlives the connection) when the channel
+   is removed from `boards`, its team's override is removed or changed, its team is deleted, the poll moves to
+   another channel, or Discord is disconnected.
 6. **Overflow**: past 4 menus of 25 nights, or Discord's 6000 characters for an embed, the extra nights
    are counted in "N more on muster." Both limits are tested with 126 nights in a fortnight.
 

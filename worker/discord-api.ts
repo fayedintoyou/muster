@@ -96,14 +96,28 @@ async function call<T>(env: Env, method: string, path: string, body?: unknown, r
 }
 
 export const discord = {
-  post(env: Env, channel: string, message: DiscordMessage, meter?: Meter) {
-    return call<{ id: string }>(env, 'POST', `channels/${channel}/messages`, message, true, meter);
+  /**
+   * Posts a message. With a `nonce` (at most 25 characters) Discord is asked to answer a second post with the
+   * same nonce, from the same bot within a few minutes, with the first message instead of making another: a
+   * post whose answer was lost can be sent again without a double.
+   */
+  post(env: Env, channel: string, message: DiscordMessage, meter?: Meter, nonce?: string) {
+    const body = nonce ? { ...message, nonce, enforce_nonce: true } : message;
+    return call<{ id: string }>(env, 'POST', `channels/${channel}/messages`, body, true, meter);
   },
   edit(env: Env, channel: string, message: string, body: DiscordMessage, meter?: Meter) {
     return call<{ id: string }>(env, 'PATCH', `channels/${channel}/messages/${message}`, body, true, meter);
   },
   remove(env: Env, channel: string, message: string, meter?: Meter) {
     return call<void>(env, 'DELETE', `channels/${channel}/messages/${message}`, undefined, true, meter);
+  },
+  /**
+   * Pins a message with Discord's own pin route (the old `channels/<id>/pins/<id>` one is deprecated). It needs
+   * the Pin Messages permission, which was split out of Manage Messages. One call, never retried: a pin is a
+   * courtesy, so a 429 just means try later.
+   */
+  pin(env: Env, channel: string, message: string, meter?: Meter) {
+    return call<void>(env, 'PUT', `channels/${channel}/messages/pins/${message}`, undefined, false, meter, false);
   },
   /**
    * A private message: one call to a person whose channel is cached, two to open it first. A cached channel
