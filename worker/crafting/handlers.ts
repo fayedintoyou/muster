@@ -178,9 +178,9 @@ export async function command(env: Env, i: Interaction, origin: string) {
     const raid = raidByKey(String(get(options, 'raid') ?? ''));
     if (!raid) return message('Pick a raid from the list.');
     const link = get(options, 'hub');
-    // Discord offers 5 to 40, and only suggests it: the count is held to that here.
+    // Discord offers 5 to 40, and only suggests it: the count is held to that here, and to what the raid holds.
     const asked = Math.trunc(Number(get(options, 'raiders') ?? 0));
-    const raiders = Number.isFinite(asked) && asked !== 0 ? Math.min(40, Math.max(5, asked)) : 0;
+    const raiders = Number.isFinite(asked) && asked !== 0 ? Math.min(raid.size, 40, Math.max(5, asked)) : 0;
     // A hub is read when one is named, or, with neither `hub:` nor `raiders:`, the one connected to this channel.
     let from: Hub | undefined;
     if (!raiders && typeof link === 'string' && link.trim()) {

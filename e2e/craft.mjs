@@ -824,7 +824,8 @@ try {
     await waitUntil(() => owners.filter((o) => tried(o).length > 0).length >= 40, 'a run filled with failures while Discord was down');
     const downFrom = discord.calls.length;
     await sleep(8 * BOARD_DELAY);
-    const downRuns = new Set(discord.calls.slice(downFrom).filter((c) => c.status === 503).map((c) => c.run));
+    const theirs = new Set(owners.map((o) => o.id));
+    const downRuns = new Set(discord.calls.slice(downFrom).filter((c) => c.status === 503 && theirs.has(c.body?.recipient_id)).map((c) => c.run));
     assert.ok(downRuns.size <= 4, `runs wait longer each time while Discord is down (${downRuns.size} in eight delays)`);
     const mark = discord.calls.length;
     discord.down = false;
