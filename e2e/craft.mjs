@@ -924,8 +924,38 @@ try {
   await editPage.locator('input[data-recipe="2389"]').uncheck();
   assert.match(await editPage.locator('.craft-save').innerText(), /2 changes to save/);
   await shot(editPage, 'craft-05-edit-phone', false);
-  await editPage.click('.craft-save button');
-  await editPage.waitForSelector('.craft-save:has-text("Saved: logged 1, took off 1.")');
+  // The save is held on its way, and a tick made meanwhile is still there when it lands; the keyboard keeps its place.
+  let letGo;
+  const held = new Promise((resolve) => (letGo = resolve));
+  await editPage.route('**/api/craft/e/**', async (route) => {
+    if (route.request().method() === 'POST') await held;
+    await route.continue();
+  });
+  await editPage.focus('.craft-save button');
+  await editPage.keyboard.press('Enter');
+  await editPage.waitForSelector('.craft-save button:text("saving…")');
+  assert.ok(await editPage.evaluate(() => document.activeElement?.matches('.craft-save button')), 'the keyboard is still on the save button while it saves');
+  await editPage.locator('input[data-recipe="2389"]').check();
+  letGo();
+  await editPage.waitForSelector('.craft-save button:text-is("save")');
+  await editPage.unroute('**/api/craft/e/**');
+  assert.match(await editPage.locator('.craft-save').innerText(), /Saved: logged 1, took off 1\./);
+  assert.ok(await editPage.locator('input[data-recipe="2389"]').isChecked(), 'a tick made during the save survives it');
+  await editPage.locator('input[data-recipe="2389"]').uncheck();
+  assert.match(await editPage.locator('.craft-save').innerText(), /No changes/);
+  await editPage.focus('.craft-save button');
+  assert.ok(await editPage.evaluate(() => document.activeElement?.matches('.craft-save button')), 'the save button can hold focus with nothing to save');
+  // A tick the keyboard reaches is scrolled clear of the save bar.
+  await editPage.fill('.craft-search', '');
+  await editPage.locator('section[data-prof="alchemy"] details.craft-rest summary').click();
+  await editPage.evaluate(() => window.scrollTo(0, 0));
+  await editPage.locator('section[data-prof="alchemy"] details.craft-rest input').first().focus();
+  let under = -Infinity;
+  for (let n = 0; n < 20; n++) {
+    await editPage.keyboard.press('Tab');
+    under = Math.max(under, await editPage.evaluate(() => document.activeElement.getBoundingClientRect().bottom - document.querySelector('.craft-save').getBoundingClientRect().top));
+  }
+  assert.ok(under <= 0, `no tick the keyboard reaches is under the save bar (${under}px)`);
   const kept = await (await fetch(editApi)).json();
   assert.ok(kept.character.recipes.includes(17571) && !kept.character.recipes.includes(2389), 'the page’s save is kept');
   const overflowEdit = await editPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

@@ -30,7 +30,10 @@ export function GuildPage({ id, pageKey }: { id: string; pageKey: string }) {
         const response = await fetch(`/api/craft/g/${id}/${pageKey}`);
         if (!response.ok) throw new Error(response.status === 404 ? 'missing' : 'failed');
         const data = (await response.json()) as Roster;
-        if (live) setRoster(data);
+        if (live) {
+          setRoster(data);
+          setError('');
+        }
       } catch (e) {
         if (live) setError((e as Error).message);
       }
@@ -44,7 +47,8 @@ export function GuildPage({ id, pageKey }: { id: string; pageKey: string }) {
     };
   }, [id, pageKey]);
 
-  if (error) {
+  // A refresh that fails (a phone waking with no signal) leaves the page that was already loaded.
+  if (error && !roster) {
     return (
       <main className="page narrow">
         <Wordmark />
@@ -182,12 +186,8 @@ function Search({ characters }: { characters: Character[] }) {
 
 function Professions({ characters }: { characters: Character[] }) {
   const covered = useMemo(() => coverage(characters), [characters]);
-  const titleId = useId();
   return (
-    <section className="craft-section" aria-labelledby={titleId}>
-      <h2 className="section-title" id={titleId}>
-        Professions
-      </h2>
+    <section className="craft-section" aria-label="Professions">
       <div className="craft-profs">
         {PROFESSIONS.map((p) => {
           const people = characters

@@ -84,7 +84,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #8a5a2b, var(--lamp));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lamp) 55%, var(--night)), var(--lamp));
 }
 /* Not updated in a month: still listed, but quieter, since the skill may be behind. Muted rather than faded:
    a faded name would fall under what can be read. */
@@ -107,9 +107,7 @@
   padding: 0.55rem 0.25rem;
   font-size: var(--text-m);
   cursor: pointer;
-  list-style: none;
 }
-.craft-missing summary::-webkit-details-marker { display: none; }
 .craft-missing summary:hover { color: var(--lamp); }
 .craft-missing summary:focus-visible { outline-offset: -2px; }
 .craft-missing ul { list-style: none; padding: 0 0.25rem 1rem; margin: 0; max-height: 24rem; overflow-y: auto; }
@@ -141,7 +139,9 @@
 .craft-rest summary { cursor: pointer; font-size: var(--text-m); color: var(--ink); padding: 0.85rem 0.5rem; }
 .craft-rest summary:hover { color: var(--lamp); }
 
-/* The save bar stays at the foot of the screen over a long list, in line with the list above it. */
+/* The save bar stays at the foot of the screen over a long list, in line with the list above it. Whatever the
+   keyboard moves to is scrolled clear of it. */
+html:has(.craft-save) { scroll-padding-bottom: 7.5rem; }
 .craft-save {
   position: fixed;
   left: 0;
@@ -150,7 +150,7 @@
   padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom));
   padding-left: max(1.25rem, calc((100% - 76rem) / 2 + 1.25rem));
   border-top: 1px solid var(--line-strong);
-  background: rgb(7 6 11 / 94%);
+  background: color-mix(in srgb, var(--night) 94%, transparent);
   backdrop-filter: blur(8px);
 }
 .craft-save > div {
@@ -161,3 +161,9 @@
   max-width: var(--craft-measure);
 }
 .craft-save .button { flex: none; }
+
+/* With room to spare, a long name gets it before it breaks. */
+@media (min-width: 40rem) {
+  .craft-prof li { grid-template-columns: minmax(0, 13rem) minmax(1.5rem, 1fr) 2.2rem 2rem; }
+}
+.craft-save .button[aria-disabled='true'] { opacity: 0.55; cursor: default; }

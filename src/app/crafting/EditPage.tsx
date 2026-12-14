@@ -37,6 +37,14 @@ export function EditPage({ id, token }: { id: string; token: string }) {
   }, [api]);
 
   const character = view?.character;
+  const unsaved = Boolean(character) && (ticked.size !== character!.recipes.length || character!.recipes.some((r) => !ticked.has(r)));
+  // Leaving with ticks that aren't saved asks first, in the browser's own words.
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [unsaved]);
   // Every recipe this character could have logged: its professions' non-trainer recipes within its skill,
   // and anything already logged.
   const groups = useMemo(() => {
@@ -83,14 +91,20 @@ export function EditPage({ id, token }: { id: string; token: string }) {
   const filtering = query.trim() !== '';
 
   const toggle = (r: number) => {
-    const next = new Set(ticked);
-    if (next.has(r)) next.delete(r);
-    else next.add(r);
-    setTicked(next);
+    setTicked((now) => {
+      const next = new Set(now);
+      if (next.has(r)) next.delete(r);
+      else next.add(r);
+      return next;
+    });
     setStatus('');
   };
 
   const save = async () => {
+    // The button stays focusable while there is nothing to save or a save is under way (aria-disabled, not
+    // disabled, which would drop the keyboard's place to the top of the page), so the press is turned away here.
+    if (!changes || saving) return;
+    const sent = ticked;
     setSaving(true);
     setStatus('');
     try {
@@ -103,7 +117,13 @@ export function EditPage({ id, token }: { id: string; token: string }) {
       if (!response.ok) throw new Error('failed');
       const result = (await response.json()) as { added: string[]; removed: string[]; tooLow: string[]; view: View };
       setView(result.view);
-      setTicked(new Set(result.view.character.recipes));
+      // What the Worker kept, with anything ticked or unticked while the save was on its way put back on top.
+      setTicked((now) => {
+        const next = new Set(result.view.character.recipes);
+        for (const r of now) if (!sent.has(r)) next.add(r);
+        for (const r of sent) if (!now.has(r)) next.delete(r);
+        return next;
+      });
       const parts = [
         result.added.length && `logged ${result.added.length}`,
         result.removed.length && `took off ${result.removed.length}`,
@@ -171,7 +191,7 @@ export function EditPage({ id, token }: { id: string; token: string }) {
         <div className="craft-save">
           <div>
             <span role="status">{status || (changes ? `${changes} change${changes === 1 ? '' : 's'} to save` : 'No changes')}</span>
-            <button type="button" className={`button${changes ? ' primary' : ''}`} disabled={!changes || saving} onClick={save}>
+            <button type="button" className={`button${changes ? ' primary' : ''}`} aria-disabled={!changes || saving} onClick={save}>
               {saving ? 'saving…' : 'save'}
             </button>
           </div>

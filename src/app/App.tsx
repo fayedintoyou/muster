@@ -4,7 +4,23 @@ import { PollPage } from './PollPage';
 
 // Few pages, so no router: '/' makes a poll, '/e/<id>' is one, and '/craft/…' is the two crafting pages, which load
 // as a chunk of their own so a hub's first load doesn't carry the recipe data.
-const Crafting = lazy(() => import('./crafting/Crafting').then((m) => ({ default: m.Crafting })));
+const Crafting = lazy(() =>
+  import('./crafting/Crafting').then(
+    (m) => ({ default: m.Crafting }),
+    // The chunk didn't arrive (offline, or a deploy replaced it): say so, rather than a blank page.
+    () => ({ default: CraftingUnavailable }),
+  ),
+);
+
+function CraftingUnavailable(_: { edit: boolean; id: string; token: string }) {
+  return (
+    <main className="page narrow">
+      <Wordmark />
+      <h1 className="title">Couldn’t load the page</h1>
+      <p className="lede">Something went wrong. Try again in a moment.</p>
+    </main>
+  );
+}
 
 export function navigate(path: string): void {
   if (path === location.pathname) return;
