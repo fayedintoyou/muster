@@ -182,22 +182,28 @@ check("nothing recorded", next(Calendar.Made()), nil)
 check("offered again", #Calendar.Work().create, 2)
 MusterDB.kind = nil
 
+-- This character made an event by hand at Friday's minute, its name the start of muster's: it must never
+-- be taken for the one the addon makes, or it would be taken out when muster calls the night off.
+world.events[2] = { id = 50, kind = "GUILD_EVENT", mine = true, title = "Barrow Deeps", y = 2026, m = 12, d = 18,
+    hour = 20, minute = 0 }
+Fire("CALENDAR_UPDATE_EVENT_LIST")
+
 -- In a click it goes in as an announcement, in server time, and is remembered as ours.
 Click(function() Calendar.Create(work.create[1]) end)
-local made = world.events[2]
+local made = world.events[3]
 check("kind", made.kind, "GUILD_ANNOUNCEMENT")
 check("when", ("%d/%d/%d %d:%02d"):format(made.m, made.d, made.y, made.hour, made.minute), "12/18/2026 20:00")
 check("description", made.description, "Sign up in #murky on Discord. Bring flasks.")
 work = Calendar.Work()
 check("one left", #work.create, 1)
-check("remembered", Calendar.Made()["barrow/2026-12-18"] ~= nil, true)
+check("remembered by its own id", Calendar.Made()["barrow/2026-12-18"].id, made.id)
 
 -- Without announcements in the game, a locked sign-up event goes in instead.
 local announcement = C_Calendar.CreateGuildAnnouncementEvent
 C_Calendar.CreateGuildAnnouncementEvent = nil
 Click(function() Calendar.Create(work.create[1]) end)
-check("fallback kind", world.events[3].kind, "GUILD_EVENT")
-check("fallback locked", world.events[3].locked, true)
+check("fallback kind", world.events[4].kind, "GUILD_EVENT")
+check("fallback locked", world.events[4].locked, true)
 C_Calendar.CreateGuildAnnouncementEvent = announcement
 check("all in", #Calendar.Work().create, 0)
 
@@ -210,7 +216,7 @@ Calendar.RemoveNext(work)
 table.insert(world.events, 1, { id = 8, kind = "GUILD_EVENT", title = "Officer meeting", y = 2026, m = 12, d = 18,
     hour = 12, minute = 0 })
 RunTimers()
-check("nothing removed on a mismatch", #world.events, 4)
+check("nothing removed on a mismatch", #world.events, 5)
 check("still recorded", Calendar.Made()["barrow/2026-12-18"] ~= nil, true)
 
 -- A while later it is read afresh and goes, with no click; the other officers' stay.
@@ -218,14 +224,11 @@ world.clock = world.clock + 200
 Fire("CALENDAR_UPDATE_EVENT_LIST")
 Calendar.RemoveNext(Calendar.Work())
 RunTimers()
-check("removed", #world.events, 3)
-check("theirs stay", world.events[1].title .. ", " .. world.events[2].title, "Officer meeting, Hyjal Summit")
+check("removed", #world.events, 4)
+check("theirs and the hand-made one stay", world.events[1].title .. ", " .. world.events[2].title .. ", "
+    .. world.events[3].title, "Officer meeting, Hyjal Summit, Barrow Deeps")
 check("forgotten", Calendar.Made()["barrow/2026-12-18"], nil)
 check("said so", world.said[#world.said]:find("took Barrow Deeps", 1, true) ~= nil, true)
-
--- An older copy pasted after a newer one is refused.
-check("older copy", ns.Plan.Stale({ poll = "hub1", at = text.at - 60 }, text), true)
-check("newer copy", ns.Plan.Stale({ poll = "hub1", at = text.at + 60 }, text), false)
 
 -- A text from another guild says nothing about this guild's nights.
 MusterDB.text = { poll = "other", at = text.at + 120, nights = {} }

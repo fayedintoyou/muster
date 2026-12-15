@@ -31,11 +31,13 @@ local function Exact(calendar, night)
     end
 end
 
--- The event a night just sent became: this character's, at that minute, not one already counted. The
--- calendar may keep less of a title than it was given, so its title may be the start of the night's.
-local function Landing(calendar, night, taken)
+-- The event a night just sent became: this character's, at that minute, not one already counted and not
+-- one that was there before the click (`before`, the ids then), so never one made by hand. The calendar may
+-- keep less of a title than it was given, so its title may be the start of the night's.
+local function Landing(calendar, night, taken, before)
     for _, entry in ipairs(calendar) do
-        if entry.mine and entry.id ~= nil and not taken[entry.id] and Plan.Stamp(entry) == Plan.Stamp(night)
+        if entry.mine and entry.id ~= nil and not taken[entry.id] and not before[entry.id]
+                and Plan.Stamp(entry) == Plan.Stamp(night)
                 and #entry.title > 0 and night.title:sub(1, #entry.title) == entry.title then
             return entry
         end
@@ -52,7 +54,8 @@ end
 -- calendar: the guild's events there, { { id, title, y, m, d, hour, minute, mine = this character made it } }.
 -- made: [key] = { poll, id, title, y, m, d, hour, minute }: the nights this character put there with the
 --   addon, each with its calendar event's id. Nothing else is ever taken out.
--- sending: [key] = "fresh" (sent a moment ago) or "late" (sent a while ago and never seen).
+-- sending: [key] = { [id] = true }: nights sent and not seen yet, each with the ids of this character's
+--   events that were already at that minute when it was sent.
 -- now: the server's time, { y, m, d, hour, minute }.
 --
 -- Returns:
@@ -94,7 +97,7 @@ function Plan.Work(text, calendar, made, sending, now)
         if not night.off and Plan.Stamp(night) > today then
             local key = night.key
             local landed = sending[key] and not removing[key] and not (made[key] and ById(calendar, made[key].id))
-                and Landing(calendar, night, taken)
+                and Landing(calendar, night, taken, sending[key])
             if removing[key] then
                 work.waiting = work.waiting + 1
             elseif made[key] and ById(calendar, made[key].id) then
@@ -105,7 +108,7 @@ function Plan.Work(text, calendar, made, sending, now)
                 work.present = work.present + 1
             elseif Exact(calendar, night) then
                 work.present = work.present + 1
-            elseif sending[key] == "fresh" then
+            elseif sending[key] then
                 work.waiting = work.waiting + 1
             else
                 work.create[#work.create + 1] = night

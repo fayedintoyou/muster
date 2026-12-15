@@ -20,8 +20,8 @@ ns.Calendar = Calendar
 local Plan = ns.Plan
 
 local MONTHS = 2          -- months read, this one first: muster sends three weeks
-local FRESH = 120         -- seconds a new event is waited for before it is offered again
-local SENT_KEPT = 600     -- seconds a sent event may still arrive and count as ours
+local SENT_KEPT = 600     -- seconds a new event is waited for before it is offered again
+local ERROR_WITHIN = 10   -- seconds after a send in which a calendar error is taken to be about it
 local OPEN_TIMEOUT = 8    -- seconds an event may take to open
 local GONE_TIMEOUT = 20   -- seconds a removed event may take to leave the calendar
 local RETRY = 120         -- seconds before a removal that failed is tried again
@@ -31,7 +31,8 @@ Calendar.scanned = false  -- the calendar's month data came
 Calendar.error = nil      -- what last went wrong, in words
 local events = {}         -- what Scan read
 local current             -- the call to the calendar being made: the game says it blocked one during it
-local removal             -- the removal under way: { key, id, title, sent }
+local removal             -- the removal under way: { key, id, title, m, d }
+local leaving = {}        -- [key] = { id, title, m, d }: removals sent, until the calendar stops listing them
 local triedRemove = {}    -- [key] = GetTime() of the last try
 
 -- Inside instances the game hands addons values they may not read.
@@ -64,15 +65,21 @@ function Calendar.Made()
     return Mine("made")
 end
 
--- Those sent and not seen in the calendar yet: [key] = { at = time(), kind }. Kept across a reload.
+-- Those sent and not seen in the calendar yet: [key] = { at = time(), kind, before = { [id] = true } }.
+-- Kept across a reload.
 local function Sent()
     return Mine("sent")
 end
 
 -- A time as the calendar gives it, as Plan.Stamp counts it.
 local function StampOf(t)
-    if type(t) ~= "table" or not Plain(t.year) then
+    if type(t) ~= "table" then
         return nil
+    end
+    for _, field in ipairs({ "year", "month", "monthDay", "hour", "minute" }) do
+        if type(Plain(t[field])) ~= "number" then
+            return nil
+        end
     end
     return Plan.Stamp({ y = t.year, m = t.month, d = t.monthDay, hour = t.hour, minute = t.minute })
 end
@@ -139,7 +146,7 @@ function Calendar.Work()
         if age > SENT_KEPT or age < 0 then
             sent[key] = nil
         else
-            flags[key] = age < FRESH and "fresh" or "late"
+            flags[key] = item.before or {}
         end
     end
     local work = Plan.Work(MusterDB.text, events, made, flags, Calendar.Now())
@@ -181,8 +188,13 @@ end
 -- Whether it was sent; it counts once the calendar shows it (Calendar.Work).
 function Calendar.Create(night)
     local kind = Calendar.Kind()
-    Calendar.error = nil
-    Sent()[night.key] = { at = time(), kind = kind }
+    -- This character's events already at that minute: none of them is the one about to be made.
+    local before = {}
+    for _, entry in ipairs(events) do
+        if entry.mine and entry.id and Plan.Stamp(entry) == Plan.Stamp(night) then
+            before[entry.id] = true
+        end
+    end
     current = {}
     local ok, err = pcall(function()
         if kind == "announcement" then
@@ -207,6 +219,8 @@ function Calendar.Create(night)
         Refused(night.key, kind, ok and "The game blocked it." or "The game refused it: " .. tostring(err))
         return false
     end
+    Calendar.error = nil
+    Sent()[night.key] = { at = time(), kind = kind, before = before }
     return true
 end
 
@@ -244,10 +258,9 @@ local function StartRemove(item)
         return EndRemoval(byHand)
     end
     local waited = 0
-    local function Look()
-        if removal ~= mine then
-            return
-        end
+    local Look
+    -- One look at the open event. Returns true to look again a moment later.
+    local function Step()
         waited = waited + STEP
         local info = Plain(Try(C_Calendar.IsEventOpen)) == true and Try(C_Calendar.GetEventInfo)
         if type(info) == "table" and Plain(info.title) == entry.title and StampOf(info.time) == Plan.Stamp(entry)
@@ -272,11 +285,12 @@ local function StartRemove(item)
             if not ok or blocked then
                 return EndRemoval(byHand)
             end
-            -- Gone only once the calendar no longer lists it (Settle).
-            mine.sent = true
+            -- Gone only once the calendar no longer lists it (Settle), however long that takes. If it never
+            -- goes, it is tried again later.
+            leaving[mine.key] = mine
             C_Timer.After(GONE_TIMEOUT, function()
                 if removal == mine then
-                    EndRemoval(byHand)
+                    EndRemoval()
                 end
             end)
             Try(C_Calendar.OpenCalendar)
@@ -286,19 +300,41 @@ local function StartRemove(item)
             Try(C_Calendar.CloseEvent)
             return EndRemoval(byHand)
         end
-        C_Timer.After(STEP, Look)
+        return true
+    end
+    Look = function()
+        if removal ~= mine then
+            return
+        end
+        local ok, again = pcall(Step)
+        if not ok then
+            -- Never left half done: the buttons would stay off.
+            current = nil
+            Try(C_Calendar.CloseEvent)
+            EndRemoval(byHand)
+        elseif again then
+            C_Timer.After(STEP, Look)
+        end
     end
     C_Timer.After(STEP, Look)
 end
 
 -- After the calendar's data came: a removed event that is no longer listed is gone.
 local function Settle()
-    if removal and removal.sent and not Plan.ById(events, removal.id) then
-        Calendar.Made()[removal.key] = nil
-        triedRemove[removal.key] = nil
-        print(("|cffe8b86dMuster|r: took %s on %d/%d out of the calendar (called off or changed in muster).")
-            :format(removal.title, removal.m, removal.d))
-        removal = nil
+    for key, item in pairs(leaving) do
+        if not Plan.ById(events, item.id) then
+            leaving[key] = nil
+            triedRemove[key] = nil
+            local record = Calendar.Made()[key]
+            if record and record.id == item.id then
+                Calendar.Made()[key] = nil
+            end
+            print(("|cffe8b86dMuster|r: took %s on %d/%d out of the calendar (called off or changed in muster).")
+                :format(item.title, item.m, item.d))
+            if removal == item then
+                removal = nil
+            end
+        end
     end
 end
 
@@ -339,10 +375,11 @@ function Calendar.Init()
                 local ok, formatted = pcall(string.format, text, b)
                 text = ok and formatted or text
             end
-            -- Those just sent are offered again; nothing else is touched.
+            -- One sent a moment ago is offered again; nothing else is touched. An error long after a send
+            -- is about something else, such as the player's own change in the calendar's window.
             local sent, any = Sent(), false
             for key, item in pairs(sent) do
-                if time() - item.at < FRESH then
+                if time() - item.at <= ERROR_WITHIN then
                     sent[key], any = nil, true
                     if item.kind == "announcement" then
                         text = text .. " If it keeps happening, type \"/muster kind signup\"."
