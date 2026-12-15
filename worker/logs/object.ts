@@ -1,3 +1,4 @@
+import { EVIDENCE_VERSION, describeSources, evidenceText, type Evidence, type Detail } from '../../src/core/logs/evidence';
 import { windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
 import { FACTS_VERSION } from '../../src/core/logs/facts';
@@ -82,6 +83,8 @@ export interface ComparisonView {
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];
   picked: number | null;
   comparison: Comparison;
+  evidence: Evidence;
+  details: Detail[];
   windfury: FactSheet['windfury'];
   words: {
     headline: string;
@@ -121,7 +124,7 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 6, group: 41 };
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 12, group: 41 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
@@ -355,7 +358,7 @@ export class LogsObject extends DurableObject<Env> {
       .toArray()[0];
     if (!r || r.version !== FACTS_VERSION || !(r.final || now - r.fetched < FRESH_MS)) return undefined;
     const sheet = JSON.parse(r.facts) as FactSheet;
-    return sheet.windfury === undefined || (sheet.windfury && !sheet.windfury.players) ? undefined : sheet;
+    return sheet.evidence?.version===EVIDENCE_VERSION ? sheet : undefined;
   }
 
   private keptGroup(key: string, now: number): Member[] | undefined {
@@ -442,6 +445,8 @@ export class LogsObject extends DurableObject<Env> {
     if (members.length < MIN_GROUP) return { status: 'refused', code: 422, message: 'Not enough ranked kills to compare with.' };
     if (pick !== null && pick >= members.length) return { status: 'refused', code: 404, message: 'There is no such player in the comparison group.' };
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
+    const evidence = sheet.evidence!;
+    const details = describeSources(sheet, against);
     const result = compare(sheet, against, { picked: pick !== null });
     const pickedMember = pick === null ? null : members[pick]!;
     const names = shortNames(player.name, pickedMember?.name ?? null);
@@ -454,6 +459,7 @@ export class LogsObject extends DurableObject<Env> {
       group: members.map((m, index) => ({ index, name: m.name, report: m.code, fight: m.fight, seconds: m.sheet.fightSeconds })),
       picked: pick,
       comparison: result,
+      evidence, details,
       windfury: sheet.windfury,
       words: {
         headline: describeHeadline(result, names.picked),
@@ -472,7 +478,7 @@ export class LogsObject extends DurableObject<Env> {
           boss: fight.name,
           ...(pickedMember ? { picked: { full: pickedMember.name, short: names.picked! } } : {}),
           rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
-        }) + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : ''),
+        }) + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : '') + '\n\n' + evidenceText(evidence, details),
       },
     };
   }

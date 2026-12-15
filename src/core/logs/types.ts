@@ -11,6 +11,14 @@ export type Span = readonly [start: number, end: number];
 
 // The parts of Warcraft Logs' table answers the fact sheet reads (everything else in them is ignored).
 export interface AbilityEntry {
+  hitCount?: number;
+  tickCount?: number;
+  critHitCount?: number;
+  critTickCount?: number;
+  missCount?: number;
+  tickMissCount?: number;
+  overheal?: number;
+  missdetails?: { type: string; count: number }[];
   name: string;
   /** Spell id. */
   guid: number;
@@ -41,7 +49,16 @@ export interface CastFact {
   casts: number;
   perMinute: number;
 }
+export interface Outcomes {
+  hits: number;
+  ticks: number;
+  crits: number | null;
+  missed: number | null;
+  misses: string[];
+  overheal: number | null;
+}
 export interface OutputFact {
+  outcomes?: Outcomes;
   name: string;
   ids: number[];
   total: number;
@@ -58,6 +75,7 @@ export interface BuffFact {
 
 /** One player's one fight. This is what is kept and what comparisons are computed from. */
 export interface FactSheet {
+  evidence?: import('./evidence.ts').Evidence;
   /** Guild sheets only. Undefined on ranked sheets, null when no usable timeline was returned. */
   windfury?: import('./windfury.ts').Windfury | null;
   version: number;

@@ -81,6 +81,31 @@ the raid) present logs points the same way:
 - Not done: the API terms (keeping data, attribution) are unread. The site puts a human check in front of
   them, so Faye reads them. See "Before production".
 
+## Evidence behind a comparison
+
+- Every sheet retains reported direct hits, ticks, criticals, misses and overhealing. Merge same-name
+  spell ranks before calculating rates. Each reference is the median of individually calculated values,
+  or the selected kill. Hit statistics use only available rows, with sample size when smaller than the group.
+  Total output per second still treats an absent source as zero. These medians need not multiply back to the total.
+- The guild sheet also reads up to 1,500 player casts, 100 deaths and 250 selected totem casts. Raid melee
+  and Windfury pages are for damage and tank sheets. Ranked sheets stay on the three base tables. Version
+  guild evidence separately so a change to event analysis can reuse the ranked group.
+- Keep derived values only. Timings are relative to the pull. Half-open 30-second windows include the final
+  endpoint in the last window. Count positive damage for landed swings. Keep all attempts separately in
+  Windfury's original per-raider table. Show intervals between casts or landed swings without assuming
+  the ability was available. A missing or incomplete page suppresses that track. A missing aura is unknown.
+- Movement sums straight segments between player cast positions within a window. Mana is the lowest
+  sampled value. Position ownership follows resourceActor (1 source, 2 target). Compare matching maps
+  only, dividing coordinate differences by 100. A proximity sample requires a player cast within 1.5s
+  after a Windfury placement. Never infer continuous range or totem lifetime from a sample.
+- The raid review looks between observed Windfury strikes on the same target instance, allowing one
+  intervening strike. Require at least 30 seconds and 40 normal damaging melee hits by at least three
+  players. Show the qualifying interval with the most melee hits, its target displacement and the
+  same target outside the interval. This retrospective selection is exploratory. It is not a probability
+  test, an estimate of eligible attacks, or a finding about a shaman’s performance.
+- The timeline, ability details and chat export share the same observations. Full events and coordinates
+  are discarded after processing. Wipes still require their own analysis.
+
 ## The budget
 
 A group is the ten ranked players for one boss and one spec. It is shared by everyone of that spec, and
@@ -89,7 +114,7 @@ ranked kills never change, so a group is fetched once and kept for seven days.
 | | points |
 |---|---|
 | A group (rankings 1 + ten reports' actors 10 + ten players × 3 tables 30) | 41 |
-| One of our players on one fight | 3 |
+| One of our players on one fight | 3 base tables plus event fields, 12 reserved |
 | A night's report (fights, players, specs) | 3 |
 | Hyjal Summit, all 13 bosses × about 12 specs, groups | about 6,400 |
 | Barrow Deeps, 8 bosses × about 8 specs, groups | about 2,600 |
@@ -109,7 +134,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 |---|---|---|---|
 | the guild's report list | `reports` | 1 | 1 |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
-| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | up to 6 | 1 |
+| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 12 reserved | 1 |
 | a group | `group/<encounter>/<class>/<spec>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.

@@ -1,7 +1,7 @@
-import type { BuffFact, CastFact, FactSheet, FightTimes, Metric, OutputFact, Role, Span, Tables } from './types.ts';
+import type { AbilityEntry, Outcomes, BuffFact, CastFact, FactSheet, FightTimes, Metric, OutputFact, Role, Span, Tables } from './types.ts';
 
 /** Raise when the fact sheet's own shape changes: kept sheets with an older number are fetched again. */
-export const FACTS_VERSION = 1;
+export const FACTS_VERSION = 2;
 
 /** A table answer with a total or a time that is not a finite number, or a negative total: the Worker treats it as
  *  an answer in the wrong shape. */
@@ -54,6 +54,32 @@ function mergeAbilities(entries: readonly { name: string; guid: number; total: n
   return [...by.values()].map((r) => ({ name: r.name, ids: [...r.ids].sort((a, b) => a - b), total: r.total }));
 }
 
+// Counts are optional on WCL rows. Missing fields must never turn into zero misses or zero crits.
+function outcomes(rows: AbilityEntry[]): Outcomes | undefined {
+  const valid = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+  const sum = (key: keyof AbilityEntry) => (rows.every((r) => valid(r[key])) ? rows.reduce((n, r) => n + Number(r[key]), 0) : null);
+  const hits = sum('hitCount'),
+    ticks = sum('tickCount');
+  if (hits === null || ticks === null) return;
+  const combined = (a: keyof AbilityEntry, b: keyof AbilityEntry) => {
+    const x = sum(a),
+      y = sum(b);
+    return x === null || y === null ? null : x + y;
+  };
+  return {
+    hits,
+    ticks,
+    crits: combined('critHitCount', 'critTickCount'),
+    missed: combined('missCount', 'tickMissCount'),
+    overheal: sum('overheal'),
+    misses: rows.flatMap((r) =>
+      Array.isArray(r.missdetails)
+        ? r.missdetails.filter((d) => typeof d?.type === 'string' && valid(d.count)).map((d) => d.count + ' ' + d.type.toLowerCase())
+        : [],
+    ),
+  };
+}
+
 /**
  * One player's fact sheet for one fight, from the parsed table answers. Entries with the same name are merged
  * (spell ids kept); buff spans are clipped to the fight and joined; casts are per minute, output per second,
@@ -69,8 +95,14 @@ export function buildFacts(tables: Tables, fight: FightTimes, role: Role, metric
   const casts: CastFact[] = mergeAbilities(tables.casts.entries)
     .map((r) => ({ name: r.name, ids: r.ids, casts: r.total, perMinute: r.total / minutes }))
     .sort(byName);
+  const bySource = new Map<string, AbilityEntry[]>();
+  for (const e of tables.output.entries) {
+    const entries = bySource.get(e.name) ?? [];
+    entries.push(e);
+    bySource.set(e.name, entries);
+  }
   const output: OutputFact[] = mergeAbilities(tables.output.entries)
-    .map((r) => ({ name: r.name, ids: r.ids, total: r.total, perSecond: r.total / seconds }))
+    .map((r) => ({ name: r.name, ids: r.ids, total: r.total, perSecond: r.total / seconds, outcomes: outcomes(bySource.get(r.name)!) }))
     .sort(byName);
 
   const auras = new Map<string, { ids: Set<number>; spans: Span[] }>();

@@ -87,7 +87,7 @@ function tables(length, elixir, healer, ours = false) {
         entries: (ours
           ? [['Fireball', 100, 80], ['Pyroblast', 101, 20], ['Ignite', 102, 28]]
           : [['Fireball', 100, 90], ['Pyroblast', 101, 40], ['Ignite', 102, 30], ['Windfury Totem', 103, 10]]
-        ).map(([name, guid, perSecond]) => ({ name, guid, total: perSecond * (length / 1000) })),
+        ).map(([name, guid, perSecond]) => ({ name, guid, total: perSecond * (length / 1000), hitCount: 20, tickCount: 0, critHitCount: 4, critTickCount: 0, missCount: 1, tickMissCount: 0 })),
       },
     },
     buffs: {
@@ -175,6 +175,9 @@ async function fakeWcl() {
         const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
         if (!healer) {
           const hit = (offset, sourceID) => ({ type: 'damage', timestamp: FIGHT_START + offset, sourceID, amount: 100 });
+          report.actions = { data: [1000, 7000, 30000].map(t=>({type:'cast', sourceID:ANA, timestamp:FIGHT_START+t, abilityGameID:100, resourceActor:1, mapID:0,x:t/10,y:100,classResources:[{type:0,amount:45,max:100}]})), nextPageTimestamp:null };
+          report.deaths = {data:[{type:'death',targetID:DEV,timestamp:FIGHT_START+50000}],nextPageTimestamp:null};
+          report.totems = {data:[],nextPageTimestamp:null};
           report.pre = { data: [{ type: 'cast', timestamp: FIGHT_START - 15000, sourceID: DEV }], nextPageTimestamp: null };
           report.wind = { data: [hit(2000, DEV), hit(65000, ANA), { type: 'cast', timestamp: FIGHT_START + 90000 }], nextPageTimestamp: null };
           report.melee = { data: [31000, 35000, 39000].map(t => hit(t, ANA)), nextPageTimestamp: null };
@@ -449,6 +452,16 @@ try {
   assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
   const source = page.locator('.logs-review').nth(1);
   assert.match(await source.innerText(), /^Pyroblast/);
+  await page.click('button:has-text("fight timeline")');
+  await page.locator('.logs-filters select').first().selectOption('Fireball');
+  await page.locator('.logs-filters select').last().selectOption('Greater Arcane Elixir');
+  const timeline = await page.locator('.logs-events').innerText();
+  assert.match(timeline, /2 Fireball · 100% buff uptime/);
+  assert.match(timeline, /6 yd moved · 45%/);
+  await page.locator('.logs-chart button').nth(1).click();
+  assert.match(await page.locator('.logs-events').innerText(), /Dev Hollowmere died/);
+  await shot(page, 'logs-evidence-phone');
+  await page.click('button:has-text("fight timeline")');
   await page.click('.logs-wind summary');
   assert.match(await page.locator('.logs-wind').innerText(), /0:30–1:00 had 3 melee events/);
   assert.match(await page.locator('.logs-wind').innerText(), /1:30/);
@@ -459,6 +472,7 @@ try {
   await page.click('.logs-wind button:has-text("show all other raiders")');
   await source.locator('summary').click();
   assert.match(await source.locator('table').innerText(), /damage\/sec/);
+  assert.match(await source.locator('table').innerText(), /damage per hit/);
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
   assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
   await page.click('button:has-text("only in this fight")');

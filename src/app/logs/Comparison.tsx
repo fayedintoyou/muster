@@ -1,3 +1,5 @@
+import { FightTimeline } from './FightTimeline';
+import { EVIDENCE_VERSION, describeLull, describeSample, type Detail, type Evidence } from '../../core/logs/evidence';
 import { clock, type Windfury } from '../../core/logs/windfury';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { copyText } from '../copy';
@@ -68,7 +70,7 @@ function Bars({ you, them, scale, format }: { you: number; them: number; scale: 
   );
 }
 
-function Ability({ name, c, names }: { name: string; c: Result; names: ComparisonReady['names'] }) {
+function Ability({ name, c, names, detail }: { detail?: Detail; name: string; c: Result; names: ComparisonReady['names'] }) {
   const output = c.damage.find((d) => d.name === name);
   const findings = c.findings.filter((f) => f.name === name);
   const metric = c.metric === 'healing' ? 'healing/sec' : 'damage/sec';
@@ -80,8 +82,20 @@ function Ability({ name, c, names }: { name: string; c: Result; names: Compariso
   ];
   const primary = findings[0];
   const focus = stats.find((r) => r.unit === (primary?.type === 'buff' ? 'buff uptime' : primary ? 'casts/min' : metric)) ?? stats[0];
+  const frequency = detail?.measures.find((m) => m.label.endsWith('/min'));
+  const size = detail?.measures.find((m) => m.label.includes(' per '));
+  const breakdown =
+    frequency && size && output && output.gap > 0 && frequency.reference > 0 && size.reference > 0
+      ? [frequency, size]
+          .map((m) => {
+            const delta = Math.round(100 * (m.player / m.reference - 1));
+            return `${m.label} ${delta === 0 ? 'about even' : Math.abs(delta) + '% ' + (delta < 0 ? 'lower' : 'higher')}`;
+          })
+          .join(' · ')
+      : '';
   const prompt =
-    primary?.type === 'cast-more'
+    (primary?.type === 'cast-more' ? '' : breakdown || detail?.timing) ||
+    (primary?.type === 'cast-more'
       ? 'Was this part of your assignment? Extra casts may have helped the raid.'
       : primary?.type === 'buff'
         ? 'Check when the buff was missing and whether you could refresh it.'
@@ -91,7 +105,7 @@ function Ability({ name, c, names }: { name: string; c: Result; names: Compariso
             ? 'Compare assignments and incoming damage before judging the difference.'
             : name === 'Melee'
               ? 'Check for time out of melee range during movement or target switches.'
-              : '';
+              : '');
   return (
     <details className="logs-review">
       <summary>
@@ -118,13 +132,30 @@ function Ability({ name, c, names }: { name: string; c: Result; names: Compariso
               <td>{r.format(r.median)}</td>
             </tr>
           ))}
+          {detail?.measures.map((m) => (
+            <tr key={m.label}>
+              <th scope="row">{m.label}</th>
+              <td>{rate(m.player)}</td>
+              <td>
+                {rate(m.reference)}
+                {!names.picked && m.count < c.groupSize && <span className="logs-meta"> (n={m.count})</span>}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
+      {detail?.notes.map((note) => (
+        <p key={note}>{note}</p>
+      ))}
+      {detail?.timing && prompt !== detail.timing && <p>{detail.timing}</p>}
+      {detail?.measures.length && !names.picked ? (
+        <p className="logs-meta">Hit statistics use players with recorded values. Each median is calculated separately.</p>
+      ) : null}
     </details>
   );
 }
 
-function WindReview({ data }: { data: Windfury }) {
+function WindReview({ data, evidence }: { data: Windfury; evidence: Evidence }) {
   const [index, setIndex] = useState(0);
   const peer = index ? data.players[index] : undefined;
   const me = data.players[0];
@@ -132,13 +163,27 @@ function WindReview({ data }: { data: Windfury }) {
     <section className="logs-wind">
       <h3>Windfury during this kill</h3>
       <p>{data.observed}</p>
-      {data.check.split('\n\n').map((note) => (
-        <p key={note}>{note}</p>
-      ))}
+      {evidence.lull && (
+        <>
+          <p>{describeLull(evidence.lull)[0]}</p>
+          <p>
+            {evidence.lull.shift != null && evidence.lull.shift >= 5
+              ? `The target moved about ${Math.round(evidence.lull.shift)} yards between samples. `
+              : ''}
+            Check the raid’s position relative to the totem.
+          </p>
+        </>
+      )}
+      {!evidence.lull && data.check.split('\n\n').map((note) => <p key={note}>{note}</p>)}
       <p className="logs-meta">{data.limit}</p>
       <details className="logs-review">
         <summary>view Windfury timeline</summary>
         <p>{data.prePull}</p>
+        {evidence.opportunities && <p>{evidence.opportunities}</p>}
+        {evidence.lull && evidence.lull.outsideMelee >= 40 && <p>{describeLull(evidence.lull)[1]}</p>}
+        {evidence.samples.map((s, i) => (
+          <p key={i}>{describeSample(s)}</p>
+        ))}
         <p>Recorded totem casts · {data.placements.join(', ') || 'none'}</p>
         <table className="logs-table">
           <caption>Whole fight · select a raider to compare below</caption>
@@ -232,6 +277,8 @@ function WindReview({ data }: { data: Windfury }) {
 
 function Ready({ answer, report, own, pick }: { report: string; answer: ComparisonReady; own: string; pick: number | null }) {
   const { words, comparison: c, group, names } = answer;
+  // Assets and the guild object can roll out at different times. Keep the base comparison usable.
+  const current = answer.evidence?.version === EVIDENCE_VERSION;
   const picked = names.picked;
   const [copied, setCopied] = useState<'copied' | 'failed' | ''>('');
   useEffect(() => {
@@ -250,9 +297,14 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
     preparation ? 2 : 3,
   );
   const remaining = [
-    ...new Set([...personal.map((f) => f.name), ...c.damage.filter((d) => d.kind === 'own' && d.gap > 0).map((d) => d.name)]),
+    ...new Set([
+      ...personal.map((f) => f.name),
+      ...c.damage.filter((d) => d.kind === 'own' && (d.gap > 0 || d.player > 0)).map((d) => d.name),
+    ]),
   ].filter((name) => !priority.includes(name));
-  const ability = (name: string) => <Ability key={name} name={name} c={c} names={names} />;
+  const ability = (name: string) => (
+    <Ability key={name} name={name} c={c} names={names} detail={answer.details?.find((d) => d.name === name)} />
+  );
   const totalScale = Math.max(c.perSecond, c.medianPerSecond);
 
   return (
@@ -344,9 +396,10 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
             </ul>
           </>
         )}
-        {answer.windfury ? (
-          <WindReview data={answer.windfury} />
+        {current && answer.windfury ? (
+          <WindReview data={answer.windfury} evidence={answer.evidence} />
         ) : (
+          current &&
           groupEffects.some((d) => d.name === 'Windfury Totem') && (
             <p className="logs-meta">No usable Windfury timeline. Damage alone doesn’t establish totem uptime or range.</p>
           )
@@ -356,6 +409,13 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
         </a>
       </aside>
       <div className="logs-more">
+        {current ? (
+          <Disclosure label="fight timeline">
+            <FightTimeline evidence={answer.evidence} />
+          </Disclosure>
+        ) : (
+          <p className="logs-meta">Fight details are updating. Refresh shortly for the timeline.</p>
+        )}
         {remaining.length > 0 && <Disclosure label={`other abilities (${remaining.length})`}>{remaining.map(ability)}</Disclosure>}
         <Disclosure label={COPY.comparedWith(group.length)} open={pick !== null}>
           {pick !== null && (

@@ -80,7 +80,7 @@ export function describeLead(c: Comparison): string {
 }
 
 export function describeRestriction(c: Comparison): string {
-  return c.restricted ? 'Only buffs and consumables are compared for healers and tanks; their other casts depend on the fight.' : '';
+  return c.restricted ? 'Healer and tank assignments affect output. Cast frequency alone doesn’t trigger a recommendation for those roles.' : '';
 }
 
 /** The fact sheet as plain text, for the page's disclosure and for the bundle. */

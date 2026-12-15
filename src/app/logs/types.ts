@@ -48,6 +48,8 @@ export interface ComparisonReady {
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];
   picked: number | null;
   comparison: Comparison;
+  evidence: import('../../core/logs/evidence').Evidence;
+  details: import('../../core/logs/evidence').Detail[];
   windfury?: import('../../core/logs/windfury').Windfury | null;
   words: {
     headline: string;
