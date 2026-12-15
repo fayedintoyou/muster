@@ -1,0 +1,182 @@
+{
+  "spells": {
+    "1020": {
+      "name": "Divine Shield",
+      "kind": "own"
+    },
+    "1953": {
+      "name": "Blink",
+      "kind": "own"
+    },
+    "3045": {
+      "name": "Rapid Fire",
+      "kind": "own"
+    },
+    "4042": {
+      "name": "Healing Potion",
+      "kind": "consumable"
+    },
+    "10293": {
+      "name": "Devotion Aura",
+      "kind": "group"
+    },
+    "11390": {
+      "name": "Arcane Elixir",
+      "kind": "consumable"
+    },
+    "11474": {
+      "name": "Shadow Power",
+      "kind": "own"
+    },
+    "11551": {
+      "name": "Battle Shout",
+      "kind": "group"
+    },
+    "11766": {
+      "name": "Blood Pact",
+      "kind": "group"
+    },
+    "11767": {
+      "name": "Blood Pact",
+      "kind": "group"
+    },
+    "16188": {
+      "name": "Nature's Swiftness",
+      "kind": "own"
+    },
+    "17534": {
+      "name": "Healing Potion",
+      "kind": "consumable"
+    },
+    "17538": {
+      "name": "Elixir of the Mongoose",
+      "kind": "consumable"
+    },
+    "18288": {
+      "name": "Amplify Curse",
+      "kind": "own"
+    },
+    "19854": {
+      "name": "Blessing of Wisdom",
+      "kind": "group"
+    },
+    "20190": {
+      "name": "Aspect of the Wild",
+      "kind": "group"
+    },
+    "20217": {
+      "name": "Blessing of Kings",
+      "kind": "group"
+    },
+    "20292": {
+      "name": "Seal of Righteousness",
+      "kind": "own"
+    },
+    "20293": {
+      "name": "Seal of Righteousness",
+      "kind": "own"
+    },
+    "20348": {
+      "name": "Seal of Light",
+      "kind": "own"
+    },
+    "20349": {
+      "name": "Seal of Light",
+      "kind": "own"
+    },
+    "20572": {
+      "name": "Blood Fury",
+      "kind": "own"
+    },
+    "20906": {
+      "name": "Trueshot Aura",
+      "kind": "group"
+    },
+    "20920": {
+      "name": "Seal of Command",
+      "kind": "own"
+    },
+    "20923": {
+      "name": "Consecration",
+      "kind": "own"
+    },
+    "20924": {
+      "name": "Consecration",
+      "kind": "own"
+    },
+    "21564": {
+      "name": "Prayer of Fortitude",
+      "kind": "group"
+    },
+    "21850": {
+      "name": "Gift of the Wild",
+      "kind": "group"
+    },
+    "23028": {
+      "name": "Arcane Brilliance",
+      "kind": "group"
+    },
+    "24932": {
+      "name": "Leader of the Pack",
+      "kind": "group"
+    },
+    "25782": {
+      "name": "Greater Blessing of Might",
+      "kind": "group"
+    },
+    "25894": {
+      "name": "Greater Blessing of Wisdom",
+      "kind": "group"
+    },
+    "27681": {
+      "name": "Prayer of Spirit",
+      "kind": "group"
+    },
+    "400589": {
+      "name": "Missile Barrage",
+      "kind": "own"
+    },
+    "1238640": {
+      "name": "Ghost Wolf",
+      "kind": "own"
+    },
+    "1250926": {
+      "name": "Greater Cleric's Elixir",
+      "kind": "consumable"
+    },
+    "1250948": {
+      "name": "Greater Mageblood Elixir",
+      "kind": "consumable"
+    },
+    "1251924": {
+      "name": "Greater Spellblasting Potion",
+      "kind": "consumable"
+    },
+    "1251931": {
+      "name": "Superior Spellblasting Potion",
+      "kind": "consumable"
+    },
+    "1251932": {
+      "name": "Major Spellblasting Potion",
+      "kind": "consumable"
+    },
+    "1251940": {
+      "name": "Major Frenzy Potion",
+      "kind": "consumable"
+    },
+    "1252558": {
+      "name": "Potion of Elemental Purging",
+      "kind": "consumable"
+    },
+    "1291101": {
+      "name": "Analyzing Weaknesses",
+      "kind": "own"
+    }
+  },
+  "groups": [
+    [
+      "Blessing of Wisdom",
+      "Greater Blessing of Wisdom"
+    ]
+  ]
+}
