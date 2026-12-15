@@ -40,9 +40,10 @@ Choose **Join** to enter a character name, class and up to two specs, or **Claim
 an existing unlocked entry. Ask an officer for help with a protected character. Never share a password.
 
 - **Characters** manages your main, alts, level and standing note.
-- **Availability** uses the chart’s time zone. Select a start time and then an end time to save.
-  You can also choose **Type times** and enter times like `7pm` and `10:30pm`. **All day** asks for confirmation.
-  If the picker offers times marked “next day”, they belong to the selected night. For midnight-to-midnight
+- **Availability** uses the chart’s time zone. Pick a night and choose **Available** or **If needed**.
+  Tap **Choose hours** and enter both times, like `7pm` and `10:30pm`. Repeat to add another range.
+  Use **Unavailable** to remove saved hours. **All day** or **Whole window** asks for confirmation.
+  On charts that extend past midnight, early morning hours belong to the selected night. For midnight-to-midnight
   charts, enter overnight hours in two parts, ending the first at midnight.
   Use **Absences** to manage specific dates away. Only you and organizers see those dates.
 - **Teams** shows schedules, openings, contacts and how your characters and hours fit.
