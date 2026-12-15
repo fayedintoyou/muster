@@ -157,3 +157,35 @@
 .logs-plot i { width:55%; border-radius:.15rem .15rem 0 0; background:var(--lamp); }
 .logs-coverage { height:.35rem; background:var(--line); }
 .logs-coverage i { display:block; height:100%; background:var(--muted); }
+
+/* The review stays readable with all supporting figures closed. */
+.logs-layout .panel-title { font-size: var(--head-s); margin: 0; }
+.logs-advice { padding: 1.2rem 0 .7rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.logs-advice h3 { color: var(--moon); font-size: var(--text-l); line-height: 1.25; font-weight: 500; margin: .26rem 0 .5rem; }
+.logs-category { display:block; font-size: var(--text-s); color: var(--lamp); }
+.logs-advice p { margin: .45rem 0; max-width: 58ch; }
+.logs-advice .logs-next { margin-top: .7rem; padding-left: .85rem; border-left: 2px solid var(--lamp); }
+.logs-advice .logs-review { padding: 0; border: 0; }
+.logs-advice .logs-review summary { display:flex; align-items:center; gap:.55rem; min-height:2.75rem; padding:0; font-size:var(--text-s); color:var(--muted); text-decoration:underline; text-underline-offset:3px; }
+.logs-advice .logs-review summary::after { display:none; }
+.logs-advice .logs-review summary::before { content:'+'; color:var(--lamp); text-decoration:none; font-size:var(--text-l); }
+.logs-advice .logs-review[open] summary::before { content:'−'; }
+.logs-advice .logs-review summary:hover { color:var(--moon); }
+.logs-advice .logs-review[open] { padding-bottom:.65rem; }
+.logs-advice .logs-review p { font-size:var(--text-s); }
+.logs-advice .logs-review .logs-headline { font-size:var(--text-m); }
+.logs-advice th { overflow-wrap:anywhere; }
+.logs-advice .logs-table td .logs-meta {display:block;}
+.logs-verdict .logs-advice:first-of-type { margin-top:1rem; }
+.logs-more { margin-top:1rem; min-width:0; }
+.logs-more > .logs-part { margin-top:.25rem; padding-top:.25rem; }
+.logs-more > .logs-part > button { min-height:2.75rem; }
+.logs-main, .logs-verdict {min-width:0;}
+@media (min-width:940px) {
+  .logs-layout {grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);column-gap:clamp(2rem,5vw,5rem);grid-template-rows:auto auto 1fr;}
+  .logs-verdict {grid-row:2 / span 2;}
+}
+.logs-chart {position: relative;}
+.logs-advice .logs-jump {display:block; min-height:2.75rem; font-size:var(--text-s); text-align:left;}
+.logs-advice .logs-jump + .logs-review {margin-top:-.25rem;}
+.logs-more button[aria-expanded] {scroll-margin-top:1.25rem;}

@@ -305,7 +305,11 @@ end of slice 3.
    with 3 sheets a batch. Measured again after that change, on two more real comparisons: ten alarm runs used 0 to
    3 ms each, the comparison itself up to 5 ms, and the Worker's own handler up to 6 ms.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
-   then up to three review items. Consumables take one slot when present. The largest personal output gaps
+   then a next-pull review. Each item describes an observation and a check for next time. Evidence is closed
+   by default. Ability links select the ability and the window containing the midpoint of its longest gap.
+   Tank output differences share one assignment check. The raid section distinguishes observed Windfury
+   activity from possible explanations and keeps the player comparison separate from the supporting facts.
+   Consumables take one slot when present. The largest personal output gaps
    come next, followed by buff and lower cast findings if space remains. Each ability expands to show the
    figures together. Extra casts stay available for checking assignments. Fight length, overall output and
    raid effects sit alongside on desktop and follow on phones. Further disclosures include other abilities,

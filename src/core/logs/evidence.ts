@@ -281,6 +281,17 @@ export interface Detail {
   notes: string[];
   timing?: string;
 }
+export function longestGap(times: readonly number[]) {
+  let gap = 0,
+    left = 0;
+  for (let i = 1; i < times.length; i++)
+    if (times[i] - times[i - 1] > gap) {
+      gap = times[i] - times[i - 1];
+      left = times[i - 1];
+    }
+  return { gap, left };
+}
+
 export function describeSources(sheet: FactSheet, group: FactSheet[]): Detail[] {
   const evidence = sheet.evidence;
   const peers = group.map((s) => new Map(s.output.map((o) => [o.name, o])));
@@ -321,13 +332,7 @@ export function describeSources(sheet: FactSheet, group: FactSheet[]): Detail[] 
   }
   for (const a of evidence?.actions ?? []) {
     const d = get(a.name);
-    let gap = 0,
-      left = 0;
-    for (let i = 1; i < a.times.length; i++)
-      if (a.times[i] - a.times[i - 1] > gap) {
-        gap = a.times[i] - a.times[i - 1];
-        left = a.times[i - 1];
-      }
+    const { gap, left } = longestGap(a.times);
     if (gap < 5000) continue;
     const verb = a.name === 'Melee' ? 'landed swings' : 'recorded casts';
     const death = evidence?.markers.find((m) => m.time >= left && m.time < left + gap && m.selfDeath);

@@ -1,7 +1,8 @@
+import { preparationReading, readAbility } from './reading';
 import { FightTimeline } from './FightTimeline';
-import { EVIDENCE_VERSION, describeLull, describeSample, type Detail, type Evidence } from '../../core/logs/evidence';
+import { longestGap, EVIDENCE_VERSION, describeLull, describeSample, type Detail, type Evidence } from '../../core/logs/evidence';
 import { clock, type Windfury } from '../../core/logs/windfury';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { copyText } from '../copy';
 import { whole } from '../../core/logs/words';
 import type { ComparedRow, Comparison as Result } from '../../core/logs/types';
@@ -70,9 +71,22 @@ function Bars({ you, them, scale, format }: { you: number; them: number; scale: 
   );
 }
 
-function Ability({ name, c, names, detail }: { detail?: Detail; name: string; c: Result; names: ComparisonReady['names'] }) {
+function Ability({
+  name,
+  c,
+  names,
+  detail,
+  onTimeline,
+  times,
+}: {
+  times?: number[];
+  onTimeline?: () => void;
+  detail?: Detail;
+  name: string;
+  c: Result;
+  names: ComparisonReady['names'];
+}) {
   const output = c.damage.find((d) => d.name === name);
-  const findings = c.findings.filter((f) => f.name === name);
   const metric = c.metric === 'healing' ? 'healing/sec' : 'damage/sec';
   const stats = [
     ...(output ? [{ ...output, unit: metric, format: rate }] : []),
@@ -80,111 +94,111 @@ function Ability({ name, c, names, detail }: { detail?: Detail; name: string; c:
       .filter((r) => r.name === name && !(c.restricted && r.type === 'cast'))
       .map((r) => (r.type === 'buff' ? { ...r, unit: 'buff uptime', format: pct } : { ...r, unit: 'casts/min', format: rate })),
   ];
-  const primary = findings[0];
-  const focus = stats.find((r) => r.unit === (primary?.type === 'buff' ? 'buff uptime' : primary ? 'casts/min' : metric)) ?? stats[0];
-  const frequency = detail?.measures.find((m) => m.label.endsWith('/min'));
-  const size = detail?.measures.find((m) => m.label.includes(' per '));
-  const breakdown =
-    frequency && size && output && output.gap > 0 && frequency.reference > 0 && size.reference > 0
-      ? [frequency, size]
-          .map((m) => {
-            const delta = Math.round(100 * (m.player / m.reference - 1));
-            return `${m.label} ${delta === 0 ? 'about even' : Math.abs(delta) + '% ' + (delta < 0 ? 'lower' : 'higher')}`;
-          })
-          .join(' · ')
-      : '';
-  const prompt =
-    (primary?.type === 'cast-more' ? '' : breakdown || detail?.timing) ||
-    (primary?.type === 'cast-more'
-      ? 'Was this part of your assignment? Extra casts may have helped the raid.'
-      : primary?.type === 'buff'
-        ? 'Check when the buff was missing and whether you could refresh it.'
-        : primary
-          ? 'Check the cast timeline for gaps during movement or target changes.'
-          : c.restricted
-            ? 'Compare assignments and incoming damage before judging the difference.'
-            : name === 'Melee'
-              ? 'Check for time out of melee range during movement or target switches.'
-              : '');
+  const { category, observation, action } = readAbility(name, c, names.player, names.picked, detail, times);
   return (
-    <details className="logs-review">
-      <summary>
-        <strong>{name}</strong>
-        <span>
-          {focus.format(focus.player)} vs {focus.format(focus.median)} {focus.unit}
-        </span>
-        {prompt && <span className="logs-meta">{prompt}</span>}
-      </summary>
-      {!prompt && <p className="logs-meta">Compare time on target and damage per hit in the reports.</p>}
-      <table className="logs-table">
-        <thead>
-          <tr>
-            <td />
-            <th scope="col">{names.player}</th>
-            <th scope="col">{names.picked ?? COPY.groupMedian}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {stats.map((r) => (
-            <tr key={r.unit}>
-              <th scope="row">{r.unit}</th>
-              <td>{r.format(r.player)}</td>
-              <td>{r.format(r.median)}</td>
+    <article className="logs-advice">
+      <span className="logs-category">{category}</span>
+      <h3>{name}</h3>
+      <p>{observation}</p>
+      {action && <p className="logs-next">{action}</p>}
+      {onTimeline && (
+        <button type="button" className="text-button logs-jump" onClick={onTimeline}>
+          see {name} on the timeline ↓
+        </button>
+      )}
+      <details className="logs-review">
+        <summary>
+          see the evidence<span className="visually-hidden"> · {name}</span>
+        </summary>
+        <table className="logs-table">
+          <thead>
+            <tr>
+              <td />
+              <th scope="col">{names.player}</th>
+              <th scope="col">{names.picked ?? COPY.groupMedian}</th>
             </tr>
-          ))}
-          {detail?.measures.map((m) => (
-            <tr key={m.label}>
-              <th scope="row">{m.label}</th>
-              <td>{rate(m.player)}</td>
-              <td>
-                {rate(m.reference)}
-                {!names.picked && m.count < c.groupSize && <span className="logs-meta"> (n={m.count})</span>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {detail?.notes.map((note) => (
-        <p key={note}>{note}</p>
-      ))}
-      {detail?.timing && prompt !== detail.timing && <p>{detail.timing}</p>}
-      {detail?.measures.length && !names.picked ? (
-        <p className="logs-meta">Hit statistics use players with recorded values. Each median is calculated separately.</p>
-      ) : null}
-    </details>
+          </thead>
+          <tbody>
+            {stats.map((r) => (
+              <tr key={r.unit}>
+                <th scope="row">{r.unit}</th>
+                <td>{r.format(r.player)}</td>
+                <td>{r.format(r.median)}</td>
+              </tr>
+            ))}
+            {detail?.measures.map((m) => (
+              <tr key={m.label}>
+                <th scope="row">{m.label}</th>
+                <td>{rate(m.player)}</td>
+                <td>
+                  {rate(m.reference)}
+                  {!names.picked && m.count < c.groupSize && <span className="logs-meta"> (n={m.count})</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {detail?.notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
+        {detail?.timing && <p>{detail.timing}</p>}
+        {detail?.measures.length && !names.picked ? (
+          <p className="logs-meta">Hit statistics use players with recorded values. Each median is calculated separately.</p>
+        ) : null}
+      </details>
+    </article>
   );
 }
 
-function WindReview({ data, evidence }: { data: Windfury; evidence: Evidence }) {
+function WindReview({ data, evidence, comparison }: { data: Windfury; evidence: Evidence; comparison?: string }) {
   const [index, setIndex] = useState(0);
   const peer = index ? data.players[index] : undefined;
   const me = data.players[0];
   return (
-    <section className="logs-wind">
-      <h3>Windfury during this kill</h3>
-      <p>{data.observed}</p>
-      {evidence.lull && (
+    <section className="logs-wind logs-advice">
+      <span className="logs-category">{evidence.lull ? 'Raid coordination' : 'Needs investigation'}</span>
+      <h3>{evidence.lull ? 'Windfury nearly stopped across the raid' : 'Windfury Totem'}</h3>
+      {evidence.lull ? (
         <>
-          <p>{describeLull(evidence.lull)[0]}</p>
           <p>
-            {evidence.lull.shift != null && evidence.lull.shift >= 5
-              ? `The target moved about ${Math.round(evidence.lull.shift)} yards between samples. `
-              : ''}
-            Check the raid’s position relative to the totem.
+            From {clock(evidence.lull.start)} to {clock(evidence.lull.end)}, melee players kept hitting the same target.{' '}
+            {evidence.lull.wind ? 'Windfury dealt damage just once.' : 'Windfury dealt no damage.'}
           </p>
+          <p className="logs-next">When the boss moves, check whether the melee group is still within 30 yards of the totem.</p>
+          <p className="logs-meta">The cause is uncertain. Range, totem downtime and chance can all affect Windfury hits.</p>
+        </>
+      ) : (
+        <>
+          <p>{data.observed}</p>
+          <p className="logs-next">Compare the same stretch with another melee player before drawing conclusions about positioning.</p>
         </>
       )}
-      {!evidence.lull && data.check.split('\n\n').map((note) => <p key={note}>{note}</p>)}
-      <p className="logs-meta">{data.limit}</p>
-      <details className="logs-review">
-        <summary>view Windfury timeline</summary>
+      <details className="logs-review logs-proof">
+        <summary>
+          see the evidence<span className="visually-hidden"> · Windfury</span>
+        </summary>
+        {comparison && <p>{comparison}</p>}
+        {evidence.lull ? (
+          <>
+            <p>{data.observed}</p>
+            {describeLull(evidence.lull).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </>
+        ) : (
+          data.check.split('\n\n').map((note) => <p key={note}>{note}</p>)
+        )}
+        <p>{data.limit}</p>
         <p>{data.prePull}</p>
         {evidence.opportunities && <p>{evidence.opportunities}</p>}
-        {evidence.lull && evidence.lull.outsideMelee >= 40 && <p>{describeLull(evidence.lull)[1]}</p>}
+
         {evidence.samples.map((s, i) => (
           <p key={i}>{describeSample(s)}</p>
         ))}
         <p>Recorded totem casts · {data.placements.join(', ') || 'none'}</p>
+      </details>
+      <details className="logs-review logs-peers">
+        <summary>compare melee players</summary>
         <table className="logs-table">
           <caption>Whole fight · select a raider to compare below</caption>
           <thead>
@@ -287,15 +301,45 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
     return () => clearTimeout(timer);
   }, [copied]);
 
+  const [timeline, setTimeline] = useState<{ skill: string; buff: string; index: number; key: number } | null>(null);
+  const timelineHead = useRef<HTMLButtonElement>(null);
+  const timelineId = useId();
+  function jump(name: string) {
+    const times = answer.evidence.actions.find((a) => a.name === name)?.times ?? [];
+    const { left, gap } = longestGap(times);
+    let at = gap ? left + gap / 2 : (times[0] ?? 0);
+    const buff = answer.evidence.buffs.find((b) => b.name === name);
+    if (!times.length && buff) at = buff.spans[0]?.[1] ?? 0;
+    const index = answer.evidence.windows.findIndex((w) => at >= w.start && at < w.end);
+    setTimeline((prev) => ({
+      skill: times.length ? name : '',
+      buff: buff?.name ?? '',
+      index: Math.max(0, index),
+      key: (prev?.key ?? 0) + 1,
+    }));
+    requestAnimationFrame(() => {
+      timelineHead.current?.focus({ preventScroll: true });
+      timelineHead.current?.scrollIntoView({ block: 'start' });
+    });
+  }
   const consumables = c.findings.filter((f) => f.kind === 'consumable');
   const food = c.damage.filter((d) => d.kind === 'consumable' && d.gap > 0);
   const preparation = consumables.length + food.length > 0;
   const groupEffects = [...c.damage.filter((d) => d.kind === 'group' && d.gap > 0), ...c.notYoursAlone];
-  const personal = c.findings.filter((f) => f.kind !== 'consumable');
-  const priority = [...new Set([...c.largestGaps, ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)])].slice(
-    0,
-    preparation ? 2 : 3,
+  const prep = preparationReading(
+    names.player,
+    consumables,
+    food.map((d) => d.name),
   );
+  const ref = picked ?? 'the group median';
+  const showWind = current && answer.windfury;
+  const wind = c.damage.find((d) => d.name === 'Windfury Totem');
+  const otherEffects = groupEffects.filter((d) => !showWind || d.name !== 'Windfury Totem');
+  const personal = c.findings.filter((f) => f.kind !== 'consumable');
+  const tank = c.restricted && c.metric === 'damage';
+  const priority = [
+    ...new Set([...(tank ? [] : c.largestGaps), ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)]),
+  ].slice(0, preparation ? 2 : 3);
   const remaining = [
     ...new Set([
       ...personal.map((f) => f.name),
@@ -303,7 +347,19 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
     ]),
   ].filter((name) => !priority.includes(name));
   const ability = (name: string) => (
-    <Ability key={name} name={name} c={c} names={names} detail={answer.details?.find((d) => d.name === name)} />
+    <Ability
+      times={current ? answer.evidence.actions.find((a) => a.name === name)?.times : undefined}
+      onTimeline={
+        current && (answer.evidence.actions.some((a) => a.name === name) || answer.evidence.buffs.some((b) => b.name === name))
+          ? () => jump(name)
+          : undefined
+      }
+      key={name}
+      name={name}
+      c={c}
+      names={names}
+      detail={answer.details?.find((d) => d.name === name)}
+    />
   );
   const totalScale = Math.max(c.perSecond, c.medianPerSecond);
 
@@ -312,107 +368,189 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
       <p className="logs-who">{`${answer.player.name}, ${answer.player.spec} ${answer.player.class}`}</p>
 
       <div className="logs-main logs-part">
-        <h2 className="panel-title">what to review</h2>
+        <h2 className="panel-title">For the next pull</h2>
         <p className="logs-meta">
-          {names.player} vs {picked ?? COPY.medianOf(c.groupSize)}
+          {picked
+            ? `Comparing ${names.player} with ${picked} on this boss.`
+            : `Comparing ${names.player} with ${c.groupSize} top-ranked ${answer.player.spec} ${answer.player.class} kills.`}
         </p>
-        {!preparation && !priority.length && <p>No major personal gaps flagged.</p>}
+        {!preparation && !priority.length && !(tank && c.largestGaps.length) && <p>No major personal gaps stood out in this comparison.</p>}
         {preparation && (
-          <details className="logs-review" open>
-            <summary>
-              <strong>Check consumables</strong>
-            </summary>
-            <ul className="logs-states">
-              {food.map((d) => (
-                <li key={d.name}>
-                  <span>{d.name}</span>
-                  <span>
-                    {rate(d.player)} vs {rate(d.median)}
-                  </span>
-                  <span className="logs-meta">consumable · {c.metric}/sec</span>
-                </li>
-              ))}
-              {consumables.map((f) => (
-                <li key={f.name}>
-                  <span>{f.name}</span>
-                  <span className="logs-state">
-                    {f.player === 0 ? COPY.missing : f.type === 'buff' ? COPY.up(pct(f.player)) : COPY.aMinute(rate(f.player))}
-                  </span>
-                  <span className="logs-meta">
-                    {picked
-                      ? f.type === 'buff'
-                        ? COPY.pickedHadUp(picked, pct(f.median))
-                        : COPY.pickedCast(picked, rate(f.median))
-                      : COPY.hadItOf(f.had, f.of)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </details>
+          <article className="logs-advice logs-prep">
+            <span className="logs-category">Preparation</span>
+            <h3>Check consumables</h3>
+            <p>{prep.observation}</p>
+            <p className="logs-next">{prep.action}</p>
+            <details className="logs-review">
+              <summary>check the buffs and consumables</summary>
+              <ul className="logs-states">
+                {food.map((d) => (
+                  <li key={d.name}>
+                    <span>{d.name}</span>
+                    <span>{rate(d.player)}</span>
+                    <span className="logs-meta">
+                      {names.player}’s {c.metric} per second · {ref} was {rate(d.median)}
+                    </span>
+                  </li>
+                ))}
+                {consumables.map((f) => (
+                  <li key={f.name}>
+                    <span>{f.name}</span>
+                    <span className="logs-state">
+                      {f.player === 0 ? COPY.missing : f.type === 'buff' ? COPY.up(pct(f.player)) : COPY.aMinute(rate(f.player))}
+                    </span>
+                    <span className="logs-meta">
+                      {picked
+                        ? f.type === 'buff'
+                          ? COPY.pickedHadUp(picked, pct(f.median))
+                          : COPY.pickedCast(picked, rate(f.median))
+                        : COPY.hadItOf(f.had, f.of)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </article>
+        )}
+        {tank && c.largestGaps.length > 0 && (
+          <article className="logs-advice">
+            <span className="logs-category">Raid assignment</span>
+            <h3>Compare time on the boss</h3>
+            <p>
+              {names.player} dealt less damage with {new Intl.ListFormat('en').format(c.largestGaps)}. A tank swap can change which
+              abilities are available.
+            </p>
+            <p className="logs-next">Check when each tank held the boss before changing the rotation.</p>
+            <details className="logs-review">
+              <summary>see the tank comparison</summary>
+              {c.largestGaps.map((name) => {
+                const row = c.damage.find((d) => d.name === name)!;
+                return (
+                  <p key={name}>
+                    {name} · {names.player} dealt {rate(row.player)} damage per second. The comparison was {rate(row.median)}.
+                  </p>
+                );
+              })}
+            </details>
+          </article>
         )}
         {priority.map(ability)}
       </div>
       <aside className="logs-part logs-verdict">
-        <h2 className="panel-title">fight context</h2>
-        <p className="logs-headline">{words.headline}</p>
-        <p className="visually-hidden">
-          {COPY.pairText(
-            c.metric === 'healing' ? 'Healing' : 'Damage',
-            `${whole(c.perSecond)} a second`,
-            `${whole(c.medianPerSecond)}`,
-            picked,
-          )}
-        </p>
-        <Bars you={c.perSecond} them={c.medianPerSecond} scale={totalScale} format={whole} />
-        <p className="logs-legend">
-          <span className="logs-swatch you" aria-hidden="true" />
-          {names.player}
-          <span className="logs-swatch them" aria-hidden="true" />
-          {picked ?? COPY.medianOf(c.groupSize)}
-        </p>
-        {words.lengths && <p className="logs-meta">{words.lengths}</p>}
-        {c.playerSeconds > c.groupSecondsMax && (
-          <p>This kill took longer than {picked ? 'the selected kill' : 'every comparison kill'}. Cooldowns may cover less of the fight.</p>
+        <h2 className="panel-title">With the raid</h2>
+        {showWind && (
+          <WindReview
+            data={showWind}
+            evidence={answer.evidence}
+            comparison={
+              wind
+                ? `${names.player} dealt ${rate(wind.player)} Windfury damage per second. For ${ref}, that figure was ${rate(wind.median)}.`
+                : undefined
+            }
+          />
         )}
-        {c.restricted && <p>{words.restriction}</p>}
-        {groupEffects.length > 0 && (
-          <>
-            <h2 className="panel-title">raid effects</h2>
-            <p className="logs-meta">Check group composition and assignments before changing how you play.</p>
-            <ul className="logs-states">
-              {groupEffects.map((d) => {
+        {otherEffects.length > 0 && (
+          <article className="logs-advice">
+            <span className="logs-category">Raid coordination</span>
+            <h3>
+              {otherEffects[0].name}
+              {otherEffects.length > 1 ? ' and other raid effects' : ''}
+            </h3>
+            <p>
+              {'type' in otherEffects[0] && otherEffects[0].type === 'buff'
+                ? `${names.player} had less coverage from ${otherEffects[0].name} than ${ref}.`
+                : `${otherEffects[0].name} differed from the comparison. The group’s setup may explain the difference.`}
+            </p>
+            <p className="logs-next">Check who provided the effect and whether everyone who needed it could reach it.</p>
+            <details className="logs-review">
+              <summary>review raid effects</summary>
+              {otherEffects.map((d) => {
                 const buff = 'type' in d && d.type === 'buff';
                 const format = buff ? pct : rate;
                 return (
-                  <li key={d.name + ('type' in d ? d.type : 'output')}>
-                    <span>{d.name}</span>
-                    <span>
-                      {format(d.player)} vs {format(d.median)}
-                    </span>
-                    <span className="logs-meta">{buff ? 'buff uptime' : 'type' in d ? 'casts/min' : c.metric + '/sec'}</span>
-                  </li>
+                  <p key={d.name + ('type' in d ? d.type : 'output')}>
+                    <strong>{d.name}</strong> · {buff ? 'uptime' : 'type' in d ? 'casts per minute' : c.metric + ' per second'}
+                    <br />
+                    {names.player} {format(d.player)} · {ref} {format(d.median)}
+                  </p>
                 );
               })}
-            </ul>
-          </>
+              {!showWind && wind && <p>No usable Windfury timeline. Damage alone doesn’t establish totem uptime or range.</p>}
+            </details>
+          </article>
         )}
-        {current && answer.windfury ? (
-          <WindReview data={answer.windfury} evidence={answer.evidence} />
-        ) : (
-          current &&
-          groupEffects.some((d) => d.name === 'Windfury Totem') && (
-            <p className="logs-meta">No usable Windfury timeline. Damage alone doesn’t establish totem uptime or range.</p>
-          )
-        )}
+        <article className="logs-advice">
+          <span className="logs-category">Fight context</span>
+          <h3>
+            {c.playerSeconds > c.groupSecondsMax
+              ? 'A longer fight'
+              : c.playerSeconds < c.groupSecondsMin
+                ? 'A shorter fight'
+                : 'How the fights compare'}
+          </h3>
+          <p>
+            This kill lasted {clock(Math.round(c.playerSeconds) * 1000)}.{' '}
+            {picked
+              ? `${picked}’s kill lasted ${clock(Math.round(c.groupSecondsMin) * 1000)}.`
+              : c.groupSecondsMax === c.groupSecondsMin
+                ? `The ranked kills lasted ${clock(Math.round(c.groupSecondsMin) * 1000)}.`
+                : `The ranked kills lasted ${clock(Math.round(c.groupSecondsMin) * 1000)} to ${clock(Math.round(c.groupSecondsMax) * 1000)}.`}
+          </p>
+          {c.restricted ? (
+            <p className="logs-next">
+              {c.metric === 'healing'
+                ? 'Check healing assignments and incoming damage before using healing output as a target.'
+                : 'Compare time spent actively tanking before judging damage output.'}
+            </p>
+          ) : (
+            <p className="logs-next">
+              {c.playerSeconds > c.groupSecondsMax
+                ? 'Short bursts of damage can account for more of a fast kill. Compare cooldown timing before treating the gap as lost damage.'
+                : 'Choose a kill of similar length to compare cooldown timing.'}
+            </p>
+          )}
+          <details className="logs-review">
+            <summary>compare {c.metric} per second</summary>
+            <p className="logs-headline">{words.headline}</p>
+            <p className="visually-hidden">
+              {COPY.pairText(
+                c.metric === 'healing' ? 'Healing' : 'Damage',
+                `${whole(c.perSecond)} a second`,
+                `${whole(c.medianPerSecond)}`,
+                picked,
+              )}
+            </p>
+            <Bars you={c.perSecond} them={c.medianPerSecond} scale={totalScale} format={whole} />
+            <p className="logs-legend">
+              <span className="logs-swatch you" aria-hidden="true" />
+              {names.player}
+              <span className="logs-swatch them" aria-hidden="true" />
+              {picked ?? COPY.medianOf(c.groupSize)}
+            </p>
+          </details>
+        </article>
         <a href={WCL_REPORTS + report + '#fight=' + answer.fight.id} target="_blank" rel="noopener noreferrer">
           open fight in Warcraft Logs ↗
         </a>
       </aside>
       <div className="logs-more">
+        <h2 className="panel-title">Explore the log</h2>
         {current ? (
-          <Disclosure label="fight timeline">
-            <FightTimeline evidence={answer.evidence} />
-          </Disclosure>
+          <section className="logs-part">
+            <button
+              type="button"
+              ref={timelineHead}
+              className="text-button"
+              aria-expanded={!!timeline}
+              aria-controls={timelineId}
+              onClick={() => setTimeline(timeline ? null : { skill: '', buff: '', index: 0, key: 0 })}
+            >
+              fight timeline
+            </button>
+            <div id={timelineId} hidden={!timeline}>
+              {timeline && <FightTimeline key={timeline.key} initial={timeline} evidence={answer.evidence} />}
+            </div>
+          </section>
         ) : (
           <p className="logs-meta">Fight details are updating. Refresh shortly for the timeline.</p>
         )}
