@@ -332,6 +332,19 @@ function publicPerson(p: StoredPerson): Person {
 }
 
 export class PollObject extends DurableObject<Env> {
+  // The local E2E subclass can advance a single poll while workerd keeps real time.
+  protected get clockOffset(): number {
+    return 0;
+  }
+
+  private now(): number {
+    return Date.now() + this.clockOffset;
+  }
+
+  private schedule(at: number) {
+    return this.ctx.storage.setAlarm(at - this.clockOffset);
+  }
+
   private get kv() {
     return this.ctx.storage.kv;
   }
@@ -407,7 +420,7 @@ export class PollObject extends DurableObject<Env> {
   private eventRaid(poll: Poll, owner: string, night: string): RaidOf | Failure {
     const r = this.raids().find((x) => x.owner === owner);
     if (!r) return fail(404, 'That raid isn’t locked in any more.');
-    const n = nightsOf(poll, r, Date.now(), 8).find((x) => x.night === night);
+    const n = nightsOf(poll, r, this.now(), 8).find((x) => x.night === night);
     if (!n) return fail(404, 'That night isn’t coming up.');
     if (n.off) return fail(409, 'That night has been called off.');
     return r;
@@ -511,7 +524,7 @@ export class PollObject extends DurableObject<Env> {
 
   async create(id: string, settings: PollSettings, adminHash: string): Promise<boolean> {
     if (this.poll()) return false;
-    const now = Date.now();
+    const now = this.now();
     this.kv.put('poll', { ...settings, id, created: now, updated: now } satisfies Poll);
     this.kv.put('admin', adminHash);
     this.kv.put('version', 1);
@@ -562,7 +575,7 @@ export class PollObject extends DurableObject<Env> {
       } else if (existingBefore.pass) {
         if (!password.success) return fail(401, `${existingBefore.name} is locked with a password.`, lock);
         const tries = existingBefore.tries;
-        if (tries && tries.n >= MAX_TRIES && Date.now() - tries.since < TRY_WINDOW) {
+        if (tries && tries.n >= MAX_TRIES && this.now() - tries.since < TRY_WINDOW) {
           return fail(429, 'Too many wrong passwords. Try again in 15 minutes.', lock);
         }
         const { hash } = await hashPassword(password.success, existingBefore.salt);
@@ -570,8 +583,8 @@ export class PollObject extends DurableObject<Env> {
           // No await from here: count the miss on the current record.
           const current = this.kv.get<StoredPerson>(`p:${existingBefore.id}`);
           if (current) {
-            const fresh = !current.tries || Date.now() - current.tries.since >= TRY_WINDOW;
-            current.tries = fresh ? { n: 1, since: Date.now() } : { n: current.tries!.n + 1, since: current.tries!.since };
+            const fresh = !current.tries || this.now() - current.tries.since >= TRY_WINDOW;
+            current.tries = fresh ? { n: 1, since: this.now() } : { n: current.tries!.n + 1, since: current.tries!.since };
             this.kv.put(`p:${current.id}`, current);
           }
           return fail(403, 'That password doesn’t match.', lock);
@@ -588,7 +601,7 @@ export class PollObject extends DurableObject<Env> {
         const other = this.people().find((p) => p.discord?.id === discord.id && p.id !== current.id);
         if (other) return fail(409, `That Discord account is already linked to ${other.name}.`);
         current.discord = discord;
-        current.updated = Date.now();
+        current.updated = this.now();
         // Locking it signs out every other browser that was them, in case one wasn't.
         current.tokens = [tokenHash];
       }
@@ -601,7 +614,7 @@ export class PollObject extends DurableObject<Env> {
         if (Result.isFailure(marks)) return fail(400, marks.failure);
         if (Object.keys(marks.success).length > 0) {
           current.marks = marks.success;
-          current.updated = Date.now();
+          current.updated = this.now();
           changed = true;
         }
       }
@@ -636,7 +649,7 @@ export class PollObject extends DurableObject<Env> {
     }
     let id = randomId();
     while (this.kv.get(`p:${id}`)) id = randomId();
-    const now = Date.now();
+    const now = this.now();
     const person: StoredPerson = {
       id,
       name: name.success,
@@ -685,7 +698,7 @@ export class PollObject extends DurableObject<Env> {
     }
     let id = randomId();
     while (this.kv.get(`p:${id}`)) id = randomId();
-    const now = Date.now();
+    const now = this.now();
     const person: StoredPerson = {
       id,
       name: name.success,
@@ -781,7 +794,7 @@ export class PollObject extends DurableObject<Env> {
       this.forgetDiscordUser(person.discord?.id);
       delete person.discord;
     }
-    person.updated = Date.now();
+    person.updated = this.now();
     this.kv.put(`p:${person.id}`, person);
     this.touch();
     return { ok: true, person: publicPerson(person), version: this.bump() };
@@ -806,7 +819,7 @@ export class PollObject extends DurableObject<Env> {
     const other = this.people().find((p) => p.discord?.id === discord.id && p.id !== personId);
     if (other) return fail(409, `That Discord account is already linked to ${other.name}.`);
     person.discord = discord;
-    person.updated = Date.now();
+    person.updated = this.now();
     if (keep && person.tokens.includes(keep)) person.tokens = [keep];
     this.kv.put(`p:${personId}`, person);
     this.bump();
@@ -866,7 +879,7 @@ export class PollObject extends DurableObject<Env> {
     this.forgetDiscordUser(person.discord?.id);
     delete person.discord;
     person.tokens = [];
-    person.updated = Date.now();
+    person.updated = this.now();
     this.kv.put(`p:${person.id}`, person);
     this.bump();
     return { ok: true, state: this.state()! };
@@ -884,7 +897,7 @@ export class PollObject extends DurableObject<Env> {
     if (next.slot !== poll.slot && this.people().some((p) => Object.keys(p.marks).length > 0)) {
       return fail(400, 'Slot size can’t change once people have answered.');
     }
-    this.kv.put('poll', { ...next, id: poll.id, created: poll.created, updated: Date.now() } satisfies Poll);
+    this.kv.put('poll', { ...next, id: poll.id, created: poll.created, updated: this.now() } satisfies Poll);
     // A locked-in raid whose time is no longer in the poll comes unlocked.
     const raid = this.kv.get<Raid>('raid');
     if (raid && Result.isFailure(validateRaid(raid, next))) this.kv.delete('raid');
@@ -1073,7 +1086,7 @@ export class PollObject extends DurableObject<Env> {
       if (shut) return shut;
       const checked = checkPlaying(publicPerson(person), change.success, event.people[personId]);
       if (Result.isFailure(checked)) return fail(400, checked.failure);
-      event.people[personId] = nextSignup(event.people[personId], checked.success, Date.now());
+      event.people[personId] = nextSignup(event.people[personId], checked.success, this.now());
       this.answered(owner, night, personId, event.people[personId].status);
     } else {
       delete event.people[personId];
@@ -1226,7 +1239,7 @@ export class PollObject extends DurableObject<Env> {
     const before = list.length;
     let done = '';
     if ('add' in input) {
-      const first = parseDay(input.add.first, poll.tz, Date.now(), 1);
+      const first = parseDay(input.add.first, poll.tz, this.now(), 1);
       if (Result.isFailure(first)) return say(first.failure);
       // The last night is read from the first: "last:mon" after "first:fri" is the Monday after.
       const last = input.add.last?.trim() ? parseDay(input.add.last, poll.tz, zonedInstant(first.success.date, 0, poll.tz)) : first;
@@ -1348,7 +1361,7 @@ export class PollObject extends DurableObject<Env> {
     const teams = this.teams();
     const events = currentEvents(this.events());
     const existing = eventId !== undefined ? events.find((o) => o.id === eventId) : undefined;
-    const checked = validateEvent(input, new Set(teams.map((t) => t.id)), Date.now(), existing?.at);
+    const checked = validateEvent(input, new Set(teams.map((t) => t.id)), this.now(), existing?.at);
     if (Result.isFailure(checked)) return fail(400, checked.failure);
     let id = eventId;
     if (id === undefined) {
@@ -1483,7 +1496,7 @@ export class PollObject extends DurableObject<Env> {
     const dirty = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
     for (const k of keys ?? ['*']) dirty.add(k);
     this.kv.put('bot-dirty', [...dirty]);
-    this.wake(Date.now() + this.brief(1500));
+    this.wake(this.now() + this.brief(1500));
   }
 
   /**
@@ -1491,7 +1504,7 @@ export class PollObject extends DurableObject<Env> {
    * simply replaces it. Not awaited: like the synchronous writes, it's stored with this change.
    */
   private wake(at: number): void {
-    void this.ctx.storage.setAlarm(at);
+    void this.schedule(at);
   }
 
   /**
@@ -1580,7 +1593,7 @@ export class PollObject extends DurableObject<Env> {
     const rows = [...this.kv.list<Notice>({ prefix: 'q:' })].filter(([, row]) => row.night !== undefined);
     if (!poll || rows.length === 0) return;
     const raids = this.raids();
-    const now = Date.now();
+    const now = this.now();
     const found = new Map<string, RaidNight | undefined>();
     const nightOf = (key: string) => {
       if (!found.has(key)) {
@@ -1612,7 +1625,7 @@ export class PollObject extends DurableObject<Env> {
     const key = noticeKey(kind, night, user);
     const old = this.kv.get<Notice>(key);
     if (old && old.kind === kind && old.text === text) return;
-    const now = Date.now();
+    const now = this.now();
     this.kv.put(key, { user, text, kind, night, channel: link.channel, until, at: now, tries: 0, notBefore: 0 } satisfies Notice);
   }
 
@@ -1627,7 +1640,7 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const secret = randomToken().slice(0, 12);
     const hash = await sha256(secret);
-    this.kv.put('bot-code', { hash, exp: Date.now() + CODE_MS });
+    this.kv.put('bot-code', { hash, exp: this.now() + CODE_MS });
     return { ok: true, code: `${poll.id}-${secret}` };
   }
 
@@ -1642,7 +1655,7 @@ export class PollObject extends DurableObject<Env> {
     const poll = this.poll();
     if (!poll) return fail(404, 'That poll doesn’t exist any more.');
     const code = this.kv.get<{ hash: string; exp: number }>('bot-code');
-    if (!code || code.exp < Date.now() || !sameHash(code.hash, hash)) {
+    if (!code || code.exp < this.now() || !sameHash(code.hash, hash)) {
       return fail(403, 'That code has expired or was already used. Get a new one from the organizer tab.');
     }
     this.kv.delete('bot-code');
@@ -1659,11 +1672,11 @@ export class PollObject extends DurableObject<Env> {
     this.bumpGen();
     this.bumpConn();
     for (const k of ['bot-auth-hold', 'bot-dm-error']) this.kv.delete(k);
-    this.kv.put('bot', { ...where, at: Date.now(), settings: withKnownBoards(before?.settings ?? DEFAULT_SETTINGS, where.channel) } satisfies BotLink);
+    this.kv.put('bot', { ...where, at: this.now(), settings: withKnownBoards(before?.settings ?? DEFAULT_SETTINGS, where.channel) } satisfies BotLink);
     this.kv.put('bot-origin', origin);
     this.kv.delete('bot-error');
     this.bump();
-    this.wake(Date.now());
+    this.wake(this.now());
     return { ok: true, title: poll.title };
   }
 
@@ -1678,8 +1691,8 @@ export class PollObject extends DurableObject<Env> {
     const problem =
       this.kv.get<{ message: string }>('bot-error')?.message ??
       board ??
-      (undelivered && noteFresh(undelivered.at, Date.now()) ? undelivered.message : null) ??
-      (orphan && noteFresh(orphan.at, Date.now()) ? orphan.message : null);
+      (undelivered && noteFresh(undelivered.at, this.now()) ? undelivered.message : null) ??
+      (orphan && noteFresh(orphan.at, this.now()) ? orphan.message : null);
     return { ok: true, link: this.bot() ?? null, problem };
   }
 
@@ -1702,7 +1715,7 @@ export class PollObject extends DurableObject<Env> {
     this.bumpGen();
     this.bump();
     // A shorter lead may mean posts are due now.
-    this.wake(Date.now());
+    this.wake(this.now());
     return { ok: true, link: next };
   }
 
@@ -1717,7 +1730,7 @@ export class PollObject extends DurableObject<Env> {
     this.bumpGen();
     this.bumpConn();
     this.bump();
-    if (this.kv.get<Retiring[]>('bot-retire')?.length) this.wake(Date.now());
+    if (this.kv.get<Retiring[]>('bot-retire')?.length) this.wake(this.now());
     return { ok: true, guild };
   }
 
@@ -1727,12 +1740,12 @@ export class PollObject extends DurableObject<Env> {
     const link = this.bot();
     const poll = this.poll();
     if (!link || !poll) return fail(409, 'Connect Discord first.');
-    this.kv.put('bot-post-now', Date.now() + 60_000);
-    this.wake(Date.now());
+    this.kv.put('bot-post-now', this.now() + 60_000);
+    this.wake(this.now());
     // In a channel with a board, posting a night means bringing the board up to date now, and the board shows two weeks:
     // a raid whose next night is further off than that isn't on it yet.
     const boards = this.boardChannels(link);
-    const now = Date.now();
+    const now = this.now();
     const far = this.raids()
       .filter((r) => boards.has(this.channelFor(link, r)))
       .filter((r) => {
@@ -1761,7 +1774,7 @@ export class PollObject extends DurableObject<Env> {
   /** A raid's night as it stands, called off or not, or null once the raid or the night is gone. */
   private nightOf(poll: Poll, owner: string, night: string): { r: RaidOf; n: RaidNight } | null {
     const r = this.raids().find((x) => x.owner === owner);
-    const n = r && nightsOf(poll, r, Date.now(), 8).find((x) => x.night === night);
+    const n = r && nightsOf(poll, r, this.now(), 8).find((x) => x.night === night);
     return r && n ? { r, n } : null;
   }
 
@@ -1793,7 +1806,7 @@ export class PollObject extends DurableObject<Env> {
       viewer: person?.id ?? null,
       officer,
       // The officer's button: only on their panel, and only for a night that can be asked for.
-      ask: officer && Boolean(link && this.askRoles(link, r, n, entry, Date.now())),
+      ask: officer && Boolean(link && this.askRoles(link, r, n, entry, this.now())),
       // The guild's own class and role emoji, without waiting on Discord for them: this isolate's copy, else the
       // one the alarm last stored. With neither, plain ones are drawn.
       emojis: discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis') ?? undefined,
@@ -1830,7 +1843,7 @@ export class PollObject extends DurableObject<Env> {
     if (!state) return null;
     const r = this.raids().find((x) => x.owner === owner);
     if (!r) return null;
-    const n = nightsOf(state.poll, r, Date.now() - DAY, 8).find((x) => x.night === night);
+    const n = nightsOf(state.poll, r, this.now() - DAY, 8).find((x) => x.night === night);
     if (!n) return null;
     return raidCard({
       poll: state.poll,
@@ -1962,7 +1975,7 @@ export class PollObject extends DurableObject<Env> {
     if (Result.isFailure(checked)) return say(checked.failure);
     // No await since the read above.
     const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
-    const next = nextSignup(event.people[person.id], checked.success, Date.now());
+    const next = nextSignup(event.people[person.id], checked.success, this.now());
     event.people[person.id] = next;
     this.kv.put(`s:${key}`, event);
     this.answered(owner, night, person.id, next.status);
@@ -1981,7 +1994,7 @@ export class PollObject extends DurableObject<Env> {
         this.touch([key]);
         const record = this.kv.get<CardRecord>(`c:${key}`);
         const up = record?.onBoard ? this.kv.get<StoredBoard>(`b:${record.channel}`) : undefined;
-        if (record && up && !up.lost) return { card: movedCard({ title: record.title ?? cardTitle({ poll, team: raid.seats, night: nightsOf(poll, raid, Date.now(), 8).find((x) => x.night === night)! }), board: jumpUrl(link.guild, record.channel, up.message), url: raidLink }) };
+        if (record && up && !up.lost) return { card: movedCard({ title: record.title ?? cardTitle({ poll, team: raid.seats, night: nightsOf(poll, raid, this.now(), 8).find((x) => x.night === night)! }), board: jumpUrl(link.guild, record.channel, up.message), url: raidLink }) };
       }
       const card = this.card(owner, night, undefined, emojis);
       return card ? { card } : say('That night isn’t coming up.');
@@ -2036,7 +2049,7 @@ export class PollObject extends DurableObject<Env> {
     const checked = checkPlaying(person, valid.success, before);
     if (Result.isFailure(checked)) return say(checked.failure);
     const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
-    const next = nextSignup(event.people[person.id], checked.success, Date.now());
+    const next = nextSignup(event.people[person.id], checked.success, this.now());
     event.people[person.id] = next;
     this.kv.put(`s:${key}`, event);
     this.bump();
@@ -2098,7 +2111,7 @@ export class PollObject extends DurableObject<Env> {
       }
       const key = eventKey(action.owner, action.night);
       const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
-      const next = nextSignup(event.people[person.id], { status: action.intent }, Date.now());
+      const next = nextSignup(event.people[person.id], { status: action.intent }, this.now());
       event.people[person.id] = next;
       this.kv.put(`s:${key}`, event);
       this.answered(action.owner, action.night, person.id, next.status);
@@ -2121,7 +2134,7 @@ export class PollObject extends DurableObject<Env> {
       if (target.discord || target.pass) return fail(`${plain(target.name)} is already locked. Ask an officer to verify your character.`);
       target.discord = { id: actor.id, name: actor.name };
       target.tokens = [];
-      target.updated = Date.now();
+      target.updated = this.now();
       this.kv.put(`p:${target.id}`, target);
       return finish(target, `Linked as **${plain(target.name)}**`);
     }
@@ -2141,7 +2154,7 @@ export class PollObject extends DurableObject<Env> {
       let id = randomId();
       while (this.kv.get(`p:${id}`)) id = randomId();
       const roles = rolesFor(cls, specs).filter((r) => poll.roles.includes(r));
-      const now = Date.now();
+      const now = this.now();
       const person: StoredPerson = {
         id,
         name: chosen,
@@ -2192,7 +2205,7 @@ export class PollObject extends DurableObject<Env> {
   private note(problem: unknown): void {
     const message = problem instanceof Error ? problem.message : String(problem);
     console.error('bot:', message);
-    this.kv.put('bot-error', { message, at: Date.now() });
+    this.kv.put('bot-error', { message, at: this.now() });
   }
 
   /**
@@ -2211,9 +2224,9 @@ export class PollObject extends DurableObject<Env> {
       connected: () => !!(this.bot() && this.poll()),
       retire: () => this.retireOnly(),
       ready: () => botReady(this.env),
-      heldUntil: () => this.kv.get<number>('bot-auth-hold') ?? 0,
+      heldUntil: () => (this.kv.get<number>('bot-auth-hold') ?? 0) - this.clockOffset,
       schedule: at => this.ctx.storage.setAlarm(at),
-      holdToken: error => this.holdToken(error),
+      holdToken: error => this.holdToken(error) - this.clockOffset,
       emojis: () => wire.emojis(true),
       publish: icons => this.publishRaid(wire, icons),
     }));
@@ -2235,10 +2248,10 @@ export class PollObject extends DurableObject<Env> {
     const boards = this.boardChannels(link);
     this.reconcileBoards(boards);
     // A board that was switched off leaves pointer cards of nights that ended, which nothing would edit back: they come down.
-    this.retireEndedPointers(boards, poll, Date.now());
+    this.retireEndedPointers(boards, poll, this.now());
     // A board whose week isn't known (it was on before there were heads-ups) counts this week as announced.
     this.startWeeks(boards, poll);
-    const now = Date.now();
+    const now = this.now();
     const dirty = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
     this.kv.delete('bot-dirty');
     const postNowAt = this.kv.get<number>('bot-post-now') ?? 0;
@@ -2274,11 +2287,11 @@ export class PollObject extends DurableObject<Env> {
     };
     // Stopped by a change to the connection: what this run took off the lists and didn't do goes back,
     // so the next alarm does it.
-    const giveBack = async (at = Date.now() + this.brief(500)) => {
+    const giveBack = async (at = this.now() + this.brief(500)) => {
       if (!this.bot()) {
         // Disconnected: nothing to give back, but what is on the list to take down (a board posted just as it
         // happened) still has to be done.
-        if (this.kv.get<Retiring[]>('bot-retire')?.length) await this.ctx.storage.setAlarm(at);
+        if (this.kv.get<Retiring[]>('bot-retire')?.length) await this.schedule(at);
         return;
       }
       const dirtyNow = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
@@ -2286,7 +2299,7 @@ export class PollObject extends DurableObject<Env> {
       if (dirtyNow.size) this.kv.put('bot-dirty', [...dirtyNow]);
       if (postNow && !this.kv.get('bot-post-now')) this.kv.put('bot-post-now', postNowAt);
       if (postOwners.size) this.kv.put('bot-post-owners', [...new Set([...(this.kv.get<string[]>('bot-post-owners') ?? []), ...postOwners])]);
-      await this.ctx.storage.setAlarm(at);
+      await this.schedule(at);
     };
     // One card's trouble doesn't hold up the others: it's noted, and its edit is tried again later.
     const failed = new Set<string>();
@@ -2592,17 +2605,17 @@ export class PollObject extends DurableObject<Env> {
     if (problem) this.note(problem);
     else this.kv.delete('bot-error');
     const undelivered = this.kv.get<{ at: number }>('bot-dm-error');
-    if (undelivered && !noteFresh(undelivered.at, Date.now())) this.kv.delete('bot-dm-error');
+    if (undelivered && !noteFresh(undelivered.at, this.now())) this.kv.delete('bot-dm-error');
     next = nextRaidAlarm(now, problem, next, boardWake, headsUpWake);
-    if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, Date.now() + this.brief(1500));
+    if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, this.now() + this.brief(1500));
     // Messages still waiting: soon if they can go now, else when the first is due or the rate limit ends.
     const waiting = [...this.kv.list<Notice>({ prefix: 'q:' })].map(([, row]) => row);
-    next = Math.min(next, queueWake(waiting, Date.now(), this.kv.get<number>('bot-dm-hold') ?? 0, this.brief(1_500)));
+    next = Math.min(next, queueWake(waiting, this.now(), this.kv.get<number>('bot-dm-hold') ?? 0, this.brief(1_500)));
     // A post asked for ahead of its lead time that this run had no room for is asked for again.
     if (short && postNow) this.kv.put('bot-post-now', Math.max(postNowAt, this.kv.get<number>('bot-post-now') ?? 0));
     if (short && postOwners.size) this.kv.put('bot-post-owners', [...new Set([...(this.kv.get<string[]>('bot-post-owners') ?? []), ...postOwners])]);
     if (failed.size || deferred.size) this.kv.put('bot-dirty', [...new Set([...(this.kv.get<string[]>('bot-dirty') ?? []), ...failed, ...deferred])]);
-    await this.ctx.storage.setAlarm(next);
+    await this.schedule(next);
   }
 
   // ---- The schedule boards ----
@@ -2636,7 +2649,7 @@ export class PollObject extends DurableObject<Env> {
 
   /** The clock the weekly heads-up goes by: the real one. */
   private digestNow(): number {
-    return Date.now() + this.digestShift();
+    return this.now() + this.digestShift();
   }
 
   /**
@@ -2691,7 +2704,7 @@ export class PollObject extends DurableObject<Env> {
     const now = this.digestNow();
     let wake = Infinity;
     if (boards.size === 0) return wake;
-    const entriesOf = this.boardEntries(link, poll, boards, Date.now());
+    const entriesOf = this.boardEntries(link, poll, boards, this.now());
     const raids = this.raids();
     for (const channel of boards) {
       wake = Math.min(wake, nextDigest(poll.tz, now) - this.digestShift());
@@ -2719,7 +2732,7 @@ export class PollObject extends DurableObject<Env> {
    */
   private async asks(run: BoardRun, afford: (worst: number) => boolean): Promise<void> {
     const { calls, link, poll, here, boards } = run;
-    const now = Date.now();
+    const now = this.now();
     // The list is read whole: what follows lists the people, and only one listing can be open at a time.
     for (const [k, ask] of [...this.kv.list<AskRecord>({ prefix: 'ask:' })]) {
       if (ask.posted) {
@@ -2791,7 +2804,7 @@ export class PollObject extends DurableObject<Env> {
     const link = this.bot();
     const person = this.people().find((p) => p.discord?.id === actor.id);
     if (!link || !person || !this.officers().includes(person.id)) return say('Only officers can ask the channel.');
-    const now = Date.now();
+    const now = this.now();
     const entry = this.entryOfNight(poll, found.r, found.n);
     if (!stillNeeds(entry)) return say('This night has everyone it needs.');
     if (!this.askRoles(link, found.r, found.n, entry, now)) return say('No Discord role is set to ping for this raid.');
@@ -2911,7 +2924,7 @@ export class PollObject extends DurableObject<Env> {
     if (!run.here()) throw new Unlinked();
     const outcome = boardOutcome(this.failureOf(e));
     const tries = (hold?.tries ?? 0) + 1;
-    const until = Date.now() + boardBackoff(tries, this.speed());
+    const until = this.now() + boardBackoff(tries, this.speed());
     const name = channel === run.link.channel ? `#${run.link.channelName}` : `the channel with id ${channel}`;
     const why = e instanceof Error ? e.message : String(e);
     const problem =
@@ -2928,7 +2941,7 @@ export class PollObject extends DurableObject<Env> {
 
   /** Discord answered 429: the boards stop, here and in the next runs, until it says to go on. */
   private holdBoards(e: unknown): number {
-    const until = Date.now() + holdFor(e instanceof DiscordError ? e.retryAfter : undefined);
+    const until = this.now() + holdFor(e instanceof DiscordError ? e.retryAfter : undefined);
     this.kv.put('bot-board-hold', until);
     return until;
   }
@@ -2945,18 +2958,18 @@ export class PollObject extends DurableObject<Env> {
     let wake = Infinity;
     const same = (a: Retiring, b: Retiring) => a.channel === b.channel && a.message === b.message && a.nonce === b.nonce;
     for (const row of this.kv.get<Retiring[]>('bot-retire') ?? []) {
-      const now = Date.now();
+      const now = this.now();
       if ((row.notBefore ?? 0) > now) {
         wake = Math.min(wake, row.notBefore!);
         continue;
       }
       const settle = (done: boolean) => {
         const left = (this.kv.get<Retiring[]>('bot-retire') ?? []).flatMap((r) =>
-          same(r, row) ? (done ? [] : [{ ...r, tries: (r.tries ?? 0) + 1, notBefore: Date.now() + boardBackoff((row.tries ?? 0) + 1, this.speed()) }]) : [r],
+          same(r, row) ? (done ? [] : [{ ...r, tries: (r.tries ?? 0) + 1, notBefore: this.now() + boardBackoff((row.tries ?? 0) + 1, this.speed()) }]) : [r],
         );
         if (left.length) this.kv.put('bot-retire', left);
         else this.kv.delete('bot-retire');
-        if (!done) wake = Math.min(wake, Date.now() + boardBackoff((row.tries ?? 0) + 1, this.speed()));
+        if (!done) wake = Math.min(wake, this.now() + boardBackoff((row.tries ?? 0) + 1, this.speed()));
       };
       if (row.nonce && !nonceFresh(row.at ?? 0, now, this.speed())) {
         // Too late to ask Discord for it: it may be there, and only the organizer can find it.
@@ -2989,7 +3002,7 @@ export class PollObject extends DurableObject<Env> {
   private noteOrphan(channel: string): void {
     const link = this.bot();
     const name = link && channel === link.channel ? `#${link.channelName}` : 'the channel with id ' + channel;
-    this.kv.put('bot-orphan', { message: `A schedule message may be left in ${name}. If you see one, delete it by hand.`, at: Date.now() });
+    this.kv.put('bot-orphan', { message: `A schedule message may be left in ${name}. If you see one, delete it by hand.`, at: this.now() });
   }
 
   /** What is left to take down when no bot is connected any more (after a disconnect). */
@@ -3000,12 +3013,12 @@ export class PollObject extends DurableObject<Env> {
     let wake = Infinity;
     try {
       const done = await this.takeDown(calls, 0);
-      wake = done.short ? Date.now() + this.brief(1_500) : done.wake;
+      wake = done.short ? this.now() + this.brief(1_500) : done.wake;
     } catch (e) {
       if (!(e instanceof BadToken)) throw e;
-      wake = Date.now() + AUTH_HOLD_MS / this.speed();
+      wake = this.now() + AUTH_HOLD_MS / this.speed();
     }
-    if (this.kv.get<Retiring[]>('bot-retire')?.length) await this.ctx.storage.setAlarm(Math.min(wake, Date.now() + 5 * 60_000));
+    if (this.kv.get<Retiring[]>('bot-retire')?.length) await this.schedule(Math.min(wake, this.now() + 5 * 60_000));
   }
 
   /** Pins a board once, if Discord allows. A refusal is remembered, and the bot doesn't ask again for this board. */
@@ -3046,16 +3059,16 @@ export class PollObject extends DurableObject<Env> {
       wake = Math.min(wake, t);
     };
     const held = this.kv.get<number>('bot-board-hold') ?? 0;
-    if (held > Date.now()) return { short, wake: held };
+    if (held > this.now()) return { short, wake: held };
     const down = await this.takeDown(calls, start);
     short = down.short;
     at(down.wake);
     const heldNow = this.kv.get<number>('bot-board-hold') ?? 0;
-    if (heldNow > Date.now()) return { short, wake: Math.min(wake, heldNow) };
-    const entriesOf = this.boardEntries(link, poll, boards, Date.now());
+    if (heldNow > this.now()) return { short, wake: Math.min(wake, heldNow) };
+    const entriesOf = this.boardEntries(link, poll, boards, this.now());
     for (const channel of boards) {
       if (!live()) throw new Unlinked();
-      const now = Date.now();
+      const now = this.now();
       const entries = entriesOf.get(channel) ?? [];
       // The next time it changes by itself: a night ends and drops off, or the guild's day turns over.
       at(nextRefresh(entries, poll.tz, now) + 1_000);
@@ -3100,7 +3113,7 @@ export class PollObject extends DurableObject<Env> {
           action = 'post';
         }
         if (action === 'edit') {
-          this.kv.put(`b:${channel}`, { ...record, fingerprint: fingerprint(message), at: Date.now() } satisfies StoredBoard);
+          this.kv.put(`b:${channel}`, { ...record, fingerprint: fingerprint(message), at: this.now() } satisfies StoredBoard);
           this.kv.delete(`bh:${channel}`);
         }
       }
@@ -3115,7 +3128,7 @@ export class PollObject extends DurableObject<Env> {
         // record can send the same post again and get the first message back, not a second board.
         const reused = Boolean(hold?.nonce);
         const nonce = hold?.nonce ?? crypto.randomUUID().replaceAll('-', '').slice(0, 20);
-        const nonceAt = hold?.nonceAt ?? Date.now();
+        const nonceAt = hold?.nonceAt ?? this.now();
         if (!reused) this.kv.put(`bh:${channel}`, { ...(hold ?? {}), nonce, nonceAt } satisfies BoardHold);
         let sent: { id: string };
         try {
@@ -3136,7 +3149,7 @@ export class PollObject extends DurableObject<Env> {
         // A reused nonce may have returned a first, older message: its fingerprint is not trusted, so the next run edits it.
         this.kv.put(
           `b:${channel}`,
-          { channel, message: sent.id, fingerprint: reused ? '' : fingerprint(message), at: Date.now(), ...(record?.pin === 'refused' ? { pin: 'refused' as const } : {}) } satisfies StoredBoard,
+          { channel, message: sent.id, fingerprint: reused ? '' : fingerprint(message), at: this.now(), ...(record?.pin === 'refused' ? { pin: 'refused' as const } : {}) } satisfies StoredBoard,
         );
         this.kv.delete(`bh:${channel}`);
       }
@@ -3152,7 +3165,7 @@ export class PollObject extends DurableObject<Env> {
    * the alarm should come back.
    */
   private holdToken(e: unknown): number {
-    const until = Date.now() + AUTH_HOLD_MS / this.speed();
+    const until = this.now() + AUTH_HOLD_MS / this.speed();
     this.kv.put('bot-auth-hold', until);
     this.note(
       new Error(
@@ -3166,7 +3179,7 @@ export class PollObject extends DurableObject<Env> {
   private moveOldOutbox(channel: string): void {
     const old = this.kv.get('bot-outbox');
     if (old === undefined) return;
-    for (const [key, row] of fromOutbox(old, channel, Date.now())) this.kv.put(key, row);
+    for (const [key, row] of fromOutbox(old, channel, this.now())) this.kv.put(key, row);
     this.kv.delete('bot-outbox');
   }
 
@@ -3193,7 +3206,7 @@ export class PollObject extends DurableObject<Env> {
         return cur !== undefined && cur.at === row.at && cur.text === row.text;
       };
       if (!same()) continue;
-      const now = Date.now();
+      const now = this.now();
       if (stale(row, link.channel, now)) {
         this.kv.delete(key);
         continue;
@@ -3217,7 +3230,7 @@ export class PollObject extends DurableObject<Env> {
         const outcome = classify({ status: e instanceof DiscordError ? e.status : undefined, code: e instanceof DiscordError ? e.code : undefined });
         if (outcome === 'halt') throw new BadToken(e instanceof Error ? e.message : String(e));
         if (outcome === 'wait') {
-          if (here()) this.kv.put('bot-dm-hold', Date.now() + holdFor(e instanceof DiscordError ? e.retryAfter : undefined));
+          if (here()) this.kv.put('bot-dm-hold', this.now() + holdFor(e instanceof DiscordError ? e.retryAfter : undefined));
           break;
         }
         if (!here()) throw new Unlinked();
@@ -3235,7 +3248,7 @@ export class PollObject extends DurableObject<Env> {
             this.kv.delete(key);
             this.noteUndelivered(row.user, `was given up on after ${tries} tries: ${why}`);
           } else {
-            this.kv.put(key, { ...row, tries, notBefore: Date.now() + backoff(tries, this.speed()) } satisfies Notice);
+            this.kv.put(key, { ...row, tries, notBefore: this.now() + backoff(tries, this.speed()) } satisfies Notice);
           }
         }
       }
@@ -3252,7 +3265,7 @@ export class PollObject extends DurableObject<Env> {
     const name = this.people().find((p) => p.discord?.id === user)?.name ?? 'someone';
     const message = `A private message to ${name} ${what}`;
     console.error('bot:', message);
-    this.kv.put('bot-dm-error', { message, at: Date.now(), user });
+    this.kv.put('bot-dm-error', { message, at: this.now(), user });
   }
 
   /** An organizer's seat or bench, told privately to whoever it moved. */
@@ -3266,12 +3279,12 @@ export class PollObject extends DurableObject<Env> {
       return;
     }
     const r = this.raids().find((x) => x.owner === owner);
-    const n = r && nightsOf(poll, r, Date.now(), 8).find((x) => x.night === night);
+    const n = r && nightsOf(poll, r, this.now(), 8).find((x) => x.night === night);
     if (!r || !n) return;
     const t = cardTitle({ poll, team: r.seats, night: n });
     const text = move === 'seat' ? `You’re seated for **${t}**.` : `You’re on standby for **${t}**. You’ll hear if a seat opens up.`;
     this.enqueue(move, eventKey(owner, night), user, text, n.end);
-    this.wake(Date.now() + this.brief(1500));
+    this.wake(this.now() + this.brief(1500));
   }
 
   async destroy(admin: string | undefined): Promise<Outcome<object>> {

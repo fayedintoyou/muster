@@ -14,6 +14,6 @@
     "verbatimModuleSyntax": true,
     "types": []
   },
-  "include": ["worker", "src/core"],
+  "include": ["worker", "src/core", "e2e/clock-worker.ts"],
   "exclude": ["src/core/**/*.test.ts", "worker/**/*.test.ts"]
 }

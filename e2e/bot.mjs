@@ -17,10 +17,8 @@ import assert from 'node:assert/strict';
 const startedAt = Date.now();
 const POLL_RAID = 'raid';
 
-// The sections that share no state, each with a poll and channels of its own. Some wait on the real clock (a
-// night that must start or end, which takes up to two minutes whatever the Worker's speed), so a run is one
-// process per part, each with its own stand-in for Discord and its own Worker, all at once: the run takes as long
-// as the slowest part. `E2E_ONLY=<part>` runs one part alone, with its output as it goes.
+// Each part has its own Worker and Discord stand-in. Board and notices use the local
+// clock entry to cross raid boundaries. E2E_ONLY=<part> runs one part in isolation.
 const PARTS = {
   cards: 'cards, taps and notices for the poll’s raids, then the organizer tab in Chrome (it reads what they left)',
   queue: 'private messages, retries and the schedule board’s private panel',
@@ -262,9 +260,10 @@ for (let attempt = 1; ; attempt++) {
     BOT_TEST_CLOCK: '1', // lets a test set the clock the weekly heads-up goes by (settings `digestClock`, in milliseconds): the date can't be moved here
   };
   logs = '';
+  const entry = inPart('board') || inPart('notices') ? ['e2e/clock-worker.ts'] : [];
   server = spawn(
     'npx',
-    ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
+    ['wrangler', 'dev', ...entry, '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
     { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
   );
   const started = await new Promise((resolve) => {
@@ -1947,6 +1946,7 @@ try {
     const WES = '100000000000000101';
     const XIA = '100000000000000102';
     const YUL = '100000000000000103';
+    const moveClock = (poll, at) => api('POST', '/api/test-clock/' + poll.id, at);
     const wait = nap;
     const until = async (what, test, ms = 30_000) => {
       const stop = Date.now() + ms;
@@ -2034,15 +2034,13 @@ try {
     // ---- (b) to (e), (i) and (k): a channel is switched on, used, and switched off ----
     lap('(b) to (e), (i) and (k): a channel is switched on, used, and switched off');
     // Four nights with cards: one that is over by the time of the switch, one still under way that ends soon
-    // after, and two coming ones. The first two are timed from the clock, which can't be moved here.
+    // after, and two coming ones. Advance only this poll once the cards are up.
     const lamp = await makePoll('Lamplight board', chan(1));
     const wes = await joinLinked(lamp.id, WES, { name: 'Wes', cls: 'warrior', specs: ['protection'] });
     const xia = await joinLinked(lamp.id, XIA, { name: 'Xia', cls: 'priest', specs: ['holy'] });
     const yul = await joinLinked(lamp.id, YUL, { name: 'Yul', cls: 'mage', specs: ['frost'] });
     await api('POST', `${lamp.api}/people`, { name: 'Zed', cls: 'rogue', specs: ['combat'] });
-    // The first night must still be on for ten seconds, so that its card goes up; it is over a minute before the second.
-    let pastAt = floorMinute(Date.now()) - 14 * MIN;
-    if (pastAt + 15 * MIN - Date.now() < 10_000) pastAt += MIN;
+    const pastAt = floorMinute(Date.now()) - 13 * MIN;
     const pastEnd = pastAt + 15 * MIN;
     const endingAt = pastAt + MIN;
     const endingEnd = endingAt + 15 * MIN;
@@ -2064,7 +2062,7 @@ try {
     await until('the nudges for the nights nobody has answered', () => dmsAfter(mark).length >= 2);
     await wait(2500);
     // The first night is over, and its card is no concern of a board.
-    await until('the first night to end', () => Date.now() > pastEnd + 1_000, 120_000);
+    await moveClock(lamp, pastEnd + 1000);
 
     // (a) With no board on, the channel has cards, as before: nothing above is a board.
     assert.equal(boardPosts(lamp.channel, mark).length, 0, 'no board until a channel is switched on');
@@ -2109,10 +2107,11 @@ try {
 
     // (e) A night ending drops it off the board without anyone pressing anything.
     mark = sent.length;
-    await until('the second night to end', () => Date.now() > endingEnd + 500, 150_000);
+    const { offset, deadline } = await moveClock(lamp, endingEnd - 2000);
+    assert.ok(deadline !== null && deadline <= endingEnd + 20_000, 'an automatic refresh was scheduled');
     const dropped = await waitFor('the board without the night that ended', (m) => m.method === 'PATCH' && m.path === `channels/${lamp.channel}/messages/${boardId}` && !/Ending night/.test(boardText(m)), mark);
-    assert.ok(dropped.at >= endingEnd - 500, 'the refresh waits for the night to end');
-    assert.ok(dropped.at < endingEnd + 20_000, `and comes within seconds of it (took ${dropped.at - endingEnd} ms)`);
+    assert.ok(dropped.at + offset >= endingEnd - 500, 'the refresh waits for the night to end');
+    assert.ok(dropped.at + offset < endingEnd + 20_000, `and comes within seconds of it (took ${dropped.at + offset - endingEnd} ms)`);
     assert.match(boardText(dropped), /Ember Hall/);
     assert.equal(sent.slice(mark).filter((m) => m.method === 'POST' && m.path === `channels/${lamp.channel}/messages`).length, 0, 'it is an edit, not a second board');
     await wait(1500);
@@ -2505,8 +2504,8 @@ try {
     const [lp1, lp2] = await linkedPeople(late, [person(901), person(902)], ['Lia', 'Lou']);
     await settings(late, { boards: [chan(30)] });
     await firstBoard(chan(30), 0);
-    // It starts in 20 to 80 seconds: the next minute, or the one after when that is under 20 seconds off.
-    const lateStart = base() + (Date.now() % MIN > 40_000 ? 2 : 1) * MIN;
+    // Keep both reminders queued until we deliberately advance past the hold.
+    const lateStart = base() + 5 * MIN;
     const evLate = await addEvent(late, 'Short notice', lateStart, { minutes: 15 });
     const lateNight = nightOf(lateStart);
     await answerTo(late, evLate, lateNight, lp1, { status: 'in' });
@@ -2948,8 +2947,10 @@ try {
 
     // ---- The night that started before its reminder could go: nothing arrived after the start ----
     lap('The night that started before its reminder could go: nothing arrived after the start');
-    await until('the night to start and the hold to end', () => Date.now() > Math.max(lateStart, lateHoldEnds) + 4_000, 120_000);
-    await wait(2500);
+    const queued = () => api('GET', '/api/test-clock/' + late.id);
+    assert.equal(await queued(), 2, 'both reminders are still held');
+    await moveClock(late, lateHoldEnds + 4000);
+    await until('the expired reminders to leave the queue', async () => (await queued()) === 0);
     assert.equal(dmsOf([person(901), person(902)], lateMark, (m) => m.status === 200).length, 0, 'a reminder that could not go before the night began is never sent');
     assert.equal(dmsOf([person(901), person(902)], lateMark).length, 1, 'only the one that was refused was tried');
     assert.equal(lateHold.times, 0);
