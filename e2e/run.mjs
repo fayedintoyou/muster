@@ -807,7 +807,8 @@ try {
   const hubAdmin = await p1.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
   const mossId = (await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json())).people.find((x) => x.name === 'Moss').id;
   await hyjal.locator('> .team-roster-fold > summary').click();
-  await fetch(`${BASE}/api/polls/${pollId}/people/${mossId}`, { method: 'DELETE', headers: { 'x-admin-token': hubAdmin } });
+  const dropped = await fetch(`${BASE}/api/polls/${pollId}/people/${mossId}`, { method: 'DELETE', headers: { 'x-admin-token': hubAdmin } });
+  assert.equal(dropped.status, 200, 'Moss is taken out of the hub again');
   // Deleting the parent team leaves its sub-group intact as a standalone team, then clean up the sub-group too.
   await hyjal.locator('> .team-actions button:text("delete team")').click();
   await hyjal.locator('> .team-actions button:text("delete it")').click();
@@ -1813,7 +1814,7 @@ try {
   await shot(p1, '12-organizer-phone');
   await p1.click('.org-closed button:text("open to new people")');
   await p1.locator('.org-closed button:text("close to new people")').waitFor();
-  assert.equal((await joinPoll({ name: 'Moss', cls: 'rogue', specs: ['combat'] })).status, 201, 'opened again');
+  assert.equal((await joinPoll({ name: 'Ivy', cls: 'rogue', specs: ['combat'] })).status, 201, 'opened again');
 
   // ---- Officers: picked by the maker from people linked to Discord ----
   if (discord) {

@@ -323,13 +323,22 @@ describe('teams', () => {
       ['a class that can’t play the role', [spot({ role: 'tank', cls: 'priest' })], false],
       ['a spec that can’t play the role', [spot({ cls: 'priest', specs: ['shadow'] })], false],
       ['a class that fits', [spot({ cls: 'druid', specs: ['restoration'] })], true],
-      ['adding one over the cap', [...held, spot({})], true],
+      ['adding the last one that fits', [...held, spot({})], true],
       ['adding two over the cap', [...held, spot({}), spot({ id: 'n2' })], false],
     ];
     for (const [what, spots, ok] of rows) expect([what, save(spots).ok]).toEqual([what, ok]);
     // A rename keeps spots it didn't add, even when people have since filled the team.
     const full = { ...saved, members: ['a', 'b', 'c', 'd'] };
     expect(save(held, ['a', 'b', 'c', 'd'], 4, [full]).ok).toBe(true);
+    // A parent's cap counts its sub-groups' spots; a team of any size isn't squeezed by its people.
+    const parent: Team = { id: 'p1', name: 'P', members: [], size: 20, makeup: {}, closed: false, raid: null };
+    const child: Team = { id: 'c1', name: 'C', parent: 'p1', members: Array.from({ length: 10 }, (_, i) => `m${i}`), size: 10, makeup: {}, closed: false, raid: null, spots: held };
+    const ten = Array.from({ length: 10 }, (_, i) => spot({ id: `x${i}` }));
+    const asParent = (spots: unknown, size = 20) => validateTeam({ name: 'P', members: [], size, makeup: {}, spots }, people, [parent, child], 'p1', poll);
+    expect(asParent(ten).ok).toBe(false);
+    expect(asParent(ten.slice(0, 9)).ok).toBe(true);
+    const crowd = new Set(Array.from({ length: 12 }, (_, i) => `m${i}`));
+    expect(validateTeam({ name: 'Any', members: [...crowd], size: 0, makeup: {}, spots: [spot({})] }, crowd, [], undefined, poll).ok).toBe(true);
     // And a team that never had spots is unchanged.
     expect(save(undefined).ok && (save(undefined) as { value: object }).value).not.toHaveProperty('spots');
   });

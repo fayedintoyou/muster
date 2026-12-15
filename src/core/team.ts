@@ -157,6 +157,7 @@ export function validateTeam(
   existingTeams?: Team[],
   editingTeamId?: string,
   poll: { roles: string[]; classes: string[] } = { roles: ROLES, classes: [] },
+  mintId: () => string = () => Math.random().toString(36).slice(2, 10),
 ): Result<Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'>> {
   if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the team’s details.' };
   const raw = input as Record<string, unknown>;
@@ -179,11 +180,15 @@ export function validateTeam(
     parent = raw.parent;
   }
   const saved = (editingTeamId && existingTeams?.find((t) => t.id === editingTeamId)?.spots) || [];
-  const spots = validateSpots(raw.spots, poll);
+  const spots = validateSpots(raw.spots, poll, (raid.value.size || SPOT_CAP_ANY) + saved.length, mintId);
   if (!spots.ok) return spots;
   // Only a save that adds spots is held to the cap, so a rename never fails because people joined since.
   const kept = spots.value.filter((s) => saved.some((o) => o.id === s.id)).length;
-  const room = (raid.value.size || SPOT_CAP_ANY) - teamMembers({ id: editingTeamId ?? '', members }, existingTeams ?? []).length - kept;
+  // A sized team holds spots only in the seats its people (sub-groups included) and other spots leave; one of any size, ten.
+  const below = existingTeams && editingTeamId ? teamSpots({ id: editingTeamId, spots: [] }, existingTeams).length : 0;
+  const room = raid.value.size
+    ? raid.value.size - teamMembers({ id: editingTeamId ?? '', members }, existingTeams ?? []).length - below - kept
+    : SPOT_CAP_ANY - below - kept;
   if (spots.value.length - kept > Math.max(0, room)) {
     return { ok: false, error: room > 0 ? `There’s room for ${room} more open ${room === 1 ? 'spot' : 'spots'}.` : 'The team is full.' };
   }
@@ -202,9 +207,10 @@ export function validateTeam(
 const SPOT_CAP_ANY = 10;
 
 /** Open spots: each a role of the poll's, and a class of the poll's that can play it, with a spec. */
-function validateSpots(input: unknown, poll: { roles: string[]; classes: string[] }): Result<Spot[]> {
+function validateSpots(input: unknown, poll: { roles: string[]; classes: string[] }, limit: number, mintId: () => string): Result<Spot[]> {
   if (input === undefined || input === null) return { ok: true, value: [] };
   if (!Array.isArray(input)) return { ok: false, error: 'Bad open spots.' };
+  if (input.length > limit) return { ok: false, error: 'That’s more open spots than the team has room for.' };
   const out: Spot[] = [];
   for (const item of input) {
     if (!item || typeof item !== 'object') return { ok: false, error: 'Bad open spot.' };
@@ -227,7 +233,7 @@ function validateSpots(input: unknown, poll: { roles: string[]; classes: string[
     }
     const given = typeof raw.id === 'string' && /^[a-z0-9]{1,12}$/i.test(raw.id) && !out.some((s) => s.id === raw.id) ? raw.id : '';
     let id = given;
-    while (!id || out.some((s) => s.id === id)) id = Math.random().toString(36).slice(2, 10);
+    while (!id || out.some((s) => s.id === id)) id = mintId();
     out.push({ id, role: raw.role, cls, specs });
   }
   return { ok: true, value: out };

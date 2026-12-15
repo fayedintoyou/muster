@@ -931,7 +931,7 @@ export class PollObject extends DurableObject<Env> {
     const poll = this.poll();
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const teams = this.teams();
-    const checked = validateTeam(input, new Set(this.people().map((p) => p.id)), teams, teamId, poll);
+    const checked = validateTeam(input, new Set(this.people().map((p) => p.id)), teams, teamId, poll, () => randomId());
     if (!checked.ok) return fail(400, checked.error);
     if (teamId === undefined) {
       if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A hub can have at most ${TEAM_LIMITS.teams} teams.`);

@@ -193,6 +193,7 @@ export function RosterEditor({
           Who’s on it?{' '}
           <span>
             {size ? `${roster.length} of ${size}` : `${roster.length} picked`}
+            {spots.length > 0 && ` + ${spots.length} open`}
             {inherited.size > 0 && ` (${inherited.size} via sub-groups)`}
           </span>
         </legend>
@@ -353,7 +354,7 @@ export function RosterEditor({
             </div>
           </div>
         ) : (
-          roster.length + spots.length < (size || 10) && (
+          (size ? roster.length + spots.length < size : spots.length < 10) && (
             <button
               type="button"
               className="text-button team-spot-open"

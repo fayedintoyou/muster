@@ -1,5 +1,5 @@
 import { moveChoice } from './moveChoice';
-import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
 import { type Absence, currentAbsences } from '../core/absence';
 import { awayNights } from '../core/awayNights';
@@ -691,7 +691,14 @@ export function PersonForm({
     <Shell
       className="org-change"
       {...(nested
-        ? {}
+        ? {
+            // Enter anywhere in it (but a note's new line) submits this form, never the team form around it.
+            onKeyDown: (e: KeyboardEvent) => {
+              if (e.key !== 'Enter' || (e.target as HTMLElement).tagName === 'TEXTAREA' || (e.target as HTMLElement).tagName === 'BUTTON') return;
+              e.preventDefault();
+              submit();
+            },
+          }
         : {
             noValidate: true,
             onSubmit: (e: FormEvent) => {
@@ -702,7 +709,7 @@ export function PersonForm({
     >
       <div className="field">
         <label htmlFor={`org-name-${id}`}>Character name</label>
-        <input id={`org-name-${id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={LIMITS.name} autoComplete="off" autoFocus onKeyDown={nested ? (e) => e.key === 'Enter' && (e.preventDefault(), submit()) : undefined} />
+        <input id={`org-name-${id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={LIMITS.name} autoComplete="off" autoFocus />
       </div>
       {poll.classes.length > 0 && (
         <ClassPicker
