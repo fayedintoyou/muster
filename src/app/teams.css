@@ -229,3 +229,19 @@
   .pick-remove, .pick-add { min-height: 2.75rem; }
   .pick-remove { padding-inline: 0.5rem; margin-right: -0.5rem; }
 }
+
+/* Open spots: a seat held for someone not here yet, a dashed row in its role's column. "not linked" is
+   an organizer's word beside a name. */
+.team-open { color: var(--lamp); font-size: var(--text-m); }
+.unlinked-tag { color: var(--muted); font-size: var(--text-s); white-space: nowrap; }
+.team-pick li.pick-spot { border-bottom: 1px dashed var(--line-strong); min-height: 2.6rem; }
+.team-pick li.pick-spot[data-filling] { background: var(--lamp-soft); box-shadow: 0 0 0 0.25rem var(--lamp-soft); }
+.pick-spot-actions { display: flex; flex: none; gap: 0.9rem; font-size: var(--text-m); }
+.team-spot-form { display: grid; gap: 0.8rem; margin-top: 0.9rem; padding-top: 0.8rem; border-top: 1px solid var(--line); max-width: 34rem; }
+.team-spot-form .segmented { justify-self: start; max-width: 100%; }
+.team-spot-open, .team-pool-new { justify-self: start; margin-top: 0.5rem; font-size: var(--text-m); }
+.team-pool-new { margin-top: 0; }
+.team-pool .org-change { margin: 0.2rem 0 0.6rem; max-width: none; }
+@media (pointer: coarse), (max-width: 720px) {
+  .pick-spot-actions .text-button, .team-spot-open, .team-pool-new { min-height: 2.75rem; }
+}

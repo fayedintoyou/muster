@@ -5,6 +5,7 @@ import type { Person, Poll, PollState } from '../core/types';
 import {
   type RecruitStatus,
   RECRUIT_LIMITS,
+  type Spot,
   type Team,
   childTeams,
   memberSubTeams,
@@ -13,6 +14,7 @@ import {
   teamClashes,
   teamDescendants,
   teamMembers,
+  teamSpots,
 } from '../core/team';
 import {
   type HoursFit,
@@ -25,7 +27,8 @@ import {
   runTimes,
   teamSummary,
 } from '../core/teamview';
-import { ROLES, rolesFor } from '../core/classes';
+import { ROLES, classLabel, rolesFor } from '../core/classes';
+import { notLinked, usesDiscord } from '../core/linked';
 import { seatsFor } from '../core/seating';
 import { formatDate, formatDuration, formatRange, plural, weekdayName, zonePlace } from '../core/format';
 import { api } from './api';
@@ -45,7 +48,7 @@ import './teams.css';
 // Names, classes and specs sit in a disclosure under that. Officers get the same summary, with editing
 // underneath.
 
-type Draft = Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'>;
+type Draft = Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'>;
 
 /** "tank"/"tanks", "healer"/"healers", "DPS" either way. */
 function roleWord(role: string, n: number): string {
@@ -64,6 +67,16 @@ function hoursText(minutes: number): string {
 }
 
 const RECRUIT_LABELS: Record<RecruitStatus, string> = { recruiting: 'recruiting', subs: 'substitutes welcome', closed: 'closed' };
+
+/** Adds someone to the hub for the team editor, handing back their id; the page takes the new state. */
+function personAdder(pollId: string, admin: string | undefined, onState: (state: PollState) => void) {
+  return async (input: { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean }) => {
+    if (!admin) throw new Error('Only organizers can add someone.');
+    const added = await api.addPerson(pollId, admin, input);
+    onState(added.state);
+    return added.person.id;
+  };
+}
 
 /** Where someone returning from Raids left off, so the tab can put them back on the same button. */
 let returnTo: string | null = null;
@@ -96,6 +109,8 @@ export function TeamsPanel({
   onOpenRaid?: (owner: string, night?: string) => void;
 }) {
   const [making, setMaking] = useState(false);
+  const addPerson = personAdder(poll.id, admin, onState);
+  const hubDiscord = usesDiscord(poll, state.people);
   const [filter, setFilter] = useState<TeamFilter>({ role: null, fits: false, recruiting: false });
   const absences = useContext(AbsencesContext);
   const clashes = teamClashes(state.teams);
@@ -215,6 +230,9 @@ export function TeamsPanel({
             teams={state.teams}
             slot={poll.slot}
             classes={poll.classes}
+            poll={poll}
+            addPerson={addPerson}
+            usesDiscord={hubDiscord}
             submitLabel="make the team"
             onCancel={() => setMaking(false)}
             onSubmit={async (draft) => {
@@ -422,6 +440,8 @@ function TeamCard({
   onOpenRaid: (buttonId: string, owner: string, night: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const addPerson = personAdder(poll.id, admin, onState);
+  const hubDiscord = usesDiscord(poll, state.people);
   const [recruiting, setRecruiting] = useState(false);
   const [addingSub, setAddingSub] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -435,6 +455,7 @@ function TeamCard({
   const inheritedIds = new Set(children.flatMap((c) => teamMembers(c, state.teams)));
   const s = summaries.get(team.id)!;
   const members = s.composition.members;
+  const spots = teamSpots(team, state.teams);
   const teamClashList = clashes.get(team.id) ?? [];
   const viewId = `team-view-${team.id}`;
 
@@ -449,6 +470,9 @@ function TeamCard({
           teams={state.teams}
           slot={poll.slot}
           classes={poll.classes}
+          poll={poll}
+          addPerson={addPerson}
+          usesDiscord={hubDiscord}
           submitLabel="save the team"
           onCancel={() => setEditing(false)}
           onSubmit={async (draft) => {
@@ -508,9 +532,11 @@ function TeamCard({
         <RecruitLine team={team} nameOf={nameOf} />
         <p className="team-size">
           {want ? `Regular roster · ${members.length} of ${team.size}` : `Regular roster · ${plural(members.length, 'person', 'people')} · any size`}
+          {spots.length > 0 && ` + ${spots.length} open`}
           {hasChildren && ` · ${plural(children.length, 'sub-group')}`}
         </p>
         {(members.length > 0 || want) && <RegularLine s={s} />}
+        {spots.length > 0 && <p className="team-open">open: {spots.map((x) => (x.cls ? classLabel(x.cls, x.specs) : x.role)).join(', ')}</p>}
         {s.roles && s.roles.main.length > 0 && (
           <p className="team-rolefit">You play {listOf(s.roles.main.map((r) => roleWord(r, 1)))}, a match for this team.</p>
         )}
@@ -580,6 +606,7 @@ function TeamCard({
                                   {p.name}
                                   {p.id === meId && <span className="muted"> (you)</span>}
                                 </span>
+                                {admin && notLinked(p, hubDiscord) && <span className="unlinked-tag">not linked</span>}
                                 {subs.map((sub) => (
                                   <span key={sub.id} className="subgroup-tag">
                                     {sub.name}
@@ -738,6 +765,9 @@ function TeamCard({
                 teams={state.teams}
                 slot={poll.slot}
                 classes={poll.classes}
+                poll={poll}
+                addPerson={addPerson}
+                usesDiscord={hubDiscord}
                 submitLabel="add sub-group"
                 onCancel={() => setAddingSub(false)}
                 onSubmit={async (draft) => {
@@ -896,6 +926,9 @@ function TeamForm({
   teams,
   slot,
   classes,
+  poll,
+  addPerson,
+  usesDiscord: hubDiscord,
   submitLabel,
   onCancel,
   onSubmit,
@@ -908,6 +941,9 @@ function TeamForm({
   /** All teams in the hub, for parent selection and showing who's already on another team. */
   teams: Team[];
   slot: number;
+  poll: Poll;
+  addPerson: (input: { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean }) => Promise<string>;
+  usesDiscord: boolean;
   submitLabel: string;
   onCancel: () => void;
   onSubmit: (draft: Draft) => Promise<void>;
@@ -917,6 +953,7 @@ function TeamForm({
   const [size, setSize] = useState(initial.size);
   const [makeup, setMakeup] = useState(initial.makeup);
   const [members, setMembers] = useState<string[]>(initial.members);
+  const [spots, setSpots] = useState<Spot[]>(initial.spots ?? []);
   const [closed, setClosed] = useState(initial.closed);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -942,7 +979,7 @@ function TeamForm({
         setBusy(true);
         setError('');
         try {
-          await onSubmit({ name, parent: parent || null, members, size, makeup: size ? makeup : {}, closed });
+          await onSubmit({ name, parent: parent || null, members, spots, size, makeup: size ? makeup : {}, closed });
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err));
         } finally {
@@ -995,6 +1032,11 @@ function TeamForm({
         classes={classes}
         size={size}
         want={want}
+        poll={poll}
+        spots={spots}
+        setSpots={setSpots}
+        addPerson={addPerson}
+        usesDiscord={hubDiscord}
       />
       <fieldset className="field">
         <legend>Who can sign up?</legend>

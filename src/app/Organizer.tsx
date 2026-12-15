@@ -1,5 +1,5 @@
 import { moveChoice } from './moveChoice';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
 import { type Absence, currentAbsences } from '../core/absence';
 import { awayNights } from '../core/awayNights';
@@ -632,23 +632,29 @@ type PersonInput = { name: string; cls?: string; specs?: string[]; note?: string
  * Someone's name, class, level and note, as an organizer sets them: for a new person, or over what one
  * has answered. Changing someone sends only what changed, so an answer from before classes keeps saving.
  */
-function PersonForm({
+export function PersonForm({
   poll,
   person,
+  preset,
+  nested,
   submitLabel,
   onSubmit,
   onCancel,
 }: {
   poll: Poll;
   person?: Person;
+  /** A class and spec to start from, for a new person. */
+  preset?: { cls: string; specs: string[] };
+  /** Drawn inside another form: no form of its own, so Enter and the button submit this one only. */
+  nested?: boolean;
   submitLabel: string;
   /** For a new person, with a name; for a change, only what changed. */
   onSubmit: (input: Partial<PersonInput>) => Promise<void>;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(person?.name ?? '');
-  const [cls, setCls] = useState(person?.cls ?? '');
-  const [specs, setSpecs] = useState<string[]>(person?.specs ?? []);
+  const [cls, setCls] = useState(person?.cls ?? preset?.cls ?? '');
+  const [specs, setSpecs] = useState<string[]>(person?.specs ?? preset?.specs ?? []);
   const [level60, setLevel60] = useState(person?.level60 === true);
   const [note, setNote] = useState(person?.note ?? '');
   const [missing, setMissing] = useState<'class' | 'spec' | null>(null);
@@ -660,34 +666,43 @@ function PersonForm({
   const [was] = useState(person);
   const picked = cls !== (was?.cls ?? '') || specs.join('/') !== (was?.specs ?? []).join('/');
 
+  const submit = () => {
+    if (busy || !name.trim()) return;
+    if (poll.classes.length && (picked || !was)) {
+      const gap = !cls ? 'class' : specs.length === 0 ? 'spec' : null;
+      setMissing(gap);
+      if (gap) return;
+    }
+    const input: Partial<PersonInput> = {};
+    if (!was || name.trim() !== was.name) input.name = name;
+    if (poll.classes.length && (picked || !was)) Object.assign(input, { cls, specs });
+    if (level60 !== (was?.level60 === true) || !was) input.level60 = level60;
+    if (note !== (was?.note ?? '')) input.note = note;
+    if (was && Object.keys(input).length === 0) return onCancel();
+    setBusy(true);
+    setError('');
+    onSubmit(input)
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setBusy(false));
+  };
+  const Shell = nested ? 'div' : 'form';
+
   return (
-    <form
+    <Shell
       className="org-change"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (busy || !name.trim()) return;
-        if (poll.classes.length && (picked || !was)) {
-          const gap = !cls ? 'class' : specs.length === 0 ? 'spec' : null;
-          setMissing(gap);
-          if (gap) return;
-        }
-        const input: Partial<PersonInput> = {};
-        if (!was || name.trim() !== was.name) input.name = name;
-        if (poll.classes.length && (picked || !was)) Object.assign(input, { cls, specs });
-        if (level60 !== (was?.level60 === true) || !was) input.level60 = level60;
-        if (note !== (was?.note ?? '')) input.note = note;
-        if (was && Object.keys(input).length === 0) return onCancel();
-        setBusy(true);
-        setError('');
-        onSubmit(input)
-          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-          .finally(() => setBusy(false));
-      }}
+      {...(nested
+        ? {}
+        : {
+            noValidate: true,
+            onSubmit: (e: FormEvent) => {
+              e.preventDefault();
+              submit();
+            },
+          })}
     >
       <div className="field">
         <label htmlFor={`org-name-${id}`}>Character name</label>
-        <input id={`org-name-${id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={LIMITS.name} autoComplete="off" autoFocus />
+        <input id={`org-name-${id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={LIMITS.name} autoComplete="off" autoFocus onKeyDown={nested ? (e) => e.key === 'Enter' && (e.preventDefault(), submit()) : undefined} />
       </div>
       {poll.classes.length > 0 && (
         <ClassPicker
@@ -716,14 +731,14 @@ function PersonForm({
         </p>
       )}
       <div className="team-actions">
-        <button type="submit" className="button small primary" disabled={busy || !name.trim()}>
+        <button type={nested ? 'button' : 'submit'} className="button small primary" disabled={busy || !name.trim()} onClick={nested ? submit : undefined}>
           {busy ? 'saving…' : submitLabel}
         </button>
         <button type="button" className="text-button" disabled={busy} onClick={onCancel}>
           cancel
         </button>
       </div>
-    </form>
+    </Shell>
   );
 }
 

@@ -3,6 +3,7 @@ import type { PollState } from '../core/types';
 import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, channelOf, pingOf } from '../core/bot';
 import { POLL_RAID } from '../core/signup';
 import { plural } from '../core/format';
+import { notLinked } from '../core/linked';
 import { api } from './api';
 import { useCopied } from './copy';
 import { DiscordIcon } from './icons';
@@ -209,7 +210,7 @@ function Connected({
   const setBoard = (id: string, schedule: boolean) =>
     onChange({ boards: schedule ? [...boards.filter((b) => b !== id), id] : boards.filter((b) => b !== id) });
   const linkedCount = state.people.filter((p) => p.discord).length;
-  const unlinked = state.people.filter((p) => !p.discord);
+  const unlinked = state.people.filter((p) => notLinked(p, true));
 
   useEffect(() => () => window.clearTimeout(postedTimer.current), []);
 

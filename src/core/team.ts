@@ -1,7 +1,7 @@
 import type { Raid } from './raid';
 import { parseSlotKey } from './slots';
-import { ROLES } from './classes';
-import { type Result, cleanLine, validateRaidSize } from './validate';
+import { ROLES, rolesFor, specsFor } from './classes';
+import { LIMITS, type Result, cleanLine, cleanPersonClass, validateRaidSize } from './validate';
 
 // A raid team: people the organizer picked from the guild roster, with an optional size, role make-up,
 // and optional parent team (so e.g. two 10-man sub-groups roll up into an intended 20-man team, or two
@@ -25,6 +25,19 @@ export interface Team {
    * claimed: the page never works out recruiting from a short roster.
    */
   recruit?: Recruit;
+  /**
+   * Seats held for someone not in the hub yet: a role, and perhaps a class and a spec. A spot is never a
+   * member, so nights never seat it. Left out, there are none.
+   */
+  spots?: Spot[];
+}
+
+/** One open seat on a team. `cls` and `specs` are empty when only the role is wanted. */
+export interface Spot {
+  id: string;
+  role: string;
+  cls: string;
+  specs: string[];
 }
 
 /** recruiting: wants regulars; subs: substitutes welcome for single nights; closed: not taking anyone. */
@@ -101,6 +114,20 @@ export function teamMembers(team: Pick<Team, 'id' | 'members'>, teams: Team[]): 
   return out;
 }
 
+/** Open spots on `team`, with those of its sub-groups rolled up the way members are. */
+export function teamSpots(team: Pick<Team, 'id' | 'spots'>, teams: Team[]): Spot[] {
+  const visited = new Set<string>();
+  const out: Spot[] = [];
+  const visit = (t: Pick<Team, 'id' | 'spots'>) => {
+    if (visited.has(t.id)) return;
+    visited.add(t.id);
+    for (const child of childTeams(t.id, teams)) visit(child);
+    out.push(...(t.spots ?? []));
+  };
+  visit(team);
+  return out;
+}
+
 /** Direct sub-group(s) under `parentId` that include `personId` (recursively). */
 export function memberSubTeams(personId: string, parentId: string, teams: Team[]): Team[] {
   return childTeams(parentId, teams).filter((child) => teamMembers(child, teams).includes(personId));
@@ -129,7 +156,8 @@ export function validateTeam(
   personIds: ReadonlySet<string>,
   existingTeams?: Team[],
   editingTeamId?: string,
-): Result<Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'>> {
+  poll: { roles: string[]; classes: string[] } = { roles: ROLES, classes: [] },
+): Result<Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'>> {
   if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the team’s details.' };
   const raw = input as Record<string, unknown>;
   const name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, TEAM_LIMITS.name) : '';
@@ -150,14 +178,59 @@ export function validateTeam(
     }
     parent = raw.parent;
   }
-  const value: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent'> = {
+  const saved = (editingTeamId && existingTeams?.find((t) => t.id === editingTeamId)?.spots) || [];
+  const spots = validateSpots(raw.spots, poll);
+  if (!spots.ok) return spots;
+  // Only a save that adds spots is held to the cap, so a rename never fails because people joined since.
+  const kept = spots.value.filter((s) => saved.some((o) => o.id === s.id)).length;
+  const room = (raid.value.size || SPOT_CAP_ANY) - teamMembers({ id: editingTeamId ?? '', members }, existingTeams ?? []).length - kept;
+  if (spots.value.length - kept > Math.max(0, room)) {
+    return { ok: false, error: room > 0 ? `There’s room for ${room} more open ${room === 1 ? 'spot' : 'spots'}.` : 'The team is full.' };
+  }
+  const value: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'> = {
     name,
     members,
     ...raid.value,
     closed: raw.closed === true,
   };
+  if (spots.value.length > 0) value.spots = spots.value;
   if (parent) value.parent = parent;
   return { ok: true, value };
+}
+
+/** A team of any size holds at most this many open spots. */
+const SPOT_CAP_ANY = 10;
+
+/** Open spots: each a role of the poll's, and a class of the poll's that can play it, with a spec. */
+function validateSpots(input: unknown, poll: { roles: string[]; classes: string[] }): Result<Spot[]> {
+  if (input === undefined || input === null) return { ok: true, value: [] };
+  if (!Array.isArray(input)) return { ok: false, error: 'Bad open spots.' };
+  const out: Spot[] = [];
+  for (const item of input) {
+    if (!item || typeof item !== 'object') return { ok: false, error: 'Bad open spot.' };
+    const raw = item as Record<string, unknown>;
+    if (typeof raw.role !== 'string' || !ROLES.includes(raw.role) || !poll.roles.includes(raw.role)) {
+      return { ok: false, error: 'That role isn’t in this hub.' };
+    }
+    let cls = '';
+    let specs: string[] = [];
+    if (raw.cls) {
+      cls = cleanPersonClass(raw.cls, poll.classes);
+      if (!cls) return { ok: false, error: 'That class isn’t in this hub.' };
+      const known = specsFor(cls);
+      const spec = Array.isArray(raw.specs) && typeof raw.specs[0] === 'string' ? cleanLine(raw.specs[0], LIMITS.spec).toLocaleLowerCase('en-US') : '';
+      if (spec && known.length && !known.includes(spec)) return { ok: false, error: `${spec} isn’t a ${cls} spec.` };
+      specs = spec ? [spec] : [];
+      // A class a poll's maker added has no specs, so there's nothing to say about its roles.
+      const plays = rolesFor(cls, specs.length ? specs : known);
+      if (known.length && !plays.includes(raw.role)) return { ok: false, error: `${cls} doesn’t play ${raw.role}.` };
+    }
+    const given = typeof raw.id === 'string' && /^[a-z0-9]{1,12}$/i.test(raw.id) && !out.some((s) => s.id === raw.id) ? raw.id : '';
+    let id = given;
+    while (!id || out.some((s) => s.id === id)) id = Math.random().toString(36).slice(2, 10);
+    out.push({ id, role: raw.role, cls, specs });
+  }
+  return { ok: true, value: out };
 }
 
 /**

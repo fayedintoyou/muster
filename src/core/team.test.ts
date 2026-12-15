@@ -3,6 +3,7 @@ import { type Team, validateRecruit } from './team';
 import type { OneOff } from './event';
 import type { EventSignups } from './signup';
 import type { Alt, Person, Poll, PollState } from './types';
+import { raidsOf } from './event';
 import { hoursFit, matchesFilter, nightShort, regularComposition, roleFit, runTimes, teamRuns, teamSummary } from './teamview';
 
 // The team summary members compare: composition, schedule in their own time, next night, and fit.
@@ -88,6 +89,23 @@ describe('regular composition', () => {
     const parent = team({ id: 'par123', members: ['t1'], size: 20, makeup: { tank: 2, healer: 5 } });
     const child = team({ id: 'chi123', parent: 'par123', members: ['t1', 'h1'], raid: null });
     expect(regularComposition(parent, [parent, child], regulars).members.map((p) => p.id)).toEqual(['t1', 'h1']);
+  });
+});
+
+describe('open spots', () => {
+  it('are never counted as people, never seated, but a no-size team wants their role', () => {
+    const spot = { id: 'sp1', role: 'healer', cls: 'druid', specs: ['restoration'] };
+    const held = team({ members: regulars.map((p) => p.id), spots: [spot] });
+    const s = teamSummary(state({ people: regulars, teams: [held] }), held, { now: WINTER });
+    expect(s.composition.counts).toEqual({ tank: 2, healer: 2, dps: 5 });
+    expect(s.composition.open).toEqual({ tank: 0, healer: 1, dps: 0 });
+    expect(s.composition.short).toEqual({ healer: 1 });
+    expect(s.wanted).toContain('healer');
+    const [raid] = raidsOf(state({ people: regulars, teams: [held] }), regulars.map((p) => p.id));
+    expect(raid.seats?.members).toEqual(held.members);
+    // With no size the roster is short of nothing, so the spot alone says what's wanted.
+    const open = team({ size: 0, makeup: {}, members: ['t1'], spots: [spot] });
+    expect(teamSummary(state({ people: regulars, teams: [open] }), open, { now: WINTER }).wanted).toEqual(['healer']);
   });
 });
 

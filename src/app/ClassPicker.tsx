@@ -1,6 +1,6 @@
 import { moveChoice } from './moveChoice';
 import type { CSSProperties } from 'react';
-import { classLabel, specsFor } from '../core/classes';
+import { classLabel, rolesFor, specsFor } from '../core/classes';
 import { LIMITS } from '../core/validate';
 import { ClassIcon } from './icons';
 
@@ -44,6 +44,7 @@ export function ClassPicker({
   onChange,
   idPrefix,
   missing,
+  role,
 }: {
   classes: string[];
   cls: string;
@@ -51,15 +52,20 @@ export function ClassPicker({
   onChange: (cls: string, specs: string[]) => void;
   idPrefix: string;
   missing?: 'class' | 'spec' | null;
+  /** Wanted for a seat in this role, not as someone's own: only what can play it is offered, class and spec each optional, one spec at most. */
+  role?: string;
 }) {
-  const known = specsFor(cls);
-  const full = specs.length >= LIMITS.specs;
+  const known = specsFor(cls).filter((sp) => !role || rolesFor(cls, [sp]).includes(role));
+  const full = role ? false : specs.length >= LIMITS.specs;
+  const offered = role ? classes.filter((c) => specsFor(c).length === 0 || rolesFor(c, specsFor(c)).includes(role)) : classes;
   return (
     <div className="class-picker">
       <fieldset className="field" aria-invalid={missing === 'class' || undefined}>
-        <legend>Class</legend>
+        <legend>
+          Class{role && <span className="muted"> optional</span>}
+        </legend>
         <div className="day-chips">
-          {classes.map((c) => (
+          {offered.map((c) => (
             <button
               type="button"
               key={c}
@@ -67,7 +73,7 @@ export function ClassPicker({
               style={classStyle(c)}
               aria-pressed={cls === c}
               // Another class starts its specs afresh.
-              onClick={() => onChange(c, c === cls ? specs : [])}
+              onClick={() => onChange(role && c === cls ? '' : c, c === cls ? (role ? [] : specs) : [])}
             >
               <ClassIcon cls={c} />
               {c}
@@ -83,7 +89,7 @@ export function ClassPicker({
       {cls && known.length > 0 && (
         <fieldset className="field" aria-invalid={missing === 'spec' || undefined}>
           <legend>
-            Spec <span className="muted">(one, or two if you play both)</span>
+            Spec <span className="muted">{role ? 'optional' : '(one, or two if you play both)'}</span>
           </legend>
           <div className="day-chips">
             {known.map((sp) => {
@@ -96,7 +102,7 @@ export function ClassPicker({
                   style={classStyle(cls)}
                   aria-pressed={on}
                   disabled={!on && full}
-                  onClick={() => onChange(cls, on ? specs.filter((x) => x !== sp) : [...specs, sp])}
+                  onClick={() => onChange(cls, on ? specs.filter((x) => x !== sp) : role ? [sp] : [...specs, sp])}
                 >
                   {sp}
                 </button>
@@ -110,7 +116,7 @@ export function ClassPicker({
           )}
         </fieldset>
       )}
-      {cls && known.length > 0 && specs.length > 1 && (
+      {!role && cls && known.length > 0 && specs.length > 1 && (
         <fieldset className="field">
           <legend>Which is your main?</legend>
           <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Main spec">
@@ -128,7 +134,7 @@ export function ClassPicker({
           </div>
         </fieldset>
       )}
-      {cls && known.length === 0 && (
+      {cls && known.length === 0 && !role && (
         <div className="field">
           <label htmlFor={`${idPrefix}-spec`}>Spec</label>
           <input
