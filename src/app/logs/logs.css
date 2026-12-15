@@ -127,3 +127,13 @@
 
 .logs-review summary, .logs-verdict, .logs-review th { overflow-wrap: anywhere; }
 .logs-review th:first-child, .logs-review thead td { width: 40%; }
+.logs-wind { margin-top: 1rem; border-top: 1px solid var(--line); }
+.logs-wind h3 { font-size: var(--text-l); color: var(--lamp); font-weight: 500; }
+.logs-wind .logs-review th:first-child { width: 36%; text-align: left; }
+.logs-wind .logs-table { font-size: var(--text-s); }
+.logs-wind .logs-table th, .logs-wind .logs-table td { padding-right: 0; }
+.logs-wind .quiet-window { color: var(--lamp); }
+@media (min-width: 940px) {
+  .logs-layout:has(.logs-wind) .logs-verdict { grid-row: 2 / span 2; }
+  .logs-layout:has(.logs-wind) { grid-template-rows: auto auto 1fr; }
+}

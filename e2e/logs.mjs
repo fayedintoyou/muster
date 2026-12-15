@@ -172,7 +172,13 @@ async function fakeWcl() {
       case 'Sheet': {
         state.points += 3;
         const healer = v.code === NIGHT_TWO;
-        return { reportData: { report: asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer) }, ...out };
+        const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
+        if (!healer) {
+          const hit = (offset, sourceID) => ({ type: 'damage', timestamp: FIGHT_START + offset, sourceID, amount: 100 });
+          report.wind = { data: [hit(2000, DEV), hit(65000, ANA), { type: 'cast', timestamp: FIGHT_START + 90000 }], nextPageTimestamp: null };
+          report.melee = { data: [31000, 35000, 39000].map(t => hit(t, ANA)), nextPageTimestamp: null };
+        }
+        return { reportData: { report }, ...out };
       }
       case 'Rankings': {
         state.points += 1;
@@ -442,6 +448,9 @@ try {
   assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
   const source = page.locator('.logs-review').nth(1);
   assert.match(await source.innerText(), /^Pyroblast/);
+  await page.click('.logs-wind summary');
+  assert.match(await page.locator('.logs-wind').innerText(), /0:30–1:00 had 3 melee events/);
+  assert.match(await page.locator('.logs-wind').innerText(), /1:30/);
   await shot(page, 'logs-review-phone');
   await source.locator('summary').click();
   assert.match(await source.locator('table').innerText(), /damage\/sec/);

@@ -1,3 +1,4 @@
+import { investigate, windText } from './windfury.ts';
 import { describe, expect, it } from 'vitest';
 import { buildFacts, FACTS_VERSION } from './facts.ts';
 import { compare } from './findings.ts';
@@ -193,5 +194,34 @@ describe('finding a ranked player in a report', () => {
     expect(matchActor(actors, 'Tamsin Vale', 'Hunter')?.id).toBe(7);
     expect(matchActor(actors, 'Tamsin Vale', 'Warlock')).toBeUndefined();
     expect(matchActor(actors, 'Mira Dusk', 'Priest')).toBeUndefined();
+  });
+});
+
+describe('Windfury evidence', () => {
+  const hit = (ms: number, sourceID = 1) => ({ type: 'damage', timestamp: START + ms, amount: 10, sourceID });
+  const page = (...data: unknown[]) => ({ data, nextPageTimestamp: null });
+  const melee = page(...[1, 2, 3, 30000, 32000, 34000].map(t => hit(t)));
+  const wind = page(hit(4000, 2), hit(5000, 3), hit(5500, 3), { type: 'cast', timestamp: START + 40000 }, { ...hit(32000), amount: 0 });
+  it('distinguishes a shared lull from hits by others, without inferring uptime', () => {
+    const w = investigate(sheet(), fight, 1, wind, melee)!;
+    expect(w.windows.map(b => [b.melee, b.own, b.others])).toEqual([[3, 0, 3], [3, 0, 0]]);
+    expect(w.check).toContain('0:30–1:00');
+    expect(w.check).toContain('Others recorded 3');
+    expect(w.limit).toContain('No Windfury uptime');
+    expect(w.limit).toContain('before the first logged cast');
+    expect(windText(w)).toContain('Recorded casts: 0:40');
+  });
+  it('uses aura bands for uptime and counts only earlier swings', () => {
+    const w = investigate(sheet([], [up('Windfury Totem', 0.5)]), fight, 1, page(hit(30000)), melee)!;
+    expect(w.limit).toContain('50%');
+    expect(w.observed).toContain('after 3 melee events');
+  });
+  it('suppresses incomplete, missing or unrelated evidence', () => {
+    for (const partial of [undefined, {}, page(null), { ...wind, nextPageTimestamp: 55000 }]) {
+      expect(investigate(sheet(), fight, 1, partial, melee)).toBeNull();
+      expect(investigate(sheet(), fight, 1, wind, partial)).toBeNull();
+    }
+    expect(investigate(sheet(), fight, 1, page(), melee)).toBeNull();
+    expect(investigate(sheet(), fight, 1, wind, page())).toBeNull();
   });
 });

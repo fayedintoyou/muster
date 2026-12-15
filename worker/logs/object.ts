@@ -1,3 +1,4 @@
+import { windCheck, windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
 import { FACTS_VERSION } from '../../src/core/logs/facts';
 import { compare } from '../../src/core/logs/findings';
@@ -81,6 +82,7 @@ export interface ComparisonView {
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];
   picked: number | null;
   comparison: Comparison;
+  windfury: FactSheet['windfury'];
   words: {
     headline: string;
     lead: string;
@@ -119,7 +121,7 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 3, group: 41 };
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 5, group: 41 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
@@ -352,7 +354,9 @@ export class LogsObject extends DurableObject<Env> {
       .exec<{ facts: string; version: number; fetched: number; final: number }>('SELECT * FROM sheets WHERE code = ? AND fight = ? AND actor = ?', code, fight, actor)
       .toArray()[0];
     if (!r || r.version !== FACTS_VERSION || !(r.final || now - r.fetched < FRESH_MS)) return undefined;
-    return JSON.parse(r.facts) as FactSheet;
+    const sheet = JSON.parse(r.facts) as FactSheet;
+    if (sheet.windfury) sheet.windfury.check = windCheck(sheet.windfury.windows);
+    return sheet.windfury === undefined ? undefined : sheet;
   }
 
   private keptGroup(key: string, now: number): Member[] | undefined {
@@ -451,6 +455,7 @@ export class LogsObject extends DurableObject<Env> {
       group: members.map((m, index) => ({ index, name: m.name, report: m.code, fight: m.fight, seconds: m.sheet.fightSeconds })),
       picked: pick,
       comparison: result,
+      windfury: sheet.windfury,
       words: {
         headline: describeHeadline(result, names.picked),
         lead: describeLead(result),
@@ -468,7 +473,7 @@ export class LogsObject extends DurableObject<Env> {
           boss: fight.name,
           ...(pickedMember ? { picked: { full: pickedMember.name, short: names.picked! } } : {}),
           rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
-        }),
+        }) + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : ''),
       },
     };
   }

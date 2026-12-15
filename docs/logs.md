@@ -48,11 +48,18 @@ the raid) present logs points the same way:
 - A report's fights, players and `playerDetails` (specs) cost about 1 point each.
 - `worldData.encounter(id).characterRankings(className, specName, metric)`: 1 point for 100 players, each
   with the report code and fight id of their ranked kill.
-- **One player on one fight is 3 points, asked for by actor id:** `table(fightIDs, dataType: Casts,
+- **The three base tables cost 3 points, asked for by actor id:** `table(fightIDs, dataType: Casts,
   sourceID: <actor>)`, the same for `DamageDone` (or `Healing`), and `table(fightIDs, dataType: Buffs,
   sourceID: <actor>)` (for Buffs, `sourceID` means the player wearing the buff). With `sourceID` the default
   view already lists every ability, so `viewBy` is not needed. Buff entries carry `bands` (start and end of
   each time the buff was up).
+- Guild damage and tank sheets also request up to 1,000 Windfury Totem events across the raid and
+  1,000 player melee events (DamageDone, ability 1). Ranked sheets stay unchanged. Only derived counts,
+  cast offsets and the review are stored. Missing or paginated answers suppress the timeline.
+  Each 30-second window with at least three melee events and zero personal Windfury hits is highlighted.
+  The first such window with no raid hits and the busiest melee window with at least three hits from others prompt checks.
+  These are investigation thresholds, never eligibility, party membership, range or uptime estimates.
+  A buff percentage requires actual aura bands. The event filter uses the English ability name.
 - **A name filter does not work for buffs.** `filterExpression: 'target.name = "…"'` on the Buffs table
   returned only the auras applied during the fight, so everything already up at the pull (elixirs, food,
   blessings, raid buffs) was missing; the first trial read as if none of the ranked players had any. With
@@ -99,7 +106,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 |---|---|---|---|
 | the guild's report list | `reports` | 1 | 1 |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
-| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 3 | 1 |
+| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | up to 5 | 1 |
 | a group | `group/<encounter>/<class>/<spec>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.

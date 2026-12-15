@@ -1,3 +1,4 @@
+import { clock, type Windfury } from '../../core/logs/windfury';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { copyText } from '../copy';
 import { whole } from '../../core/logs/words';
@@ -123,6 +124,46 @@ function Ability({ name, c, names }: { name: string; c: Result; names: Compariso
   );
 }
 
+function WindReview({ data }: { data: Windfury }) {
+  return (
+    <section className="logs-wind">
+      <h3>Windfury during this kill</h3>
+      <p>{data.observed}</p>
+      {data.check.split('\n\n').map((note) => (
+        <p key={note}>{note}</p>
+      ))}
+      <p className="logs-meta">{data.limit}</p>
+      <details className="logs-review">
+        <summary>view Windfury timeline</summary>
+        <p>Recorded totem casts · {data.casts.map(clock).join(', ') || 'none'}</p>
+        <table className="logs-table">
+          <caption>Melee events for this player and Windfury hits for this player vs the rest of the raid</caption>
+          <thead>
+            <tr>
+              <th scope="col">time</th>
+              <th scope="col">melee</th>
+              <th scope="col">player</th>
+              <th scope="col">others</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.windows.map((w) => (
+              <tr key={w.start} className={w.melee >= 3 && !w.own ? 'quiet-window' : ''}>
+                <th scope="row">
+                  {clock(w.start)}–{clock(w.end)}
+                </th>
+                <td>{w.melee}</td>
+                <td>{w.own}</td>
+                <td>{w.others}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
+    </section>
+  );
+}
+
 function Ready({ answer, report, own, pick }: { report: string; answer: ComparisonReady; own: string; pick: number | null }) {
   const { words, comparison: c, group, names } = answer;
   const picked = names.picked;
@@ -236,6 +277,13 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
               })}
             </ul>
           </>
+        )}
+        {answer.windfury ? (
+          <WindReview data={answer.windfury} />
+        ) : (
+          groupEffects.some((d) => d.name === 'Windfury Totem') && (
+            <p className="logs-meta">No usable Windfury timeline. Damage alone doesn’t establish totem uptime or range.</p>
+          )
         )}
         <a href={WCL_REPORTS + report + '#fight=' + answer.fight.id} target="_blank" rel="noopener noreferrer">
           open fight in Warcraft Logs ↗

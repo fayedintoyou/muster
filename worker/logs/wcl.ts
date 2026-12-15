@@ -1,3 +1,4 @@
+import { investigate } from '../../src/core/logs/windfury';
 import { buildFacts, MalformedAnswerError } from '../../src/core/logs/facts';
 import { parsePlayerDetails, type Actor, type PlayerInfo } from '../../src/core/logs/players';
 import {
@@ -242,9 +243,11 @@ export class Wcl {
 
   /** One player's fact sheet on one fight. Throws `malformed` when the tables are not the expected shape or hold nothing. */
   async sheet(code: string, fightId: number, actor: number, times: FightTimes, role: Role): Promise<FactSheet> {
-    const data = await this.call(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code, fights: [fightId], actor });
+    const data = await this.call(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code, fights: [fightId], actor }, true);
     const sheet = factsFrom(pick(data, 'reportData', 'report'), times, role);
     if (!sheet) throw bad('no rows for that player');
+    const report = pick(data, 'reportData', 'report');
+    sheet.windfury = role === 'healer' ? null : investigate(sheet, times, actor, pick(report, 'wind'), pick(report, 'melee'));
     return sheet;
   }
 

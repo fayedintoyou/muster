@@ -58,6 +58,8 @@ export interface BuffFact {
 
 /** One player's one fight. This is what is kept and what comparisons are computed from. */
 export interface FactSheet {
+  /** Guild sheets only. Undefined on ranked sheets, null when no usable timeline was returned. */
+  windfury?: import('./windfury.ts').Windfury | null;
   version: number;
   role: Role;
   metric: Metric;

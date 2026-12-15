@@ -48,6 +48,7 @@ export interface ComparisonReady {
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];
   picked: number | null;
   comparison: Comparison;
+  windfury?: import('../../core/logs/windfury').Windfury | null;
   words: {
     headline: string;
     lead: string;
