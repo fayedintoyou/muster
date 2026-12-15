@@ -50,6 +50,7 @@ if (!ONLY) {
       c.child.kill('SIGTERM');
     });
   process.on('SIGINT', () => (stopAll(), process.exit(130)));
+  process.on('SIGTERM', () => (stopAll(), process.exit(143)));
   let failed = false;
   const results = [];
   await Promise.all(

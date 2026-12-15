@@ -13,7 +13,7 @@
     "pretypecheck": "wrangler types worker/worker-configuration.d.ts >/dev/null",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
-    "test:e2e": "vite build && node e2e/run.mjs && node e2e/together.mjs bot.mjs craft.mjs",
+    "test:e2e": "vite build && node e2e/together.mjs board guild bot.mjs craft.mjs",
     "types": "wrangler types worker/worker-configuration.d.ts",
     "art": "node scripts/art.mjs",
     "craft:recipes": "node scripts/crafting/recipes.mjs",
@@ -38,6 +38,6 @@
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.1",
-    "wrangler": "4.168.0"
+    "wrangler": "4.173.1"
   }
 }

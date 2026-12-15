@@ -13,10 +13,13 @@ inside that.
 
 ## How it deploys
 
-Run `npm run test:quick` for the rendered calendar and raid size controls. PRs, main and manual
+Run `npm run test:quick` for calendar, raid size, request cancellation and alarm tests. PRs, main and manual
 runs split the checks across four jobs. The required `test` check waits for all four.
 After `npm run build`, run `node e2e/run.mjs board` or `node e2e/run.mjs guild` to repeat either
-browser job on its own. The complete local command is still `npm run test:e2e`.
+browser job on its own. The complete local command, `npm run test:e2e`, builds once and runs board,
+guild, bot and crafting in parallel on isolated local stores. With an explicit BASE, the two
+browser journeys share one run. Only use a disposable test target. The tests write data.
+For a lower-memory run use `npm run build && node e2e/run.mjs && node e2e/together.mjs bot.mjs craft.mjs`.
 
 Every push to `main` runs the tests (unit, typecheck and the Chrome e2e run), then `npm run deploy`
 (`.github/workflows/deploy.yml`). Pull requests run the checks without deploying. A branch push without a pull request does not run this workflow.

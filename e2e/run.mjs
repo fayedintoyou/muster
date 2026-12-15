@@ -30,6 +30,23 @@ let store;
 // A stand-in for Discord's OAuth2, which says whoever `discordUser` is when the Worker asks.
 let discord;
 let discordUser = null;
+function cleanup() {
+  discord?.close();
+  if (server) {
+    try {
+      process.kill(-server.pid, 'SIGTERM');
+    } catch {
+      server.kill('SIGTERM');
+    }
+    server.stdout.destroy();
+    server.stderr.destroy();
+    server.unref();
+  }
+  if (store) rmSync(store, { recursive: true, force: true });
+}
+process.on('SIGTERM', () => (cleanup(), process.exit(143)));
+process.on('SIGINT', () => (cleanup(), process.exit(130)));
+
 if (!BASE) {
   discord = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -55,7 +72,11 @@ if (!BASE) {
   await new Promise((resolve) => discord.listen(0, '127.0.0.1', resolve));
 
   store = mkdtempSync(join(tmpdir(), 'muster-e2e-'));
-  const port = 8790 + Math.floor(Math.random() * 200);
+  // Ask the OS for an available port when several local Workers start together.
+  const probe = createServer();
+  await new Promise((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
   BASE = `http://127.0.0.1:${port}`;
   const discordVars = [
     '--var',
@@ -2525,18 +2546,7 @@ try {
   typeReport(suite === 'all' ? 'run' : suite);
 } finally {
   await browser.close();
-  discord?.close();
-  if (server) {
-    try {
-      process.kill(-server.pid, 'SIGTERM');
-    } catch {
-      server.kill('SIGTERM');
-    }
-    server.stdout.destroy();
-    server.stderr.destroy();
-    server.unref();
-  }
-  if (store) rmSync(store, { recursive: true, force: true });
+  cleanup();
 }
 
 if (errors.length) {

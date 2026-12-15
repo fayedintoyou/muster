@@ -8,8 +8,15 @@ import { fileURLToPath } from 'node:url';
 
 const started = Date.now();
 const files = process.argv.slice(2);
+// An explicit BASE shares state. Keep both browser journeys in one process in that case.
+if (process.env.BASE && files.includes('board') && files.includes('guild')) {
+  files.splice(files.indexOf('guild'), 1);
+  files[files.indexOf('board')] = 'run.mjs';
+}
 const children = files.map((file) => {
-  const child = spawn(process.execPath, [fileURLToPath(new URL(file, import.meta.url))], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const suite = file === 'board' || file === 'guild';
+  const script = suite ? 'run.mjs' : file;
+  const child = spawn(process.execPath, [fileURLToPath(new URL(script, import.meta.url)), ...(suite ? [file] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
   const mine = { file, child, out: '', started: Date.now() };
   child.stdout.on('data', (d) => (mine.out += d));
   child.stderr.on('data', (d) => (mine.out += d));
@@ -18,6 +25,7 @@ const children = files.map((file) => {
 });
 const stopAll = () => children.forEach((c) => c.child.exitCode === null && c.child.signalCode === null && ((c.stopped = true), c.child.kill('SIGTERM')));
 process.on('SIGINT', () => (stopAll(), process.exit(130)));
+process.on('SIGTERM', () => (stopAll(), process.exit(143)));
 let failed = false;
 await Promise.all(
   children.map(async (c) => {
