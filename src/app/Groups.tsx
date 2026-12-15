@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect';
+import * as Result from 'effect/Result';
 import { type DragEvent, type KeyboardEvent, useState } from 'react';
 import type { Person, PollState } from '../core/types';
 import type { Seat } from '../core/seating';
@@ -68,8 +70,8 @@ export function Groups({
     setPicked(null);
     if (!admin) return;
     const next = moveInGroups(groups, id, to);
-    if (!next.ok) {
-      setError(next.error);
+    if (Result.isFailure(next)) {
+      setError(next.failure);
       return;
     }
     const done =
@@ -78,8 +80,8 @@ export function Groups({
           ? `Moved ${nameOf(id)} to unplaced.`
           : `Moved ${nameOf(id)} to group ${to.group + 1}.`
         : `Swapped ${nameOf(id)} and ${nameOf(to.swap)}.`;
-    setPending(next.value);
-    void send(() => api.group(pollId, admin, event, id, to), done);
+    setPending(next.success);
+    void send(() => Effect.runPromise(api.group(pollId, admin, event, id, to)), done);
   };
 
   // Tapping: the first tap picks someone up, the next puts them down.
@@ -237,7 +239,7 @@ export function Groups({
                 type="button"
                 className="text-button"
                 disabled={busy}
-                onClick={() => void send(() => api.saveLayout(pollId, admin, event), 'Saved groups as template.')}
+                onClick={() => void send(() => Effect.runPromise(api.saveLayout(pollId, admin, event)), 'Saved groups as template.')}
               >
                 save as template
               </button>
@@ -248,7 +250,7 @@ export function Groups({
               type="button"
               className="text-button"
               disabled={busy}
-              onClick={() => void send(() => api.groups(pollId, admin, event), 'Applied group template.')}
+              onClick={() => void send(() => Effect.runPromise(api.groups(pollId, admin, event)), 'Applied group template.')}
             >
               use the template
             </button>
@@ -259,7 +261,7 @@ export function Groups({
               className="text-button"
               disabled={busy}
               aria-label="clear all groups"
-              onClick={() => void send(() => api.groups(pollId, admin, event, true), 'Cleared all groups.')}
+              onClick={() => void send(() => Effect.runPromise(api.groups(pollId, admin, event, true)), 'Cleared all groups.')}
             >
               clear
             </button>

@@ -1,6 +1,7 @@
+import * as Result from 'effect/Result';
 import type { Poll, PollSettings } from './types';
 import { parseSlotKey, slotKeys } from './slots';
-import { LIMITS, type Result } from './validate';
+import { LIMITS, type Validation } from './validate';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, weekdayOf, zonedInstant } from './time';
 
 // A locked-in raid: the time the organizer picked from best times. A weekly poll's raid repeats every
@@ -27,12 +28,12 @@ export interface RaidNight {
   off: boolean;
 }
 
-const fail = (error: string): Result<never> => ({ ok: false, error });
+const fail = Result.fail;
 
 export function validateRaid(
   input: unknown,
   poll: Pick<PollSettings, 'days' | 'start' | 'end' | 'slot'>,
-): Result<Omit<Raid, 'version'>> {
+): Validation<Omit<Raid, 'version'>> {
   if (!input || typeof input !== 'object') return fail('Missing the raid’s time.');
   const raw = input as Record<string, unknown>;
   const start = raw.start;
@@ -45,7 +46,7 @@ export function validateRaid(
   if (!Array.isArray(skips) || skips.length > 60 || !skips.every((d) => typeof d === 'string' && parseDate(d))) {
     return fail('Unknown night to call off.');
   }
-  return { ok: true, value: { start, minutes, skips: [...new Set(skips as string[])].sort() } };
+  return Result.succeed({ start, minutes, skips: [...new Set(skips as string[])].sort() });
 }
 
 /** The raid's next nights, from any still under way, called-off ones included. */

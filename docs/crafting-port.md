@@ -152,7 +152,7 @@ and adds almost none:
 - anvil's tables and stored ids are unchanged.
 - The hub page's first load did not grow by the recipe data.
 
-## Trying Effect in the crafting alarm
+## Crafting alarm
 
 `worker/crafting/alarm.ts` runs one alarm and decides how to resume it. A board change defers
 unfinished work. A refused token holds the entire guild. Other failures back off from 30 seconds
@@ -168,5 +168,4 @@ advances Effect's clock directly to each requested wake time. It supplies delive
 it does not test SQL or Discord. Run `npm run build && node e2e/craft.mjs` for the Worker,
 browser and local Discord stand-in, including the 60-message backlog and outages.
 
-The first local Wrangler dry run against `a998132` went from 182.65 to 204.76 KiB compressed.
-Check that cost again with `npx wrangler deploy --dry-run` before extending the experiment.
+See [Effect in Muster](effect.md) for the application boundaries and bundle measurements.

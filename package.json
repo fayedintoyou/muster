@@ -6,7 +6,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "test:quick": "vitest run src/app/RaidCalendar.test.ts src/app/RaidSize.test.ts",
+    "test:quick": "vitest run src/app/RaidCalendar.test.ts src/app/RaidSize.test.ts src/app/runtime.test.ts worker/raid-alarm.test.ts worker/crafting/alarm.test.ts",
     "dev": "vite build && wrangler dev",
     "dev:ui": "vite",
     "build": "vite build",

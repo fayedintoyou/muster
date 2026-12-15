@@ -1,7 +1,8 @@
+import * as Result from 'effect/Result';
 import type { Raid } from './raid';
 import { parseSlotKey } from './slots';
 import { ROLES, rolesFor, specsFor } from './classes';
-import { LIMITS, type Result, cleanLine, cleanPersonClass, validateRaidSize } from './validate';
+import { LIMITS, type Validation, cleanLine, cleanPersonClass, validateRaidSize } from './validate';
 
 // A raid team: people the organizer picked from the guild roster, with an optional size, role make-up,
 // and optional parent team (so e.g. two 10-man sub-groups roll up into an intended 20-man team, or two
@@ -158,115 +159,115 @@ export function validateTeam(
   editingTeamId?: string,
   poll: { roles: string[]; classes: string[] } = { roles: ROLES, classes: [] },
   mintId: () => string = () => Math.random().toString(36).slice(2, 10),
-): Result<Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'>> {
-  if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the team’s details.' };
-  const raw = input as Record<string, unknown>;
-  const name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, TEAM_LIMITS.name) : '';
-  if (!name) return { ok: false, error: 'Give the team a name.' };
-  const given = Array.isArray(raw.members) ? raw.members : [];
-  const members = [...new Set(given.filter((id): id is string => typeof id === 'string' && personIds.has(id)))];
-  const raid = validateRaidSize(raw.size, raw.makeup);
-  if (!raid.ok) return raid;
-  let parent: string | undefined;
-  if (raw.parent !== undefined && raw.parent !== null && raw.parent !== '') {
-    if (typeof raw.parent !== 'string') return { ok: false, error: 'Unknown parent team.' };
-    if (editingTeamId && raw.parent === editingTeamId) return { ok: false, error: 'A team can’t be a sub-group of itself.' };
-    if (existingTeams) {
-      if (!existingTeams.some((t) => t.id === raw.parent)) return { ok: false, error: 'That parent team doesn’t exist any more.' };
-      if (editingTeamId && teamDescendants(editingTeamId, existingTeams).has(raw.parent)) {
-        return { ok: false, error: 'A team can’t be nested inside one of its own sub-groups.' };
+): Validation<Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'>> {
+  return Result.gen(function* () {
+    if (!input || typeof input !== 'object') return yield* Result.fail('Missing the team’s details.');
+    const raw = input as Record<string, unknown>;
+    const name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, TEAM_LIMITS.name) : '';
+    if (!name) return yield* Result.fail('Give the team a name.');
+    const given = Array.isArray(raw.members) ? raw.members : [];
+    const members = [...new Set(given.filter((id): id is string => typeof id === 'string' && personIds.has(id)))];
+    const raid = yield* validateRaidSize(raw.size, raw.makeup);
+    let parent: string | undefined;
+    if (raw.parent !== undefined && raw.parent !== null && raw.parent !== '') {
+      if (typeof raw.parent !== 'string') return yield* Result.fail('Unknown parent team.');
+      if (editingTeamId && raw.parent === editingTeamId) return yield* Result.fail('A team can’t be a sub-group of itself.');
+      if (existingTeams) {
+        if (!existingTeams.some((t) => t.id === raw.parent)) return yield* Result.fail('That parent team doesn’t exist any more.');
+        if (editingTeamId && teamDescendants(editingTeamId, existingTeams).has(raw.parent)) {
+          return yield* Result.fail('A team can’t be nested inside one of its own sub-groups.');
+        }
       }
+      parent = raw.parent;
     }
-    parent = raw.parent;
-  }
-  const saved = (editingTeamId && existingTeams?.find((t) => t.id === editingTeamId)?.spots) || [];
-  const spots = validateSpots(raw.spots, poll, (raid.value.size || SPOT_CAP_ANY) + saved.length, mintId);
-  if (!spots.ok) return spots;
-  // Only a save that adds spots is held to the cap, so a rename never fails because people joined since.
-  const kept = spots.value.filter((s) => saved.some((o) => o.id === s.id)).length;
-  // A sized team holds spots only in the seats its people (sub-groups included) and other spots leave; one of any size, ten.
-  const below = existingTeams && editingTeamId ? teamSpots({ id: editingTeamId, spots: [] }, existingTeams).length : 0;
-  const room = raid.value.size
-    ? raid.value.size - teamMembers({ id: editingTeamId ?? '', members }, existingTeams ?? []).length - below - kept
-    : SPOT_CAP_ANY - below - kept;
-  if (spots.value.length - kept > Math.max(0, room)) {
-    return { ok: false, error: room > 0 ? `There’s room for ${room} more open ${room === 1 ? 'spot' : 'spots'}.` : 'The team is full.' };
-  }
-  const value: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'> = {
-    name,
-    members,
-    ...raid.value,
-    closed: raw.closed === true,
-  };
-  if (spots.value.length > 0) value.spots = spots.value;
-  if (parent) value.parent = parent;
-  return { ok: true, value };
+    const saved = (editingTeamId && existingTeams?.find((t) => t.id === editingTeamId)?.spots) || [];
+    const spots = yield* validateSpots(raw.spots, poll, (raid.size || SPOT_CAP_ANY) + saved.length, mintId);
+    // Only a save that adds spots is held to the cap, so a rename never fails because people joined since.
+    const kept = spots.filter((s) => saved.some((o) => o.id === s.id)).length;
+    // A sized team holds spots only in the seats its people (sub-groups included) and other spots leave; one of any size, ten.
+    const below = existingTeams && editingTeamId ? teamSpots({ id: editingTeamId, spots: [] }, existingTeams).length : 0;
+    const room = raid.size
+      ? raid.size - teamMembers({ id: editingTeamId ?? '', members }, existingTeams ?? []).length - below - kept
+      : SPOT_CAP_ANY - below - kept;
+    if (spots.length - kept > Math.max(0, room)) {
+      return yield* Result.fail(room > 0 ? `There’s room for ${room} more open ${room === 1 ? 'spot' : 'spots'}.` : 'The team is full.');
+    }
+    const value: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'> = {
+      name,
+      members,
+      ...raid,
+      closed: raw.closed === true,
+    };
+    if (spots.length > 0) value.spots = spots;
+    if (parent) value.parent = parent;
+    return value;
+  });
 }
 
 /** A team of any size holds at most this many open spots. */
 const SPOT_CAP_ANY = 10;
 
 /** Open spots: each a role of the poll's, and a class of the poll's that can play it, with a spec. */
-function validateSpots(input: unknown, poll: { roles: string[]; classes: string[] }, limit: number, mintId: () => string): Result<Spot[]> {
-  if (input === undefined || input === null) return { ok: true, value: [] };
-  if (!Array.isArray(input)) return { ok: false, error: 'Bad open spots.' };
-  if (input.length > limit) return { ok: false, error: 'That’s more open spots than the team has room for.' };
+function validateSpots(input: unknown, poll: { roles: string[]; classes: string[] }, limit: number, mintId: () => string): Validation<Spot[]> {
+  if (input === undefined || input === null) return Result.succeed([]);
+  if (!Array.isArray(input)) return Result.fail('Bad open spots.');
+  if (input.length > limit) return Result.fail('That’s more open spots than the team has room for.');
   const out: Spot[] = [];
   for (const item of input) {
-    if (!item || typeof item !== 'object') return { ok: false, error: 'Bad open spot.' };
+    if (!item || typeof item !== 'object') return Result.fail('Bad open spot.');
     const raw = item as Record<string, unknown>;
     if (typeof raw.role !== 'string' || !ROLES.includes(raw.role) || !poll.roles.includes(raw.role)) {
-      return { ok: false, error: 'That role isn’t in this hub.' };
+      return Result.fail('That role isn’t in this hub.');
     }
     let cls = '';
     let specs: string[] = [];
     if (raw.cls) {
       cls = cleanPersonClass(raw.cls, poll.classes);
-      if (!cls) return { ok: false, error: 'That class isn’t in this hub.' };
+      if (!cls) return Result.fail('That class isn’t in this hub.');
       const known = specsFor(cls);
       const spec = Array.isArray(raw.specs) && typeof raw.specs[0] === 'string' ? cleanLine(raw.specs[0], LIMITS.spec).toLocaleLowerCase('en-US') : '';
-      if (spec && known.length && !known.includes(spec)) return { ok: false, error: `${spec} isn’t a ${cls} spec.` };
+      if (spec && known.length && !known.includes(spec)) return Result.fail(`${spec} isn’t a ${cls} spec.`);
       specs = spec ? [spec] : [];
       // A class a poll's maker added has no specs, so there's nothing to say about its roles.
       const plays = rolesFor(cls, specs.length ? specs : known);
-      if (known.length && !plays.includes(raw.role)) return { ok: false, error: `${cls} doesn’t play ${raw.role}.` };
+      if (known.length && !plays.includes(raw.role)) return Result.fail(`${cls} doesn’t play ${raw.role}.`);
     }
     const given = typeof raw.id === 'string' && /^[a-z0-9]{1,12}$/i.test(raw.id) && !out.some((s) => s.id === raw.id) ? raw.id : '';
     let id = given;
     while (!id || out.some((s) => s.id === id)) id = mintId();
     out.push({ id, role: raw.role, cls, specs });
   }
-  return { ok: true, value: out };
+  return Result.succeed(out);
 }
 
 /**
  * An officer's recruiting declaration, or null to take it back (undeclared). Roles are tank, healer and
  * dps; the contact must be someone in the hub. Closed keeps no roles.
  */
-export function validateRecruit(input: unknown, personIds: ReadonlySet<string>, now = Date.now()): Result<Recruit | null> {
-  if (input === null) return { ok: true, value: null };
-  if (!input || typeof input !== 'object') return { ok: false, error: 'Missing what the team is looking for.' };
+export function validateRecruit(input: unknown, personIds: ReadonlySet<string>, now = Date.now()): Validation<Recruit | null> {
+  if (input === null) return Result.succeed(null);
+  if (!input || typeof input !== 'object') return Result.fail('Missing what the team is looking for.');
   const raw = input as Record<string, unknown>;
-  if (raw.status === null) return { ok: true, value: null };
+  if (raw.status === null) return Result.succeed(null);
   if (!RECRUIT_STATUSES.includes(raw.status as RecruitStatus)) {
-    return { ok: false, error: 'Say recruiting, substitutes welcome or closed.' };
+    return Result.fail('Say recruiting, substitutes welcome or closed.');
   }
   const status = raw.status as RecruitStatus;
   const given = raw.roles === undefined ? [] : raw.roles;
   if (!Array.isArray(given) || !given.every((r) => typeof r === 'string' && ROLES.includes(r))) {
-    return { ok: false, error: 'Pick tank, healer or dps.' };
+    return Result.fail('Pick tank, healer or dps.');
   }
   const roles = status === 'closed' ? [] : ROLES.filter((r) => given.includes(r));
-  if (raw.note !== undefined && raw.note !== null && typeof raw.note !== 'string') return { ok: false, error: 'Bad note.' };
+  if (raw.note !== undefined && raw.note !== null && typeof raw.note !== 'string') return Result.fail('Bad note.');
   const note = status === 'closed' ? '' : cleanLine(raw.note, RECRUIT_LIMITS.note);
   let contact: string | null = null;
   if (status !== 'closed' && raw.contact !== undefined && raw.contact !== null && raw.contact !== '') {
     if (typeof raw.contact !== 'string' || !personIds.has(raw.contact)) {
-      return { ok: false, error: 'That person isn’t in this hub any more.' };
+      return Result.fail('That person isn’t in this hub any more.');
     }
     contact = raw.contact;
   }
-  return { ok: true, value: { status, roles, note, contact, updated: now } };
+  return Result.succeed({ status, roles, note, contact, updated: now });
 }
 
 /** Two raids that overlap: on the same night (or date) at overlapping times. */

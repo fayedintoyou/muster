@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import { useId, useState } from 'react';
 import type { Person } from '../core/types';
 import { LIMITS } from '../core/validate';
@@ -73,7 +74,7 @@ export function DiscordButton({
           setBusy(true);
           setError('');
           try {
-            const { url } = await api.discord(pollId, link);
+            const { url } = await Effect.runPromise(api.discord(pollId, link));
             location.assign(url);
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
@@ -122,7 +123,7 @@ export function DiscordAccountBar({
           onClick={async () => {
             setBusy(true);
             try {
-              await api.authLogout();
+              await Effect.runPromise(api.authLogout());
               onSignedOut();
             } finally {
               setBusy(false);
@@ -142,7 +143,7 @@ export function DiscordAccountBar({
       onClick={async () => {
         setBusy(true);
         try {
-          const { url } = await api.authDiscord(returnTo, link);
+          const { url } = await Effect.runPromise(api.authDiscord(returnTo, link));
           location.assign(url);
         } catch {
           setBusy(false);
@@ -186,7 +187,7 @@ export function MySignIn({
     setBusy(true);
     setError('');
     try {
-      const { person } = await api.save(pollId, me.id, { token }, input);
+      const { person } = await Effect.runPromise(api.save(pollId, me.id, { token }, input));
       onPerson(person);
       setEditing(false);
       setPassword('');
@@ -259,13 +260,13 @@ export function MySignIn({
                 setBusy(true);
                 setError('');
                 try {
-                  const res = await api.discordSync(pollId, { person: me.id, token, autoLink: true });
+                  const res = await Effect.runPromise(api.discordSync(pollId, { person: me.id, token, autoLink: true }));
                   if (res.outcome === 'linked') {
                     onLinked?.();
                   } else if (res.outcome === 'taken') {
                     setError('That Discord account is already linked to someone else in this hub.');
                   } else {
-                    const { url } = await api.discord(pollId, { person: me.id, token });
+                    const { url } = await Effect.runPromise(api.discord(pollId, { person: me.id, token }));
                     location.assign(url);
                   }
                 } catch (err) {

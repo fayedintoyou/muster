@@ -1,4 +1,5 @@
-import { type Result } from './validate';
+import * as Result from 'effect/Result';
+import { type Validation } from './validate';
 
 // Groups for a raid night: the seated split into parties of five, by hand. An organizer places people,
 // can save a night's layout as the raid's template and lay it over another night. Nothing here picks
@@ -41,15 +42,15 @@ export function arrange(stored: Groups | undefined, seated: string[], count: num
 /** Into a group (by index), out of every group (null), or swapped with someone else. */
 export type GroupMove = { group: number | null } | { swap: string };
 
-export function validateGroupMove(input: unknown, count: number): Result<GroupMove> {
-  if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the move.' };
+export function validateGroupMove(input: unknown, count: number): Validation<GroupMove> {
+  if (!input || typeof input !== 'object') return Result.fail('Missing the move.');
   const raw = input as Record<string, unknown>;
-  if (typeof raw.swap === 'string') return { ok: true, value: { swap: raw.swap } };
-  if (raw.group === null) return { ok: true, value: { group: null } };
+  if (typeof raw.swap === 'string') return Result.succeed({ swap: raw.swap });
+  if (raw.group === null) return Result.succeed({ group: null });
   if (Number.isInteger(raw.group) && (raw.group as number) >= 0 && (raw.group as number) < count) {
-    return { ok: true, value: { group: raw.group as number } };
+    return Result.succeed({ group: raw.group as number });
   }
-  return { ok: false, error: 'Pick a group.' };
+  return Result.fail('Pick a group.');
 }
 
 function find(groups: Groups, id: string): [number, number] | null {
@@ -61,26 +62,26 @@ function find(groups: Groups, id: string): [number, number] | null {
 }
 
 /** One move on arranged groups. A full group takes no one more; swap with someone in it instead. */
-export function moveInGroups(groups: Groups, id: string, move: GroupMove): Result<Groups> {
+export function moveInGroups(groups: Groups, id: string, move: GroupMove): Validation<Groups> {
   const next = groups.map((g) => [...g]);
   const from = find(next, id);
   if ('swap' in move) {
-    if (move.swap === id) return { ok: true, value: next };
+    if (move.swap === id) return Result.succeed(next);
     const to = find(next, move.swap);
     // Either may be unplaced: then the other takes their place, and they're unplaced instead.
     if (from) next[from[0]][from[1]] = move.swap;
     if (to) next[to[0]][to[1]] = id;
-    return { ok: true, value: next };
+    return Result.succeed(next);
   }
   if (move.group === null) {
     if (from) next[from[0]].splice(from[1], 1);
-    return { ok: true, value: next };
+    return Result.succeed(next);
   }
-  if (from?.[0] === move.group) return { ok: true, value: next };
-  if (next[move.group].length >= GROUP_SIZE) return { ok: false, error: 'That group is full. Swap someone out instead.' };
+  if (from?.[0] === move.group) return Result.succeed(next);
+  if (next[move.group].length >= GROUP_SIZE) return Result.fail('That group is full. Swap someone out instead.');
   if (from) next[from[0]].splice(from[1], 1);
   next[move.group].push(id);
-  return { ok: true, value: next };
+  return Result.succeed(next);
 }
 
 // What a group's classes bring to it, kept light: totems and auras reach only their own group, and a

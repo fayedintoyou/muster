@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result';
 import { describe, expect, it } from 'vitest';
 import { type Team, validateRecruit } from './team';
 import type { OneOff } from './event';
@@ -113,34 +114,34 @@ describe('recruiting declarations', () => {
   const ids = new Set(['rowan', 'h1']);
 
   it('is undeclared until an officer says otherwise', () => {
-    expect(validateRecruit(null, ids)).toEqual({ ok: true, value: null });
-    expect(validateRecruit({ status: null }, ids)).toEqual({ ok: true, value: null });
+    expect(validateRecruit(null, ids)).toEqual(Result.succeed(null));
+    expect(validateRecruit({ status: null }, ids)).toEqual(Result.succeed(null));
     expect(teamSummary(state({ people: regulars, teams: [ember] }), ember, { now: WINTER }).team.recruit).toBeUndefined();
   });
 
   it('keeps the roles wanted, a short note and a contact in the hub', () => {
     const r = validateRecruit({ status: 'recruiting', roles: ['dps', 'healer', 'healer'], note: '  Thursday   healer ', contact: 'rowan' }, ids, 5);
-    expect(r).toEqual({ ok: true, value: { status: 'recruiting', roles: ['healer', 'dps'], note: 'Thursday healer', contact: 'rowan', updated: 5 } });
+    expect(r).toEqual(Result.succeed({ status: 'recruiting', roles: ['healer', 'dps'], note: 'Thursday healer', contact: 'rowan', updated: 5 }));
   });
 
   it('allows substitutes welcome and closed, and closed wants no roles', () => {
-    expect(validateRecruit({ status: 'subs', roles: ['tank'] }, ids, 1)).toMatchObject({ ok: true, value: { status: 'subs', roles: ['tank'], contact: null } });
+    expect(validateRecruit({ status: 'subs', roles: ['tank'] }, ids, 1)).toMatchObject({ _tag: 'Success', success: { status: 'subs', roles: ['tank'], contact: null } });
     expect(validateRecruit({ status: 'closed', roles: ['tank'], contact: 'rowan', note: 'old' }, ids, 1))
-      .toMatchObject({ ok: true, value: { status: 'closed', roles: [], contact: null, note: '' } });
-    expect(validateRecruit({}, ids).ok).toBe(false);
+      .toMatchObject({ _tag: 'Success', success: { status: 'closed', roles: [], contact: null, note: '' } });
+    expect(Result.isSuccess(validateRecruit({}, ids))).toBe(false);
   });
 
   it('turns away unknown statuses, roles and contacts', () => {
-    expect(validateRecruit({ status: 'open' }, ids).ok).toBe(false);
-    expect(validateRecruit({ status: 'recruiting', roles: ['bard'] }, ids).ok).toBe(false);
-    expect(validateRecruit({ status: 'recruiting', contact: 'stranger' }, ids).ok).toBe(false);
-    expect(validateRecruit({ status: 'recruiting', note: 7 }, ids).ok).toBe(false);
-    expect(validateRecruit('recruiting', ids).ok).toBe(false);
+    expect(Result.isSuccess(validateRecruit({ status: 'open' }, ids))).toBe(false);
+    expect(Result.isSuccess(validateRecruit({ status: 'recruiting', roles: ['bard'] }, ids))).toBe(false);
+    expect(Result.isSuccess(validateRecruit({ status: 'recruiting', contact: 'stranger' }, ids))).toBe(false);
+    expect(Result.isSuccess(validateRecruit({ status: 'recruiting', note: 7 }, ids))).toBe(false);
+    expect(Result.isSuccess(validateRecruit('recruiting', ids))).toBe(false);
   });
 
   it('cuts a long note to the limit', () => {
     const r = validateRecruit({ status: 'subs', note: 'x'.repeat(500) }, ids);
-    expect(r.ok && r.value?.note.length).toBe(120);
+    expect(Result.isSuccess(r) && r.success?.note.length).toBe(120);
   });
 });
 

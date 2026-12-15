@@ -1,3 +1,5 @@
+import { after, watch } from './runtime';
+import * as Effect from 'effect/Effect';
 import { GuildLights } from './GuildLights';
 import { moveChoice } from './moveChoice';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -179,53 +181,20 @@ export function PollPage({ id }: { id: string }) {
     });
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const first = version.current === undefined;
-        const next = await api.read(id, version.current);
-        if (!alive || !next) return;
-        // A read sent before a join or an edit can land after it: never step back to an older poll.
-        if (version.current !== undefined && next.version < version.current) return;
+  useEffect(() => watch(() => {
+    const first = version.current === undefined;
+    return Effect.match(api.read(id, version.current), {
+      onSuccess(next) {
+        // A local save can finish during a read. Never move the roster backwards.
+        if (!next || (version.current !== undefined && next.version < version.current)) return;
         applyState(next);
         if (first) store.remember(next.poll, Boolean(store.membership(id).admin));
-      } catch (err) {
-        if (!alive) return;
-        if (version.current === undefined || (err instanceof ApiError && err.status === 404)) {
-          setFailure(err instanceof ApiError ? err : new ApiError(String(err), 0));
-        }
-      }
-    };
-    void load();
-    let active = Date.now();
-    let ticks = 0;
-    const touched = () => {
-      active = Date.now();
-    };
-    const timer = window.setInterval(() => {
-      ticks++;
-      if (document.visibilityState !== 'visible') return;
-      if (Date.now() - active > IDLE_MS && ticks % 4 !== 0) return;
-      void load();
-    }, REFRESH_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        touched();
-        void load();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('pointerdown', touched);
-    window.addEventListener('keydown', touched);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('pointerdown', touched);
-      window.removeEventListener('keydown', touched);
-    };
-  }, [id, applyState]);
+      },
+      onFailure(err) {
+        if (version.current === undefined || err.status === 404) setFailure(err);
+      },
+    });
+  }, { interval: REFRESH_MS, idle: IDLE_MS }), [id, applyState]);
 
   const poll = state?.poll;
   const me = state?.people.find((p) => p.id === membership.personId);
@@ -244,13 +213,12 @@ export function PollPage({ id }: { id: string }) {
     } catch {
       // Ignore storage errors.
     }
-    api
-      .discordSync(id, {
+    Effect.runPromise(api.discordSync(id, {
         person: membership.personId,
         token: membership.token,
         alreadyLinked: Boolean(me?.discord),
         autoLink: !unlinkedHere,
-      })
+      }))
       .then(async (res) => {
         if (!alive) return;
         setDiscordReady(res.ready);
@@ -266,7 +234,7 @@ export function PollPage({ id }: { id: string }) {
           if (!requestedView().tab && !focusRaid) setTab(null);
           setDiscordNote('Signed in with Discord.');
         } else if (res.outcome === 'linked' && !me?.discord) {
-          const fresh = await api.read(id);
+          const fresh = await Effect.runPromise(api.read(id));
           if (alive && fresh) applyState(fresh);
           setDiscordNote(`Linked to Discord as ${res.user.name}.`);
         } else if (res.outcome === 'none' && !membership.personId && res.as && res.ticket) {
@@ -288,8 +256,7 @@ export function PollPage({ id }: { id: string }) {
       setMembership({ personId: membership.personId, token: membership.token });
     } else if (officer && !membership.admin && membership.token && !organizing.current) {
       organizing.current = true;
-      api
-        .organize(id, membership.token)
+      Effect.runPromise(api.organize(id, membership.token))
         .then(({ admin }) => setMembership({ ...store.membership(id), admin, officer: true }))
         .catch(() => {})
         .finally(() => {
@@ -370,7 +337,7 @@ export function PollPage({ id }: { id: string }) {
   // Saving: answers save themselves half a second after the last change.
   const pending = useRef<Marks | null>(null);
   const saving = useRef(false);
-  const saveTimer = useRef<number | undefined>(undefined);
+  const saveTimer = useRef<(() => void) | undefined>(undefined);
   const auth = useRef(membership);
   auth.current = membership;
 
@@ -383,7 +350,7 @@ export function PollPage({ id }: { id: string }) {
       saving.current = true;
       setSaveState('saving');
       try {
-        const { person } = await api.save(id, who.personId, { token: who.token, admin: who.admin }, { marks }, keepalive);
+        const { person } = await Effect.runPromise(api.save(id, who.personId, { token: who.token, admin: who.admin }, { marks }, keepalive));
         mine.current = { id: person.id, updated: person.updated };
         setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? person : p)) });
         if (!pending.current) {
@@ -396,7 +363,7 @@ export function PollPage({ id }: { id: string }) {
         setSaveState('error');
       } finally {
         saving.current = false;
-        if (pending.current && !keepalive) saveTimer.current = window.setTimeout(() => void flush(), 300);
+        if (pending.current && !keepalive) saveTimer.current = after(300, () => void flush());
       }
     },
     [id],
@@ -404,19 +371,22 @@ export function PollPage({ id }: { id: string }) {
 
   useEffect(() => {
     const onHide = () => {
-      window.clearTimeout(saveTimer.current);
+      saveTimer.current?.();
       void flush(true);
     };
     window.addEventListener('pagehide', onHide);
-    return () => window.removeEventListener('pagehide', onHide);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      onHide();
+    };
   }, [flush]);
 
   const paint = (marks: Marks) => {
     setDraft(marks);
     pending.current = marks;
     setSaveState('waiting');
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => void flush(), 500);
+    saveTimer.current?.();
+    saveTimer.current = after(500, () => void flush());
   };
 
   const myMarks = me ? (draft ?? me.marks) : unsaved;
@@ -554,7 +524,7 @@ export function PollPage({ id }: { id: string }) {
   const saveRoles = async (roles: string[]) => {
     if (!me) return;
     try {
-      const { person } = await api.save(id, me.id, { token: membership.token }, { roles });
+      const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { roles }));
       mine.current = { id: person.id, updated: person.updated };
       store.setLastRoles(roles);
       setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
@@ -569,7 +539,7 @@ export function PollPage({ id }: { id: string }) {
     if (details.note !== undefined && details.cls === undefined && details.note.trim() === me.note) return;
     if (details.spec !== undefined && details.spec.trim() === me.spec) return;
     try {
-      const { person } = await api.save(id, me.id, { token: membership.token }, details);
+      const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, details));
       mine.current = { id: person.id, updated: person.updated };
       if (details.spec !== undefined) store.setLastSpec(person.spec);
       if (person.cls) {
@@ -619,12 +589,12 @@ export function PollPage({ id }: { id: string }) {
   );
 
   const removePerson = async (pid: string) => {
-    await api.remove(id, pid, { token: pid === me?.id ? membership.token : undefined, admin: membership.admin });
+    await Effect.runPromise(api.remove(id, pid, { token: pid === me?.id ? membership.token : undefined, admin: membership.admin }));
     if (pid === me?.id) {
       setMembership(signedOut(membership));
       setDraft(null);
     }
-    const next = await api.read(id);
+    const next = await Effect.runPromise(api.read(id));
     if (next) applyState(next);
   };
 
@@ -671,7 +641,7 @@ export function PollPage({ id }: { id: string }) {
                 }
                 setTitleBusy(true);
                 try {
-                  applyState(await api.update(id, membership.admin!, { title: next }));
+                  applyState(await Effect.runPromise(api.update(id, membership.admin!, { title: next })));
                   setRenaming(false);
                 } finally {
                   setTitleBusy(false);
@@ -835,7 +805,7 @@ export function PollPage({ id }: { id: string }) {
                     type="button"
                     className="text-button"
                     onClick={() => {
-                      void api.authLogout().catch(() => undefined);
+                      void Effect.runPromise(api.authLogout()).catch(() => undefined);
                       setAppDiscord(null);
                       setDiscordJoin(undefined);
                       setMembership(signedOut(membership));
@@ -911,7 +881,7 @@ export function PollPage({ id }: { id: string }) {
                         me={me}
                         classes={poll.classes}
                         onSave={async (alts) => {
-                          const { person } = await api.save(id, me.id, { token: membership.token }, { alts });
+                          const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { alts }));
                           mine.current = { id: person.id, updated: person.updated };
                           setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
                         }}
@@ -979,7 +949,7 @@ export function PollPage({ id }: { id: string }) {
                     } catch {
                       // Ignore storage errors.
                     }
-                    const fresh = await api.read(id);
+                    const fresh = await Effect.runPromise(api.read(id));
                     if (fresh) applyState(fresh);
                     if (appDiscord) setDiscordNote(`Linked to Discord as ${appDiscord.name}.`);
                   }}
@@ -1204,7 +1174,7 @@ export function PollPage({ id }: { id: string }) {
               onLock={
                 membership.admin
                   ? async (start, minutes) => {
-                      applyState(await api.lockRaid(id, membership.admin!, { start, minutes, skips: [] }));
+                      applyState(await Effect.runPromise(api.lockRaid(id, membership.admin!, { start, minutes, skips: [] })));
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   : undefined

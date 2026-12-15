@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result';
 import { moveChoice } from './moveChoice';
 import { type FormEvent, useMemo, useState } from 'react';
 import type { Mode, PollSettings, SlotSize } from '../core/types';
@@ -118,14 +119,14 @@ export function PollForm({
       return;
     }
     const checked = validateSettings(settings);
-    if (!checked.ok) {
-      setError(checked.error);
+    if (Result.isFailure(checked)) {
+      setError(checked.failure);
       return;
     }
     setError('');
     setBusy(true);
     try {
-      await onSubmit(checked.value);
+      await onSubmit(checked.success);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

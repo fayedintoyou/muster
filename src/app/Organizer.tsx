@@ -1,3 +1,5 @@
+import { after } from './runtime';
+import * as Effect from 'effect/Effect';
 import { moveChoice } from './moveChoice';
 import { useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
@@ -59,14 +61,14 @@ export function Organizer({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<PeopleFilter>('all');
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
-  const savedTimer = useRef<number | undefined>(undefined);
+  const savedTimer = useRef<(() => void) | undefined>(undefined);
   const quiet = people.filter((p) => Object.keys(p.marks).length === 0);
   const unlinkedCount = people.filter((p) => !p.discord).length;
   const levellingCount = people.filter((p) => p.level60 === false).length;
   const pollLink = `${location.origin}/e/${poll.id}`;
   const adminLink = `${pollLink}#admin=${admin}`;
 
-  useEffect(() => () => window.clearTimeout(savedTimer.current), []);
+  useEffect(() => () => savedTimer.current?.(), []);
 
   useEffect(() => {
     if (copied === 'link') setStatus('Guild link copied.');
@@ -129,11 +131,11 @@ export function Organizer({
             const next = title.trim();
             if (!next || next === poll.title) return;
             void run(async () => {
-              onState(await api.update(poll.id, admin, { title: next }));
+              onState(await Effect.runPromise(api.update(poll.id, admin, { title: next })));
               setSavedTitle(true);
               setStatus(`Saved guild hub name as ${next}.`);
-              window.clearTimeout(savedTimer.current);
-              savedTimer.current = window.setTimeout(() => setSavedTitle(false), 2000);
+              savedTimer.current?.();
+              savedTimer.current = after(2000, () => setSavedTitle(false));
             });
           }}
         >
@@ -182,7 +184,7 @@ export function Organizer({
             onClick={() =>
               void run(async () => {
                 const nextClosed = !poll.closed;
-                onState(await api.update(poll.id, admin, { closed: nextClosed }));
+                onState(await Effect.runPromise(api.update(poll.id, admin, { closed: nextClosed })));
                 setStatus(nextClosed ? 'Closed hub to new people.' : 'Opened hub to new people.');
               })
             }
@@ -207,7 +209,7 @@ export function Organizer({
             }}
             onSubmit={async (input) => {
               const name = (input.name ?? '').trim();
-              onState((await api.addPerson(poll.id, admin, { ...input, name })).state);
+              onState((await Effect.runPromise(api.addPerson(poll.id, admin, { ...input, name }))).state);
               setAdding(false);
               setStatus(`Added ${name || 'person'}.`);
               window.requestAnimationFrame(() => addButtonRef.current?.focus());
@@ -437,7 +439,7 @@ function OrgPerson({
           submitLabel="save"
           onCancel={() => closeAction('edit')}
           onSubmit={async (input) => {
-            const saved = (await api.save(pollId, p.id, { admin }, input)).person;
+            const saved = (await Effect.runPromise(api.save(pollId, p.id, { admin }, input))).person;
             onPerson(saved);
             onStatus(`Saved changes to ${saved.name}.`);
             closeAction('edit');
@@ -469,7 +471,7 @@ function OrgPerson({
             aria-label={`confirm unlock ${p.name}`}
             onClick={() =>
               void run(async () => {
-                onState(await api.unlock(pollId, p.id, admin));
+                onState(await Effect.runPromise(api.unlock(pollId, p.id, admin)));
                 onStatus(`Unlocked ${p.name}.`);
               }, 'edit')
             }
@@ -770,7 +772,7 @@ function Officers({
     setBusy(true);
     setError('');
     try {
-      onState(await api.officer(state.poll.id, person.id, admin, officer));
+      onState(await Effect.runPromise(api.officer(state.poll.id, person.id, admin, officer)));
       setPick('');
       onStatus(officer ? `${person.name} is now an officer.` : `${person.name} stood down as officer.`);
     } catch (err) {
@@ -853,9 +855,9 @@ function ChangePoll({
   onStatus: (message: string) => void;
 }) {
   const [saved, setSaved] = useState(false);
-  const savedTimer = useRef<number | undefined>(undefined);
+  const savedTimer = useRef<(() => void) | undefined>(undefined);
   const answered = state.people.some((p) => Object.keys(p.marks).length > 0);
-  useEffect(() => () => window.clearTimeout(savedTimer.current), []);
+  useEffect(() => () => savedTimer.current?.(), []);
   return (
     <PollForm
       key={state.poll.updated}
@@ -865,13 +867,13 @@ function ChangePoll({
       submitLabel={saved ? 'saved' : 'save changes'}
       busyLabel="saving…"
       onSubmit={async (settings) => {
-        const next = await api.update(state.poll.id, admin, settings);
+        const next = await Effect.runPromise(api.update(state.poll.id, admin, settings));
         onState(next);
         store.remember(next.poll, true);
         setSaved(true);
         onStatus('Saved hub settings.');
-        window.clearTimeout(savedTimer.current);
-        savedTimer.current = window.setTimeout(() => setSaved(false), 2000);
+        savedTimer.current?.();
+        savedTimer.current = after(2000, () => setSaved(false));
       }}
     />
   );
@@ -892,7 +894,7 @@ function DeletePoll({ state, admin }: { state: PollState; admin: string }) {
             aria-label={`confirm delete ${state.poll.title}`}
             onClick={async () => {
               try {
-                await api.destroy(state.poll.id, admin);
+                await Effect.runPromise(api.destroy(state.poll.id, admin));
                 store.forget(state.poll.id);
                 navigate('/');
               } catch (err) {

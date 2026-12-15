@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import { type ReactNode, useContext, useState } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
 import { type RaidOf, teamNamesOf } from '../core/event';
@@ -179,7 +180,7 @@ export function SignupButtons({
     setBusy(true);
     setError('');
     try {
-      onState(await api.signUp(pollId, { owner, night }, me.id, auth, { status, late, ...extra }));
+      onState(await Effect.runPromise(api.signUp(pollId, { owner, night }, me.id, auth, { status, late, ...extra })));
       if (extra && 'note' in extra) setNoting(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -401,7 +402,7 @@ export function EventPanel({
     setMoving(true);
     setError('');
     try {
-      onState(await api.move(poll.id, auth.admin, { owner, night: night.night }, id, to));
+      onState(await Effect.runPromise(api.move(poll.id, auth.admin, { owner, night: night.night }, id, to)));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

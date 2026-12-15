@@ -1,3 +1,6 @@
+import { rpc } from './rpc';
+import * as Effect from 'effect/Effect';
+import * as Result from 'effect/Result';
 import { ID_PATTERN } from './crypto';
 import { auth, error, fromFailure, json } from './http';
 import { botReady, discord } from './discord-api';
@@ -98,10 +101,10 @@ export function origin(env: Env, url: URL): string {
   return env.SITE_ORIGIN ?? url.origin;
 }
 
-export async function interactions(request: Request, env: Env, url: URL, ctx: Pick<ExecutionContext, 'waitUntil'>): Promise<Response> {
+export const interactions = Effect.fnUntraced(function* (request: Request, env: Env, url: URL, ctx: Pick<ExecutionContext, 'waitUntil'>): Effect.fn.Return<Response> {
   if (request.method !== 'POST') return error(405, 'Method not allowed.');
-  const body = await request.text();
-  if (!(await verified(env, request, body))) return new Response('Bad signature.', { status: 401 });
+  const body = yield* Effect.promise(() => request.text());
+  if (!(yield* Effect.promise(() => verified(env, request, body)))) return new Response('Bad signature.', { status: 401 });
   let i: Interaction;
   try {
     i = JSON.parse(body);
@@ -118,8 +121,9 @@ export async function interactions(request: Request, env: Env, url: URL, ctx: Pi
     ((i.type === COMMAND || i.type === AUTOCOMPLETE) && i.data?.name === 'craft') ||
     ((i.type === COMPONENT || i.type === MODAL_SUBMIT) && own.startsWith('craft:') && own.length <= MAX_ID)
   ) {
-    return json(await craft(env, i as unknown as CraftInteraction, origin(env, url), (work) => ctx.waitUntil(work)));
+    return json(yield* craft(env, i as unknown as CraftInteraction, origin(env, url), (work) => ctx.waitUntil(work)));
   }
+  const { guild_id: guildId, channel_id: channelId } = i;
   const actor = actorOf(i);
   if (!actor) return say('Something went wrong. Try again.');
   const user = actor.id;
@@ -129,8 +133,8 @@ export async function interactions(request: Request, env: Env, url: URL, ctx: Pi
   const help = (i.type === COMMAND && i.data?.name === 'raider-help') || (i.type === COMPONENT && control === 'raider-help');
   const launch = help || (i.type === COMMAND && i.data?.name === 'raider') || (i.type === COMPONENT && control === 'raider');
   if (postMenu || launch || ((i.type === COMPONENT || i.type === MODAL_SUBMIT) && control.startsWith('r:') && control.length <= MAX_ID)) {
-    if (!i.guild_id || !i.channel_id) return say('Use this in your guild’s raid channel.');
-    const pollId = await env.GUILDS.getByName(i.guild_id).pollFor(i.channel_id, true);
+    if (!guildId || !channelId) return say('Use this in your guild’s raid channel.');
+    const pollId = yield* rpc(() => env.GUILDS.getByName(guildId).pollFor(channelId, true));
     if (!pollId) return say('Open the Raider menu in a connected raid channel.');
     if (postMenu) {
       // Discord restricts this command to event managers. Never include the caller’s own menu here.
@@ -159,39 +163,39 @@ export async function interactions(request: Request, env: Env, url: URL, ctx: Pi
         : undefined;
     if (control === 'r:addaway' && fields)
       return answer(
-        await hub.awayFromDiscord(actor, i.guild_id, { add: { first: fields.first, last: fields.last, note: fields.note } }),
+        yield* rpc(() => hub.awayFromDiscord(actor, guildId, { add: { first: fields.first, last: fields.last, note: fields.note } })),
       );
-    const result = await hub.raiderMenu(actor, i.guild_id, help ? 'help' : launch ? 'home' : control.slice(2), i.data?.values?.[0], fields);
+    const result = yield* rpc(() => hub.raiderMenu(actor, guildId, help ? 'help' : launch ? 'home' : control.slice(2), i.data?.values?.[0], fields));
     // Public launch buttons always create a private reply. Only private controls may edit their message.
     return answer(launch && 'replace' in result ? { reply: result.replace } : result);
   }
 
   if (i.type === COMMAND && i.data?.name === 'muster') {
     const sub = i.data.options?.[0];
-    if (!i.guild_id || !i.channel_id) return say('Use this in the server channel where raid posts should go.');
+    if (!guildId || !channelId) return say('Use this in the server channel where raid posts should go.');
     const option = (name: string) => sub?.options?.find((o) => o.name === name)?.value;
-    if (sub?.name === 'event') return makeEvent(env, i.guild_id, i.channel_id, option);
+    if (sub?.name === 'event') return yield* makeEvent(env, guildId, channelId, option);
     if (sub?.name !== 'connect') return say('Try `/muster connect` with the code from your guild chart’s organizer tab.');
     const code = String(option('code') ?? '').trim();
     const m = code.match(/^([a-z0-9]{8})-([\w-]{12})$/);
     if (!m || !ID_PATTERN.test(m[1])) return say('That doesn’t look like a muster code. Copy it again from the organizer tab.');
     // Names for the organizer tab. A channel the bot can't see means it can't post there either.
-    let guildName = '';
-    let channelName = '';
-    try {
-      const [g, c] = await Promise.all([discord.guild(env, i.guild_id), discord.channel(env, i.channel_id)]);
-      guildName = g.name;
-      channelName = c.name ?? '';
-    } catch {
+    const lookup = yield* Effect.result(Effect.all([
+      Effect.tryPromise(() => discord.guild(env, guildId)),
+      Effect.tryPromise(() => discord.channel(env, channelId)),
+    ], { concurrency: 2 }));
+    if (Result.isFailure(lookup)) {
       return say('muster can’t see this channel. Give the muster role permission to view the channel, send messages and embed links here, then try again.');
     }
-    const result = await env.POLLS.getByName(m[1]).botConnect(
+    const [{ name: guildName }, channel] = lookup.success;
+    const channelName = channel.name ?? '';
+    const result = yield* rpc(() => env.POLLS.getByName(m[1]).botConnect(
       m[2],
-      { guild: i.guild_id, guildName, channel: i.channel_id, channelName, by: user },
+      { guild: guildId, guildName, channel: channelId, channelName, by: user },
       origin(env, url),
-    );
+    ));
     if (!result.ok) return say(result.error);
-    await env.GUILDS.getByName(i.guild_id).link(i.channel_id, m[1]);
+    yield* rpc(() => env.GUILDS.getByName(guildId).link(channelId, m[1]));
     return json({
       type: REPLY,
       data: {
@@ -202,12 +206,12 @@ export async function interactions(request: Request, env: Env, url: URL, ctx: Pi
   }
 
   if (i.type === COMMAND && i.data?.name === 'away') {
-    if (!i.guild_id || !i.channel_id) return say('Use this in your guild’s server channel.');
+    if (!guildId || !channelId) return say('Use this in your guild’s server channel.');
     const option = (name: string) => i.data?.options?.find((o) => o.name === name)?.value;
-    const pollId = await env.GUILDS.getByName(i.guild_id).pollFor(i.channel_id);
+    const pollId = yield* rpc(() => env.GUILDS.getByName(guildId).pollFor(channelId));
     if (!pollId) return say('This server isn’t connected to a guild availability chart yet.');
     const text = (name: string) => (option(name) === undefined ? undefined : String(option(name)));
-    return answer(await env.POLLS.getByName(pollId).awayFromDiscord(actor, i.guild_id, { add: { first: text('first') ?? '', last: text('last'), note: text('note') } }));
+    return answer(yield* rpc(() => env.POLLS.getByName(pollId).awayFromDiscord(actor, guildId, { add: { first: text('first') ?? '', last: text('last'), note: text('note') } })));
   }
 
   if (i.type === COMPONENT && i.data?.custom_id) {
@@ -216,27 +220,27 @@ export async function interactions(request: Request, env: Env, url: URL, ctx: Pi
     if (id.startsWith('aw:')) {
       const m = id.length <= MAX_ID ? id.match(/^aw:([a-z0-9]{8}):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/) : null;
       if (!m || !ID_PATTERN.test(m[1])) return say('That button is from an older muster. Run `/away` again.');
-      return answer(await env.POLLS.getByName(m[1]).awayFromDiscord(actor, i.guild_id, { remove: { from: m[2], to: m[3] } }));
+      return answer(yield* rpc(() => env.POLLS.getByName(m[1]).awayFromDiscord(actor, guildId, { remove: { from: m[2], to: m[3] } })));
     }
     const onboard = parseOnboardId(id);
     if (onboard) {
-      return answer(await env.POLLS.getByName(onboard.poll).onboard(actor, onboard, i.data.values?.[0], i.guild_id));
+      return answer(yield* rpc(() => env.POLLS.getByName(onboard.poll).onboard(actor, onboard, i.data?.values?.[0], guildId)));
     }
     // The schedule board: its menu or one-night button opens a night as a private panel.
     if (id.startsWith('bs:')) {
       const choice = id.length <= MAX_ID ? boardChoice(id, i.data.values) : null;
       if (!choice) return say('That menu is from an older muster. Open the guild hub instead.');
-      return answer(await env.POLLS.getByName(choice.poll).openNight(actor, { guild: i.guild_id, channel: choice.channel }, choice.owner, choice.night));
+      return answer(yield* rpc(() => env.POLLS.getByName(choice.poll).openNight(actor, { guild: guildId, channel: choice.channel }, choice.owner, choice.night)));
     }
     // A press on a private panel.
     if (id.startsWith('b:')) {
       const panel = id.length <= MAX_ID ? parsePanelId(id) : null;
       if (!panel) return say('That button is from an older muster. Open the guild hub instead.');
-      return answer(await env.POLLS.getByName(panel.poll).press(actor, panel.owner, panel.night, panel.press, 'panel', i.guild_id));
+      return answer(yield* rpc(() => env.POLLS.getByName(panel.poll).press(actor, panel.owner, panel.night, panel.press, 'panel', guildId)));
     }
     const parsed = parseCustomId(id);
     if (!parsed) return say('That button is from an older muster. Open the guild hub instead.');
-    return answer(await env.POLLS.getByName(parsed.poll).press(actor, parsed.owner, parsed.night, parsed.press));
+    return answer(yield* rpc(() => env.POLLS.getByName(parsed.poll).press(actor, parsed.owner, parsed.night, parsed.press)));
   }
 
   if (i.type === MODAL_SUBMIT && i.data?.custom_id) {
@@ -245,25 +249,25 @@ export async function interactions(request: Request, env: Env, url: URL, ctx: Pi
     // The note form a panel opened is answered on the panel (an update is valid for a form opened from a component).
     const panel = id.startsWith('b:') && id.length <= MAX_ID ? parsePanelId(id) : null;
     if (panel && panel.press === 'note') {
-      return answer(await env.POLLS.getByName(panel.poll).saveSignupNote(actor, panel.owner, panel.night, note(), 'panel', i.guild_id));
+      return answer(yield* rpc(() => env.POLLS.getByName(panel.poll).saveSignupNote(actor, panel.owner, panel.night, note(), 'panel', guildId)));
     }
     const parsed = parseCustomId(id);
     if (!parsed || parsed.press !== 'note') return say('That form is from an older muster. Try again.');
-    const result = await env.POLLS.getByName(parsed.poll).saveSignupNote(actor, parsed.owner, parsed.night, note());
+    const result = yield* rpc(() => env.POLLS.getByName(parsed.poll).saveSignupNote(actor, parsed.owner, parsed.night, note()));
     if ('reply' in result) return json({ type: REPLY, data: result.reply });
     return say('Saved.');
   }
 
   return say('muster doesn’t know that one.');
-}
+});
 
 /** `/muster event`: a one-off event for the poll this server's channel posts for. Its post follows in a moment. */
-async function makeEvent(env: Env, guild: string, channel: string, option: (name: string) => string | number | undefined): Promise<Response> {
-  const pollId = await env.GUILDS.getByName(guild).pollFor(channel);
+const makeEvent = Effect.fnUntraced(function* (env: Env, guild: string, channel: string, option: (name: string) => string | number | undefined): Effect.fn.Return<Response> {
+  const pollId = yield* rpc(() => env.GUILDS.getByName(guild).pollFor(channel));
   if (!pollId) return say('This server isn’t connected to a guild availability chart yet. Use `/muster connect` with the code from the organizer tab first.');
   const text = (name: string) => (option(name) === undefined ? undefined : String(option(name)));
   const number = (name: string) => (option(name) === undefined ? undefined : Number(option(name)));
-  const result = await env.POLLS.getByName(pollId).botEvent(guild, {
+  const result = yield* rpc(() => env.POLLS.getByName(pollId).botEvent(guild, {
     name: text('name') ?? '',
     date: text('date') ?? '',
     time: text('time') ?? '',
@@ -272,7 +276,7 @@ async function makeEvent(env: Env, guild: string, channel: string, option: (name
     team: text('team'),
     repeat: text('repeat') === 'weekly' ? 'weekly' : undefined,
     note: text('note'),
-  });
+  }));
   if (!result.ok) return say(result.error);
   const s = Math.floor(result.event.at / 1000);
   const cadence = result.event.repeat === 'weekly' ? ' (every week)' : '';
@@ -284,27 +288,28 @@ async function makeEvent(env: Env, guild: string, channel: string, option: (name
       allowed_mentions: { parse: [] },
     },
   });
-}
+});
 
 /** /api/polls/:id/bot…, for organizers: the code, the settings and roles, posting now, disconnecting. */
-export async function botApi(request: Request, env: Env, id: string, rest: string[], body: () => Promise<Record<string, unknown> | Response>): Promise<Response> {
+export const botApi = Effect.fnUntraced(function* (request: Request, env: Env, id: string, rest: string[], body: () => Effect.Effect<Record<string, unknown>, Response>): Effect.fn.Return<Response, Response> {
   const poll = env.POLLS.getByName(id);
   const admin = auth(request).admin;
   const method = request.method;
   if (rest.length === 0) {
     if (method === 'GET') {
-      const info = await poll.botInfo(admin);
+      const info = yield* rpc(() => poll.botInfo(admin));
       if (!info.ok) return fromFailure(info);
       let roles: { id: string; name: string }[] = [];
       let channels: { id: string; name: string }[] = [];
-      if (info.link && botReady(env)) {
-        const [rList, cList] = await Promise.all([
-          discord.roles(env, info.link.guild).catch(() => null),
-          discord.channels(env, info.link.guild).catch(() => null),
-        ]);
+      const link = info.link;
+      if (link && botReady(env)) {
+        const [rList, cList] = yield* Effect.promise(() => Promise.all([
+          discord.roles(env, link.guild).catch(() => null),
+          discord.channels(env, link.guild).catch(() => null),
+        ]));
         if (rList) {
           roles = rList
-            .filter((r) => !r.managed && r.id !== info.link!.guild)
+            .filter((r) => !r.managed && r.id !== link.guild)
             .sort((a, b) => b.position - a.position)
             .map((r) => ({ id: r.id, name: r.name }));
         }
@@ -318,32 +323,32 @@ export async function botApi(request: Request, env: Env, id: string, rest: strin
       return json({ link: info.link, problem: info.problem, roles, channels, ready: botReady(env), invite: invite(env) });
     }
     if (method === 'PUT') {
-      const input = await body();
-      if (input instanceof Response) return input;
-      const result = await poll.botSettings(admin, input);
+      const input = yield* body();
+      const result = yield* rpc(() => poll.botSettings(admin, input));
       if (!result.ok) return fromFailure(result);
       const allChannels = [result.link.channel, ...Object.values(result.link.settings.channels ?? {})];
-      await env.GUILDS.getByName(result.link.guild).link(allChannels, id);
+      yield* rpc(() => env.GUILDS.getByName(result.link.guild).link(allChannels, id));
       return json({ link: result.link });
     }
     if (method === 'DELETE') {
-      const result = await poll.botDisconnect(admin);
+      const result = yield* rpc(() => poll.botDisconnect(admin));
       if (!result.ok) return fromFailure(result);
-      if (result.guild) await env.GUILDS.getByName(result.guild).unlink(id);
+      const { guild } = result;
+      if (guild) yield* rpc(() => env.GUILDS.getByName(guild).unlink(id));
       return json({ ok: true });
     }
     return error(405, 'Method not allowed.');
   }
   if (rest.length === 1 && rest[0] === 'code' && method === 'POST') {
-    const result = await poll.botCode(admin);
+    const result = yield* rpc(() => poll.botCode(admin));
     return result.ok ? json({ code: result.code }) : fromFailure(result);
   }
   if (rest.length === 1 && rest[0] === 'post' && method === 'POST') {
-    const result = await poll.botPostNow(admin);
+    const result = yield* rpc(() => poll.botPostNow(admin));
     return result.ok ? json({ ok: true, ...(result.note ? { note: result.note } : {}) }) : fromFailure(result);
   }
   return error(404, 'Not found.');
-}
+});
 
 /**
  * Adding the bot to a server: view channels, send messages, embed links, read message history (to edit its

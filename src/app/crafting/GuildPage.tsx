@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect';
+import { call } from '../api';
+import { watch } from '../runtime';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Character, ProfessionId, Recipe, Roster } from '../../core/crafting/types';
 import { MAX_SKILL, PROFESSIONS } from '../../core/crafting/types';
@@ -23,29 +26,13 @@ export function GuildPage({ id, pageKey }: { id: string; pageKey: string }) {
   const [roster, setRoster] = useState<Roster | null>(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let live = true;
-    const load = async () => {
-      try {
-        const response = await fetch(`/api/craft/g/${id}/${pageKey}`);
-        if (!response.ok) throw new Error(response.status === 404 ? 'missing' : 'failed');
-        const data = (await response.json()) as Roster;
-        if (live) {
-          setRoster(data);
-          setError('');
-        }
-      } catch (e) {
-        if (live) setError((e as Error).message);
-      }
-    };
-    void load();
-    const onVisible = () => document.visibilityState === 'visible' && void load();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      live = false;
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [id, pageKey]);
+  useEffect(() => watch(() => Effect.match(call<Roster>(`/api/craft/g/${id}/${pageKey}`), {
+    onSuccess(data) {
+      setRoster(data);
+      setError('');
+    },
+    onFailure: err => setError(err.status === 404 ? 'missing' : 'failed'),
+  })), [id, pageKey]);
 
   // A refresh that fails (a phone waking with no signal) leaves the page that was already loaded; a page whose
   // link no longer exists goes.

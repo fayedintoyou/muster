@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result';
 import type { Alt, Marks, Mode, PollSettings, SlotSize } from './types';
 import { rolesFor, specsFor } from './classes';
 import { WEEK_ORDER, slotKeys } from './slots';
@@ -26,10 +27,10 @@ export const LIMITS = {
 
 export const SLOT_SIZES: SlotSize[] = [15, 30, 60];
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+export type Validation<T> = Result.Result<T, string>;
 
-const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-const fail = <T>(error: string): Result<T> => ({ ok: false, error });
+const ok = Result.succeed;
+const fail = Result.fail;
 
 export function cleanText(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
@@ -45,16 +46,16 @@ export function nameKey(name: string): string {
   return name.normalize('NFKC').toLocaleLowerCase('en-US');
 }
 
-export function cleanRoles(value: unknown): Result<string[]> {
+export function cleanRoles(value: unknown): Validation<string[]> {
   return cleanList(value, LIMITS.roles, 'roles');
 }
 
-export function cleanClasses(value: unknown): Result<string[]> {
+export function cleanClasses(value: unknown): Validation<string[]> {
   return cleanList(value, LIMITS.classes, 'classes');
 }
 
 /** A short list of lowercase names, such as roles or classes, without repeats. */
-function cleanList(value: unknown, max: number, what: string): Result<string[]> {
+function cleanList(value: unknown, max: number, what: string): Validation<string[]> {
   if (value === undefined || value === null) return ok([]);
   if (!Array.isArray(value)) return fail(`The ${what} must be a list.`);
   const out: string[] = [];
@@ -71,110 +72,109 @@ function cleanList(value: unknown, max: number, what: string): Result<string[]> 
 }
 
 /** Checks a whole poll definition. `now` bounds how far back or ahead dates may be. */
-export function validateSettings(input: unknown, now = Date.now()): Result<PollSettings> {
-  if (!input || typeof input !== 'object') return fail('Missing poll details.');
-  const raw = input as Record<string, unknown>;
+export function validateSettings(input: unknown, now = Date.now()): Validation<PollSettings> {
+  return Result.gen(function* () {
+    if (!input || typeof input !== 'object') return yield* Result.fail('Missing poll details.');
+    const raw = input as Record<string, unknown>;
 
-  const title = cleanLine(raw.title, LIMITS.title);
-  if (!title) return fail('Give the poll a name.');
-  const notes = cleanText(raw.notes, LIMITS.notes);
+    const title = cleanLine(raw.title, LIMITS.title);
+    if (!title) return yield* Result.fail('Give the poll a name.');
+    const notes = cleanText(raw.notes, LIMITS.notes);
 
-  const mode = raw.mode as Mode;
-  if (mode !== 'weekly' && mode !== 'dates') return fail('Pick weekly or specific dates.');
+    const mode = raw.mode as Mode;
+    if (mode !== 'weekly' && mode !== 'dates') return yield* Result.fail('Pick weekly or specific dates.');
 
-  const tz = raw.tz;
-  if (!isValidTimeZone(tz)) return fail('Unknown time zone.');
+    const tz = raw.tz;
+    if (!isValidTimeZone(tz)) return yield* Result.fail('Unknown time zone.');
 
-  const realm = raw.realm === undefined || raw.realm === '' ? '' : raw.realm;
-  if (realm !== '' && !isValidTimeZone(realm)) return fail('Unknown server time zone.');
+    const realm = raw.realm === undefined || raw.realm === '' ? '' : raw.realm;
+    if (realm !== '' && !isValidTimeZone(realm)) return yield* Result.fail('Unknown server time zone.');
 
-  const slot = Number(raw.slot) as SlotSize;
-  if (!SLOT_SIZES.includes(slot)) return fail('Slots are 15, 30 or 60 minutes.');
+    const slot = Number(raw.slot) as SlotSize;
+    if (!SLOT_SIZES.includes(slot)) return yield* Result.fail('Slots are 15, 30 or 60 minutes.');
 
-  const start = Number(raw.start);
-  const end = Number(raw.end);
-  for (const t of [start, end]) {
-    if (!Number.isInteger(t) || t < 0 || t >= 1440 || t % slot !== 0) {
-      return fail(`Start and end times must fall on the ${slot}-minute grid.`);
+    const start = Number(raw.start);
+    const end = Number(raw.end);
+    for (const t of [start, end]) {
+      if (!Number.isInteger(t) || t < 0 || t >= 1440 || t % slot !== 0) {
+        return yield* Result.fail(`Start and end times must fall on the ${slot}-minute grid.`);
+      }
     }
-  }
 
-  if (!Array.isArray(raw.days) || raw.days.length === 0) {
-    return fail(mode === 'weekly' ? 'Pick at least one day of the week.' : 'Pick at least one date.');
-  }
-  let days: string[];
-  if (mode === 'weekly') {
-    const chosen = new Set(raw.days.filter((d): d is string => typeof d === 'string'));
-    days = WEEK_ORDER.filter((d) => chosen.has(d));
-    if (days.length !== chosen.size || days.length === 0) return fail('Unknown day of the week.');
-  } else {
-    const parsed = [];
-    const seen = new Set<string>();
-    for (const d of raw.days) {
-      const date = typeof d === 'string' ? parseDate(d) : null;
-      if (!date) return fail('Unknown date.');
-      const key = dateKey(date);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      parsed.push(date);
+    if (!Array.isArray(raw.days) || raw.days.length === 0) {
+      return yield* Result.fail(mode === 'weekly' ? 'Pick at least one day of the week.' : 'Pick at least one date.');
     }
-    if (parsed.length > LIMITS.dates) return fail(`At most ${LIMITS.dates} dates.`);
-    const t = today(tz, now);
-    const earliest = addDays(t, -400);
-    const latest = addDays(t, 800);
-    if (parsed.some((d) => compareDates(d, earliest) < 0 || compareDates(d, latest) > 0)) {
-      return fail('Dates must be within about two years of today.');
+    let days: string[];
+    if (mode === 'weekly') {
+      const chosen = new Set(raw.days.filter((d): d is string => typeof d === 'string'));
+      days = WEEK_ORDER.filter((d) => chosen.has(d));
+      if (days.length !== chosen.size || days.length === 0) return yield* Result.fail('Unknown day of the week.');
+    } else {
+      const parsed = [];
+      const seen = new Set<string>();
+      for (const d of raw.days) {
+        const date = typeof d === 'string' ? parseDate(d) : null;
+        if (!date) return yield* Result.fail('Unknown date.');
+        const key = dateKey(date);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        parsed.push(date);
+      }
+      if (parsed.length > LIMITS.dates) return yield* Result.fail(`At most ${LIMITS.dates} dates.`);
+      const t = today(tz, now);
+      const earliest = addDays(t, -400);
+      const latest = addDays(t, 800);
+      if (parsed.some((d) => compareDates(d, earliest) < 0 || compareDates(d, latest) > 0)) {
+        return yield* Result.fail('Dates must be within about two years of today.');
+      }
+      parsed.sort(compareDates);
+      days = parsed.map(dateKey);
     }
-    parsed.sort(compareDates);
-    days = parsed.map(dateKey);
-  }
 
-  if (windowLength(start, end) < slot) return fail('The time window is shorter than one slot.');
-  if (slotKeys({ days, start, end, slot }).length > LIMITS.slots) {
-    return fail('That is a lot of slots: pick fewer days, a shorter window or bigger slots.');
-  }
+    if (windowLength(start, end) < slot) return yield* Result.fail('The time window is shorter than one slot.');
+    if (slotKeys({ days, start, end, slot }).length > LIMITS.slots) {
+      return yield* Result.fail('That is a lot of slots: pick fewer days, a shorter window or bigger slots.');
+    }
 
-  const roles = cleanRoles(raw.roles);
-  if (!roles.ok) return roles;
-  const classes = cleanClasses(raw.classes);
-  if (!classes.ok) return classes;
+    const roles = yield* cleanRoles(raw.roles);
+    const classes = yield* cleanClasses(raw.classes);
 
-  let length = Number(raw.length);
-  if (!Number.isFinite(length)) length = 180;
-  length = Math.round(length / 15) * 15;
-  if (length < LIMITS.minLength || length > LIMITS.maxLength) {
-    return fail('Raid length must be between 15 minutes and 12 hours.');
-  }
+    let length = Number(raw.length);
+    if (!Number.isFinite(length)) length = 180;
+    length = Math.round(length / 15) * 15;
+    if (length < LIMITS.minLength || length > LIMITS.maxLength) {
+      return yield* Result.fail('Raid length must be between 15 minutes and 12 hours.');
+    }
 
-  const raid = validateRaidSize(raw.size, raw.makeup);
-  if (!raid.ok) return raid;
-  const { size, makeup } = raid.value;
+    const raid = yield* validateRaidSize(raw.size, raw.makeup);
+    const { size, makeup } = raid;
 
-  const discordOnly = raw.discordOnly === true;
-  const closed = raw.closed === true;
+    const discordOnly = raw.discordOnly === true;
+    const closed = raw.closed === true;
 
-  return ok({
-    title,
-    notes,
-    mode,
-    days,
-    start,
-    end,
-    slot,
-    tz,
-    realm: realm as string,
-    size,
-    makeup,
-    discordOnly,
-    closed,
-    roles: roles.value,
-    classes: classes.value,
-    length,
+    return {
+      title,
+      notes,
+      mode,
+      days,
+      start,
+      end,
+      slot,
+      tz,
+      realm: realm as string,
+      size,
+      makeup,
+      discordOnly,
+      closed,
+      roles,
+      classes,
+      length,
+    };
   });
 }
 
 /** A raid's size (0: any) and, with a size, the tanks and healers it wants. */
-export function validateRaidSize(rawSize: unknown, rawMakeup: unknown): Result<{ size: number; makeup: Record<string, number> }> {
+export function validateRaidSize(rawSize: unknown, rawMakeup: unknown): Validation<{ size: number; makeup: Record<string, number> }> {
   const size = rawSize === undefined ? 0 : Number(rawSize);
   if (!Number.isInteger(size) || size < 0 || size === 1 || size > LIMITS.size) {
     return fail(`A raid holds between 2 and ${LIMITS.size} people.`);
@@ -192,13 +192,13 @@ export function validateRaidSize(rawSize: unknown, rawMakeup: unknown): Result<{
   return ok({ size, makeup });
 }
 
-export function validateName(input: unknown): Result<string> {
+export function validateName(input: unknown): Validation<string> {
   const name = cleanLine(input, LIMITS.name);
   if (!name) return fail('Enter a name.');
   return ok(name);
 }
 
-export function validatePassword(input: unknown): Result<string> {
+export function validatePassword(input: unknown): Validation<string> {
   if (input === undefined || input === null || input === '') return ok('');
   if (typeof input !== 'string') return fail('Password must be text.');
   if (input.length > LIMITS.password) return fail(`Passwords are at most ${LIMITS.password} characters.`);
@@ -206,7 +206,7 @@ export function validatePassword(input: unknown): Result<string> {
 }
 
 /** Keeps only marks for slots the poll has, with a known value. */
-export function cleanMarks(input: unknown, validKeys: ReadonlySet<string>): Result<Marks> {
+export function cleanMarks(input: unknown, validKeys: ReadonlySet<string>): Validation<Marks> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('Availability must be an object.');
   const out: Marks = {};
   let n = 0;
@@ -233,7 +233,7 @@ export function cleanNote(input: unknown): string {
  * class's specs (any short name, for a class muster has no specs for). Both are required. The specs keep
  * the order given: the first is their main, which decides the role they're counted under on a team.
  */
-export function validateClass(cls: unknown, specs: unknown, pollClasses: string[]): Result<{ cls: string; specs: string[] }> {
+export function validateClass(cls: unknown, specs: unknown, pollClasses: string[]): Validation<{ cls: string; specs: string[] }> {
   const c = cleanPersonClass(cls, pollClasses);
   if (!c) return fail('Pick your class.');
   const known = specsFor(c);
@@ -259,8 +259,8 @@ export function cleanPersonClass(input: unknown, pollClasses: string[]): string 
 /** Roles a person picked, kept to the poll's own. */
 export function cleanPersonRoles(input: unknown, pollRoles: string[]): string[] {
   const r = cleanRoles(input);
-  if (!r.ok) return [];
-  return r.value.filter((role) => pollRoles.includes(role));
+  if (Result.isFailure(r)) return [];
+  return r.success.filter((role) => pollRoles.includes(role));
 }
 
 export const ALT_LIMIT = 4;
@@ -269,7 +269,7 @@ export const ALT_LIMIT = 4;
  * Someone's alts: a name, a class and a spec or two each. An alt that kept its id is the same alt (so
  * sign-ups on it still point at it); a new one comes back with an empty id for the Worker to fill.
  */
-export function validateAlts(input: unknown, poll: Pick<PollSettings, 'classes' | 'roles'>, before: Alt[]): Result<Alt[]> {
+export function validateAlts(input: unknown, poll: Pick<PollSettings, 'classes' | 'roles'>, before: Alt[]): Validation<Alt[]> {
   if (!Array.isArray(input)) return fail('Missing the alts.');
   if (input.length > ALT_LIMIT) return fail(`Add at most ${ALT_LIMIT} alts.`);
   const out: Alt[] = [];
@@ -277,13 +277,13 @@ export function validateAlts(input: unknown, poll: Pick<PollSettings, 'classes' 
     if (!raw || typeof raw !== 'object') return fail('Missing an alt’s details.');
     const r = raw as Record<string, unknown>;
     const name = validateName(r.name);
-    if (!name.ok) return fail('Give each alt a name.');
-    if (out.some((a) => nameKey(a.name) === nameKey(name.value))) return fail(`${name.value} is there twice.`);
+    if (Result.isFailure(name)) return fail('Give each alt a name.');
+    if (out.some((a) => nameKey(a.name) === nameKey(name.success))) return fail(`${name.success} is there twice.`);
     const picked = validateClass(r.cls, r.specs, poll.classes);
-    if (!picked.ok) return fail(`${name.value}: ${picked.error.charAt(0).toLowerCase()}${picked.error.slice(1)}`);
+    if (Result.isFailure(picked)) return fail(`${name.success}: ${picked.failure.charAt(0).toLowerCase()}${picked.failure.slice(1)}`);
     // An id sent twice keeps it once; the other is a new alt.
     const id = typeof r.id === 'string' && before.some((a) => a.id === r.id) && !out.some((a) => a.id === r.id) ? r.id : '';
-    out.push({ id, name: name.value, ...picked.value, roles: rolesFor(picked.value.cls, picked.value.specs).filter((x) => poll.roles.includes(x)) });
+    out.push({ id, name: name.success, ...picked.success, roles: rolesFor(picked.success.cls, picked.success.specs).filter((x) => poll.roles.includes(x)) });
   }
   return ok(out);
 }

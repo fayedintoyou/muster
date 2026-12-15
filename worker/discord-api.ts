@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import type { DiscordMessage, EmojiMap } from '../src/core/card';
 import { retryAfterMs } from '../src/core/outbox';
 
@@ -60,7 +61,24 @@ export function botReady(env: Env): boolean {
   return Boolean(env.DISCORD_BOT_TOKEN);
 }
 
-async function call<T>(env: Env, method: string, path: string, body?: unknown, retry = true, meter?: Meter, read = true): Promise<T> {
+// Only an explicit rate limit permits one replay. Each attempt consumes the run's budget.
+export function rateLimited<A>(attempt: Effect.Effect<A, unknown>) {
+  return Effect.catch(attempt, error => {
+    if (!(error instanceof DiscordError) || error.status !== 429) return Effect.fail(error);
+    const delay = Math.min(5_000, Math.max(200, error.retryAfter ?? 1_000));
+    return Effect.andThen(Effect.sleep(delay), attempt);
+  });
+}
+
+function call<T>(env: Env, method: string, path: string, body?: unknown, retry = true, meter?: Meter, read = true): Promise<T> {
+  const attempt = Effect.tryPromise({
+    try: () => request<T>(env, method, path, body, meter, read),
+    catch: error => error,
+  });
+  return Effect.runPromise(retry ? rateLimited(attempt) : attempt);
+}
+
+async function request<T>(env: Env, method: string, path: string, body: unknown, meter: Meter | undefined, read: boolean): Promise<T> {
   const url = new URL(`/api/v10/${path}`, env.DISCORD_ORIGIN);
   if (meter) meter.n++;
   const response = await fetch(url, {
@@ -76,10 +94,6 @@ async function call<T>(env: Env, method: string, path: string, body?: unknown, r
   if (!response.ok) {
     const detail = (await response.json().catch(() => ({}))) as { message?: string; code?: number };
     const retryAfter = response.status === 429 ? retryAfterMs(detail, response.headers.get('retry-after')) : undefined;
-    if (response.status === 429 && retry) {
-      await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, Math.max(200, retryAfter ?? 1_000))));
-      return call(env, method, path, body, false, meter, read);
-    }
     throw new DiscordError(
       response.status,
       detail.message ?? `Discord said ${response.status}.`,

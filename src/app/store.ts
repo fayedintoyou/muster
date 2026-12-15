@@ -1,3 +1,5 @@
+import * as Result from 'effect/Result';
+
 // What this browser remembers: who you are in each poll, your name and roles for the next one, your
 // time zone, and the polls you've opened. All of it lives in localStorage; nothing here is required.
 
@@ -17,21 +19,18 @@ export interface RecentPoll {
 }
 
 function read<T>(key: string, fallback: T): T {
-  try {
+  return Result.getOrElse(Result.try(() => {
     const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
+  }), () => fallback);
 }
 
 function write(key: string, value: unknown): void {
-  try {
+  // Persistence is optional in private browsing and when the device is full.
+  Result.try(() => {
     if (value === undefined) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Private browsing or full storage: the page still works, it just won't remember.
-  }
+  });
 }
 
 export const store = {

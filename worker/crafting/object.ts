@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result';
 import { DurableObject } from 'cloudflare:workers';
 import type { Character, ProfessionId, Roster } from '../../src/core/crafting/types';
 import { checkPrimaryLimit, nameKey } from '../../src/core/crafting/validate';
@@ -285,7 +286,7 @@ export class CraftingObject extends DurableObject<Env> {
           .map((s) => [s.profession, s.skill]),
       );
       const limit = checkPrimaryLimit(skills, prof);
-      if (!limit.ok) return limit;
+      if (Result.isFailure(limit)) return { ok: false, error: limit.failure };
     } else {
       isNew = true;
       this.sql.exec(

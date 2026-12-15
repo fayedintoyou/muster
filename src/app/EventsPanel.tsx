@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import { awayOn } from '../core/absence';
 import { moveChoice } from './moveChoice';
 import { Fragment, type ReactNode, useContext, useEffect, useId, useMemo, useState } from 'react';
@@ -255,7 +256,7 @@ export function EventsPanel({
               setSeed(null);
             }}
             onSubmit={async (draft) => {
-              onState(await api.saveEvent(poll.id, admin, draft));
+              onState(await Effect.runPromise(api.saveEvent(poll.id, admin, draft)));
               setMaking(false);
               setSeed(null);
             }}
@@ -552,9 +553,9 @@ function ScheduledRaidCard({
     setError('');
     try {
       if (of.owner === POLL_RAID) {
-        onState(next ? await api.lockRaid(poll.id, admin, next) : await api.unlockRaid(poll.id, admin));
+        onState(next ? await Effect.runPromise(api.lockRaid(poll.id, admin, next)) : await Effect.runPromise(api.unlockRaid(poll.id, admin)));
       } else if (team) {
-        onState(await api.lockTeamRaid(poll.id, admin, team.id, next));
+        onState(await Effect.runPromise(api.lockTeamRaid(poll.id, admin, team.id, next)));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -737,7 +738,7 @@ function EventCard({
           submitLabel="save the event"
           onCancel={() => setEditing(false)}
           onSubmit={async (next) => {
-            onState(await api.saveEvent(poll.id, admin, next, o.id));
+            onState(await Effect.runPromise(api.saveEvent(poll.id, admin, next, o.id)));
             setEditing(false);
           }}
         />
@@ -817,9 +818,9 @@ function EventCard({
                           if (weekly) {
                             const prev = o.skips ?? [];
                             const skips = prev.includes(night.night) ? prev.filter((s) => s !== night.night) : [...prev, night.night];
-                            onState(await api.saveEvent(poll.id, admin, { ...draft(), skips }, o.id));
+                            onState(await Effect.runPromise(api.saveEvent(poll.id, admin, { ...draft(), skips }, o.id)));
                           } else {
-                            onState(await api.saveEvent(poll.id, admin, { ...draft(), off: !o.off }, o.id));
+                            onState(await Effect.runPromise(api.saveEvent(poll.id, admin, { ...draft(), off: !o.off }, o.id)));
                           }
                         })
                       }
@@ -832,7 +833,7 @@ function EventCard({
                         <button
                           type="button"
                           className="button small danger"
-                          onClick={() => void run(async () => onState(await api.deleteEvent(poll.id, admin, o.id)))}
+                          onClick={() => void run(async () => onState(await Effect.runPromise(api.deleteEvent(poll.id, admin, o.id))))}
                         >
                           delete it
                         </button>{' '}

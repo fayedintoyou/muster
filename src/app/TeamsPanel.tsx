@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import { moveChoice } from './moveChoice';
 import { useContext, useEffect, useId, useState } from 'react';
 import type { Grid } from '../core/grid';
@@ -72,7 +73,7 @@ const RECRUIT_LABELS: Record<RecruitStatus, string> = { recruiting: 'recruiting'
 function personAdder(pollId: string, admin: string | undefined, onState: (state: PollState) => void) {
   return async (input: { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean }) => {
     if (!admin) throw new Error('Only organizers can add someone.');
-    const added = await api.addPerson(pollId, admin, input);
+    const added = await Effect.runPromise(api.addPerson(pollId, admin, input));
     onState(added.state);
     return added.person.id;
   };
@@ -236,7 +237,7 @@ export function TeamsPanel({
             submitLabel="make the team"
             onCancel={() => setMaking(false)}
             onSubmit={async (draft) => {
-              onState(await api.saveTeam(poll.id, admin, draft));
+              onState(await Effect.runPromise(api.saveTeam(poll.id, admin, draft)));
               setMaking(false);
             }}
           />
@@ -476,7 +477,7 @@ function TeamCard({
           submitLabel="save the team"
           onCancel={() => setEditing(false)}
           onSubmit={async (draft) => {
-            onState(await api.saveTeam(poll.id, admin, draft, team.id));
+            onState(await Effect.runPromise(api.saveTeam(poll.id, admin, draft, team.id)));
             setEditing(false);
           }}
         />
@@ -624,7 +625,7 @@ function TeamCard({
                                         setSwapping(true);
                                         setError('');
                                         try {
-                                          const saved = await api.save(poll.id, p.id, { admin }, { specs: [p.specs[1], p.specs[0]] });
+                                          const saved = await Effect.runPromise(api.save(poll.id, p.id, { admin }, { specs: [p.specs[1], p.specs[0]] }));
                                           onPerson(saved.person);
                                         } catch (err) {
                                           setError(err instanceof Error ? err.message : String(err));
@@ -689,7 +690,7 @@ function TeamCard({
                 className="button small danger"
                 onClick={async () => {
                   try {
-                    onState(await api.deleteTeam(poll.id, admin, team.id));
+                    onState(await Effect.runPromise(api.deleteTeam(poll.id, admin, team.id)));
                   } catch (err) {
                     setError(err instanceof Error ? err.message : String(err));
                   }
@@ -714,7 +715,7 @@ function TeamCard({
           people={allPeople}
           onCancel={() => setRecruiting(false)}
           onSubmit={async (recruit) => {
-            onState(await api.saveRecruit(poll.id, admin, team.id, recruit));
+            onState(await Effect.runPromise(api.saveRecruit(poll.id, admin, team.id, recruit)));
             setRecruiting(false);
           }}
         />
@@ -739,7 +740,7 @@ function TeamCard({
             makeup={team.makeup}
             raid={team.raid}
             onLock={async (start, minutes) => {
-              onState(await api.lockTeamRaid(poll.id, admin, team.id, { start, minutes, skips: [] }));
+              onState(await Effect.runPromise(api.lockTeamRaid(poll.id, admin, team.id, { start, minutes, skips: [] })));
               setFinding(false);
             }}
           />
@@ -771,7 +772,7 @@ function TeamCard({
                 submitLabel="add sub-group"
                 onCancel={() => setAddingSub(false)}
                 onSubmit={async (draft) => {
-                  onState(await api.saveTeam(poll.id, admin, draft));
+                  onState(await Effect.runPromise(api.saveTeam(poll.id, admin, draft)));
                   setAddingSub(false);
                 }}
               />

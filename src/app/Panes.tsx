@@ -1,3 +1,4 @@
+import { every } from './runtime';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { glow } from './glow';
 
@@ -29,10 +30,10 @@ export function Panes() {
   const [days, setDays] = useState(daysToLaunch);
   useEffect(() => {
     const update = () => setDays(daysToLaunch());
-    const timer = window.setInterval(update, 60_000);
+    const timer = every(60_000, update);
     document.addEventListener('visibilitychange', update);
     return () => {
-      window.clearInterval(timer);
+      timer();
       document.removeEventListener('visibilitychange', update);
     };
   }, []);

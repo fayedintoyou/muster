@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result';
 import { describe, expect, it } from 'vitest';
 import { attendanceForWindow, bestWindows, sharedSlots, tallySlots } from './best';
 import { buildGrid } from './grid';
@@ -270,9 +271,9 @@ describe('a locked-in raid', () => {
   const raid = { start: 'w4/1200', minutes: 180, skips: ['2026-12-03'], version: 2 };
 
   it('only locks in a time the poll has', () => {
-    expect(validateRaid({ start: 'w4/1200', minutes: 180 }, weekly).ok).toBe(true);
-    expect(validateRaid({ start: 'w3/1200', minutes: 180 }, weekly).ok).toBe(false);
-    expect(validateRaid({ start: 'w4/1200', minutes: 7 }, weekly).ok).toBe(false);
+    expect(Result.isSuccess(validateRaid({ start: 'w4/1200', minutes: 180 }, weekly))).toBe(true);
+    expect(Result.isSuccess(validateRaid({ start: 'w3/1200', minutes: 180 }, weekly))).toBe(false);
+    expect(Result.isSuccess(validateRaid({ start: 'w4/1200', minutes: 7 }, weekly))).toBe(false);
   });
 
   it('lists the coming nights, with called-off ones marked', () => {
@@ -305,8 +306,8 @@ describe('a locked-in raid', () => {
 describe('teams', () => {
   it('keeps only people in the poll, once each', () => {
     const r = validateTeam({ name: '  Thursday   10 ', members: ['a', 'zz', 'a', 'b'], size: 10, makeup: { tank: 2, healer: 3 } }, new Set(['a', 'b']));
-    expect(r.ok && r.value).toEqual({ name: 'Thursday 10', members: ['a', 'b'], size: 10, makeup: { tank: 2, healer: 3 }, closed: false });
-    expect(validateTeam({ name: ' ', members: [] }, new Set()).ok).toBe(false);
+    expect(Result.isSuccess(r) && r.success).toEqual({ name: 'Thursday 10', members: ['a', 'b'], size: 10, makeup: { tank: 2, healer: 3 }, closed: false });
+    expect(Result.isSuccess(validateTeam({ name: ' ', members: [] }, new Set()))).toBe(false);
   });
 
   it('keeps open spots only for roles and classes the poll has, and only a save that adds them is held to the cap', () => {
@@ -326,21 +327,21 @@ describe('teams', () => {
       ['adding the last one that fits', [...held, spot({})], true],
       ['adding two over the cap', [...held, spot({}), spot({ id: 'n2' })], false],
     ];
-    for (const [what, spots, ok] of rows) expect([what, save(spots).ok]).toEqual([what, ok]);
+    for (const [what, spots, ok] of rows) expect([what, Result.isSuccess(save(spots))]).toEqual([what, ok]);
     // A rename keeps spots it didn't add, even when people have since filled the team.
     const full = { ...saved, members: ['a', 'b', 'c', 'd'] };
-    expect(save(held, ['a', 'b', 'c', 'd'], 4, [full]).ok).toBe(true);
+    expect(Result.isSuccess(save(held, ['a', 'b', 'c', 'd'], 4, [full]))).toBe(true);
     // A parent's cap counts its sub-groups' spots; a team of any size isn't squeezed by its people.
     const parent: Team = { id: 'p1', name: 'P', members: [], size: 20, makeup: {}, closed: false, raid: null };
     const child: Team = { id: 'c1', name: 'C', parent: 'p1', members: Array.from({ length: 10 }, (_, i) => `m${i}`), size: 10, makeup: {}, closed: false, raid: null, spots: held };
     const ten = Array.from({ length: 10 }, (_, i) => spot({ id: `x${i}` }));
     const asParent = (spots: unknown, size = 20) => validateTeam({ name: 'P', members: [], size, makeup: {}, spots }, people, [parent, child], 'p1', poll);
-    expect(asParent(ten).ok).toBe(false);
-    expect(asParent(ten.slice(0, 9)).ok).toBe(true);
+    expect(Result.isSuccess(asParent(ten))).toBe(false);
+    expect(Result.isSuccess(asParent(ten.slice(0, 9)))).toBe(true);
     const crowd = new Set(Array.from({ length: 12 }, (_, i) => `m${i}`));
-    expect(validateTeam({ name: 'Any', members: [...crowd], size: 0, makeup: {}, spots: [spot({})] }, crowd, [], undefined, poll).ok).toBe(true);
+    expect(Result.isSuccess(validateTeam({ name: 'Any', members: [...crowd], size: 0, makeup: {}, spots: [spot({})] }, crowd, [], undefined, poll))).toBe(true);
     // And a team that never had spots is unchanged.
-    expect(save(undefined).ok && (save(undefined) as { value: object }).value).not.toHaveProperty('spots');
+    expect(Result.getOrThrow(save(undefined))).not.toHaveProperty('spots');
   });
 
   it('finds people on two teams whose raids overlap', () => {
@@ -394,45 +395,45 @@ describe('format', () => {
 describe('validation', () => {
   it('accepts a weekly poll and orders its days Monday first', () => {
     const r = validateSettings({ ...weekly, days: ['w0', 'w4', 'w2'] }, NOW);
-    expect(r.ok && r.value.days).toEqual(['w2', 'w4', 'w0']);
+    expect(Result.isSuccess(r) && r.success.days).toEqual(['w2', 'w4', 'w0']);
   });
 
   it('checks a raid size and its tanks and healers', () => {
     const r = validateSettings({ ...weekly, size: 10, makeup: { tank: 2, healer: 3 } }, NOW);
-    expect(r.ok && r.value.makeup).toEqual({ tank: 2, healer: 3 });
-    expect(validateSettings({ ...weekly, size: 10, makeup: { tank: 6, healer: 6 } }, NOW).ok).toBe(false);
-    expect(validateSettings({ ...weekly, size: 41, makeup: {} }, NOW).ok).toBe(false);
+    expect(Result.isSuccess(r) && r.success.makeup).toEqual({ tank: 2, healer: 3 });
+    expect(Result.isSuccess(validateSettings({ ...weekly, size: 10, makeup: { tank: 6, healer: 6 } }, NOW))).toBe(false);
+    expect(Result.isSuccess(validateSettings({ ...weekly, size: 41, makeup: {} }, NOW))).toBe(false);
     const any = validateSettings({ ...weekly, size: 0, makeup: { tank: 2 } }, NOW);
-    expect(any.ok && any.value.makeup).toEqual({});
+    expect(Result.isSuccess(any) && any.success.makeup).toEqual({});
   });
 
   it('keeps a server time zone, and treats a missing one as none', () => {
     const r = validateSettings({ ...weekly, realm: 'America/Chicago' }, NOW);
-    expect(r.ok && r.value.realm).toBe('America/Chicago');
+    expect(Result.isSuccess(r) && r.success.realm).toBe('America/Chicago');
     const { realm: _, ...old } = weekly;
     const none = validateSettings(old, NOW);
-    expect(none.ok && none.value.realm).toBe('');
+    expect(Result.isSuccess(none) && none.success.realm).toBe('');
   });
 
   it('sorts and dedupes dates', () => {
     const r = validateSettings({ ...weekly, mode: 'dates', days: ['2026-12-03', '2026-12-01', '2026-12-03'] }, NOW);
-    expect(r.ok && r.value.days).toEqual(['2026-12-01', '2026-12-03']);
+    expect(Result.isSuccess(r) && r.success.days).toEqual(['2026-12-01', '2026-12-03']);
   });
 
   it('refuses what it cannot schedule', () => {
-    expect(validateSettings({ ...weekly, tz: 'Mars/Olympus' }, NOW).ok).toBe(false);
-    expect(validateSettings({ ...weekly, realm: 'Mars/Olympus' }, NOW).ok).toBe(false);
-    expect(validateSettings({ ...weekly, start: 1205 }, NOW).ok).toBe(false);
-    expect(validateSettings({ ...weekly, title: '  ' }, NOW).ok).toBe(false);
+    expect(Result.isSuccess(validateSettings({ ...weekly, tz: 'Mars/Olympus' }, NOW))).toBe(false);
+    expect(Result.isSuccess(validateSettings({ ...weekly, realm: 'Mars/Olympus' }, NOW))).toBe(false);
+    expect(Result.isSuccess(validateSettings({ ...weekly, start: 1205 }, NOW))).toBe(false);
+    expect(Result.isSuccess(validateSettings({ ...weekly, title: '  ' }, NOW))).toBe(false);
     const many = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
-    expect(validateSettings({ ...weekly, mode: 'dates', days: many, slot: 15, start: 0, end: 0 }, NOW).ok).toBe(false);
-    expect(validateSettings({ ...weekly, mode: 'dates', days: ['2031-01-01'] }, NOW).ok).toBe(false);
+    expect(Result.isSuccess(validateSettings({ ...weekly, mode: 'dates', days: many, slot: 15, start: 0, end: 0 }, NOW))).toBe(false);
+    expect(Result.isSuccess(validateSettings({ ...weekly, mode: 'dates', days: ['2031-01-01'] }, NOW))).toBe(false);
   });
 
   it('keeps only marks for the poll’s slots', () => {
     const keys = new Set(slotKeys(weekly));
     const r = cleanMarks({ 'w2/1200': 2, 'w2/1230': 1, 'w3/1200': 2, 'w2/1260': 5 }, keys);
-    expect(r.ok && r.value).toEqual({ 'w2/1200': 2, 'w2/1230': 1 });
+    expect(Result.isSuccess(r) && r.success).toEqual({ 'w2/1200': 2, 'w2/1230': 1 });
   });
 });
 
@@ -485,10 +486,10 @@ describe('sign-ups', () => {
   });
 
   it('checks what a sign-up says', () => {
-    expect(validateSignup({ status: 'late', late: 30 })).toEqual({ ok: true, value: { status: 'late', late: 30 } });
-    expect(validateSignup({ status: 'late' }).ok).toBe(false);
-    expect(validateSignup({ status: 'maybe' }).ok).toBe(false);
-    expect(validateSignup({ status: null })).toEqual({ ok: true, value: null });
+    expect(validateSignup({ status: 'late', late: 30 })).toEqual(Result.succeed({ status: 'late', late: 30 }));
+    expect(Result.isSuccess(validateSignup({ status: 'late' }))).toBe(false);
+    expect(Result.isSuccess(validateSignup({ status: 'maybe' }))).toBe(false);
+    expect(validateSignup({ status: null })).toEqual(Result.succeed(null));
   });
 });
 
@@ -512,24 +513,21 @@ describe('dated absences', () => {
   });
 
   it('checks dates, order, length and how many', () => {
-    expect(validateAbsences([span('2026-12-22', '2027-01-02', '  family \n trip ')], today)).toEqual({
-      ok: true,
-      value: [span('2026-12-22', '2027-01-02', 'family trip')],
-    });
-    expect(validateAbsences([span('2026-12-22', '2026-12-21')], today).ok).toBe(false);
-    expect(validateAbsences([span('2026-02-30', '2026-03-01')], today).ok).toBe(false);
+    expect(validateAbsences([span('2026-12-22', '2027-01-02', '  family \n trip ')], today)).toEqual(Result.succeed([span('2026-12-22', '2027-01-02', 'family trip')]));
+    expect(Result.isSuccess(validateAbsences([span('2026-12-22', '2026-12-21')], today))).toBe(false);
+    expect(Result.isSuccess(validateAbsences([span('2026-02-30', '2026-03-01')], today))).toBe(false);
     // 60 nights is fine, 61 isn't.
-    expect(validateAbsences([span('2026-12-01', '2027-01-29')], today).ok).toBe(true);
-    expect(validateAbsences([span('2026-12-01', '2027-01-30')], today).ok).toBe(false);
-    expect(validateAbsences([span('2028-01-01', '2028-01-02')], today).ok).toBe(false);
+    expect(Result.isSuccess(validateAbsences([span('2026-12-01', '2027-01-29')], today))).toBe(true);
+    expect(Result.isSuccess(validateAbsences([span('2026-12-01', '2027-01-30')], today))).toBe(false);
+    expect(Result.isSuccess(validateAbsences([span('2028-01-01', '2028-01-02')], today))).toBe(false);
     const thirteen = Array.from({ length: 13 }, (_, i) => span(`2027-01-${10 + i}`, `2027-01-${10 + i}`));
-    expect(validateAbsences(thirteen, today).ok).toBe(false);
-    expect(validateAbsences(thirteen.slice(0, 12), today).ok).toBe(true);
+    expect(Result.isSuccess(validateAbsences(thirteen, today))).toBe(false);
+    expect(Result.isSuccess(validateAbsences(thirteen.slice(0, 12), today))).toBe(true);
   });
 
   it('drops absences already over, and sorts the rest', () => {
     const checked = validateAbsences([span('2027-01-05', '2027-01-06'), span('2026-11-01', '2026-11-30'), span('2026-11-30', '2026-12-01')], today);
-    expect(checked.ok && checked.value.map((a) => a.from)).toEqual(['2026-11-30', '2027-01-05']);
+    expect(Result.isSuccess(checked) && checked.success.map((a) => a.from)).toEqual(['2026-11-30', '2027-01-05']);
     expect(currentAbsences([span('2026-11-01', '2026-11-30'), span('2026-12-01', '2026-12-01')], today)).toEqual([span('2026-12-01', '2026-12-01')]);
   });
 });
@@ -558,27 +556,27 @@ describe('groups', () => {
 
   it('moves someone into a group, out of one, and won’t overfill one', () => {
     const groups = [['a', 'b', 'c', 'd', 'e'], ['f']];
-    expect(moveInGroups(groups, 'f', { group: 0 })).toMatchObject({ ok: false });
-    expect(moveInGroups(groups, 'a', { group: 1 })).toEqual({ ok: true, value: [['b', 'c', 'd', 'e'], ['f', 'a']] });
-    expect(moveInGroups(groups, 'x', { group: 1 })).toEqual({ ok: true, value: [['a', 'b', 'c', 'd', 'e'], ['f', 'x']] });
-    expect(moveInGroups(groups, 'f', { group: null })).toEqual({ ok: true, value: [['a', 'b', 'c', 'd', 'e'], []] });
+    expect(moveInGroups(groups, 'f', { group: 0 })).toMatchObject({ _tag: 'Failure' });
+    expect(moveInGroups(groups, 'a', { group: 1 })).toEqual(Result.succeed([['b', 'c', 'd', 'e'], ['f', 'a']]));
+    expect(moveInGroups(groups, 'x', { group: 1 })).toEqual(Result.succeed([['a', 'b', 'c', 'd', 'e'], ['f', 'x']]));
+    expect(moveInGroups(groups, 'f', { group: null })).toEqual(Result.succeed([['a', 'b', 'c', 'd', 'e'], []]));
     expect(groups).toEqual([['a', 'b', 'c', 'd', 'e'], ['f']]);
   });
 
   it('swaps two people, either of whom may be unplaced', () => {
     const groups = [['a', 'b'], ['c']];
-    expect(moveInGroups(groups, 'a', { swap: 'c' })).toEqual({ ok: true, value: [['c', 'b'], ['a']] });
-    expect(moveInGroups(groups, 'x', { swap: 'b' })).toEqual({ ok: true, value: [['a', 'x'], ['c']] });
-    expect(moveInGroups(groups, 'c', { swap: 'x' })).toEqual({ ok: true, value: [['a', 'b'], ['x']] });
+    expect(moveInGroups(groups, 'a', { swap: 'c' })).toEqual(Result.succeed([['c', 'b'], ['a']]));
+    expect(moveInGroups(groups, 'x', { swap: 'b' })).toEqual(Result.succeed([['a', 'x'], ['c']]));
+    expect(moveInGroups(groups, 'c', { swap: 'x' })).toEqual(Result.succeed([['a', 'b'], ['x']]));
   });
 
   it('checks a move against the night’s groups', () => {
-    expect(validateGroupMove({ group: 7 }, 8)).toEqual({ ok: true, value: { group: 7 } });
-    expect(validateGroupMove({ group: 8 }, 8).ok).toBe(false);
-    expect(validateGroupMove({ group: 1.5 }, 8).ok).toBe(false);
-    expect(validateGroupMove({ group: null }, 8)).toEqual({ ok: true, value: { group: null } });
-    expect(validateGroupMove({ swap: 'abc' }, 8)).toEqual({ ok: true, value: { swap: 'abc' } });
-    expect(validateGroupMove('x', 8).ok).toBe(false);
+    expect(validateGroupMove({ group: 7 }, 8)).toEqual(Result.succeed({ group: 7 }));
+    expect(Result.isSuccess(validateGroupMove({ group: 8 }, 8))).toBe(false);
+    expect(Result.isSuccess(validateGroupMove({ group: 1.5 }, 8))).toBe(false);
+    expect(validateGroupMove({ group: null }, 8)).toEqual(Result.succeed({ group: null }));
+    expect(validateGroupMove({ swap: 'abc' }, 8)).toEqual(Result.succeed({ swap: 'abc' }));
+    expect(Result.isSuccess(validateGroupMove('x', 8))).toBe(false);
   });
 
   it('hints at the group-only things a group has', () => {
@@ -591,14 +589,14 @@ describe('discord cards and bot settings', () => {
   it('validates per-raid channel overrides and falls back to the default channel', () => {
     const owners = new Set(['raid', 'team1']);
     const r = validateBotSettings({ channels: { team1: '900000000000000099' } }, owners, DEFAULT_SETTINGS);
-    expect(r.ok && r.value.channels).toEqual({ team1: '900000000000000099' });
-    if (r.ok) {
-      expect(channelOf({ channel: '900000000000000002', settings: r.value }, 'team1')).toBe('900000000000000099');
-      expect(channelOf({ channel: '900000000000000002', settings: r.value }, 'raid')).toBe('900000000000000002');
+    expect(Result.isSuccess(r) && r.success.channels).toEqual({ team1: '900000000000000099' });
+    if (Result.isSuccess(r)) {
+      expect(channelOf({ channel: '900000000000000002', settings: r.success }, 'team1')).toBe('900000000000000099');
+      expect(channelOf({ channel: '900000000000000002', settings: r.success }, 'raid')).toBe('900000000000000002');
     }
-    expect(validateBotSettings({ channels: { team1: 'bad' } }, owners, DEFAULT_SETTINGS).ok).toBe(false);
+    expect(Result.isSuccess(validateBotSettings({ channels: { team1: 'bad' } }, owners, DEFAULT_SETTINGS))).toBe(false);
     const cleared = validateBotSettings({ channels: { team1: 'default' } }, owners, { ...DEFAULT_SETTINGS, channels: { team1: '900000000000000099' } });
-    expect(cleared.ok && cleared.value.channels).toEqual({});
+    expect(Result.isSuccess(cleared) && cleared.success.channels).toEqual({});
   });
 
   describe('the per-channel boards setting', () => {
@@ -610,47 +608,47 @@ describe('discord cards and bot settings', () => {
 
     it('leaves settings stored before the field existed exactly as they were, and adds nothing', () => {
       const old = { lead: 3, remind: 30, nudge: 12, pings: { team1: '900000000000000007' }, channels: { team1: TEAM } };
-      expect(check({}, old)).toEqual({ ok: true, value: old });
-      expect(check({ lead: 5 }, old)).toEqual({ ok: true, value: { ...old, lead: 5 } });
+      expect(check({}, old)).toEqual(Result.succeed(old));
+      expect(check({ lead: 5 }, old)).toEqual(Result.succeed({ ...old, lead: 5 }));
       expect(JSON.stringify(check({ lead: 5 }, old))).not.toContain('boards');
-      expect(check({ boards: [] }, old)).toEqual({ ok: true, value: old });
+      expect(check({ boards: [] }, old)).toEqual(Result.succeed(old));
     });
 
     it('takes the main channel and team channels, once each', () => {
-      expect(check({ boards: [MAIN, TEAM, MAIN] })).toMatchObject({ ok: true, value: { boards: [MAIN, TEAM] } });
+      expect(check({ boards: [MAIN, TEAM, MAIN] })).toMatchObject({ _tag: 'Success', success: { boards: [MAIN, TEAM] } });
       // A team channel can be named in the same change that sets it.
       const r = check({ channels: { team2: '900000000000000055' }, boards: ['900000000000000055'] });
-      expect(r).toMatchObject({ ok: true, value: { boards: ['900000000000000055'] } });
+      expect(r).toMatchObject({ _tag: 'Success', success: { boards: ['900000000000000055'] } });
     });
 
     it('refuses what is not a channel the settings know, or not a list', () => {
       for (const bad of [['abc'], [123], [null], ['900000000000000777'], MAIN, { 0: MAIN }, [`${MAIN}\n`], ['9'.repeat(26)]]) {
-        expect(check({ boards: bad }).ok, JSON.stringify(bad)).toBe(false);
+        expect(Result.isSuccess(check({ boards: bad })), JSON.stringify(bad)).toBe(false);
       }
       // Without the connected channel to compare with, only an override can be a board.
-      expect(validateBotSettings({ boards: [MAIN] }, owners, stored).ok).toBe(false);
-      expect(validateBotSettings({ boards: [TEAM] }, owners, stored)).toMatchObject({ ok: true, value: { boards: [TEAM] } });
+      expect(Result.isSuccess(validateBotSettings({ boards: [MAIN] }, owners, stored))).toBe(false);
+      expect(validateBotSettings({ boards: [TEAM] }, owners, stored)).toMatchObject({ _tag: 'Success', success: { boards: [TEAM] } });
     });
 
     it('caps how many a request may carry', () => {
       // Known channels, so only the cap can be what refuses them.
-      expect(check({ boards: Array(MAX_BOARDS + 1).fill(MAIN) })).toMatchObject({ ok: false, error: expect.stringMatching(/up to 25/) });
-      expect(check({ boards: Array(MAX_BOARDS).fill(MAIN) }).ok).toBe(true);
+      expect(check({ boards: Array(MAX_BOARDS + 1).fill(MAIN) })).toMatchObject({ _tag: 'Failure', failure: expect.stringMatching(/up to 25/) });
+      expect(Result.isSuccess(check({ boards: Array(MAX_BOARDS).fill(MAIN) }))).toBe(true);
     });
 
     it('keeps a stored list when the page saves another setting, and clears it only when told to', () => {
       const withBoards = { ...stored, boards: [MAIN, TEAM] };
       // What the page sends today: a few fields, never boards.
-      expect(check({ lead: 2 }, withBoards)).toMatchObject({ ok: true, value: { lead: 2, boards: [MAIN, TEAM] } });
-      expect(check({ pings: { raid: 'none' } }, withBoards)).toMatchObject({ ok: true, value: { boards: [MAIN, TEAM] } });
-      expect(check({ boards: [MAIN] }, withBoards)).toMatchObject({ ok: true, value: { boards: [MAIN] } });
+      expect(check({ lead: 2 }, withBoards)).toMatchObject({ _tag: 'Success', success: { lead: 2, boards: [MAIN, TEAM] } });
+      expect(check({ pings: { raid: 'none' } }, withBoards)).toMatchObject({ _tag: 'Success', success: { boards: [MAIN, TEAM] } });
+      expect(check({ boards: [MAIN] }, withBoards)).toMatchObject({ _tag: 'Success', success: { boards: [MAIN] } });
       const cleared = check({ boards: [] }, withBoards);
-      expect(cleared.ok && 'boards' in cleared.value).toBe(false);
+      expect(Result.isSuccess(cleared) && 'boards' in cleared.success).toBe(false);
     });
 
     it('drops a board when its team channel is removed, and when the poll moves to another channel', () => {
       const withBoards = { ...stored, boards: [MAIN, TEAM] };
-      expect(check({ channels: { team1: 'default' } }, withBoards)).toMatchObject({ ok: true, value: { channels: {}, boards: [MAIN] } });
+      expect(check({ channels: { team1: 'default' } }, withBoards)).toMatchObject({ _tag: 'Success', success: { channels: {}, boards: [MAIN] } });
       expect(withKnownBoards(withBoards, MAIN)).toEqual(withBoards);
       expect(withKnownBoards(withBoards, '900000000000000003')).toEqual({ ...stored, boards: [TEAM] });
       expect(withKnownBoards({ ...stored, boards: [MAIN] }, '900000000000000003')).toEqual(stored);
@@ -718,9 +716,9 @@ describe('discord cards and bot settings', () => {
     expect(parseCustomId(modal.custom_id)?.press).toBe('note');
 
     const v1 = validateSignup({ status: 'in', note: '  hard stop at 11pm  ' });
-    expect(v1.ok && v1.value?.note).toBe('hard stop at 11pm');
-    if (v1.ok && v1.value) {
-      const s1 = nextSignup(undefined, v1.value, 100);
+    expect(Result.isSuccess(v1) && v1.success?.note).toBe('hard stop at 11pm');
+    if (Result.isSuccess(v1) && v1.success) {
+      const s1 = nextSignup(undefined, v1.success, 100);
       expect(s1.note).toBe('hard stop at 11pm');
       const s2 = nextSignup(s1, { status: 'tentative' }, 200);
       expect(s2.note).toBe('hard stop at 11pm');
@@ -825,14 +823,14 @@ describe('recurring and multi-team events', () => {
       teamIds,
       NOW,
     );
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(res.value.repeat).toBe('weekly');
-    expect(res.value.team).toBe('t1');
-    expect(res.value.teams).toEqual(['t1', 't2']);
-    expect(res.value.skips).toEqual(['2026-12-27']);
+    expect(Result.isSuccess(res)).toBe(true);
+    if (Result.isFailure(res)) return;
+    expect(res.success.repeat).toBe('weekly');
+    expect(res.success.team).toBe('t1');
+    expect(res.success.teams).toEqual(['t1', 't2']);
+    expect(res.success.skips).toEqual(['2026-12-27']);
 
-    const ev = { id: 'ev1111', ...res.value, version: 1 };
+    const ev = { id: 'ev1111', ...res.success, version: 1 };
     expect(currentEvents([ev], ev.at + 30 * 86_400_000)).toHaveLength(1);
     const raid = eventRaid(ev, NY);
     expect(raid.start).toBe('w0/1200');
@@ -873,21 +871,21 @@ describe('recurring and multi-team events', () => {
   it('parses optional timezone suffixes in parseWhen', () => {
     const et = parseWhen('2026-12-11', '9pm ET', 'America/Chicago', NOW);
     const ct = parseWhen('2026-12-11', '8pm', 'America/Chicago', NOW);
-    expect(et.ok && ct.ok).toBe(true);
-    if (et.ok && ct.ok) expect(et.value).toBe(ct.value);
+    expect(Result.isSuccess(et) && Result.isSuccess(ct)).toBe(true);
+    if (Result.isSuccess(et) && Result.isSuccess(ct)) expect(et.success).toBe(ct.success);
   });
 
   it('reads a day for parseWhen and for absences', () => {
     const dec14 = zonedInstant({ y: 2026, m: 12, d: 14 }, 9 * 60, NY);
     // A month and day just gone is next year's for an event, and this year's for an absence that began yesterday.
-    expect(parseDay('dec 13', NY, dec14)).toEqual({ ok: true, value: { date: { y: 2027, m: 12, d: 13 }, weekday: false } });
-    expect(parseDay('dec 13', NY, dec14, 1)).toEqual({ ok: true, value: { date: { y: 2026, m: 12, d: 13 }, weekday: false } });
+    expect(parseDay('dec 13', NY, dec14)).toEqual(Result.succeed({ date: { y: 2027, m: 12, d: 13 }, weekday: false }));
+    expect(parseDay('dec 13', NY, dec14, 1)).toEqual(Result.succeed({ date: { y: 2026, m: 12, d: 13 }, weekday: false }));
     // A weekday said on that weekday is today.
     const fri = zonedInstant({ y: 2026, m: 12, d: 18 }, 12 * 60, NY);
-    expect(parseDay('fri', NY, fri)).toEqual({ ok: true, value: { date: { y: 2026, m: 12, d: 18 }, weekday: true } });
+    expect(parseDay('fri', NY, fri)).toEqual(Result.succeed({ date: { y: 2026, m: 12, d: 18 }, weekday: true }));
     // "sat 2pm" said on Saturday afternoon is next Saturday.
     const sat = parseWhen('sat', '2pm', NY, zonedInstant({ y: 2026, m: 12, d: 19 }, 15 * 60, NY));
-    expect(sat).toEqual({ ok: true, value: zonedInstant({ y: 2026, m: 12, d: 26 }, 14 * 60, NY) });
+    expect(sat).toEqual(Result.succeed(zonedInstant({ y: 2026, m: 12, d: 26 }, 14 * 60, NY)));
   });
 
   it('evaluates live attendance and role counts for any proposed event window', () => {
@@ -934,9 +932,9 @@ describe('recurring and multi-team events', () => {
 
     // Cycle & self-parent rejection
     const ids = new Set(['a', 'b', 'c', 'e', 'z']);
-    expect(validateTeam({ name: 'Hyjal 20', parent: 'hyjal1', members: [], size: 20, makeup: {} }, ids, all, 'hyjal1').ok).toBe(false);
-    expect(validateTeam({ name: 'Hyjal 20', parent: 'murky1', members: [], size: 20, makeup: {} }, ids, all, 'hyjal1').ok).toBe(false);
-    expect(validateTeam({ name: 'Hyjal 20', parent: 'squad4', members: ['e'], size: 20, makeup: {} }, ids, all, 'hyjal1').ok).toBe(true);
+    expect(Result.isSuccess(validateTeam({ name: 'Hyjal 20', parent: 'hyjal1', members: [], size: 20, makeup: {} }, ids, all, 'hyjal1'))).toBe(false);
+    expect(Result.isSuccess(validateTeam({ name: 'Hyjal 20', parent: 'murky1', members: [], size: 20, makeup: {} }, ids, all, 'hyjal1'))).toBe(false);
+    expect(Result.isSuccess(validateTeam({ name: 'Hyjal 20', parent: 'squad4', members: ['e'], size: 20, makeup: {} }, ids, all, 'hyjal1'))).toBe(true);
 
     // Event linked to parent 20-man team automatically seats all sub-group + direct members
     const ev = {

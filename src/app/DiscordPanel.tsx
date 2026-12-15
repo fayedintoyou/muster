@@ -1,3 +1,5 @@
+import { after, start } from './runtime';
+import * as Effect from 'effect/Effect';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PollState } from '../core/types';
 import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, channelOf, pingOf } from '../core/bot';
@@ -14,7 +16,7 @@ import { moveChoice } from './moveChoice';
 // reminders, nudges for people who haven't answered, who each raid's posts ping, and, for each channel the bot
 // posts in, whether it gets a card for each raid night or one schedule message.
 
-type Info = Awaited<ReturnType<typeof api.bot>>;
+type Info = Effect.Success<ReturnType<typeof api.bot>>;
 
 const remindLabel = (m: number) => (m === 0 ? 'no reminder' : m < 60 ? `${m} minutes before` : m === 60 ? 'an hour before' : `${m / 60} hours before`);
 const nudgeLabel = (h: number) => (h === 0 ? 'no nudge' : h < 24 ? `${h} hours before` : h === 24 ? 'a day before' : `${h / 24} days before`);
@@ -28,17 +30,12 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
   const [busy, setBusy] = useState(false);
   const [copied, copy] = useCopied();
 
-  const load = useCallback(async () => {
-    try {
-      setInfo(await api.bot(poll.id, admin));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, [poll.id, admin]);
+  const load = useCallback(() => Effect.match(api.bot(poll.id, admin), {
+    onSuccess: setInfo,
+    onFailure: err => setError(err.message),
+  }), [poll.id, admin]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useEffect(() => start(load()), [load]);
 
   useEffect(() => {
     if (copied === 'command') setStatus('Discord connect command copied.');
@@ -48,8 +45,7 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
   const linked = Boolean(info?.link);
   useEffect(() => {
     if (!code || linked) return;
-    const timer = window.setInterval(() => void load(), 4000);
-    return () => window.clearInterval(timer);
+    return start(Effect.forever(Effect.andThen(Effect.sleep(4000), load())));
   }, [code, linked, load]);
 
   const run = async (work: () => Promise<void>): Promise<boolean> => {
@@ -94,23 +90,23 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
           busy={busy}
           onChange={(settings) =>
             void run(async () => {
-              const { link: next } = await api.botSettings(poll.id, admin, settings);
+              const { link: next } = await Effect.runPromise(api.botSettings(poll.id, admin, settings));
               setInfo({ ...info, link: next });
               setStatus('Saved Discord setting.');
             })
           }
           onPostNow={() =>
             run(async () => {
-              await api.botPostNow(poll.id, admin);
+              await Effect.runPromise(api.botPostNow(poll.id, admin));
               setStatus('Posted next raid nights to Discord.');
             })
           }
           onDisconnect={() =>
             void run(async () => {
-              await api.botDisconnect(poll.id, admin);
+              await Effect.runPromise(api.botDisconnect(poll.id, admin));
               setCode('');
               setStatus('Disconnected from Discord.');
-              await load();
+              await Effect.runPromise(load());
             })
           }
         />
@@ -153,7 +149,7 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
-                      setCode((await api.botCode(poll.id, admin)).code);
+                      setCode((await Effect.runPromise(api.botCode(poll.id, admin))).code);
                       setStatus('Connection code ready. Run the command in your Discord channel.');
                     })
                   }
@@ -196,7 +192,7 @@ function Connected({
 }) {
   const [leaving, setLeaving] = useState(false);
   const [posted, setPosted] = useState(false);
-  const postedTimer = useRef<number | undefined>(undefined);
+  const postedTimer = useRef<(() => void) | undefined>(undefined);
   const disconnectButtonRef = useRef<HTMLButtonElement | null>(null);
   const s = link.settings;
   const raids = [
@@ -212,7 +208,7 @@ function Connected({
   const linkedCount = state.people.filter((p) => p.discord).length;
   const unlinked = state.people.filter((p) => notLinked(p, true));
 
-  useEffect(() => () => window.clearTimeout(postedTimer.current), []);
+  useEffect(() => () => postedTimer.current?.(), []);
 
   return (
     <>
@@ -369,8 +365,8 @@ function Connected({
               void onPostNow().then((ok) => {
                 if (!ok) return;
                 setPosted(true);
-                window.clearTimeout(postedTimer.current);
-                postedTimer.current = window.setTimeout(() => setPosted(false), 2500);
+                postedTimer.current?.();
+                postedTimer.current = after(2500, () => setPosted(false));
               });
             }}
           >

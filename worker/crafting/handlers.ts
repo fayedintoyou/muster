@@ -1,3 +1,6 @@
+import { rpc } from '../rpc';
+import * as Effect from 'effect/Effect';
+import * as Result from 'effect/Result';
 import type { ProfessionId, Recipe } from '../../src/core/crafting/types';
 import { isProfessionId, professionName } from '../../src/core/crafting/professions';
 import { isNotable, matchRecipeLines, recipe as recipeById, recipeLabel, searchRecipes } from '../../src/core/crafting/recipes';
@@ -55,7 +58,7 @@ function guild(env: Env, i: Interaction) {
   return env.CRAFTING.getByName(i.guild_id!);
 }
 
-export async function autocomplete(env: Env, i: Interaction) {
+export const autocomplete = Effect.fnUntraced(function* (env: Env, i: Interaction) {
   const { sub, options } = commandOptions(i);
   const focused = options.find((o) => o.focused);
   const typed = String(focused?.value ?? '');
@@ -63,7 +66,7 @@ export async function autocomplete(env: Env, i: Interaction) {
   if (!focused || !i.guild_id || !actor) return choices([]);
 
   if (focused.name === 'character') {
-    const roster = await guild(env, i).roster();
+    const roster = yield* rpc(() => guild(env, i).roster());
     const typedKey = nameKey(typed.trim());
     return choices(
       roster.characters
@@ -96,9 +99,9 @@ export async function autocomplete(env: Env, i: Interaction) {
 
     // Adding or removing: only what makes sense for the character named so far, or the one it'll default to.
     const g = guild(env, i);
-    const name = checkCharacterName(get(options, 'character') ?? (await g.lastUsed(actor.id)));
-    const roster = await g.roster();
-    const c = name.ok ? roster.characters.find((x) => nameKey(x.name) === nameKey(name.value)) : undefined;
+    const name = checkCharacterName(get(options, 'character') ?? (yield* rpc(() => g.lastUsed(actor.id))));
+    const roster = yield* rpc(() => g.roster());
+    const c = Result.isSuccess(name) ? roster.characters.find((x) => nameKey(x.name) === nameKey(name.success)) : undefined;
     if (sub === 'remove') {
       return choices(searchRecipes(typed, (r) => Boolean(c?.recipes.includes(r.id))).map(toChoice));
     }
@@ -134,11 +137,12 @@ export async function autocomplete(env: Env, i: Interaction) {
     return choices([...shown, ...[...short, ...missing].map(blockedChoice)]);
   }
   return choices([]);
-}
+});
 
-export async function command(env: Env, i: Interaction, origin: string) {
+export const command = Effect.fnUntraced(function* (env: Env, i: Interaction, origin: string) {
   const actor = actorOf(i);
-  if (!i.guild_id || !actor) return message('Use muster in your guild’s Discord server, not in a direct message.');
+  const { guild_id: guildId, channel_id: channelId } = i;
+  if (!guildId || !actor) return message('Use muster in your guild’s Discord server, not in a direct message.');
   const name = i.data?.name;
   const { sub, options } = commandOptions(i);
   const g = guild(env, i);
@@ -146,7 +150,7 @@ export async function command(env: Env, i: Interaction, origin: string) {
   if (name === 'whocan') {
     const r = pickRecipe(get(options, 'recipe'));
     if (!r) return message('I couldn’t find that recipe. Pick one from the list as you type.');
-    return message(whoCanText(r, whoCan(r, (await g.roster()).characters)), { ephemeral: false });
+    return message(whoCanText(r, whoCan(r, (yield* rpc(() => g.roster())).characters)), { ephemeral: false });
   }
 
   if (name === 'want') {
@@ -154,8 +158,8 @@ export async function command(env: Env, i: Interaction, origin: string) {
     if (!r) return message('I couldn’t find that recipe. Pick one from the list as you type.');
     const note = String(get(options, 'note') ?? '').trim();
     const quantity = Number(get(options, 'quantity') ?? 1) || 1;
-    const { text, mention } = wantText(r, whoCan(r, (await g.roster()).characters), actor.id, note, quantity);
-    const { content, components } = requestMessage(await g.openRequest(actor, r.id, text, quantity));
+    const { text, mention } = wantText(r, whoCan(r, (yield* rpc(() => g.roster())).characters), actor.id, note, quantity);
+    const { content, components } = requestMessage(yield* rpc(() => g.openRequest(actor, r.id, text, quantity)));
     const reply = message(content, { ephemeral: false, mention });
     return { ...reply, data: { ...reply.data, components } };
   }
@@ -163,15 +167,15 @@ export async function command(env: Env, i: Interaction, origin: string) {
   if (name === 'crafters') {
     const prof = get(options, 'profession');
     if (!isProfessionId(prof)) return message('Pick a profession from the list.');
-    return message(craftersText(prof, await g.roster()), { ephemeral: false });
+    return message(craftersText(prof, yield* rpc(() => g.roster())), { ephemeral: false });
   }
 
   if (name === 'bounty') {
-    if (sub === 'list') return message(bountiesText(await g.bounties()), { ephemeral: false });
+    if (sub === 'list') return message(bountiesText(yield* rpc(() => g.bounties())), { ephemeral: false });
     const r = pickRecipe(get(options, 'recipe'));
     if (!r) return message('I couldn’t find that recipe. Pick one from the list as you type.');
-    if (sub === 'add') return reply(await g.setBounty(actor, r.id, String(get(options, 'reward') ?? '').trim()));
-    if (sub === 'remove') return reply(await g.removeBounty(actor, r.id));
+    if (sub === 'add') return reply(yield* rpc(() => g.setBounty(actor, r.id, String(get(options, 'reward') ?? '').trim())));
+    if (sub === 'remove') return reply(yield* rpc(() => g.removeBounty(actor, r.id)));
   }
 
   if (name === 'raid') {
@@ -186,37 +190,37 @@ export async function command(env: Env, i: Interaction, origin: string) {
     if (!raiders && typeof link === 'string' && link.trim()) {
       const parsed = parseHubLink(link);
       if (!parsed) return message('That doesn’t look like a hub link. It’s the hub’s address, like https://muster.fayelore.com/e/abcd2345.');
-      const read = await readHub(env, parsed, raid);
+      const read = yield* Effect.promise(() => readHub(env, parsed, raid));
       if ('error' in read) return message(read.error);
       from = read;
-    } else if (!raiders && i.channel_id) {
-      const connected = await env.GUILDS.getByName(i.guild_id).pollFor(i.channel_id);
-      const read = connected ? await readHub(env, { id: connected }, raid) : undefined;
+    } else if (!raiders && channelId) {
+      const connected = yield* rpc(() => env.GUILDS.getByName(guildId).pollFor(channelId));
+      const read = connected ? yield* Effect.promise(() => readHub(env, { id: connected }, raid)) : undefined;
       if (read && !('error' in read)) from = read;
     }
     const heads = raiders || from?.people || raid.size;
     // A hub nobody has joined gives no count: the raid's size stands, and isn't said to be signed up.
     if (raiders || !from?.people) from = undefined;
-    const { content, components } = raidPrep(raid, (await g.roster()).characters, heads, from);
+    const { content, components } = raidPrep(raid, (yield* rpc(() => g.roster())).characters, heads, from);
     const posted = message(content, { ephemeral: false });
     return { ...posted, data: { ...posted.data, components } };
   }
 
-  if (name === 'alt') return message(altText(await g.roster()), { ephemeral: false });
+  if (name === 'alt') return message(altText(yield* rpc(() => g.roster())), { ephemeral: false });
 
-  if (name === 'cooldown' && sub === 'list') return message(cooldownsText(await g.cooldownList()), { ephemeral: false });
+  if (name === 'cooldown' && sub === 'list') return message(cooldownsText(yield* rpc(() => g.cooldownList())), { ephemeral: false });
 
   if (name === 'mine') {
     const reminders = get(options, 'reminders');
-    if (typeof reminders === 'boolean') return reply(await g.setReminders(actor, reminders));
-    const roster = await g.roster();
+    if (typeof reminders === 'boolean') return reply(yield* rpc(() => g.setReminders(actor, reminders)));
+    const roster = yield* rpc(() => g.roster());
     return message(mineText(roster.characters.filter((c) => c.owner === actor.id)));
   }
 
   if (name === 'board') {
-    if (get(options, 'stop') === true) return reply(await g.stopBoard(actor));
-    if (!i.channel_id) return message('Run /craft board in the channel the board should go in.');
-    return reply(await g.setBoard(actor, i.guild_id, i.channel_id, origin));
+    if (get(options, 'stop') === true) return reply(yield* rpc(() => g.stopBoard(actor)));
+    if (!channelId) return message('Run /craft board in the channel the board should go in.');
+    return reply(yield* rpc(() => g.setBoard(actor, guildId, channelId, origin)));
   }
 
   if (name === 'page') {
@@ -224,61 +228,61 @@ export async function command(env: Env, i: Interaction, origin: string) {
     let named = '';
     if (typeof title === 'string' && title.trim()) {
       const value = title.trim().slice(0, 60);
-      const result = await g.setTitle(actor, value);
+      const result = yield* rpc(() => g.setTitle(actor, value));
       if (!result.ok) return message(result.error);
       named = `The page is now called **${value}**.\n\n`;
     }
-    const key = await g.pageKey();
-    return message(`${named}The guild page: ${origin}/craft/${i.guild_id}/${key}\nNew to muster? \`/craft help\` explains how it works.`);
+    const key = yield* rpc(() => g.pageKey());
+    return message(`${named}The guild page: ${origin}/craft/${guildId}/${key}\nNew to muster? \`/craft help\` explains how it works.`);
   }
 
   if (name === 'help') {
     const topic = HELP_TOPICS.find((t) => t.key === get(options, 'topic'))?.key ?? 'start';
-    const page = `${origin}/craft/${i.guild_id}/${await g.pageKey()}`;
+    const page = `${origin}/craft/${guildId}/${yield* rpc(() => g.pageKey())}`;
     return message(helpText(topic, page), { ephemeral: get(options, 'share') !== true });
   }
 
-  const named = get(options, 'character') ?? (sub === 'forget' || sub === 'give' ? undefined : await g.lastUsed(actor.id));
+  const named = get(options, 'character') ?? (sub === 'forget' || sub === 'give' ? undefined : yield* rpc(() => g.lastUsed(actor.id)));
   if (named === undefined) return message('Which character? Add `character:` with its name this once (like `character:Thalia`), and I’ll use it after that.');
   const character = checkCharacterName(named);
-  if (!character.ok) return message(character.error);
+  if (Result.isFailure(character)) return message(character.failure);
 
   if (name === 'level') {
     const prof = get(options, 'profession');
     if (!isProfessionId(prof)) return message('Pick a profession from the list.');
-    const roster = await g.roster();
-    const c = roster.characters.find((x) => nameKey(x.name) === nameKey(character.value));
-    if (!c) return message(`Nobody’s logged a character called ${character.value} here yet.`);
-    return message(levelText(c, prof, await g.openRequests()));
+    const roster = yield* rpc(() => g.roster());
+    const c = roster.characters.find((x) => nameKey(x.name) === nameKey(character.success));
+    if (!c) return message(`Nobody’s logged a character called ${character.success} here yet.`);
+    return message(levelText(c, prof, yield* rpc(() => g.openRequests())));
   }
 
   if (name === 'cooldown' && sub === 'used') {
     const hours = get(options, 'hours_left');
-    return reply(await g.useCooldown(actor, character.value, String(get(options, 'cooldown') ?? ''), typeof hours === 'number' ? hours : undefined));
+    return reply(yield* rpc(() => g.useCooldown(actor, character.success, String(get(options, 'cooldown') ?? ''), typeof hours === 'number' ? hours : undefined)));
   }
 
   if (name === 'prof') {
-    if (sub === 'forget') return reply(await g.forget(actor, character.value));
+    if (sub === 'forget') return reply(yield* rpc(() => g.forget(actor, character.success)));
     if (sub === 'give') {
       const to = memberOf(i, get(options, 'to'));
       if (!to) return message('Pick someone in this server for `to:`.');
       if (to.bot) return message('Characters belong to people, not bots.');
-      return reply(await g.give(actor, character.value, to));
+      return reply(yield* rpc(() => g.give(actor, character.success, to)));
     }
     const prof = get(options, 'profession');
     if (!isProfessionId(prof)) return message('Pick a profession from the list.');
-    if (sub === 'drop') return reply(await g.dropProfession(actor, character.value, prof as ProfessionId));
+    if (sub === 'drop') return reply(yield* rpc(() => g.dropProfession(actor, character.success, prof as ProfessionId)));
     if (sub === 'set') {
       const skill = checkSkill(get(options, 'skill'));
-      if (!skill.ok) return message(skill.error);
-      return reply(await g.setSkill(actor, character.value, prof, skill.value));
+      if (Result.isFailure(skill)) return message(skill.failure);
+      return reply(yield* rpc(() => g.setSkill(actor, character.success, prof, skill.success)));
     }
   }
 
   // /recipe add with no recipe: the box to paste a list into.
   if (name === 'recipe' && sub === 'add' && get(options, 'recipe') === undefined) {
-    const c = (await g.roster()).characters.find((x) => nameKey(x.name) === nameKey(character.value));
-    if (!c) return message(`Log ${character.value}’s professions first with /craft prof set.`);
+    const c = (yield* rpc(() => g.roster())).characters.find((x) => nameKey(x.name) === nameKey(character.success));
+    if (!c) return message(`Log ${character.success}’s professions first with /craft prof set.`);
     // Checked again when the list comes back; this just saves pasting one that would be turned away.
     if (c.owner !== actor.id && !actor.manager) {
       return message(`${c.name} belongs to ${c.ownerName}. Only they, or someone with Manage Server, can change it.`);
@@ -287,22 +291,22 @@ export async function command(env: Env, i: Interaction, origin: string) {
   }
 
   if (name === 'recipe' && sub === 'edit') {
-    const link = await g.editLink(actor, character.value);
+    const link = yield* rpc(() => g.editLink(actor, character.success));
     if (!link.ok) return message(link.error);
     return message(
-      `Tick off ${link.character}’s recipes here: ${origin}/craft/edit/${i.guild_id}/${link.token}\nThe link is just for you and works for two hours.`,
+      `Tick off ${link.character}’s recipes here: ${origin}/craft/edit/${guildId}/${link.token}\nThe link is just for you and works for two hours.`,
     );
   }
 
   if (name === 'recipe') {
     const r = pickRecipe(get(options, 'recipe'));
     if (!r) return message('I couldn’t find that recipe. Pick one from the list as you type.');
-    if (sub === 'add') return reply(await g.addRecipe(actor, character.value, r.id));
-    if (sub === 'remove') return reply(await g.removeRecipe(actor, character.value, r.id));
+    if (sub === 'add') return reply(yield* rpc(() => g.addRecipe(actor, character.success, r.id)));
+    if (sub === 'remove') return reply(yield* rpc(() => g.removeRecipe(actor, character.success, r.id)));
   }
 
   return message('I don’t know that command. Try /craft help.');
-}
+});
 
 function reply(outcome: { ok: true; message: string } | { ok: false; error: string }) {
   return message(outcome.ok ? outcome.message : outcome.error);
@@ -310,12 +314,12 @@ function reply(outcome: { ok: true; message: string } | { ok: false; error: stri
 
 /** The paste box's answer: every line matched to a recipe the character could have, then logged. Or
  *  the note a crafter puts on a request they've taken. */
-export async function modalSubmit(env: Env, i: Interaction) {
+export const modalSubmit = Effect.fnUntraced(function* (env: Env, i: Interaction) {
   const actor = actorOf(i);
   const id = i.data?.custom_id ?? '';
   const noteFor = /^reqnote:(\d+)$/.exec(id);
   if (noteFor && i.guild_id && actor) {
-    const result = await guild(env, i).noteRequest(actor, Number(noteFor[1]), modalText(i).trim().slice(0, 200));
+    const result = yield* rpc(() => guild(env, i).noteRequest(actor, Number(noteFor[1]), modalText(i).trim().slice(0, 200)));
     if (!result.ok) return message(result.error);
     const { content, components } = requestMessage(result.row);
     return updateMessage(content, components);
@@ -324,17 +328,17 @@ export async function modalSubmit(env: Env, i: Interaction) {
   const name = id.slice('bulk:'.length);
   const { matched, unknown } = matchRecipeLines(modalText(i));
   // Trainer recipes come with the skill, so they're said to be counted already rather than logged.
-  const result = await guild(env, i).changeRecipes(actor, name, matched.filter(isNotable).map((r) => r.id));
+  const result = yield* rpc(() => guild(env, i).changeRecipes(actor, name, matched.filter(isNotable).map((r) => r.id)));
   if (!result.ok) return message(result.error);
   return message(changesText(result, unknown, matched.filter((r) => !isNotable(r)).map((r) => r.name)));
-}
+});
 
 const ACTIONS: RequestAction[] = ['claim', 'unclaim', 'done', 'cancel'];
 const NOTE = 'note';
 
 /** A button on a /want post. The post is rewritten to match; finishing one also pings the asker, in a
  *  message of its own, since edits don't ping. That ping goes out after the reply, through `later`. */
-export async function component(env: Env, i: Interaction, later: (work: Promise<unknown>) => void) {
+export const component = Effect.fnUntraced(function* (env: Env, i: Interaction, later: (work: Promise<unknown>) => void) {
   const actor = actorOf(i);
   const m = /^req:(\d+):(\w+)$/.exec(i.data?.custom_id ?? '');
   // A raid prep's button: post a request for that many, as if they'd run /want.
@@ -344,8 +348,8 @@ export async function component(env: Env, i: Interaction, later: (work: Promise<
     if (!r) return message('That recipe isn’t known any more.');
     const g = guild(env, i);
     const quantity = Math.min(Number(prep[2]), 200);
-    const { text, mention } = wantText(r, whoCan(r, (await g.roster()).characters), actor.id, 'for the raid', quantity);
-    const { content, components } = requestMessage(await g.openRequest(actor, r.id, text, quantity));
+    const { text, mention } = wantText(r, whoCan(r, (yield* rpc(() => g.roster())).characters), actor.id, 'for the raid', quantity);
+    const { content, components } = requestMessage(yield* rpc(() => g.openRequest(actor, r.id, text, quantity)));
     const posted = message(content, { ephemeral: false, mention });
     return { ...posted, data: { ...posted.data, components } };
   }
@@ -353,7 +357,7 @@ export async function component(env: Env, i: Interaction, later: (work: Promise<
     return modal(`craft:reqnote:${m[1]}`, 'A note on your request', 'Like “free for guild” or “bring the mats”', 'Free for guild');
   }
   if (!i.guild_id || !actor || !m || !ACTIONS.includes(m[2] as RequestAction)) return message('That button doesn’t work any more.');
-  const result = await guild(env, i).requestAction(actor, Number(m[1]), m[2] as RequestAction);
+  const result = yield* rpc(() => guild(env, i).requestAction(actor, Number(m[1]), m[2] as RequestAction));
   if (!result.ok) return message(result.error);
   const q = result.row;
   if (q.status === 'done' && q.asker !== q.claimer) {
@@ -362,7 +366,7 @@ export async function component(env: Env, i: Interaction, later: (work: Promise<
   }
   const { content, components } = requestMessage(q);
   return updateMessage(content, components);
-}
+});
 
 
 /** The id Discord returns is `craft:` and what the handlers know: nothing else is told apart by it. */
@@ -373,11 +377,11 @@ const PREFIX = 'craft:';
  * autocomplete, and a button or form whose id starts with `craft:`. The object is chosen by the interaction's
  * own `guild_id`, never by anything in an id. `later` is `ctx.waitUntil`, for the ping that follows a reply.
  */
-export async function craft(env: Env, raw: Interaction, origin: string, later: (work: Promise<unknown>) => void) {
+export const craft = Effect.fnUntraced(function* (env: Env, raw: Interaction, origin: string, later: (work: Promise<unknown>) => void) {
   const id = raw.data?.custom_id;
   const i = legacy(id?.startsWith(PREFIX) ? { ...raw, data: { ...raw.data!, custom_id: id.slice(PREFIX.length) } } : raw);
-  if (i.type === InteractionType.Autocomplete) return autocomplete(env, i);
-  if (i.type === InteractionType.Command) return command(env, i, origin);
-  if (i.type === InteractionType.ModalSubmit) return modalSubmit(env, i);
-  return component(env, i, later);
-}
+  if (i.type === InteractionType.Autocomplete) return yield* autocomplete(env, i);
+  if (i.type === InteractionType.Command) return yield* command(env, i, origin);
+  if (i.type === InteractionType.ModalSubmit) return yield* modalSubmit(env, i);
+  return yield* component(env, i, later);
+});

@@ -1,8 +1,9 @@
+import * as Result from 'effect/Result';
 import type { Alt, Person, PollSettings } from './types';
 import type { Raid } from './raid';
 import { parseSlotKey } from './slots';
 import { type Seating, seat } from './seating';
-import { LIMITS, type Result, cleanLine } from './validate';
+import { LIMITS, type Validation, cleanLine } from './validate';
 import { type Absence, awayOn } from './absence';
 import { rolesFor, specsFor } from './classes';
 import { parseDate, weekdayOf } from './time';
@@ -64,34 +65,34 @@ export const LATE_STEPS = [15, 30, 45, 60, 90];
  * The shape of a sign-up. Whether the alt and specs are this person's own is checked against them with
  * `checkPlaying`.
  */
-export function validateSignup(input: unknown): Result<SignupChange | null> {
-  if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the sign-up.' };
+export function validateSignup(input: unknown): Validation<SignupChange | null> {
+  if (!input || typeof input !== 'object') return Result.fail('Missing the sign-up.');
   const raw = input as Record<string, unknown>;
-  if (raw.status === null) return { ok: true, value: null };
-  if (!STATUSES.includes(raw.status as SignupStatus)) return { ok: false, error: 'Sign up as in, late, tentative or out.' };
+  if (raw.status === null) return Result.succeed(null);
+  if (!STATUSES.includes(raw.status as SignupStatus)) return Result.fail('Sign up as in, late, tentative or out.');
   const status = raw.status as SignupStatus;
   const value: SignupChange = { status };
   if (status === 'late') {
     const late = Number(raw.late);
-    if (!LATE_STEPS.includes(late)) return { ok: false, error: 'Pick how late you’ll be.' };
+    if (!LATE_STEPS.includes(late)) return Result.fail('Pick how late you’ll be.');
     value.late = late;
   }
   if (raw.as !== undefined) {
-    if (raw.as !== null && (typeof raw.as !== 'string' || !/^[a-z0-9]{4,8}$/.test(raw.as))) return { ok: false, error: 'Unknown alt.' };
+    if (raw.as !== null && (typeof raw.as !== 'string' || !/^[a-z0-9]{4,8}$/.test(raw.as))) return Result.fail('Unknown alt.');
     value.as = raw.as;
   }
   if (raw.specs !== undefined) {
     if (raw.specs !== null && (!Array.isArray(raw.specs) || !raw.specs.every((x) => typeof x === 'string'))) {
-      return { ok: false, error: 'Unknown spec.' };
+      return Result.fail('Unknown spec.');
     }
     value.specs = raw.specs === null || (raw.specs as string[]).length === 0 ? null : (raw.specs as string[]);
   }
   if (raw.note !== undefined) {
-    if (raw.note !== null && typeof raw.note !== 'string') return { ok: false, error: 'Bad note.' };
+    if (raw.note !== null && typeof raw.note !== 'string') return Result.fail('Bad note.');
     const cleaned = raw.note === null ? '' : cleanLine(raw.note, SIGNUP_NOTE_MAX);
     value.note = cleaned || null;
   }
-  return { ok: true, value };
+  return Result.succeed(value);
 }
 
 /** Coming or not, from what they said: a later change keeps their place unless they'd dropped out. */
@@ -111,21 +112,21 @@ export function nextSignup(before: Signup | undefined, change: SignupChange, now
 }
 
 /** Checks that the alt is theirs and the specs are its class's. */
-export function checkPlaying(person: Pick<Person, 'cls' | 'alts'>, change: SignupChange, before: Signup | undefined): Result<SignupChange> {
+export function checkPlaying(person: Pick<Person, 'cls' | 'alts'>, change: SignupChange, before: Signup | undefined): Validation<SignupChange> {
   const as = change.as === undefined ? before?.as : change.as;
   const alt = as ? person.alts.find((a) => a.id === as) : undefined;
   if (as && !alt) {
-    if (change.as !== undefined) return { ok: false, error: 'That alt isn’t one of yours any more.' };
+    if (change.as !== undefined) return Result.fail('That alt isn’t one of yours any more.');
     // An alt removed since signing up on it: anything else said for the night is on the main.
     change = { ...change, as: null };
   }
-  if (!change.specs) return { ok: true, value: change };
+  if (!change.specs) return Result.succeed(change);
   const cls = alt?.cls ?? person.cls;
   const known = specsFor(cls);
   const specs = [...new Set(change.specs.map((x) => x.toLocaleLowerCase('en-US')))];
-  if (!known.length) return { ok: false, error: 'Specs are for a class with specs.' };
-  if (specs.length > LIMITS.specs || specs.some((x) => !known.includes(x))) return { ok: false, error: `Pick a ${cls} spec.` };
-  return { ok: true, value: { ...change, specs: known.filter((x) => specs.includes(x)) } };
+  if (!known.length) return Result.fail('Specs are for a class with specs.');
+  if (specs.length > LIMITS.specs || specs.some((x) => !known.includes(x))) return Result.fail(`Pick a ${cls} spec.`);
+  return Result.succeed({ ...change, specs: known.filter((x) => specs.includes(x)) });
 }
 
 /** Who someone plays on a night: their main or an alt, in its usual specs or the night's. */

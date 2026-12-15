@@ -1,10 +1,11 @@
+import * as Result from 'effect/Result';
 import type { Mode, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
 import { raidNights } from './raid';
 import { type Team, teamMembers } from './team';
 import { POLL_RAID, type Seats } from './signup';
 import { DAY_MINUTES, MINUTE, type YMD, addDays, compareDates, dateKey, localTime, parseDate, today, weekdayOf, zonedInstant } from './time';
-import { LIMITS, type Result, cleanLine, validateRaidSize } from './validate';
+import { LIMITS, type Validation, cleanLine, validateRaidSize } from './validate';
 
 // Scheduled events, such as a pug night, an attunement run, or a weekly recurring raid: one night or every
 // week, with its own name, size and sign-ups. An event can be for one or more teams, who are seated first
@@ -47,7 +48,7 @@ export const EVENT_LIMITS = { name: 40, note: 200, events: 30 } as const;
 /** How far ahead an event can be. */
 const AHEAD = 366 * DAY_MINUTES * MINUTE;
 
-const fail = (error: string): Result<never> => ({ ok: false, error });
+const fail = Result.fail;
 
 export function eventTeamIds(o: Pick<OneOff, 'team' | 'teams'>): string[] {
   if (o.teams && o.teams.length > 0) return o.teams;
@@ -60,55 +61,56 @@ export function validateEvent(
   now = Date.now(),
   /** When it starts now, for a change: an event under way can still get a new note or be called off. */
   was?: number,
-): Result<Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'closed' | 'repeat' | 'skips' | 'note' | 'off'>> {
-  if (!input || typeof input !== 'object') return fail('Missing the event’s details.');
-  const raw = input as Record<string, unknown>;
-  const name = cleanLine(raw.name, EVENT_LIMITS.name);
-  if (!name) return fail('Give the event a name.');
-  const repeat = raw.repeat === 'weekly' ? 'weekly' : undefined;
-  if (raw.repeat !== undefined && raw.repeat !== null && raw.repeat !== '' && raw.repeat !== 'once' && raw.repeat !== 'weekly') {
-    return fail('Repeat must be once or weekly.');
-  }
-  const at = Number(raw.at);
-  if (!Number.isInteger(at) || at % MINUTE !== 0) return fail('Pick when it starts.');
-  if (at !== was && !repeat && at < now - 60 * MINUTE) return fail('That time has already passed.');
-  if (at > now + AHEAD) return fail('Events can be up to a year ahead.');
-  const minutes = Number(raw.minutes);
-  if (!Number.isInteger(minutes) || minutes % 15 !== 0 || minutes < LIMITS.minLength || minutes > LIMITS.maxLength) {
-    return fail('An event runs between 15 minutes and 12 hours.');
-  }
-  const size = validateRaidSize(raw.size, raw.makeup);
-  if (!size.ok) return size;
-  let teams: string[] = [];
-  if (Array.isArray(raw.teams)) {
-    for (const id of raw.teams) {
-      if (typeof id !== 'string' || !teamIds.has(id)) return fail('That team doesn’t exist any more.');
-      if (!teams.includes(id)) teams.push(id);
+): Validation<Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'closed' | 'repeat' | 'skips' | 'note' | 'off'>> {
+  return Result.gen(function* () {
+    if (!input || typeof input !== 'object') return yield* Result.fail('Missing the event’s details.');
+    const raw = input as Record<string, unknown>;
+    const name = cleanLine(raw.name, EVENT_LIMITS.name);
+    if (!name) return yield* Result.fail('Give the event a name.');
+    const repeat = raw.repeat === 'weekly' ? 'weekly' : undefined;
+    if (raw.repeat !== undefined && raw.repeat !== null && raw.repeat !== '' && raw.repeat !== 'once' && raw.repeat !== 'weekly') {
+      return yield* Result.fail('Repeat must be once or weekly.');
     }
-  } else {
-    const single = raw.team === null || raw.team === undefined || raw.team === '' ? null : String(raw.team);
-    if (single !== null && !teamIds.has(single)) return fail('That team doesn’t exist any more.');
-    if (single) teams = [single];
-  }
-  const rawSkips = raw.skips === undefined ? [] : raw.skips;
-  if (!Array.isArray(rawSkips) || rawSkips.length > 60 || !rawSkips.every((d) => typeof d === 'string' && parseDate(d))) {
-    return fail('Unknown night to call off.');
-  }
-  const skips = repeat === 'weekly' && rawSkips.length > 0 ? [...new Set(rawSkips as string[])].sort() : undefined;
-  const out: Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'closed' | 'repeat' | 'skips' | 'note' | 'off'> = {
-    name,
-    at,
-    minutes,
-    ...size.value,
-    team: teams[0] ?? null,
-    note: cleanLine(raw.note, EVENT_LIMITS.note),
-    off: raw.off === true,
-  };
-  if (teams.length > 1) out.teams = teams;
-  if (teams.length > 0 && typeof raw.closed === 'boolean') out.closed = raw.closed;
-  if (repeat) out.repeat = repeat;
-  if (skips) out.skips = skips;
-  return { ok: true, value: out };
+    const at = Number(raw.at);
+    if (!Number.isInteger(at) || at % MINUTE !== 0) return yield* Result.fail('Pick when it starts.');
+    if (at !== was && !repeat && at < now - 60 * MINUTE) return yield* Result.fail('That time has already passed.');
+    if (at > now + AHEAD) return yield* Result.fail('Events can be up to a year ahead.');
+    const minutes = Number(raw.minutes);
+    if (!Number.isInteger(minutes) || minutes % 15 !== 0 || minutes < LIMITS.minLength || minutes > LIMITS.maxLength) {
+      return yield* Result.fail('An event runs between 15 minutes and 12 hours.');
+    }
+    const size = yield* validateRaidSize(raw.size, raw.makeup);
+    let teams: string[] = [];
+    if (Array.isArray(raw.teams)) {
+      for (const id of raw.teams) {
+        if (typeof id !== 'string' || !teamIds.has(id)) return yield* Result.fail('That team doesn’t exist any more.');
+        if (!teams.includes(id)) teams.push(id);
+      }
+    } else {
+      const single = raw.team === null || raw.team === undefined || raw.team === '' ? null : String(raw.team);
+      if (single !== null && !teamIds.has(single)) return yield* Result.fail('That team doesn’t exist any more.');
+      if (single) teams = [single];
+    }
+    const rawSkips = raw.skips === undefined ? [] : raw.skips;
+    if (!Array.isArray(rawSkips) || rawSkips.length > 60 || !rawSkips.every((d) => typeof d === 'string' && parseDate(d))) {
+      return yield* Result.fail('Unknown night to call off.');
+    }
+    const skips = repeat === 'weekly' && rawSkips.length > 0 ? [...new Set(rawSkips as string[])].sort() : undefined;
+    const out: Pick<OneOff, 'name' | 'at' | 'minutes' | 'size' | 'makeup' | 'team' | 'teams' | 'closed' | 'repeat' | 'skips' | 'note' | 'off'> = {
+      name,
+      at,
+      minutes,
+      ...size,
+      team: teams[0] ?? null,
+      note: cleanLine(raw.note, EVENT_LIMITS.note),
+      off: raw.off === true,
+    };
+    if (teams.length > 1) out.teams = teams;
+    if (teams.length > 0 && typeof raw.closed === 'boolean') out.closed = raw.closed;
+    if (repeat) out.repeat = repeat;
+    if (skips) out.skips = skips;
+    return out;
+  });
 }
 
 /** A raid with nights to sign up for: the poll's own, a team's, or an event (one-off or weekly). */
@@ -219,7 +221,7 @@ const ZONE_ABBR: Record<string, string> = {
  * one no more than `grace` days gone stays this year (an absence that began yesterday is still this year's).
  * `weekday` says a weekday name was used, which a caller with a time of day may roll to next week.
  */
-export function parseDay(text: string, zone: string, now = Date.now(), grace = 0): Result<{ date: YMD; weekday: boolean }> {
+export function parseDay(text: string, zone: string, now = Date.now(), grace = 0): Validation<{ date: YMD; weekday: boolean }> {
   const d = text.trim().toLowerCase().replace(/[,.]/g, ' ').replace(/\s+/g, ' ');
   const t0 = today(zone, now);
   const cutoff = addDays(t0, -grace);
@@ -247,33 +249,34 @@ export function parseDay(text: string, zone: string, now = Date.now(), grace = 0
     date = ahead(nameIn(MONTHS, m[2]) + 1, Number(m[1]), m[3] ? Number(m[3]) : undefined);
   }
   if (!date) return fail(`muster can’t read “${text.trim()}” as a date. Try “sat”, “Dec 12” or “2026-12-12”.`);
-  return { ok: true, value: { date, weekday } };
+  return Result.succeed({ date, weekday });
 }
 
 /**
  * A date and a time as people type them in Discord ("sat", "tomorrow", "Dec 12", "12/12", "2026-12-12";
  * "8pm", "8:30 pm", "20:00", or with a zone like "9pm ET"), defaulting to `zone` (server time).
  */
-export function parseWhen(dateText: string, timeText: string, zone: string, now = Date.now()): Result<number> {
-  const rawTime = timeText.trim().toLowerCase();
-  const tm = rawTime.match(/^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?(?:\s*(et|est|edt|ct|cst|cdt|mt|mst|mdt|pt|pst|pdt|utc|gmt|st|server))?$/);
-  if (!tm) return fail(`muster can’t read “${timeText.trim()}” as a time. Try “8pm”, “20:00” or “9pm ET”.`);
-  const useZone = tm[4] && tm[4] !== 'st' && tm[4] !== 'server' ? ZONE_ABBR[tm[4]] : zone;
-  let hour = Number(tm[1]);
-  const minute = Number(tm[2] ?? 0);
-  const half = tm[3]?.[0];
-  if (minute > 59 || (half ? hour < 1 || hour > 12 : hour > 23)) return fail(`“${timeText.trim()}” isn’t a time of day.`);
-  if (half === 'p' && hour < 12) hour += 12;
-  if (half === 'a' && hour === 12) hour = 0;
+export function parseWhen(dateText: string, timeText: string, zone: string, now = Date.now()): Validation<number> {
+  return Result.gen(function* () {
+    const rawTime = timeText.trim().toLowerCase();
+    const tm = rawTime.match(/^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?(?:\s*(et|est|edt|ct|cst|cdt|mt|mst|mdt|pt|pst|pdt|utc|gmt|st|server))?$/);
+    if (!tm) return yield* Result.fail(`muster can’t read “${timeText.trim()}” as a time. Try “8pm”, “20:00” or “9pm ET”.`);
+    const useZone = tm[4] && tm[4] !== 'st' && tm[4] !== 'server' ? ZONE_ABBR[tm[4]] : zone;
+    let hour = Number(tm[1]);
+    const minute = Number(tm[2] ?? 0);
+    const half = tm[3]?.[0];
+    if (minute > 59 || (half ? hour < 1 || hour > 12 : hour > 23)) return yield* Result.fail(`“${timeText.trim()}” isn’t a time of day.`);
+    if (half === 'p' && hour < 12) hour += 12;
+    if (half === 'a' && hour === 12) hour = 0;
 
-  const day = parseDay(dateText, useZone, now);
-  if (!day.ok) return day;
-  let { date } = day.value;
-  const { weekday } = day.value;
+    const day = yield* parseDay(dateText, useZone, now);
+    let { date } = day;
+    const { weekday } = day;
 
-  // "sat 2pm" said on a Saturday afternoon means next Saturday.
-  if (weekday && zonedInstant(date, hour * 60 + minute, useZone) < now) date = addDays(date, 7);
-  const at = zonedInstant(date, hour * 60 + minute, useZone);
-  if (localTime(at, useZone).minutes !== hour * 60 + minute) return fail(`${timeText.trim()} doesn’t happen that night: the clocks go forward.`);
-  return { ok: true, value: at };
+    // "sat 2pm" said on a Saturday afternoon means next Saturday.
+    if (weekday && zonedInstant(date, hour * 60 + minute, useZone) < now) date = addDays(date, 7);
+    const at = zonedInstant(date, hour * 60 + minute, useZone);
+    if (localTime(at, useZone).minutes !== hour * 60 + minute) return yield* Result.fail(`${timeText.trim()} doesn’t happen that night: the clocks go forward.`);
+    return at;
+  });
 }

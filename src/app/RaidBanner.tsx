@@ -1,3 +1,4 @@
+import { every } from './runtime';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import type { Poll } from '../core/types';
 import { type Raid, raidCalendar, raidNights } from '../core/raid';
@@ -50,8 +51,8 @@ export function RaidBanner({
   const [error, setError] = useState('');
   const titleId = `raid-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(tick);
+    const tick = every(30_000, () => setNow(Date.now()));
+    return () => tick();
   }, []);
 
   const nights = raidNights(poll, raid, now, poll.mode === 'weekly' ? 4 : 1);

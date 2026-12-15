@@ -1,3 +1,5 @@
+import { read } from './runtime';
+import * as Effect from 'effect/Effect';
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { Wordmark, navigate } from './App';
@@ -13,20 +15,10 @@ export function Home() {
   const [appDiscord, setAppDiscord] = useState<{ id: string; name: string } | null>(null);
   const [discordReady, setDiscordReady] = useState(false);
 
-  useEffect(() => {
-    let live = true;
-    api
-      .authMe()
-      .then((res) => {
-        if (!live) return;
-        setAppDiscord(res.user);
-        setDiscordReady(res.ready);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
+  useEffect(() => read(api.authMe(), (res) => {
+    setAppDiscord(res.user);
+    setDiscordReady(res.ready);
+  }), []);
 
   return (
     <div className="home">
@@ -112,7 +104,7 @@ export function Home() {
             submitLabel="start the hub"
             busyLabel="starting it…"
             onSubmit={async (settings) => {
-              const { id, admin } = await api.create(settings);
+              const { id, admin } = await Effect.runPromise(api.create(settings));
               store.setMembership(id, { admin });
               store.remember({ id, title: settings.title }, true);
               sessionStorage.setItem('muster:made', id);

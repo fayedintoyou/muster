@@ -1,3 +1,4 @@
+import { every } from './runtime';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatTime, zoneCity, zoneName, zonePlace } from '../core/format';
 import { tzOffset } from '../core/time';
@@ -102,7 +103,7 @@ export function ZonePicker({
   useEffect(() => {
     if (!open) return;
     setNow(Date.now());
-    const tick = window.setInterval(() => setNow(Date.now()), 30_000);
+    const tick = every(30_000, () => setNow(Date.now()));
     const away = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -117,7 +118,7 @@ export function ZonePicker({
     // Start the keyboard on the zone that's chosen, or the first.
     root.current?.querySelector<SVGElement>('.zone-region[aria-pressed="true"], .zone-region')?.focus();
     return () => {
-      window.clearInterval(tick);
+      tick();
       document.removeEventListener('pointerdown', away);
       document.removeEventListener('keydown', key);
     };

@@ -1,3 +1,6 @@
+import { rpc } from './rpc';
+import * as Effect from 'effect/Effect';
+import * as Result from 'effect/Result';
 import { PollObject } from './poll-object';
 import { ID_PATTERN, TEAM_ID, randomId, randomToken, sha256 } from './crypto';
 import {
@@ -22,33 +25,29 @@ export { CraftingObject } from './crafting/object';
 
 const MAX_BODY = 64 * 1024;
 
-async function readJson(request: Request): Promise<Record<string, unknown> | Response> {
-  const length = Number(request.headers.get('content-length') ?? 0);
-  if (length > MAX_BODY) return error(413, 'That request is too large.');
-  const text = await request.text();
-  if (text.length > MAX_BODY) return error(413, 'That request is too large.');
-  try {
-    const body = JSON.parse(text || '{}');
-    return body && typeof body === 'object' && !Array.isArray(body) ? body : error(400, 'Expected a JSON object.');
-  } catch {
-    return error(400, 'Expected JSON.');
-  }
-}
+const readJson = Effect.fnUntraced(function* (request: Request): Effect.fn.Return<Record<string, unknown>, Response> {
+  const tooLarge = () => error(413, 'That request is too large.');
+  if (Number(request.headers.get('content-length')) > MAX_BODY) return yield* Effect.fail(tooLarge());
+  const text = yield* Effect.promise(() => request.text());
+  if (text.length > MAX_BODY) return yield* Effect.fail(tooLarge());
+  const body = yield* Effect.try({ try: () => JSON.parse(text || '{}') as unknown, catch: () => error(400, 'Expected JSON.') });
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return yield* Effect.fail(error(400, 'Expected a JSON object.'));
+  return body as Record<string, unknown>;
+});
 
-async function api(request: Request, env: Env, url: URL): Promise<Response> {
+const api = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): Effect.fn.Return<Response, Response> {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', 'polls' | 'auth', ...]
   const method = request.method;
 
   if (parts[1] === 'auth') {
     if (parts.length === 3 && parts[2] === 'me') {
       if (method !== 'GET') return error(405, 'Method not allowed.');
-      return json({ user: await discordSession(request, env), ready: Boolean(env.DISCORD_CLIENT_SECRET) });
+      return json({ user: yield* discordSession(request, env), ready: Boolean(env.DISCORD_CLIENT_SECRET) });
     }
     if (parts.length === 3 && parts[2] === 'discord') {
       if (method !== 'POST') return error(405, 'Method not allowed.');
-      const body = await readJson(request);
-      if (body instanceof Response) return body;
-      return discordAuthStart(request, env, url, body);
+      const body = yield* readJson(request);
+      return yield* discordAuthStart(request, env, url, body);
     }
     if (parts.length === 3 && parts[2] === 'logout') {
       if (method !== 'POST') return error(405, 'Method not allowed.');
@@ -61,15 +60,14 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts.length === 2) {
     if (method !== 'POST') return error(405, 'Method not allowed.');
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
+    const body = yield* readJson(request);
     const settings = validateSettings(body);
-    if (!settings.ok) return error(400, settings.error);
+    if (Result.isFailure(settings)) return error(400, settings.failure);
     const admin = randomToken();
-    const adminHash = await sha256(admin);
+    const adminHash = yield* Effect.promise(() => sha256(admin));
     for (let attempt = 0; attempt < 4; attempt++) {
       const id = randomId();
-      if (await env.POLLS.getByName(id).create(id, settings.value, adminHash)) {
+      if (yield* rpc(() => env.POLLS.getByName(id).create(id, settings.success, adminHash))) {
         return json({ id, admin }, 201);
       }
     }
@@ -83,37 +81,34 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (parts.length === 3) {
     if (method === 'GET') {
       const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : undefined;
-      const state = await poll.read(Number.isFinite(since) ? since : undefined);
+      const state = yield* rpc(() => poll.read(Number.isFinite(since) ? since : undefined));
       if (state === 'unchanged') return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
       return state ? json(state) : error(404, 'This hub doesn’t exist.');
     }
     if (method === 'PATCH') {
-      const body = await readJson(request);
-      if (body instanceof Response) return body;
-      const result = await poll.update(auth(request).admin, body);
+      const body = yield* readJson(request);
+      const result = yield* rpc(() => poll.update(auth(request).admin, body));
       return result.ok ? json(result.state) : fromFailure(result);
     }
     if (method === 'DELETE') {
-      const result = await poll.destroy(auth(request).admin);
+      const result = yield* rpc(() => poll.destroy(auth(request).admin));
       return result.ok ? json({ ok: true }) : fromFailure(result);
     }
     return error(405, 'Method not allowed.');
   }
 
-  if (parts[3] === 'bot') return botApi(request, env, id, parts.slice(4), () => readJson(request));
+  if (parts[3] === 'bot') return yield* botApi(request, env, id, parts.slice(4), () => readJson(request));
 
   if (parts[3] === 'discord' && parts.length === 4) {
     if (method !== 'POST') return error(405, 'Method not allowed.');
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
-    return discordStart(request, env, url, id, body);
+    const body = yield* readJson(request);
+    return yield* discordStart(request, env, url, id, body);
   }
 
   if (parts[3] === 'discord' && parts[4] === 'sync' && parts.length === 5) {
     if (method !== 'POST') return error(405, 'Method not allowed.');
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
-    return discordSync(request, env, id, body);
+    const body = yield* readJson(request);
+    return yield* discordSync(request, env, id, body);
   }
 
   // /signups/<raid or team>/<night>/<person>: someone's answer for one night; /moves/…: an organizer's call.
@@ -123,12 +118,11 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       return error(404, 'Not found.');
     }
     if (method !== 'PUT') return error(405, 'Method not allowed.');
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
+    const body = yield* readJson(request);
     const result =
       kind === 'signups'
-        ? await poll.signUp(auth(request), owner, night, personId, body)
-        : await poll.moveSignup(auth(request).admin, owner, night, personId, body.move ?? null);
+        ? yield* rpc(() => poll.signUp(auth(request), owner, night, personId, body))
+        : yield* rpc(() => poll.moveSignup(auth(request).admin, owner, night, personId, body.move ?? null));
     return result.ok ? json(result.state) : fromFailure(result);
   }
 
@@ -145,50 +139,48 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     }
     const admin = auth(request).admin;
     if (method === 'DELETE' && kind === 'groups' && !personId) {
-      const result = await poll.setGroups(admin, owner, night, null);
+      const result = yield* rpc(() => poll.setGroups(admin, owner, night, null));
       return result.ok ? json(result.state) : fromFailure(result);
     }
     if (method !== 'PUT') return error(405, 'Method not allowed.');
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
+    const body = yield* readJson(request);
     const result =
       kind === 'layouts'
-        ? await poll.saveLayout(admin, owner, body.night)
+        ? yield* rpc(() => poll.saveLayout(admin, owner, body.night))
         : personId
-          ? await poll.moveToGroup(admin, owner, night, personId, body)
-          : await poll.setGroups(admin, owner, night, body);
+          ? yield* rpc(() => poll.moveToGroup(admin, owner, night, personId, body))
+          : yield* rpc(() => poll.setGroups(admin, owner, night, body));
     return result.ok ? json(result.state) : fromFailure(result);
   }
 
   // /organize: an officer's organizer token; /officers/<person>: the maker picking officers.
   if (parts[3] === 'organize' && parts.length === 4) {
     if (method !== 'POST') return error(405, 'Method not allowed.');
-    const result = await poll.organize(auth(request).token);
+    const result = yield* rpc(() => poll.organize(auth(request).token));
     return result.ok ? json({ admin: result.admin }) : fromFailure(result);
   }
   if (parts[3] === 'officers' && parts.length === 5) {
     if (!ID_PATTERN.test(parts[4])) return error(404, 'Not found.');
     if (method !== 'PUT' && method !== 'DELETE') return error(405, 'Method not allowed.');
-    const result = await poll.setOfficer(auth(request).admin, parts[4], method === 'PUT');
+    const result = yield* rpc(() => poll.setOfficer(auth(request).admin, parts[4], method === 'PUT'));
     return result.ok ? json(result.state) : fromFailure(result);
   }
 
   // /absences: the dated absences this caller may see (an organizer's, or their own).
   if (parts[3] === 'absences' && parts.length === 4) {
     if (method !== 'GET') return error(405, 'Method not allowed.');
-    const result = await poll.absences(auth(request));
+    const result = yield* rpc(() => poll.absences(auth(request)));
     return result.ok ? json({ absences: result.absences }) : fromFailure(result);
   }
 
   if (parts[3] === 'raid' && parts.length === 4) {
     if (method === 'PUT') {
-      const body = await readJson(request);
-      if (body instanceof Response) return body;
-      const result = await poll.lockRaid(auth(request).admin, body);
+      const body = yield* readJson(request);
+      const result = yield* rpc(() => poll.lockRaid(auth(request).admin, body));
       return result.ok ? json(result.state) : fromFailure(result);
     }
     if (method === 'DELETE') {
-      const result = await poll.unlockRaid(auth(request).admin);
+      const result = yield* rpc(() => poll.unlockRaid(auth(request).admin));
       return result.ok ? json(result.state) : fromFailure(result);
     }
     return error(405, 'Method not allowed.');
@@ -198,16 +190,14 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const admin = auth(request).admin;
     const teamId = parts[4];
     if (parts.length === 4 && method === 'POST') {
-      const body = await readJson(request);
-      if (body instanceof Response) return body;
-      const result = await poll.saveTeam(admin, undefined, body);
+      const body = yield* readJson(request);
+      const result = yield* rpc(() => poll.saveTeam(admin, undefined, body));
       return result.ok ? json(result.state, 201) : fromFailure(result);
     }
     if (parts.length === 5 && TEAM_ID.test(teamId)) {
       if (method === 'PUT' || method === 'DELETE') {
-        const body = method === 'PUT' ? await readJson(request) : null;
-        if (body instanceof Response) return body;
-        const result = method === 'PUT' ? await poll.saveTeam(admin, teamId, body) : await poll.deleteTeam(admin, teamId);
+        const body = method === 'PUT' ? yield* readJson(request) : null;
+        const result = method === 'PUT' ? yield* rpc(() => poll.saveTeam(admin, teamId, body)) : yield* rpc(() => poll.deleteTeam(admin, teamId));
         return result.ok ? json(result.state) : fromFailure(result);
       }
       return error(405, 'Method not allowed.');
@@ -215,18 +205,16 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     // /teams/<team>/recruit: an officer's recruiting declaration; DELETE takes it back.
     if (parts.length === 6 && parts[5] === 'recruit' && TEAM_ID.test(teamId)) {
       if (method === 'PUT' || method === 'DELETE') {
-        const body = method === 'PUT' ? await readJson(request) : null;
-        if (body instanceof Response) return body;
-        const result = await poll.saveRecruit(admin, teamId, body);
+        const body = method === 'PUT' ? yield* readJson(request) : null;
+        const result = yield* rpc(() => poll.saveRecruit(admin, teamId, body));
         return result.ok ? json(result.state) : fromFailure(result);
       }
       return error(405, 'Method not allowed.');
     }
     if (parts.length === 6 && parts[5] === 'raid' && TEAM_ID.test(teamId)) {
       if (method === 'PUT' || method === 'DELETE') {
-        const body = method === 'PUT' ? await readJson(request) : null;
-        if (body instanceof Response) return body;
-        const result = await poll.lockTeamRaid(admin, teamId, body);
+        const body = method === 'PUT' ? yield* readJson(request) : null;
+        const result = yield* rpc(() => poll.lockTeamRaid(admin, teamId, body));
         return result.ok ? json(result.state) : fromFailure(result);
       }
       return error(405, 'Method not allowed.');
@@ -238,16 +226,14 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const admin = auth(request).admin;
     const eventId = parts[4];
     if (parts.length === 4 && method === 'POST') {
-      const body = await readJson(request);
-      if (body instanceof Response) return body;
-      const result = await poll.saveEvent(admin, undefined, body);
+      const body = yield* readJson(request);
+      const result = yield* rpc(() => poll.saveEvent(admin, undefined, body));
       return result.ok ? json(result.state, 201) : fromFailure(result);
     }
     if (parts.length === 5 && TEAM_ID.test(eventId)) {
       if (method === 'PUT' || method === 'DELETE') {
-        const body = method === 'PUT' ? await readJson(request) : null;
-        if (body instanceof Response) return body;
-        const result = method === 'PUT' ? await poll.saveEvent(admin, eventId, body) : await poll.deleteEvent(admin, eventId);
+        const body = method === 'PUT' ? yield* readJson(request) : null;
+        const result = method === 'PUT' ? yield* rpc(() => poll.saveEvent(admin, eventId, body)) : yield* rpc(() => poll.deleteEvent(admin, eventId));
         return result.ok ? json(result.state) : fromFailure(result);
       }
       return error(405, 'Method not allowed.');
@@ -259,24 +245,23 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts.length === 4) {
     if (method !== 'POST') return error(405, 'Method not allowed.');
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
+    const body = yield* readJson(request);
     // An organizer adding someone else: no one is signed in as them, and no Discord account is linked.
     if (body.add === true) {
-      const added = await poll.addPerson(auth(request).admin, body);
+      const added = yield* rpc(() => poll.addPerson(auth(request).admin, body));
       return added.ok ? json({ person: added.person, state: added.state }, 201) : fromFailure(added);
     }
     // Signed in with Discord (via ticket or app-wide session): automatically links their Discord account.
     let discord: { id: string; name: string } | undefined;
     if (typeof body.discordTicket === 'string') {
-      const ticket = await discordTicket(env, body.discordTicket, id);
+      const ticket = yield* discordTicket(env, body.discordTicket, id);
       if (!ticket) return error(400, 'Your Discord sign-in has expired. Sign in with Discord again.');
       discord = ticket;
     } else if (body.skipDiscord !== true) {
-      const session = await discordSession(request, env);
+      const session = yield* discordSession(request, env);
       if (session) discord = session;
     }
-    const result = await poll.join(body, discord);
+    const result = yield* rpc(() => poll.join(body, discord));
     return result.ok ? json({ person: result.person, token: result.token, state: result.state }, 201) : fromFailure(result);
   }
 
@@ -285,30 +270,28 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   // /people/<id>/unlock: the organizer helping someone locked out.
   if (parts.length === 6 && parts[5] === 'unlock') {
     if (method !== 'POST') return error(405, 'Method not allowed.');
-    const result = await poll.resetLock(auth(request).admin, personId);
+    const result = yield* rpc(() => poll.resetLock(auth(request).admin, personId));
     return result.ok ? json(result.state) : fromFailure(result);
   }
   // /people/<id>/absences: their whole list of dated absences.
   if (parts.length === 6 && parts[5] === 'absences') {
     if (method !== 'PUT') return error(405, 'Method not allowed.');
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
-    const result = await poll.setAbsences(personId, auth(request), body.absences);
+    const body = yield* readJson(request);
+    const result = yield* rpc(() => poll.setAbsences(personId, auth(request), body.absences));
     return result.ok ? json({ absences: result.absences, version: result.version }) : fromFailure(result);
   }
   if (parts.length !== 5) return error(404, 'Not found.');
   if (method === 'PUT') {
-    const body = await readJson(request);
-    if (body instanceof Response) return body;
-    const result = await poll.save(personId, auth(request), body);
+    const body = yield* readJson(request);
+    const result = yield* rpc(() => poll.save(personId, auth(request), body));
     return result.ok ? json({ person: result.person, version: result.version }) : fromFailure(result);
   }
   if (method === 'DELETE') {
-    const result = await poll.removePerson(personId, auth(request));
+    const result = yield* rpc(() => poll.removePerson(personId, auth(request)));
     return result.ok ? json({ version: result.version }) : fromFailure(result);
   }
   return error(405, 'Method not allowed.');
-}
+});
 
 function escapeAttr(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -316,10 +299,10 @@ function escapeAttr(text: string): string {
 
 /** A poll's page: the app's own HTML, with the poll's name and times in its tags so the link unfurls
  *  in Discord (and anywhere else) as something worth clicking. */
-async function pollPage(request: Request, env: Env, url: URL): Promise<Response> {
-  const shell = await env.ASSETS.fetch(new Request(new URL('/', url), request));
+const pollPage = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): Effect.fn.Return<Response> {
+  const shell = yield* Effect.promise(() => env.ASSETS.fetch(new Request(new URL('/', url), request)));
   const id = url.pathname.split('/')[2] ?? '';
-  const summary = ID_PATTERN.test(id) ? await env.POLLS.getByName(id).summary() : null;
+  const summary = ID_PATTERN.test(id) ? yield* rpc(() => env.POLLS.getByName(id).summary()) : null;
   const headers = new Headers(shell.headers);
   headers.set('cache-control', 'no-store');
   headers.set('x-robots-tag', 'noindex');
@@ -347,24 +330,25 @@ async function pollPage(request: Request, env: Env, url: URL): Promise<Response>
     .on('meta[name="twitter:image"]', setContent(ogImage))
     .transform(new Response(shell.body, { status: 200, headers }));
   return rewritten;
-}
+});
+
+const route = Effect.fnUntraced(function* (request: Request, env: Env, ctx: ExecutionContext): Effect.fn.Return<Response, Response> {
+  const url = new URL(request.url);
+  if (url.pathname.startsWith('/api/craft/')) return yield* craftApi(request, env, url);
+  if (url.pathname.startsWith('/api/')) return yield* api(request, env, url);
+  if (url.pathname === '/auth/discord/callback') return yield* discordCallback(request, env, url);
+  if (url.pathname === '/discord/interactions') return yield* interactions(request, env, url, ctx);
+  if (request.method === 'GET' || request.method === 'HEAD') {
+    if (url.pathname.startsWith('/e/')) return yield* pollPage(request, env, url);
+    if (url.pathname.startsWith('/craft/')) return yield* craftPage(request, env, url);
+  }
+  return yield* Effect.promise(() => env.ASSETS.fetch(request));
+});
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
-    const url = new URL(request.url);
     try {
-      // Crafting's data routes come first: api() answers 404 to anything but polls and sign-in.
-      if (url.pathname.startsWith('/api/craft/')) return await craftApi(request, env, url);
-      if (url.pathname.startsWith('/api/')) return await api(request, env, url);
-      if (url.pathname === '/auth/discord/callback') return await discordCallback(request, env, url);
-      if (url.pathname === '/discord/interactions') return await interactions(request, env, url, ctx);
-      if (url.pathname.startsWith('/e/') && (request.method === 'GET' || request.method === 'HEAD')) {
-        return await pollPage(request, env, url);
-      }
-      if (url.pathname.startsWith('/craft/') && (request.method === 'GET' || request.method === 'HEAD')) {
-        return await craftPage(request, env, url);
-      }
-      return env.ASSETS.fetch(request);
+      return await Effect.runPromise(route(request, env, ctx).pipe(Effect.catch((response) => Effect.succeed(response))));
     } catch (e) {
       console.error(e);
       return error(500, 'Something went wrong. Try again in a moment.');

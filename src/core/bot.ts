@@ -1,4 +1,5 @@
-import type { Result } from './validate';
+import * as Result from 'effect/Result';
+import type { Validation } from './validate';
 
 // The bot's settings for one poll: which Discord server and channel its raid posts go to, and the guild's
 // own choices about when posts go up, reminders, and who each raid pings. Every choice has a default and
@@ -85,21 +86,21 @@ export function validateBotSettings(
   owners: ReadonlySet<string>,
   before: BotSettings,
   mainChannel?: string,
-): Result<BotSettings> {
-  if (!input || typeof input !== 'object') return { ok: false, error: 'Missing the settings.' };
+): Validation<BotSettings> {
+  if (!input || typeof input !== 'object') return Result.fail('Missing the settings.');
   const raw = input as Record<string, unknown>;
   const pick = (value: unknown, fallback: number) => (value === undefined ? fallback : Number(value));
   const lead = pick(raw.lead, before.lead);
-  if (!LEAD_DAYS.includes(lead)) return { ok: false, error: 'Posts go up 1 to 7 days ahead.' };
+  if (!LEAD_DAYS.includes(lead)) return Result.fail('Posts go up 1 to 7 days ahead.');
   const remind = pick(raw.remind, before.remind);
-  if (!REMIND_MINUTES.includes(remind)) return { ok: false, error: 'Unknown reminder time.' };
+  if (!REMIND_MINUTES.includes(remind)) return Result.fail('Unknown reminder time.');
   const nudge = pick(raw.nudge, before.nudge);
-  if (!NUDGE_HOURS.includes(nudge)) return { ok: false, error: 'Unknown nudge time.' };
+  if (!NUDGE_HOURS.includes(nudge)) return Result.fail('Unknown nudge time.');
   const pings: Record<string, string> = {};
   for (const [owner, ping] of Object.entries({ ...before.pings, ...(raw.pings && typeof raw.pings === 'object' ? raw.pings : {}) })) {
     if (!owners.has(owner)) continue;
     if (ping !== 'members' && ping !== 'none' && !(typeof ping === 'string' && SNOWFLAKE.test(ping))) {
-      return { ok: false, error: 'Ping a role, the raid’s people, or no one.' };
+      return Result.fail('Ping a role, the raid’s people, or no one.');
     }
     if (ping !== 'members') pings[owner] = ping as string;
   }
@@ -111,7 +112,7 @@ export function validateBotSettings(
     if (!owners.has(owner)) continue;
     if (ch === '' || ch === 'default' || ch === null) continue;
     if (!(typeof ch === 'string' && SNOWFLAKE.test(ch))) {
-      return { ok: false, error: 'Pick a Discord channel or the default.' };
+      return Result.fail('Pick a Discord channel or the default.');
     }
     channels[owner] = ch;
   }
@@ -120,13 +121,13 @@ export function validateBotSettings(
   if (raw.boards === undefined) {
     boards = (before.boards ?? []).filter((ch) => known.has(ch));
   } else {
-    if (!Array.isArray(raw.boards) || raw.boards.length > MAX_BOARDS) return { ok: false, error: 'Pick up to 25 Discord channels for a schedule board.' };
+    if (!Array.isArray(raw.boards) || raw.boards.length > MAX_BOARDS) return Result.fail('Pick up to 25 Discord channels for a schedule board.');
     for (const ch of raw.boards) {
-      if (!(typeof ch === 'string' && SNOWFLAKE.test(ch))) return { ok: false, error: 'Pick Discord channels for a schedule board.' };
-      if (!known.has(ch)) return { ok: false, error: 'A schedule board goes in the connected channel or a team’s own channel.' };
+      if (!(typeof ch === 'string' && SNOWFLAKE.test(ch))) return Result.fail('Pick Discord channels for a schedule board.');
+      if (!known.has(ch)) return Result.fail('A schedule board goes in the connected channel or a team’s own channel.');
       if (!boards.includes(ch)) boards.push(ch);
     }
   }
   // An absent or empty list is left out, so settings stored before the field existed come back unchanged.
-  return { ok: true, value: { lead, remind, nudge, pings, channels, ...(boards.length ? { boards } : {}) } };
+  return Result.succeed({ lead, remind, nudge, pings, channels, ...(boards.length ? { boards } : {}) });
 }

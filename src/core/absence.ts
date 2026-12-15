@@ -1,4 +1,5 @@
-import { type Result, cleanLine } from './validate';
+import * as Result from 'effect/Result';
+import { type Validation, cleanLine } from './validate';
 import { addDays, compareDates, dateKey, parseDate, type YMD } from './time';
 
 // Dated absences: "out December 22 to January 2". One stays on the person, not on a raid, so it covers
@@ -45,26 +46,26 @@ export function currentAbsences(absences: readonly Absence[] | undefined, today:
  * Someone's whole list of absences, checked: real dates in order, each at most 60 nights, starting within
  * a year, and at most 12. Ones already over by `today` are dropped, so they never count towards the 12.
  */
-export function validateAbsences(input: unknown, today: YMD): Result<Absence[]> {
-  if (!Array.isArray(input)) return { ok: false, error: 'The absences must be a list.' };
+export function validateAbsences(input: unknown, today: YMD): Validation<Absence[]> {
+  if (!Array.isArray(input)) return Result.fail('The absences must be a list.');
   const out: Absence[] = [];
   const last = addDays(today, ABSENCE_LIMITS.ahead);
   for (const raw of input) {
-    if (!raw || typeof raw !== 'object') return { ok: false, error: 'Missing an absence’s dates.' };
+    if (!raw || typeof raw !== 'object') return Result.fail('Missing an absence’s dates.');
     const { from: f, to: t, note: n } = raw as Record<string, unknown>;
     const from = typeof f === 'string' ? parseDate(f) : null;
     const to = typeof t === 'string' ? parseDate(t) : null;
-    if (!from || !to) return { ok: false, error: 'Give each absence a first and last night.' };
-    if (compareDates(to, from) < 0) return { ok: false, error: 'An absence’s last night can’t be before its first.' };
+    if (!from || !to) return Result.fail('Give each absence a first and last night.');
+    if (compareDates(to, from) < 0) return Result.fail('An absence’s last night can’t be before its first.');
     if (spanDays(from, to) > ABSENCE_LIMITS.days) {
-      return { ok: false, error: `An absence can be at most ${ABSENCE_LIMITS.days} days. Add another for longer.` };
+      return Result.fail(`An absence can be at most ${ABSENCE_LIMITS.days} days. Add another for longer.`);
     }
-    if (compareDates(from, last) > 0) return { ok: false, error: 'An absence can start at most a year ahead.' };
+    if (compareDates(from, last) > 0) return Result.fail('An absence can start at most a year ahead.');
     if (compareDates(to, today) < 0) continue;
     // The same dates twice is one absence, kept with its first note.
     if (out.some((a) => a.from === dateKey(from) && a.to === dateKey(to))) continue;
     out.push({ from: dateKey(from), to: dateKey(to), note: cleanLine(n, ABSENCE_LIMITS.note) });
   }
-  if (out.length > ABSENCE_LIMITS.absences) return { ok: false, error: `At most ${ABSENCE_LIMITS.absences} absences.` };
-  return { ok: true, value: out.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)) };
+  if (out.length > ABSENCE_LIMITS.absences) return Result.fail(`At most ${ABSENCE_LIMITS.absences} absences.`);
+  return Result.succeed(out.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)));
 }

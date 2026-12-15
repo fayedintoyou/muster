@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect';
+import { nextRaidAlarm, raidAlarm } from './raid-alarm';
+import * as Result from 'effect/Result';
 import { privateView, raider } from './raider';
 import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
@@ -531,10 +534,10 @@ export class PollObject extends DurableObject<Env> {
     fromGuild?: string,
   ): Promise<Outcome<{ person: Person; token: string; state: PollState }>> {
     const name = validateName(input.name);
-    if (!name.ok) return fail(400, name.error);
+    if (Result.isFailure(name)) return fail(400, name.failure);
     const password = validatePassword(input.password);
-    if (!password.ok) return fail(400, password.error);
-    const key = nameKey(name.value);
+    if (Result.isFailure(password)) return fail(400, password.failure);
+    const key = nameKey(name.success);
 
     const token = randomToken();
     const tokenHash = await sha256(token);
@@ -557,12 +560,12 @@ export class PollObject extends DurableObject<Env> {
       if (sameDiscord) {
         // Their own Discord account: signed in already.
       } else if (existingBefore.pass) {
-        if (!password.value) return fail(401, `${existingBefore.name} is locked with a password.`, lock);
+        if (!password.success) return fail(401, `${existingBefore.name} is locked with a password.`, lock);
         const tries = existingBefore.tries;
         if (tries && tries.n >= MAX_TRIES && Date.now() - tries.since < TRY_WINDOW) {
           return fail(429, 'Too many wrong passwords. Try again in 15 minutes.', lock);
         }
-        const { hash } = await hashPassword(password.value, existingBefore.salt);
+        const { hash } = await hashPassword(password.success, existingBefore.salt);
         if (!sameHash(hash, existingBefore.pass)) {
           // No await from here: count the miss on the current record.
           const current = this.kv.get<StoredPerson>(`p:${existingBefore.id}`);
@@ -595,9 +598,9 @@ export class PollObject extends DurableObject<Env> {
       let changed = false;
       if (claimPoll && input.marks !== undefined && Object.keys(current.marks).length === 0) {
         const marks = cleanMarks(input.marks, new Set(slotKeys(claimPoll)));
-        if (!marks.ok) return fail(400, marks.error);
-        if (Object.keys(marks.value).length > 0) {
-          current.marks = marks.value;
+        if (Result.isFailure(marks)) return fail(400, marks.failure);
+        if (Object.keys(marks.success).length > 0) {
+          current.marks = marks.success;
           current.updated = Date.now();
           changed = true;
         }
@@ -610,11 +613,11 @@ export class PollObject extends DurableObject<Env> {
       return { ok: true, person: publicPerson(current), token, state: this.state()! };
     }
 
-    const secret = password.value ? await hashPassword(password.value) : undefined;
+    const secret = password.success ? await hashPassword(password.success) : undefined;
     const poll = this.poll();
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const people = this.people();
-    if (people.some((p) => p.key === key)) return fail(409, `${name.value} has already answered.`, { exists: true });
+    if (people.some((p) => p.key === key)) return fail(409, `${name.success} has already answered.`, { exists: true });
     if (people.length >= LIMITS.people) return fail(400, `This hub is full (${LIMITS.people} people).`);
     if (poll.closed) {
       return fail(403, 'This hub is closed to new answers. Answered already? Use the same character name.', { closed: true });
@@ -623,20 +626,20 @@ export class PollObject extends DurableObject<Env> {
     const linkedTo = discord && people.find((p) => p.discord?.id === discord.id);
     if (linkedTo) return fail(409, `That Discord account is already linked to ${linkedTo.name}.`);
     const marks = input.marks === undefined ? undefined : cleanMarks(input.marks, new Set(slotKeys(poll)));
-    if (marks && !marks.ok) return fail(400, marks.error);
+    if (marks && Result.isFailure(marks)) return fail(400, marks.failure);
     // A poll that asks for classes needs a class and a spec or two; the roles come from the specs.
     let who = { cls: '', specs: [] as string[], roles: cleanPersonRoles(input.roles, poll.roles) };
     if (poll.classes.length) {
       const picked = validateClass(input.cls, input.specs, poll.classes);
-      if (!picked.ok) return fail(400, picked.error);
-      who = { ...picked.value, roles: rolesFor(picked.value.cls, picked.value.specs).filter((r) => poll.roles.includes(r)) };
+      if (Result.isFailure(picked)) return fail(400, picked.failure);
+      who = { ...picked.success, roles: rolesFor(picked.success.cls, picked.success.specs).filter((r) => poll.roles.includes(r)) };
     }
     let id = randomId();
     while (this.kv.get(`p:${id}`)) id = randomId();
     const now = Date.now();
     const person: StoredPerson = {
       id,
-      name: name.value,
+      name: name.success,
       key,
       roles: who.roles,
       cls: who.cls,
@@ -644,7 +647,7 @@ export class PollObject extends DurableObject<Env> {
       spec: cleanSpec(input.spec),
       note: cleanNote(input.note),
       level60: typeof input.level60 === 'boolean' ? input.level60 : undefined,
-      marks: marks?.ok ? marks.value : {},
+      marks: marks?.success ?? {},
       salt: secret?.salt,
       pass: secret?.hash,
       tokens: [tokenHash],
@@ -667,25 +670,25 @@ export class PollObject extends DurableObject<Env> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can add someone.');
     // No await from here on.
     const name = validateName(input.name);
-    if (!name.ok) return fail(400, name.error);
-    const key = nameKey(name.value);
+    if (Result.isFailure(name)) return fail(400, name.failure);
+    const key = nameKey(name.success);
     const poll = this.poll();
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const people = this.people();
-    if (people.some((p) => p.key === key)) return fail(409, `${name.value} is here already.`);
+    if (people.some((p) => p.key === key)) return fail(409, `${name.success} is here already.`);
     if (people.length >= LIMITS.people) return fail(400, `This hub is full (${LIMITS.people} people).`);
     let who = { cls: '', specs: [] as string[], roles: cleanPersonRoles(input.roles, poll.roles) };
     if (poll.classes.length) {
       const picked = validateClass(input.cls, input.specs, poll.classes);
-      if (!picked.ok) return fail(400, picked.error);
-      who = { ...picked.value, roles: rolesFor(picked.value.cls, picked.value.specs).filter((r) => poll.roles.includes(r)) };
+      if (Result.isFailure(picked)) return fail(400, picked.failure);
+      who = { ...picked.success, roles: rolesFor(picked.success.cls, picked.success.specs).filter((r) => poll.roles.includes(r)) };
     }
     let id = randomId();
     while (this.kv.get(`p:${id}`)) id = randomId();
     const now = Date.now();
     const person: StoredPerson = {
       id,
-      name: name.value,
+      name: name.success,
       key,
       roles: who.roles,
       cls: who.cls,
@@ -708,8 +711,8 @@ export class PollObject extends DurableObject<Env> {
     const tokenHash = auth.token ? await sha256(auth.token) : undefined;
     const isAdmin = await this.adminOk(auth.admin);
     const password = validatePassword(input.password);
-    if (!password.ok) return fail(400, password.error);
-    const secret = typeof input.password === 'string' && password.value ? await hashPassword(password.value) : undefined;
+    if (Result.isFailure(password)) return fail(400, password.failure);
+    const secret = typeof input.password === 'string' && password.success ? await hashPassword(password.success) : undefined;
 
     // No await from here on.
     const poll = this.poll();
@@ -725,15 +728,15 @@ export class PollObject extends DurableObject<Env> {
   private saveDetails(poll: Poll, person: StoredPerson, input: SaveInput, mine = false, tokenHash?: string, secret?: {salt:string;hash:string}): Outcome<{ person: Person; version: number }> {
     if (input.marks !== undefined) {
       const marks = cleanMarks(input.marks, new Set(slotKeys(poll)));
-      if (!marks.ok) return fail(400, marks.error);
-      person.marks = marks.value;
+      if (Result.isFailure(marks)) return fail(400, marks.failure);
+      person.marks = marks.success;
     }
     if (poll.classes.length) {
       if (input.cls !== undefined || input.specs !== undefined) {
         const picked = validateClass(input.cls ?? person.cls, input.specs ?? person.specs ?? [], poll.classes);
-        if (!picked.ok) return fail(400, picked.error);
-        person.cls = picked.value.cls;
-        person.specs = picked.value.specs;
+        if (Result.isFailure(picked)) return fail(400, picked.failure);
+        person.cls = picked.success.cls;
+        person.specs = picked.success.specs;
         person.roles = rolesFor(person.cls, person.specs).filter((r) => poll.roles.includes(r));
       }
     } else if (input.roles !== undefined) {
@@ -744,25 +747,25 @@ export class PollObject extends DurableObject<Env> {
     if (typeof input.level60 === 'boolean') person.level60 = input.level60;
     if (input.alts !== undefined) {
       const alts = validateAlts(input.alts, poll, person.alts ?? []);
-      if (!alts.ok) return fail(400, alts.error);
-      const taken = new Set(alts.value.map((a) => a.id));
-      for (const a of alts.value) {
+      if (Result.isFailure(alts)) return fail(400, alts.failure);
+      const taken = new Set(alts.success.map((a) => a.id));
+      for (const a of alts.success) {
         if (a.id) continue;
         let id = randomId(4);
         while (taken.has(id)) id = randomId(4);
         a.id = id;
         taken.add(id);
       }
-      person.alts = alts.value;
+      person.alts = alts.success;
     }
     if (input.name !== undefined) {
       const name = validateName(input.name);
-      if (!name.ok) return fail(400, name.error);
-      const key = nameKey(name.value);
+      if (Result.isFailure(name)) return fail(400, name.failure);
+      const key = nameKey(name.success);
       if (this.people().some((p) => p.key === key && p.id !== person.id)) {
-        return fail(409, `Someone called ${name.value} has already answered.`);
+        return fail(409, `Someone called ${name.success} has already answered.`);
       }
-      person.name = name.value;
+      person.name = name.success;
       person.key = key;
     }
     if (input.password !== undefined) {
@@ -875,8 +878,8 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const merged = { ...poll, ...patch };
     const checked = validateSettings(merged);
-    if (!checked.ok) return fail(400, checked.error);
-    const next = checked.value;
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
+    const next = checked.success;
     if (next.mode !== poll.mode) return fail(400, 'A poll can’t switch between weekly and dates; make a new one.');
     if (next.slot !== poll.slot && this.people().some((p) => Object.keys(p.marks).length > 0)) {
       return fail(400, 'Slot size can’t change once people have answered.');
@@ -884,10 +887,10 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put('poll', { ...next, id: poll.id, created: poll.created, updated: Date.now() } satisfies Poll);
     // A locked-in raid whose time is no longer in the poll comes unlocked.
     const raid = this.kv.get<Raid>('raid');
-    if (raid && !validateRaid(raid, next).ok) this.kv.delete('raid');
+    if (raid && Result.isFailure(validateRaid(raid, next))) this.kv.delete('raid');
     const teams = this.teams();
-    if (teams.some((t) => t.raid && !validateRaid(t.raid, next).ok)) {
-      this.kv.put('teams', teams.map((t) => (t.raid && !validateRaid(t.raid, next).ok ? { ...t, raid: null } : t)));
+    if (teams.some((t) => t.raid && Result.isFailure(validateRaid(t.raid, next)))) {
+      this.kv.put('teams', teams.map((t) => (t.raid && Result.isFailure(validateRaid(t.raid, next)) ? { ...t, raid: null } : t)));
     }
     // Roles and classes taken away come off people too.
     if (next.roles.join() !== poll.roles.join() || next.classes.join() !== poll.classes.join()) {
@@ -908,9 +911,9 @@ export class PollObject extends DurableObject<Env> {
     const poll = this.poll();
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const checked = validateRaid(input, poll);
-    if (!checked.ok) return fail(400, checked.error);
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
     const version = (this.kv.get<Raid>('raid')?.version ?? 0) + 1;
-    this.kv.put('raid', { ...checked.value, version } satisfies Raid);
+    this.kv.put('raid', { ...checked.success, version } satisfies Raid);
     this.bump();
     this.touch();
     return { ok: true, state: this.state()! };
@@ -932,18 +935,18 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const teams = this.teams();
     const checked = validateTeam(input, new Set(this.people().map((p) => p.id)), teams, teamId, poll, () => randomId());
-    if (!checked.ok) return fail(400, checked.error);
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
     if (teamId === undefined) {
       if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A hub can have at most ${TEAM_LIMITS.teams} teams.`);
       let id = randomId(6);
       while (teams.some((t) => t.id === id)) id = randomId(6);
-      teams.push({ id, ...checked.value, raid: null });
+      teams.push({ id, ...checked.success, raid: null });
     } else {
       const i = teams.findIndex((t) => t.id === teamId);
       if (i < 0) return fail(404, 'That team doesn’t exist any more.');
-      const next: Team = { ...teams[i], ...checked.value };
-      if (!checked.value.parent) delete next.parent;
-      if (!checked.value.spots) delete next.spots;
+      const next: Team = { ...teams[i], ...checked.success };
+      if (!checked.success.parent) delete next.parent;
+      if (!checked.success.spots) delete next.spots;
       teams[i] = next;
     }
     this.kv.put('teams', teams);
@@ -963,9 +966,9 @@ export class PollObject extends DurableObject<Env> {
     const i = teams.findIndex((t) => t.id === teamId);
     if (i < 0) return fail(404, 'That team doesn’t exist any more.');
     const checked = validateRecruit(input, new Set(this.people().map((p) => p.id)));
-    if (!checked.ok) return fail(400, checked.error);
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
     const next: Team = { ...teams[i] };
-    if (checked.value) next.recruit = checked.value;
+    if (checked.success) next.recruit = checked.success;
     else delete next.recruit;
     teams[i] = next;
     this.kv.put('teams', teams);
@@ -1033,8 +1036,8 @@ export class PollObject extends DurableObject<Env> {
       teams[i] = { ...teams[i], raid: null };
     } else {
       const checked = validateRaid(input, poll);
-      if (!checked.ok) return fail(400, checked.error);
-      teams[i] = { ...teams[i], raid: { ...checked.value, version: (teams[i].raid?.version ?? 0) + 1 } };
+      if (Result.isFailure(checked)) return fail(400, checked.failure);
+      teams[i] = { ...teams[i], raid: { ...checked.success, version: (teams[i].raid?.version ?? 0) + 1 } };
     }
     this.kv.put('teams', teams);
     this.bump();
@@ -1062,15 +1065,15 @@ export class PollObject extends DurableObject<Env> {
     const raid = this.eventRaid(poll, owner, night);
     if ('ok' in raid) return raid;
     const change = validateSignup(input);
-    if (!change.ok) return fail(400, change.error);
+    if (Result.isFailure(change)) return fail(400, change.failure);
     const key = `s:${eventKey(owner, night)}`;
     const event = this.kv.get<EventSignups>(key) ?? { people: {}, moves: {} };
-    if (change.value) {
+    if (change.success) {
       const shut = this.shutOut(raid, personId, person.name);
       if (shut) return shut;
-      const checked = checkPlaying(publicPerson(person), change.value, event.people[personId]);
-      if (!checked.ok) return fail(400, checked.error);
-      event.people[personId] = nextSignup(event.people[personId], checked.value, Date.now());
+      const checked = checkPlaying(publicPerson(person), change.success, event.people[personId]);
+      if (Result.isFailure(checked)) return fail(400, checked.failure);
+      event.people[personId] = nextSignup(event.people[personId], checked.success, Date.now());
       this.answered(owner, night, personId, event.people[personId].status);
     } else {
       delete event.people[personId];
@@ -1140,11 +1143,11 @@ export class PollObject extends DurableObject<Env> {
     if (!mine && !isAdmin) return fail(403, 'Sign in as this person to change their absences.');
     // Yesterday, in the poll's zone, so a night that started there yesterday can still be marked.
     const checked = validateAbsences(input, addDays(today(poll.tz), -1));
-    if (!checked.ok) return fail(400, checked.error);
-    if (checked.value.length) person.absences = checked.value;
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
+    if (checked.success.length) person.absences = checked.success;
     else delete person.absences;
     this.kv.put(`p:${person.id}`, person);
-    return { ok: true, absences: checked.value, version: this.bump() };
+    return { ok: true, absences: checked.success, version: this.bump() };
   }
 
   async raiderMenu(
@@ -1224,17 +1227,17 @@ export class PollObject extends DurableObject<Env> {
     let done = '';
     if ('add' in input) {
       const first = parseDay(input.add.first, poll.tz, Date.now(), 1);
-      if (!first.ok) return say(first.error);
+      if (Result.isFailure(first)) return say(first.failure);
       // The last night is read from the first: "last:mon" after "first:fri" is the Monday after.
-      const last = input.add.last?.trim() ? parseDay(input.add.last, poll.tz, zonedInstant(first.value.date, 0, poll.tz)) : first;
-      if (!last.ok) return say(last.error);
-      if (compareDates(last.value.date, since) < 0) return say('That’s already over.');
+      const last = input.add.last?.trim() ? parseDay(input.add.last, poll.tz, zonedInstant(first.success.date, 0, poll.tz)) : first;
+      if (Result.isFailure(last)) return say(last.failure);
+      if (compareDates(last.success.date, since) < 0) return say('That’s already over.');
       const checked = validateAbsences(
-        [...list, { from: dateKey(first.value.date), to: dateKey(last.value.date), note: input.add.note ?? '' }],
+        [...list, { from: dateKey(first.success.date), to: dateKey(last.success.date), note: input.add.note ?? '' }],
         since,
       );
-      if (!checked.ok) return say(checked.error);
-      list = checked.value;
+      if (Result.isFailure(checked)) return say(checked.failure);
+      list = checked.success;
       done = 'Saved.';
     } else if ('remove' in input) {
       const { from, to } = input.remove;
@@ -1285,13 +1288,13 @@ export class PollObject extends DurableObject<Env> {
     if ('ok' in raid) return raid;
     const now = this.nightGroups(poll, owner, night, raid);
     const move = validateGroupMove(input, now.count);
-    if (!move.ok) return fail(400, move.error);
-    if (!now.seated.includes(personId) || ('swap' in move.value && !now.seated.includes(move.value.swap))) {
+    if (Result.isFailure(move)) return fail(400, move.failure);
+    if (!now.seated.includes(personId) || ('swap' in move.success && !now.seated.includes(move.success.swap))) {
       return fail(409, 'Only people seated that night go in groups.');
     }
-    const next = moveInGroups(now.groups, personId, move.value);
-    if (!next.ok) return fail(409, next.error);
-    this.kv.put(`g:${eventKey(owner, night)}`, next.value);
+    const next = moveInGroups(now.groups, personId, move.success);
+    if (Result.isFailure(next)) return fail(409, next.failure);
+    this.kv.put(`g:${eventKey(owner, night)}`, next.success);
     this.bump();
     return { ok: true, state: this.state()! };
   }
@@ -1346,15 +1349,15 @@ export class PollObject extends DurableObject<Env> {
     const events = currentEvents(this.events());
     const existing = eventId !== undefined ? events.find((o) => o.id === eventId) : undefined;
     const checked = validateEvent(input, new Set(teams.map((t) => t.id)), Date.now(), existing?.at);
-    if (!checked.ok) return fail(400, checked.error);
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
     let id = eventId;
     if (id === undefined) {
       if (events.length >= EVENT_LIMITS.events) return fail(400, `A hub can have at most ${EVENT_LIMITS.events} events coming up.`);
       const used = new Set([...teams.map((t) => t.id), ...events.map((o) => o.id), POLL_RAID]);
       id = randomId(6);
       while (used.has(id)) id = randomId(6);
-      events.push({ id, ...checked.value, version: 1 });
-      if (checked.value.repeat === 'weekly' && this.bot()) {
+      events.push({ id, ...checked.success, version: 1 });
+      if (checked.success.repeat === 'weekly' && this.bot()) {
         const postOwners = new Set(this.kv.get<string[]>('bot-post-owners') ?? []);
         postOwners.add(id);
         this.kv.put('bot-post-owners', [...postOwners]);
@@ -1363,7 +1366,7 @@ export class PollObject extends DurableObject<Env> {
       const i = events.findIndex((o) => o.id === eventId);
       if (i < 0) return fail(404, 'That event doesn’t exist any more.');
       const prev = events[i];
-      const next: OneOff = { id: prev.id, ...checked.value, version: prev.version + 1 };
+      const next: OneOff = { id: prev.id, ...checked.success, version: prev.version + 1 };
       // Moving a one-off event to a new date carries its sign-ups and groups over to the new night.
       if (!prev.repeat && !next.repeat) {
         const oldNight = eventRaid(prev, poll.tz).start.slice(0, 10);
@@ -1402,7 +1405,7 @@ export class PollObject extends DurableObject<Env> {
     if (!poll || !link || link.guild !== guild) return fail(404, 'This server isn’t connected to a guild availability chart. Connect one with `/muster connect` first.');
     const zone = poll.realm || poll.tz;
     const at = parseWhen(input.date, input.time, zone);
-    if (!at.ok) return fail(400, at.error);
+    if (Result.isFailure(at)) return fail(400, at.failure);
     const linkedTeams: string[] = [];
     if (input.team) {
       const allTeams = this.teams();
@@ -1415,7 +1418,7 @@ export class PollObject extends DurableObject<Env> {
     const size = input.size ?? poll.size;
     const result = this.putEvent(undefined, {
       name: input.name,
-      at: at.value,
+      at: at.success,
       minutes: input.minutes ?? poll.length,
       size,
       makeup: size === poll.size ? poll.makeup : usualMakeup(size),
@@ -1686,8 +1689,8 @@ export class PollObject extends DurableObject<Env> {
     if (!link) return fail(409, 'Connect Discord first.');
     const owners = new Set([POLL_RAID, ...this.teams().map((t) => t.id)]);
     const checked = validateBotSettings(input, owners, link.settings, link.channel);
-    if (!checked.ok) return fail(400, checked.error);
-    const next = { ...link, settings: checked.value };
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
+    const next = { ...link, settings: checked.success };
     this.kv.put('bot', next);
     // Only the end-to-end run, which can't move the date, sets the heads-up's clock.
     if (this.env.BOT_TEST_CLOCK === '1' && typeof (input as { digestClock?: unknown }).digestClock === 'number') {
@@ -1954,12 +1957,12 @@ export class PollObject extends DurableObject<Env> {
     } else if (press.startsWith('alt')) change = { ...status, as: press.slice(3) };
     else change = { status: press as Signup['status'] };
     const valid = validateSignup(change);
-    if (!valid.ok || !valid.value) return say('That button didn’t work. Try again.');
-    const checked = checkPlaying(person, valid.value, before);
-    if (!checked.ok) return say(checked.error);
+    if (Result.isFailure(valid) || !valid.success) return say('That button didn’t work. Try again.');
+    const checked = checkPlaying(person, valid.success, before);
+    if (Result.isFailure(checked)) return say(checked.failure);
     // No await since the read above.
     const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
-    const next = nextSignup(event.people[person.id], checked.value, Date.now());
+    const next = nextSignup(event.people[person.id], checked.success, Date.now());
     event.people[person.id] = next;
     this.kv.put(`s:${key}`, event);
     this.answered(owner, night, person.id, next.status);
@@ -2029,11 +2032,11 @@ export class PollObject extends DurableObject<Env> {
     if (!before) return say('Tap **in**, **late**, **maybe**, or **out** first, then add a note.');
     const status = { status: before.status, late: before.late };
     const valid = validateSignup({ ...status, note: noteText });
-    if (!valid.ok || !valid.value) return say('That note didn’t save. Try again.');
-    const checked = checkPlaying(person, valid.value, before);
-    if (!checked.ok) return say(checked.error);
+    if (Result.isFailure(valid) || !valid.success) return say('That note didn’t save. Try again.');
+    const checked = checkPlaying(person, valid.success, before);
+    if (Result.isFailure(checked)) return say(checked.failure);
     const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
-    const next = nextSignup(event.people[person.id], checked.value, Date.now());
+    const next = nextSignup(event.people[person.id], checked.success, Date.now());
     event.people[person.id] = next;
     this.kv.put(`s:${key}`, event);
     this.bump();
@@ -2201,32 +2204,22 @@ export class PollObject extends DurableObject<Env> {
    * Alarms can fire more than once, so each send is recorded on its card before the next is tried, and a
    * card that exists is never posted again.
    */
-  async alarm(): Promise<void> {
-    if (!this.bot() || !this.poll()) {
-      // Disconnected: only what is left to take down (a board, a card turned into a pointer to one) is still done.
-      await this.retireOnly();
-      return;
-    }
-    if (!botReady(this.env)) return;
-    // Discord refused the bot's token a little while ago: nothing is sent until the hold ends, so a wrong or
-    // revoked token costs one call in a few minutes, not one per alarm (see AUTH_HOLD_MS).
-    const heldUntil = this.kv.get<number>('bot-auth-hold') ?? 0;
-    if (heldUntil > Date.now()) {
-      await this.ctx.storage.setAlarm(heldUntil);
-      return;
-    }
-    const env = this.env;
-    // Everything this run does is counted on this one meter, cards and messages alike: the Workers Free plan
-    // stops an invocation at 50 fetches. The split is in src/core/outbox.ts.
-    const wire = new Wire(env, { n: 0, run: crypto.randomUUID().slice(0, 8) });
-    let emojis: EmojiMap;
-    try {
-      emojis = await wire.emojis(true);
-    } catch (e) {
-      if (!this.bot()) return;
-      await this.ctx.storage.setAlarm(this.holdToken(e));
-      return;
-    }
+  alarm(): Promise<void> {
+    // Share the invocation's fetch budget across icons, cards and messages.
+    const wire = new Wire(this.env, { n: 0, run: crypto.randomUUID().slice(0, 8) });
+    return Effect.runPromise(raidAlarm({
+      connected: () => !!(this.bot() && this.poll()),
+      retire: () => this.retireOnly(),
+      ready: () => botReady(this.env),
+      heldUntil: () => this.kv.get<number>('bot-auth-hold') ?? 0,
+      schedule: at => this.ctx.storage.setAlarm(at),
+      holdToken: error => this.holdToken(error),
+      emojis: () => wire.emojis(true),
+      publish: icons => this.publishRaid(wire, icons),
+    }));
+  }
+
+  private async publishRaid(wire: Wire, emojis: EmojiMap): Promise<void> {
     // Kept for the private panels, which draw the icons without waiting on Discord for them.
     if (this.bot() && JSON.stringify(this.kv.get<EmojiMap>('bot-emojis') ?? null) !== JSON.stringify(emojis)) this.kv.put('bot-emojis', emojis);
     // The link, the generation and what the run takes off its lists are read together, with no await between.
@@ -2600,12 +2593,8 @@ export class PollObject extends DurableObject<Env> {
     else this.kv.delete('bot-error');
     const undelivered = this.kv.get<{ at: number }>('bot-dm-error');
     if (undelivered && !noteFresh(undelivered.at, Date.now())) this.kv.delete('bot-dm-error');
-    // Try what failed again in a few minutes, and look again at least every few hours as the weeks roll on.
-    // A post Discord may have made anyway is tried again while it still remembers the nonce.
-    if (problem) next = Math.min(next, now + (problem instanceof DiscordError && problem.status >= 500 ? 30_000 : 5 * 60_000));
-    next = Math.min(next, now + 6 * 3_600_000);
+    next = nextRaidAlarm(now, problem, next, boardWake, headsUpWake);
     if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, Date.now() + this.brief(1500));
-    next = Math.min(next, boardWake, headsUpWake);
     // Messages still waiting: soon if they can go now, else when the first is due or the rate limit ends.
     const waiting = [...this.kv.list<Notice>({ prefix: 'q:' })].map(([, row]) => row);
     next = Math.min(next, queueWake(waiting, Date.now(), this.kv.get<number>('bot-dm-hold') ?? 0, this.brief(1_500)));

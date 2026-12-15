@@ -1,3 +1,6 @@
+import { read } from './runtime';
+import * as Effect from 'effect/Effect';
+import * as Result from 'effect/Result';
 import { createContext, useEffect, useRef, useState } from 'react';
 import type { Poll } from '../core/types';
 import { ABSENCE_LIMITS, type Absence, validateAbsences } from '../core/absence';
@@ -23,15 +26,8 @@ export function useAbsences(pollId: string, auth: Auth, version: number | undefi
       setAbsences({});
       return;
     }
-    let alive = true;
-    api
-      .absences(pollId, { token, admin })
-      .then((r) => alive && setAbsences(r.absences))
-      // Not worth a message: the roster just shows them as not answered until the next read.
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+    // A failed refresh leaves the last known absences on screen.
+    return read(api.absences(pollId, { token, admin }), (r) => setAbsences(r.absences));
   }, [pollId, token, admin, version]);
   const setFor = (personId: string, list: Absence[]) =>
     setAbsences((prev) => {
@@ -81,14 +77,14 @@ export function AbsenceEditor({
 
   const save = async (list: Absence[]) => {
     const checked = validateAbsences(list, since);
-    if (!checked.ok) {
-      setError(checked.error);
+    if (Result.isFailure(checked)) {
+      setError(checked.failure);
       return;
     }
     setBusy(true);
     setError('');
     try {
-      const saved = await api.setAbsences(poll.id, personId, auth, checked.value);
+      const saved = await Effect.runPromise(api.setAbsences(poll.id, personId, auth, checked.success));
       onSaved(saved.absences);
       setEditing(null);
     } catch (err) {

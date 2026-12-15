@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import type { Alt, Marks, Person, PollSettings, PollState } from '../core/types';
 import type { Raid } from '../core/raid';
 import type { Recruit, Team } from '../core/team';
@@ -17,29 +18,28 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, init: RequestInit & { token?: string; admin?: string } = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body) headers.set('content-type', 'application/json');
-  if (init.token) headers.set('authorization', `Bearer ${init.token}`);
-  if (init.admin) headers.set('x-admin-token', init.admin);
-  let response: Response;
-  try {
-    response = await fetch(path, { ...init, headers });
-  } catch {
-    throw new ApiError('Couldn’t reach muster. Check your connection and try again.', 0);
-  }
-  if (response.status === 204) return undefined as T;
-  let body: Record<string, unknown> = {};
-  try {
-    body = await response.json();
-  } catch {
-    // An empty or non-JSON error body falls through to the generic message.
-  }
-  if (!response.ok) {
-    const { error, ...extra } = body as { error?: string };
-    throw new ApiError(error ?? `Something went wrong (${response.status}).`, response.status, extra);
-  }
-  return body as T;
+// Requests are lazy. A mounted reader owns the fiber and can interrupt both fetch and
+// body consumption. Mutations run once to completion, including pagehide keepalive saves.
+export function call<T>(path: string, init: RequestInit & { token?: string; admin?: string } = {}): Effect.Effect<T, ApiError> {
+  return Effect.tryPromise({
+    try: async (signal) => {
+      const { token, admin, ...options } = init;
+      const headers = new Headers(options.headers);
+      if (options.body) headers.set('content-type', 'application/json');
+      if (token) headers.set('authorization', `Bearer ${token}`);
+      if (admin) headers.set('x-admin-token', admin);
+      const response = await fetch(path, { ...options, headers, signal });
+      if (response.status === 204) return undefined as T;
+      const body = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        const { error, ...extra } = body ?? {};
+        throw new ApiError(error ?? `Something went wrong (${response.status}).`, response.status, extra);
+      }
+      if (body === undefined) throw new ApiError('Couldn’t read the response. Try again.', response.status);
+      return body as T;
+    },
+    catch: (cause) => cause instanceof ApiError ? cause : new ApiError('Couldn’t reach muster. Check your connection and try again.', 0),
+  });
 }
 
 export const api = {

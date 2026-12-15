@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { Marks, Person, Poll, PollState } from '../core/types';
 import { LIMITS } from '../core/validate';
@@ -50,7 +51,7 @@ export function JoinForm({
     setError('');
     setBusy(true);
     try {
-      const result = await api.join(poll.id, {
+      const result = await Effect.runPromise(api.join(poll.id, {
         name,
         password: password || undefined,
         roles: poll.classes.length ? undefined : roles,
@@ -61,7 +62,7 @@ export function JoinForm({
         marks,
         claim: asExisting,
         discordTicket: discord?.ticket,
-      });
+      }));
       store.setLastName(result.person.name);
       if (roles.length) store.setLastRoles(roles);
       if (cls) {

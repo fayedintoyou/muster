@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect';
+import { call, ApiError } from '../api';
+import { read } from '../runtime';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Character, Recipe } from '../../core/crafting/types';
 import { PROFESSIONS } from '../../core/crafting/types';
@@ -28,16 +31,10 @@ export function EditPage({ id, token }: { id: string; token: string }) {
   const latest = useRef(ticked);
   latest.current = ticked;
 
-  useEffect(() => {
-    fetch(api)
-      .then(async (response) => {
-        if (!response.ok) throw new Error(response.status === 404 ? 'expired' : 'failed');
-        const data = (await response.json()) as View;
-        setView(data);
-        setTicked(new Set(data.character.recipes));
-      })
-      .catch((e: Error) => setError(e.message));
-  }, [api]);
+  useEffect(() => read(call<View>(api), (data) => {
+    setView(data);
+    setTicked(new Set(data.character.recipes));
+  }, (err) => setError(err.status === 404 ? 'expired' : 'failed')), [api]);
 
   const character = view?.character;
   const unsaved = !error && Boolean(character) && (ticked.size !== character!.recipes.length || character!.recipes.some((r) => !ticked.has(r)));
@@ -111,14 +108,10 @@ export function EditPage({ id, token }: { id: string; token: string }) {
     setSaving(true);
     setStatus('');
     try {
-      const response = await fetch(api, {
+      const result = await Effect.runPromise(call<{ added: string[]; removed: string[]; tooLow: string[]; view: View }>(api, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ add, remove }),
-      });
-      if (response.status === 404) throw new Error('expired');
-      if (!response.ok) throw new Error('failed');
-      const result = (await response.json()) as { added: string[]; removed: string[]; tooLow: string[]; view: View };
+      }));
       setView(result.view);
       // What the Worker kept, with anything ticked or unticked while the save was on its way put back on top.
       const now = latest.current;
@@ -136,7 +129,7 @@ export function EditPage({ id, token }: { id: string; token: string }) {
       ].filter(Boolean);
       setStatus(`Saved: ${parts.join(', ') || 'nothing changed'}.`);
     } catch (e) {
-      if ((e as Error).message === 'expired') setError('expired');
+      if (e instanceof ApiError && e.status === 404) setError('expired');
       else setStatus('Couldn’t save. Try again in a moment.');
     } finally {
       setSaving(false);
