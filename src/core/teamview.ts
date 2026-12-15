@@ -1,7 +1,7 @@
 import type { Alt, Marks, Person, PollSettings, PollState } from './types';
 import { ROLES, rolesFor } from './classes';
 import { seatsFor } from './seating';
-import { type Team, teamMembers } from './team';
+import { type Team, teamMembers, teamSpots } from './team';
 import { type RaidOf, eventTeamIds, nightsOf, raidsOf } from './event';
 import type { Raid, RaidNight } from './raid';
 import { type Roster, eventKey, roster } from './signup';
@@ -42,6 +42,8 @@ export interface RegularComposition {
   short: Record<string, number>;
   /** Members who play another role too: counted once, under `role`. */
   flex: { id: string; role: string; also: string[] }[];
+  /** Open spots per role, sub-groups included. Never counted in `counts` or `short`: a spot isn't a person. */
+  open: Record<string, number>;
 }
 
 /** The team's regular make-up: who is on it, by primary role, against the seats its size wants. */
@@ -61,7 +63,9 @@ export function regularComposition(team: Team, teams: Team[], people: Person[]):
   const want = team.size ? seatsFor(team.size, team.makeup) : null;
   const short: Record<string, number> = {};
   if (want) for (const r of ROLES) if ((want[r] ?? 0) > (counts[r] ?? 0)) short[r] = want[r] - (counts[r] ?? 0);
-  return { members, counts, want, short, flex };
+  const open: Record<string, number> = Object.fromEntries(ROLES.map((r) => [r, 0]));
+  for (const spot of teamSpots(team, teams)) open[spot.role] = (open[spot.role] ?? 0) + 1;
+  return { members, counts, want, short, flex, open };
 }
 
 export interface TeamRun {
@@ -280,7 +284,8 @@ export function teamSummary(
   const member = !!me && composition.members.some((p) => p.id === me.id);
   // A night's open seats are for that night only: they don't make the team want a regular.
   // Explicit guidance wins, even when the planned composition has an unrelated gap.
-  const wanted = !team.recruit ? ROLES.filter((r) => r in composition.short)
+  // An open spot's role counts when the team has no size, since then nothing else says what it wants.
+  const wanted = !team.recruit ? ROLES.filter((r) => r in composition.short || (!team.size && composition.open[r] > 0))
     : team.recruit.status === 'closed' ? []
     : team.recruit.roles.length ? team.recruit.roles : [...ROLES];
   return {

@@ -11,6 +11,7 @@ import { type Fill, candidates, readiness } from '../core/readiness';
 import { fillPool } from '../core/fillPool';
 import { ROLES, classLabel, rolesFor, specsFor } from '../core/classes';
 import { api } from './api';
+import { notLinked, usesDiscord } from '../core/linked';
 import { classStyle } from './ClassPicker';
 import { RoleIcon } from './icons';
 import { AbsencesContext } from './Absences';
@@ -408,6 +409,7 @@ export function EventPanel({
     }
   };
 
+  const hubDiscord = usesDiscord(poll, state.people);
   const name = (id: string) => {
     const p = byId.get(id);
     const s = signup(id);
@@ -426,6 +428,12 @@ export function EventPanel({
         )}
         {s?.status === 'late' && <span className="muted"> {s.late} min late</span>}
         {team && !members.has(id) && <span className="muted"> guild</span>}
+        {auth.admin && p && notLinked(p, hubDiscord) && (
+          <>
+            {' '}
+            <span className="unlinked-tag">not linked</span>
+          </>
+        )}
         {s?.note && (
           <>
             {' '}

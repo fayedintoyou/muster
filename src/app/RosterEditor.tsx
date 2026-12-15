@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from 'react';
-import type { Person } from '../core/types';
-import { ROLES, rolesFor } from '../core/classes';
+import type { Person, Poll } from '../core/types';
+import { ROLES, classLabel, rolesFor } from '../core/classes';
 import { formatDuration } from '../core/format';
+import { notLinked } from '../core/linked';
+import type { Spot } from '../core/team';
 import { primaryRole } from '../core/teamview';
 import { moveChoice } from './moveChoice';
-import { ClassName } from './ClassPicker';
+import { ClassName, ClassPicker } from './ClassPicker';
 import { Composition } from './Composition';
 import { RoleIcon } from './icons';
+import { PersonForm } from './Organizer';
 
 export const ROLE_TITLES: Record<string, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS', other: 'Unassigned role' };
 
@@ -58,6 +61,11 @@ export function RosterEditor({
   classes,
   size,
   want,
+  poll,
+  spots,
+  setSpots,
+  addPerson,
+  usesDiscord,
 }: {
   people: Person[];
   /** Added to this team directly. */
@@ -72,12 +80,24 @@ export function RosterEditor({
   /** The raid's size, when chosen, and the seats it wants in each role. */
   size: number | null | undefined;
   want: Record<string, number> | null;
+  poll: Poll;
+  /** Seats held for someone not in the hub yet, drawn in their role's column. */
+  spots: Spot[];
+  setSpots: Dispatch<SetStateAction<Spot[]>>;
+  /** Adds someone to the hub, for them to claim later; resolves to their id. */
+  addPerson: (input: { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean }) => Promise<string>;
+  /** The hub has linked Discord, so someone who hasn't is worth a tag. */
+  usesDiscord: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [showOthers, setShowOthers] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [said, setSaid] = useState('');
+  // A seat being made, the seat the next person picked goes in, and a person being added by name (for that seat, if any).
+  const [placing, setPlacing] = useState<{ role: string; cls: string; specs: string[] } | null>(null);
+  const [filling, setFilling] = useState<string | null>(null);
+  const [naming, setNaming] = useState<{ spot: Spot | null } | null>(null);
   const fine = useFinePointer();
   const rosterRef = useRef<HTMLDivElement>(null);
   const poolRef = useRef<HTMLUListElement>(null);
@@ -109,8 +129,18 @@ export function RosterEditor({
   const cols = [...ROLES, ...(roster.some((p) => primaryRole(p) === 'other') || landing === 'other' ? ['other'] : [])];
 
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? 'someone';
+  const spotName = (spot: Spot) => (spot.cls ? classLabel(spot.cls, spot.specs) : spot.role);
+  // Someone goes on the roster, and the seat they took, if any, is no longer open.
+  const place = (id: string, name: string, spot: Spot | null) => {
+    setMembers((list) => (list.includes(id) ? list : [...list, id]));
+    if (spot) setSpots((list) => list.filter((s) => s.id !== spot.id));
+    setFilling(null);
+    setSaid(spot ? `${name} took the ${spotName(spot)} spot` : `added ${name}`);
+  };
   const add = (id: string) => {
     if (isOn(id)) return;
+    const taking = spots.find((s) => s.id === filling) ?? null;
+    if (taking) return place(id, nameOf(id), taking);
     const at = pool.findIndex((p) => p.id === id);
     // The next person in the pool, or, with the pool emptied, the one just added, now a row of the roster.
     refocus.current = (pool[at + 1] ?? pool[at - 1])?.id ?? id;
@@ -163,6 +193,7 @@ export function RosterEditor({
           Who’s on it?{' '}
           <span>
             {size ? `${roster.length} of ${size}` : `${roster.length} picked`}
+            {spots.length > 0 && ` + ${spots.length} open`}
             {inherited.size > 0 && ` (${inherited.size} via sub-groups)`}
           </span>
         </legend>
@@ -199,6 +230,7 @@ export function RosterEditor({
                           <span className="pick-meta">
                             <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                             {via.length > 0 && <span className="subgroup-tag">via {via.join(', ')}</span>}
+                            {notLinked(p, usesDiscord) && <span className="unlinked-tag">not linked</span>}
                           </span>
                         </span>
                         {mine && (
@@ -215,8 +247,61 @@ export function RosterEditor({
                       </li>
                     );
                   })}
+                  {spots
+                    .filter((spot) => spot.role === role)
+                    .map((spot) => (
+                      <li
+                        key={spot.id}
+                        className="pick-spot"
+                        data-spot={spot.id}
+                        data-filling={filling === spot.id || undefined}
+                        onDragOver={(e) => {
+                          if (drag?.from !== 'pool') return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                        }}
+                        onDrop={(e) => {
+                          if (drag?.from !== 'pool') return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const id = drag.id;
+                          setDrag(null);
+                          place(id, nameOf(id), spot);
+                        }}
+                      >
+                        <span className="pick-who">
+                          <span className="pick-meta">
+                            <span className="muted">open</span>
+                            {spot.cls && <ClassName cls={spot.cls} specs={spot.specs} spec="" />}
+                          </span>
+                        </span>
+                        <span className="pick-spot-actions">
+                          <button
+                            type="button"
+                            className="text-button"
+                            aria-pressed={filling === spot.id}
+                            aria-label={`fill the ${spotName(spot)} spot`}
+                            onClick={() => setFilling(filling === spot.id ? null : spot.id)}
+                          >
+                            {filling === spot.id ? 'cancel' : 'fill'}
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            aria-label={`remove the ${spotName(spot)} spot`}
+                            onClick={() => {
+                              setSpots((list) => list.filter((s) => s.id !== spot.id));
+                              if (filling === spot.id) setFilling(null);
+                              setSaid(`removed the ${spotName(spot)} spot`);
+                            }}
+                          >
+                            remove
+                          </button>
+                        </span>
+                      </li>
+                    ))}
                   {/* A seat still to fill is drawn as an empty row, so a short column shows its gap and where a drop lands. */}
-                  {Array.from({ length: Math.min(OPEN_SHOWN, Math.max(0, (target ?? 0) - rows.length)) }, (_, i) => (
+                  {Array.from({ length: Math.min(OPEN_SHOWN, Math.max(0, (target ?? 0) - rows.length - spots.filter((x) => x.role === role).length)) }, (_, i) => (
                     <li key={`open-${i}`} className="pick-open" aria-hidden="true" />
                   ))}
                 </ul>
@@ -224,10 +309,87 @@ export function RosterEditor({
             );
           })}
         </div>
-        {roster.length === 0 && !want && <p className="empty">No one yet.</p>}
+        {roster.length === 0 && !want && spots.length === 0 && <p className="empty">No one yet.</p>}
+        {placing ? (
+          <div className="team-spot-form">
+            <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Role to hold">
+              {ROLES.filter((r) => poll.roles.includes(r)).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  role="radio"
+                  tabIndex={placing.role === r ? 0 : -1}
+                  aria-checked={placing.role === r}
+                  onClick={() => setPlacing({ role: r, cls: '', specs: [] })}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            {poll.classes.length > 0 && (
+              <ClassPicker
+                classes={poll.classes}
+                role={placing.role}
+                cls={placing.cls}
+                specs={placing.specs}
+                idPrefix="spot"
+                onChange={(cls, specs) => setPlacing({ ...placing, cls, specs })}
+              />
+            )}
+            <div className="team-actions">
+              <button
+                type="button"
+                className="button small primary"
+                onClick={() => {
+                  setSpots((list) => [...list, { id: Math.random().toString(36).slice(2, 10), role: placing.role, cls: placing.cls, specs: placing.specs }]);
+                  setSaid(`added an open ${placing.role} spot`);
+                  setPlacing(null);
+                }}
+              >
+                add spot
+              </button>
+              <button type="button" className="text-button" onClick={() => setPlacing(null)}>
+                cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          (size ? roster.length + spots.length < size : spots.length < 10) && (
+            <button
+              type="button"
+              className="text-button team-spot-open"
+              onClick={() => setPlacing({ role: ROLES.find((r) => poll.roles.includes(r)) ?? 'dps', cls: '', specs: [] })}
+            >
+              add a placeholder
+            </button>
+          )
+        )}
       </fieldset>
       <section className="team-pool" aria-label="Add people" data-landing={drag?.from === 'roster'} {...dropsOn('roster', (id) => remove(id, roster))}>
-        <h4 className="team-pool-head">Add people</h4>
+        <h4 className="team-pool-head">{filling ? `Fill the ${spotName(spots.find((x) => x.id === filling)!)} spot` : 'Add people'}</h4>
+        {naming ? (
+          <PersonForm
+            poll={poll}
+            nested
+            preset={naming.spot ? { cls: naming.spot.cls, specs: naming.spot.specs } : undefined}
+            submitLabel="add"
+            onCancel={() => setNaming(null)}
+            onSubmit={async (input) => {
+              const name = (input.name ?? '').trim();
+              const id = await addPerson({ ...input, name });
+              place(id, name, naming.spot);
+              setNaming(null);
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="text-button team-pool-new"
+            onClick={() => setNaming({ spot: spots.find((x) => x.id === filling) ?? null })}
+          >
+            add someone
+          </button>
+        )}
         {people.length >= 6 && (
           <div className="team-pick-filter">
             <input
@@ -277,7 +439,7 @@ export function RosterEditor({
                       </span>
                     </span>
                     <span className="pick-add-word" aria-hidden="true">
-                      add
+                      {filling ? 'fill' : 'add'}
                     </span>
                   </button>
                 </li>

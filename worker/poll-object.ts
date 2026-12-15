@@ -928,9 +928,10 @@ export class PollObject extends DurableObject<Env> {
   /** Makes a team (no `teamId`) or changes one: its name, optional parent, members, size and make-up. */
   async saveTeam(admin: string | undefined, teamId: string | undefined, input: unknown): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
-    if (!this.poll()) return fail(404, 'This hub doesn’t exist.');
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
     const teams = this.teams();
-    const checked = validateTeam(input, new Set(this.people().map((p) => p.id)), teams, teamId);
+    const checked = validateTeam(input, new Set(this.people().map((p) => p.id)), teams, teamId, poll, () => randomId());
     if (!checked.ok) return fail(400, checked.error);
     if (teamId === undefined) {
       if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A hub can have at most ${TEAM_LIMITS.teams} teams.`);
@@ -942,6 +943,7 @@ export class PollObject extends DurableObject<Env> {
       if (i < 0) return fail(404, 'That team doesn’t exist any more.');
       const next: Team = { ...teams[i], ...checked.value };
       if (!checked.value.parent) delete next.parent;
+      if (!checked.value.spots) delete next.spots;
       teams[i] = next;
     }
     this.kv.put('teams', teams);
