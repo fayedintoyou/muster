@@ -3,16 +3,27 @@
 // variables) with made-up fights in the real answers' shape, and counts what it is asked. Nothing here is from a real
 // log: the names, report codes and numbers are invented.
 //
-// Two Workers start together: one with the stand-in's client secret, one without it (for "not set up").
+// Three Workers start together: one with the stand-in's client secret, one without it (for "not set up"), and a third
+// that has read nothing, for the page in Chrome (needs a built UI: npm run build).
 // WCL_WAIT_SPEED makes the retry wait after a failed request 100 times shorter. Waits are for states, never for times.
 
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as createPortProbe } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { typeCheck, typeReport } from './type.mjs';
+
+const CHROME =
+  process.env.CHROME ??
+  (process.platform === 'darwin'
+    ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    : '/usr/bin/google-chrome');
+const SHOTS = new URL('./shots/', import.meta.url).pathname;
+mkdirSync(SHOTS, { recursive: true });
 
 const GUILD = '777001';
 const KEY = 'k7m2q9x4w8bz';
@@ -25,6 +36,8 @@ const BOSS = 9001;
 const ANA = 1;
 const CAI = 2; // on the first night, but sat out the kill
 const BO = 3;
+const DEV = 4; // on the first night's kill, with the page's list of players in mind
+const FEN = 6; // too, but Warcraft Logs recorded no spec for him
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitUntil(test, what, timeout = 30_000) {
@@ -58,14 +71,35 @@ const ranked = (healer, i) => ({
   code: `${healer ? 'HealReport' : 'RankReport'}${String(i).padStart(6, '0')}`,
 });
 
-/** A player's three tables on a fight: the same casts for everyone, and an elixir up for `elixir` of the fight. */
-function tables(length, elixir, healer) {
+/**
+ * A player's three tables on a fight: the same casts for everyone, and an elixir up for `elixir` of the fight. Ours
+ * (`ours`) also has a blessing from someone else up less than the ranked players' (a finding that isn't theirs alone),
+ * and a buff none of the ranked players had (a row that isn't compared).
+ */
+function tables(length, elixir, healer, ours = false) {
   const casts = [{ name: 'Fireball', guid: 100, total: (length / 60_000) * 18 }];
   const aura = (name, guid, share) => ({ name, guid, bands: [{ startTime: FIGHT_START, endTime: FIGHT_START + length * share }] });
   return {
     casts: { data: { entries: casts } },
-    [healer ? 'healing' : 'damage']: { data: { entries: [{ name: 'Fireball', guid: 100, total: 90 * (length / 1000) }] } },
-    buffs: { data: { auras: [aura('Greater Arcane Elixir', 17539, elixir), aura('Arcane Brilliance', 23028, 1)] } },
+    // Ours does less Pyroblast and Fireball than the ranked players, and none of the totem (someone else's source).
+    [healer ? 'healing' : 'damage']: {
+      data: {
+        entries: (ours
+          ? [['Fireball', 100, 80], ['Pyroblast', 101, 20], ['Ignite', 102, 28]]
+          : [['Fireball', 100, 90], ['Pyroblast', 101, 40], ['Ignite', 102, 30], ['Windfury Totem', 103, 10]]
+        ).map(([name, guid, perSecond]) => ({ name, guid, total: perSecond * (length / 1000), hitCount: 20, tickCount: 0, critHitCount: 4, critTickCount: 0, missCount: 1, tickMissCount: 0 })),
+      },
+    },
+    buffs: {
+      data: {
+        auras: [
+          aura('Greater Arcane Elixir', 17539, elixir),
+          aura('Arcane Brilliance', 23028, 1),
+          aura('Blessing of Kings', 20217, ours ? 0.3 : 1),
+          ...(ours ? [aura('Sample Banquet', 99001, 0.5)] : []),
+        ],
+      },
+    },
   };
 }
 const asSheet = (t, healer) => ({ casts: t.casts, output: t[healer ? 'healing' : 'damage'], buffs: t.buffs });
@@ -74,20 +108,25 @@ async function fakeWcl() {
   const requests = []; // { op, variables }
   const state = { failNext: 0, spent: null, tokens: 0, points: 0 };
   const rate = () => ({ limitPerHour: 1000, pointsSpentThisHour: state.spent ?? state.points, pointsResetIn: 3500 });
+  // Each night a week before the last, so the page's list has different days to show.
+  const WEEK = 7 * 86_400_000;
+  const weeksAgo = { [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3 };
   const night = (code, title) => ({
-    code, title, startTime: REPORT_START, endTime: REPORT_END, zone: { id: 3002, name: 'Test Summit' },
+    code, title, startTime: REPORT_START - (weeksAgo[code] ?? 0) * WEEK, endTime: REPORT_END - (weeksAgo[code] ?? 0) * WEEK, zone: { id: 3002, name: 'Test Summit' },
   });
   const fights = (code) =>
     BARRIERS.includes(code)
       ? []
       : [
-          { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0, friendlyPlayers: code === NIGHT_ONE ? [ANA] : [BO] },
+          { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0, friendlyPlayers: code === NIGHT_ONE ? [ANA, DEV, FEN] : [BO] },
           ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31, friendlyPlayers: [ANA, CAI] }] : []),
         ];
   const players = {
     [NIGHT_ONE]: [
       { id: ANA, name: 'Ana Brightwell', subType: 'Mage', server: 'Madeupvale' },
       { id: CAI, name: 'Cai Stonemere', subType: 'Warrior', server: 'Madeupvale' },
+      { id: DEV, name: 'Dev Hollowmere', subType: 'Rogue', server: 'Madeupvale' },
+      { id: FEN, name: 'Fen Ashgrove', subType: 'Druid', server: 'Madeupvale' },
     ],
     ...Object.fromEntries(BARRIERS.map((b) => [b, []])),
     [NIGHT_TWO]: [{ id: BO, name: 'Bo Tideford', subType: 'Priest', server: 'Madeupvale' }],
@@ -97,6 +136,8 @@ async function fakeWcl() {
       dps: [
         { id: ANA, name: 'Ana Brightwell', type: 'Mage', specs: [{ spec: 'Fire', count: 1 }] },
         { id: CAI, name: 'Cai Stonemere', type: 'Warrior', specs: [{ spec: 'Arms', count: 1 }] },
+        { id: DEV, name: 'Dev Hollowmere', type: 'Rogue', specs: [{ spec: 'Combat', count: 1 }] },
+        { id: FEN, name: 'Fen Ashgrove', type: 'Druid', specs: [] },
       ],
       healers: [],
       tanks: [],
@@ -131,7 +172,17 @@ async function fakeWcl() {
       case 'Sheet': {
         state.points += 3;
         const healer = v.code === NIGHT_TWO;
-        return { reportData: { report: asSheet(tables(FIGHT_LENGTH, 0.2, healer), healer) }, ...out };
+        const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
+        if (!healer) {
+          const hit = (offset, sourceID) => ({ type: 'damage', timestamp: FIGHT_START + offset, sourceID, amount: 100 });
+          report.actions = { data: [1000, 7000, 30000].map(t=>({type:'cast', sourceID:ANA, timestamp:FIGHT_START+t, abilityGameID:100, resourceActor:1, mapID:0,x:t/10,y:100,classResources:[{type:0,amount:45,max:100}]})), nextPageTimestamp:null };
+          report.deaths = {data:[{type:'death',targetID:DEV,timestamp:FIGHT_START+50000}],nextPageTimestamp:null};
+          report.totems = {data:[],nextPageTimestamp:null};
+          report.pre = { data: [{ type: 'cast', timestamp: FIGHT_START - 15000, sourceID: DEV }], nextPageTimestamp: null };
+          report.wind = { data: [hit(2000, DEV), hit(65000, ANA), { type: 'cast', timestamp: FIGHT_START + 90000 }], nextPageTimestamp: null };
+          report.melee = { data: [31000, 35000, 39000].map(t => hit(t, ANA)), nextPageTimestamp: null };
+        }
+        return { reportData: { report }, ...out };
       }
       case 'Rankings': {
         state.points += 1;
@@ -253,8 +304,8 @@ async function startWrangler(wcl, vars) {
 
 const wcl = await fakeWcl();
 // The same page keys as `--var` secrets: the real ones are Worker secrets and never in a file.
-const servers = await Promise.all([startWrangler(wcl, ['WCL_CLIENT_SECRET:stand-in-secret']), startWrangler(wcl, [])]);
-const [main, bare] = servers;
+const servers = await Promise.all([startWrangler(wcl, ['WCL_CLIENT_SECRET:stand-in-secret']), startWrangler(wcl, []), startWrangler(wcl, ['WCL_CLIENT_SECRET:stand-in-secret'])]);
+const [main, bare, shown] = servers;
 process.on('SIGTERM', () => (servers.forEach((s) => s.stop()), process.exit(1)));
 
 const get = async (base, path) => {
@@ -291,9 +342,9 @@ try {
   await waitUntil(async () => ((ready = await comparison(NIGHT_ONE, ANA)).body.status === 'ready'), 'the comparison to be ready');
   assert.equal(ready.status, 200);
   assert.equal(ready.body.comparison.findings[0].name, 'Greater Arcane Elixir');
-  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was up 20% of your fight\. All 10 of the comparison players had it up/);
+  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was up 20%; median 100% \(all 10 had it\)\.$/);
   assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
-  assert.ok(!JSON.stringify(ready.body).includes('Ana Brightwell'), 'the answer carries no name of ours');
+  assert.equal(ready.body.player.name, 'Ana Brightwell', 'the answer carries the player’s name, for the page to show');
   assert.equal(wcl.count('Rankings'), 1, 'the page polled many times, and the rankings were asked for once');
   assert.equal(wcl.count('Sheet', (v) => v.code === NIGHT_ONE && v.actor === ANA), 1, 'and so was our player’s sheet');
 
@@ -315,7 +366,7 @@ try {
   assert.equal(reportAsks(), 2, 'the failed request was tried again, once');
   assert.deepEqual(nightTwo.body.night.fights[0].players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
   const nightOne = await api(`/${NIGHT_ONE}`);
-  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell'], []], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
+  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], []], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
 
   // 6. A report that is not in the guild's list is refused, and the list is not fetched again.
   // A player who sat the fight out is refused too. Neither spends a request.
@@ -351,6 +402,131 @@ try {
   const bareWrong = await get(bare.base, `/api/logs/${GUILD}/${OTHER_KEY}`);
   assert.equal(bareWrong.status, 404, 'a wrong key is "doesn’t exist" even where nothing is set up');
   assert.match(bareWrong.body.error, /doesn’t exist/);
+
+  // 8. The page, in Chrome, on a Worker that has read nothing: the guild's nights, a night, a kill, a player, the wait
+  // for ten ranked kills, the first finding, one of the ten alone, all ten again, and the bundle on the clipboard.
+  wcl.state.spent = null;
+  const base = `/logs/${GUILD}/${KEY}`;
+  const askShown = (path) => get(shown.base, `/api/logs/${GUILD}/${KEY}${path}`);
+  // The nights and the night are read first (over the API), so the page only waits for the comparison.
+  await waitUntil(async () => (await askShown('')).body.status === 'ready', 'the shown Worker to read the guild’s nights');
+  await waitUntil(async () => (await askShown(`/${NIGHT_ONE}`)).body.status === 'ready', 'the shown Worker to read the night');
+
+  const browser = await chromium.launch({ executablePath: CHROME });
+  const errors = [];
+  const open = async (context) => {
+    const page = await context.newPage();
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    page.on('pageerror', (e) => errors.push(e.message));
+    return page;
+  };
+  const shot = async (page, name) => {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 0, `${name}: nothing runs off the screen (${overflow}px)`);
+    await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
+    await typeCheck(page, name);
+  };
+  const firstRow = (page) => page.locator('.logs-main .logs-states li').first(); // before the pull
+  const ranked = (page) => page.click('button:has-text("compared with 10 top-ranked kills")');
+  const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await open(phone);
+  await page.goto(`${shown.base}${base}`);
+  await page.waitForSelector('.logs-list a');
+  assert.equal(await page.locator('.logs-list a').count(), 4, 'the guild’s nights');
+  assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
+  await shot(page, 'logs-01-nights-phone');
+  await page.click(`a[href*="${NIGHT_ONE}"]`);
+  await page.waitForSelector('.logs-list .off:has-text("wipe")');
+  assert.equal(await page.locator('.logs-list a').count(), 1, 'a wipe is listed and cannot be chosen');
+  await page.click('.logs-list a');
+  await page.waitForSelector('.logs-list a:has-text("Ana Brightwell")');
+  const listed = await page.locator('.logs-list li').allInnerTexts();
+  assert.deepEqual(listed.map((t) => t.split('\n')[0]), ['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], 'who was in the kill, in the report’s order');
+  assert.ok(!/\d/.test(listed.join(' ')), 'the list of players has no numbers');
+  await shot(page, 'logs-02-kill-phone');
+  await page.click('.logs-list a:has-text("Ana Brightwell")');
+  await page.waitForSelector('.logs-wait'); // fetching ten ranked kills to compare with
+  await page.waitForSelector('.logs-prep summary');
+  assert.equal(await page.locator('.logs-advice details[open]').count(),0);
+  await shot(page,'logs-summary-phone');
+  await page.click('.logs-prep summary');
+  await firstRow(page).waitFor();
+  const elixir = await firstRow(page).innerText();
+  assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('up 20%') && elixir.includes('10 of 10 had it'), 'the first row before the pull is the elixir');
+  await page.click('.logs-verdict summary:has-text("compare damage per second")');
+  assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
+  const source = page.locator('.logs-main .logs-advice').nth(1);
+  assert.match(await source.innerText(), /Pyroblast/);
+  await page.click('button:has-text("see Fireball on the timeline")');
+  assert.equal(await page.locator('.logs-filters select').first().inputValue(),'Fireball');
+  await page.locator('.logs-filters select').last().selectOption('Greater Arcane Elixir');
+  const timeline = await page.locator('.logs-events').innerText();
+  assert.match(timeline, /2 Fireball · 100% buff uptime/);
+  assert.match(timeline, /6 yd moved · lowest sampled mana 45%/);
+  assert.match(timeline, /Cast at 0:01, 0:07/);
+  await page.click('button:has-text("see the first death on the timeline")');
+  assert.equal(await page.locator('.logs-chart button').nth(1).getAttribute('aria-pressed'),'true');
+  assert.match(await page.locator('.logs-events').innerText(), /Dev Hollowmere died/);
+  await shot(page, 'logs-evidence-phone');
+  await page.click('button:has-text("fight timeline")');
+  await page.click('.logs-proof summary');
+  assert.match(await page.locator('.logs-wind').innerText(), /0:30–1:00 had 3 melee events/);
+  assert.match(await page.locator('.logs-wind').innerText(), /1:30/);
+  assert.match(await page.locator('.logs-wind').innerText(), /−0:15/);
+  await page.click('.logs-peers summary');
+  await page.click('.logs-wind button:has-text("Dev Hollowmere")');
+  assert.match(await page.locator('.logs-wind table').last().innerText(), /0 \/ 1/);
+  await shot(page, 'logs-review-phone');
+  await page.click('.logs-wind button:has-text("show all other raiders")');
+  await source.locator('summary').click();
+  assert.match(await source.locator('table').innerText(), /damage\/sec/);
+  assert.match(await source.locator('table').innerText(), /damage per hit/);
+  assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
+  assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
+  await page.click('button:has-text("only in this fight")');
+  await page.click('button:has-text("all casts and buffs")');
+  await ranked(page);
+  await shot(page, 'logs-03-comparison-phone');
+  const link = await page.locator('.logs-ranked a').first().getAttribute('href');
+  assert.match(link, /^https:\/\/forever\.warcraftlogs\.com\/reports\/RankReport\d{6}#fight=1$/, 'each ranked player links to their report');
+  assert.equal(await page.locator('.logs-ranked').count(), 10);
+
+  await page.click('button:has-text("compare the closest kill by duration")');
+  await page.waitForURL(/\?pick=0$/);
+  await page.click('button:has-text("compare all 10")');
+  await page.waitForSelector('button:has-text("compare the closest kill by duration")');
+  await page.click('.logs-ranked:nth-child(2) button');
+  await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
+  assert.match(page.url(), /\?pick=1$/);
+  assert.equal(await page.locator('.logs-ranked button[aria-pressed="true"]').count(), 1);
+  await page.click('button:has-text("compare all 10")');
+  await page.waitForFunction(() => !document.body.innerText.includes('Rival had it up'));
+  assert.ok((await firstRow(page).innerText()).includes('10 of 10 had it'), 'all ten again');
+  await page.click('button:has-text("copy for chat")');
+  await page.waitForSelector('[role=status]:has-text("copied")');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /First death at 0:50/);
+  assert.equal(copied.split('\n')[0], 'Ana Brightwell, Fire Mage (dps) on Test Boss, compared with 10 top-ranked players by damage per second.');
+  await page.goBack();
+  await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
+
+  // A comparison's address opened cold, at desktop size.
+  const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const wide = await open(desk);
+  await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
+  await wide.waitForSelector('.logs-prep summary');
+  await shot(wide,'logs-summary-desk');
+  await wide.click('.logs-prep summary');
+  await firstRow(wide).waitFor();
+  assert.ok((await firstRow(wide).innerText()).includes('Greater Arcane Elixir'), 'a comparison opened cold');
+  await shot(wide, 'logs-03-comparison-desk');
+  await wide.click('button:has-text("only in this fight")');
+  await wide.click('button:has-text("all casts and buffs")');
+  await wide.click('button:has-text("compared with 10 top-ranked kills")');
+  await shot(wide, 'logs-04-comparison-open-desk');
+  assert.deepEqual(errors, [], 'no errors in the browser');
+  await browser.close();
+  typeReport('logs');
 
   console.log(`ok: ${wcl.requests.length} stand-in requests`);
 } catch (e) {

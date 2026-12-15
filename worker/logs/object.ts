@@ -1,3 +1,5 @@
+import { EVIDENCE_VERSION, describeSources, evidenceText, type Evidence, type Detail } from '../../src/core/logs/evidence';
+import { windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
 import { FACTS_VERSION } from '../../src/core/logs/facts';
 import { compare } from '../../src/core/logs/findings';
@@ -7,10 +9,13 @@ import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import {
   copyBundle,
   describeFinding,
+  describeHeadline,
+  describeLead,
   describeLengths,
   describeNotCompared,
   describeRestriction,
   describeSheet,
+  shortNames,
 } from '../../src/core/logs/words';
 import { AUTH_HOLD_MS, SUBREQUEST_CAP } from '../../src/core/outbox';
 import { MAX_RANKED, Wcl, WclError, type Fight, type ListedReport, type Ranked, type Rate, type Token } from './wcl';
@@ -69,12 +74,21 @@ export type NightAnswer = { status: 'ready'; night: NightView } | Other;
 
 export interface ComparisonView {
   fight: { id: number; name: string; seconds: number };
-  player: { class: string; spec: string; role: Role };
+  /** The player's full character name, and the first words the page and the words use ("Ana"; the full name when it clashes with the picked player's). */
+  player: { name: string; class: string; spec: string; role: Role };
+  names: { player: string; picked: string | null };
+  /** When the night began, ms: the page says which night this is. */
+  night: { start: number };
   /** The group the figures come from: names and where to read their reports. */
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];
   picked: number | null;
   comparison: Comparison;
+  evidence: Evidence;
+  details: Detail[];
+  windfury: FactSheet['windfury'];
   words: {
+    headline: string;
+    lead: string;
     lengths: string;
     restriction: string;
     findings: string[];
@@ -110,7 +124,7 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 3, group: 41 };
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 12, group: 41 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
@@ -129,10 +143,10 @@ const FAIL_MEMORY_MS = 5 * MINUTE;
 const UNKNOWN_RESET_MS = 10 * MINUTE;
 
 const WORDS: Record<Wanted, string> = {
-  reports: 'reading the guild’s reports',
-  report: 'reading that night',
-  sheet: 'fetching ten ranked kills to compare with',
-  group: 'fetching ten ranked kills to compare with',
+  reports: 'Reading the guild’s reports.',
+  report: 'Reading that night.',
+  sheet: 'Fetching ten ranked kills to compare with.',
+  group: 'Fetching ten ranked kills to compare with.',
 };
 const COULD_NOT: Record<Wanted, string> = {
   reports: 'The guild’s reports couldn’t be read.',
@@ -343,7 +357,8 @@ export class LogsObject extends DurableObject<Env> {
       .exec<{ facts: string; version: number; fetched: number; final: number }>('SELECT * FROM sheets WHERE code = ? AND fight = ? AND actor = ?', code, fight, actor)
       .toArray()[0];
     if (!r || r.version !== FACTS_VERSION || !(r.final || now - r.fetched < FRESH_MS)) return undefined;
-    return JSON.parse(r.facts) as FactSheet;
+    const sheet = JSON.parse(r.facts) as FactSheet;
+    return sheet.evidence?.version===EVIDENCE_VERSION ? sheet : undefined;
   }
 
   private keptGroup(key: string, now: number): Member[] | undefined {
@@ -430,28 +445,40 @@ export class LogsObject extends DurableObject<Env> {
     if (members.length < MIN_GROUP) return { status: 'refused', code: 422, message: 'Not enough ranked kills to compare with.' };
     if (pick !== null && pick >= members.length) return { status: 'refused', code: 404, message: 'There is no such player in the comparison group.' };
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
+    const evidence = sheet.evidence!;
+    const details = describeSources(sheet, against);
     const result = compare(sheet, against, { picked: pick !== null });
-    const picked = result.picked;
+    const pickedMember = pick === null ? null : members[pick]!;
+    const names = shortNames(player.name, pickedMember?.name ?? null);
     return {
       status: 'ready',
       fight: { id: fight.id, name: fight.name, seconds: sheet.fightSeconds },
-      player: { class: player.class, spec: player.spec, role: player.role },
+      player: { name: player.name, class: player.class, spec: player.spec, role: player.role },
+      names,
+      night: { start: report.start },
       group: members.map((m, index) => ({ index, name: m.name, report: m.code, fight: m.fight, seconds: m.sheet.fightSeconds })),
       picked: pick,
       comparison: result,
+      evidence, details,
+      windfury: sheet.windfury,
       words: {
-        lengths: describeLengths(result),
+        headline: describeHeadline(result, names.picked),
+        lead: describeLead(result),
+        lengths: describeLengths(result, names.picked),
         restriction: describeRestriction(result),
-        findings: result.findings.map((f) => describeFinding(f, picked)),
-        notYoursAlone: result.notYoursAlone.map((f) => describeFinding(f, picked)),
-        notCompared: result.notCompared.map(describeNotCompared),
+        findings: result.findings.map((f) => describeFinding(f, names.picked)),
+        notYoursAlone: result.notYoursAlone.map((f) => describeFinding(f, names.picked)),
+        notCompared: result.notCompared.map((r) => describeNotCompared(r, result.groupSize, names.picked)),
         sheet: describeSheet(sheet),
         bundle: copyBundle(sheet, result, {
+          playerFull: player.name,
+          player: names.player,
           class: player.class,
           spec: player.spec,
           boss: fight.name,
+          ...(pickedMember ? { picked: { full: pickedMember.name, short: names.picked! } } : {}),
           rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
-        }),
+        }) + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : '') + '\n\n' + evidenceText(evidence, details),
       },
     };
   }
@@ -616,7 +643,7 @@ export class LogsObject extends DurableObject<Env> {
     const fight = kept?.fights.find((f) => f.id === fightId);
     const player = kept?.players.find((p) => p.id === actor);
     if (!kept || !fight || !player) throw new WclError('malformed', 'the report this sheet is for is not kept');
-    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, player.role);
+    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, player.role, kept.players.filter(p => fight.players.includes(p.id)));
     const now = Date.now();
     this.commit(job, () =>
       this.sql.exec(

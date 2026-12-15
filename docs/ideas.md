@@ -38,6 +38,8 @@ up again every week. Muster starts earlier and asks less of people:
 
 ## Done
 
+- **Forever raid logs** for participating guilds, with player comparisons and raid context ([details](logs.md)).
+
 - **The December 9 countdown** on the home page (PR #11).
 - **Server time beside every time**, Central by default (PR #13).
 - **Lock it in** (PR #17): a best time becomes the raid, with the banner, countdown, the nights coming up,
@@ -136,7 +138,7 @@ night, on the page and with "change spec" and "on my alt" on the card; alts are 
 
 ## Not doing
 
-Loot, DKP, logs, gear checks and raid strategy. Other tools do these well.
+Loot, DKP, gear checks and raid strategy. Other tools do these well.
 
 **Cut for now:**
 - The live preview image. Discord never refreshes an image in posts it has already shown, and drawing

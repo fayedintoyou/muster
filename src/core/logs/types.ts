@@ -11,6 +11,14 @@ export type Span = readonly [start: number, end: number];
 
 // The parts of Warcraft Logs' table answers the fact sheet reads (everything else in them is ignored).
 export interface AbilityEntry {
+  hitCount?: number;
+  tickCount?: number;
+  critHitCount?: number;
+  critTickCount?: number;
+  missCount?: number;
+  tickMissCount?: number;
+  overheal?: number;
+  missdetails?: { type: string; count: number }[];
   name: string;
   /** Spell id. */
   guid: number;
@@ -41,7 +49,16 @@ export interface CastFact {
   casts: number;
   perMinute: number;
 }
+export interface Outcomes {
+  hits: number;
+  ticks: number;
+  crits: number | null;
+  missed: number | null;
+  misses: string[];
+  overheal: number | null;
+}
 export interface OutputFact {
+  outcomes?: Outcomes;
   name: string;
   ids: number[];
   total: number;
@@ -58,6 +75,9 @@ export interface BuffFact {
 
 /** One player's one fight. This is what is kept and what comparisons are computed from. */
 export interface FactSheet {
+  evidence?: import('./evidence.ts').Evidence;
+  /** Guild sheets only. Undefined on ranked sheets, null when no usable timeline was returned. */
+  windfury?: import('./windfury.ts').Windfury | null;
   version: number;
   role: Role;
   metric: Metric;
@@ -79,6 +99,8 @@ export interface Tags {
   spells: Record<string, { name: string; kind: Exclude<Kind, 'unknown'> }>;
   /** Names that mean the same buff; the first name is the one shown. */
   groups: string[][];
+  /** Damage or healing sources that are someone else's (a totem's), by name: kept apart from the player's own. */
+  groupNames?: string[];
 }
 
 export type FindingType = 'buff' | 'cast-less' | 'cast-more';
@@ -118,7 +140,31 @@ export interface ComparedRow {
   had: number;
 }
 
+/** One damage (or healing) source: per second for the player and the group's median, the group's median counting a missing source as 0. */
+export interface DamageRow {
+  name: string;
+  /** `own`, or `group` for a source that depends on someone else (a totem). */
+  kind: 'own' | 'group' | 'consumable';
+  player: number;
+  median: number;
+  /** How many of the group had the source. */
+  had: number;
+  /** The median less the player's figure: positive when the player did less. */
+  gap: number;
+}
+
 export interface Comparison {
+  /** What the output rows measure: damage, or healing for a healer. */
+  metric: Metric;
+  /** The player's total per second, and the group's median total. */
+  perSecond: number;
+  medianPerSecond: number;
+  /** Every source, the largest gap first, ties by name. */
+  damage: DamageRow[];
+  /** The names of up to three largest gaps among the player's own sources, each at least 5% of the group's median total. */
+  largestGaps: string[];
+  /** Consumable buff findings: missing or short. */
+  consumablesShort: number;
   /** Compared with one picked player, not the group's median. */
   picked: boolean;
   /** Healers and tanks get buff findings only. */

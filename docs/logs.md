@@ -25,6 +25,18 @@ definition of which wipe to show.
 - **Separate what a player controls from what they don't.** Rotation and consumables are theirs. Another
   player's buff, group make-up and fight length are the group's.
 
+## What people want from a comparison
+
+How WoWAnalyzer (suggestions ranked from major to minor, a checklist, downtime), Warcraft Logs' own guides (compare one
+category at a time and note one to three differences) and Wipefest (insights per mechanic, deaths, consumables for
+the raid) present logs points the same way:
+
+- A verdict first: one line and one picture of how the kill went, before any list.
+- The few largest things first, largest first, with the small things out of the way.
+- A fixed order people learn: before the pull, where the damage went, how often things were pressed.
+- What depends on the group (a totem, someone else's buff) kept apart from what the player controls.
+- Figures compared by eye, as paired bars with the numbers beside them, not read out as sentences.
+
 ## What was measured (2026-12-15, Faye's API client, guild 842090)
 
 - Forever data is served by `https://www.warcraftlogs.com/api/v2/client` (GraphQL), with a token from
@@ -36,11 +48,21 @@ definition of which wipe to show.
 - A report's fights, players and `playerDetails` (specs) cost about 1 point each.
 - `worldData.encounter(id).characterRankings(className, specName, metric)`: 1 point for 100 players, each
   with the report code and fight id of their ranked kill.
-- **One player on one fight is 3 points, asked for by actor id:** `table(fightIDs, dataType: Casts,
+- **The three base tables cost 3 points, asked for by actor id:** `table(fightIDs, dataType: Casts,
   sourceID: <actor>)`, the same for `DamageDone` (or `Healing`), and `table(fightIDs, dataType: Buffs,
   sourceID: <actor>)` (for Buffs, `sourceID` means the player wearing the buff). With `sourceID` the default
   view already lists every ability, so `viewBy` is not needed. Buff entries carry `bands` (start and end of
   each time the buff was up).
+- Guild damage and tank sheets also request up to 1,000 Windfury Totem events, 5,000 raid melee events
+  (DamageDone, ability 1), and 100 Windfury casts in the five minutes before the pull.
+  Count only participating players for the comparison, including players with melee events and no Windfury hits.
+  The [Forever spell description](https://warcraftforever.wiki/wiki/Shaman) gives a five-minute lifetime
+  and a 30-yard raid-wide radius. A cast does not establish continuous coverage. Ranked sheets stay unchanged. Only derived counts,
+  cast offsets and the review are stored. Missing or paginated answers suppress the timeline.
+  Each 30-second window with at least three melee events and zero personal Windfury hits is highlighted.
+  The first such window with no raid hits and the busiest melee window with at least three hits from others prompt checks.
+  These are investigation thresholds, never eligibility, party membership, range or uptime estimates.
+  A buff percentage requires actual aura bands. The event filter uses the English ability name.
 - **A name filter does not work for buffs.** `filterExpression: 'target.name = "…"'` on the Buffs table
   returned only the auras applied during the fight, so everything already up at the pull (elixirs, food,
   blessings, raid buffs) was missing; the first trial read as if none of the ranked players had any. With
@@ -57,7 +79,32 @@ definition of which wipe to show.
 - Not measured: pets (a hunter's or warlock's fight), healers, CPU time on the deployed Worker, how
   Warcraft Logs answers when the budget is spent. Slice 1's trial and slice 2's preview check cover these.
 - Not done: the API terms (keeping data, attribution) are unread. The site puts a human check in front of
-  them, so Faye reads them. See "Before production".
+  them, so Faye reads them. See "Production checklist".
+
+## Evidence behind a comparison
+
+- Every sheet retains reported direct hits, ticks, criticals, misses and overhealing. Merge same-name
+  spell ranks before calculating rates. Each reference is the median of individually calculated values,
+  or the selected kill. Hit statistics use only available rows, with sample size when smaller than the group.
+  Total output per second still treats an absent source as zero. These medians need not multiply back to the total.
+- The guild sheet also reads up to 1,500 player casts, 100 deaths and 250 selected totem casts. Raid melee
+  and Windfury pages are for damage and tank sheets. Ranked sheets stay on the three base tables. Version
+  guild evidence separately so a change to event analysis can reuse the ranked group.
+- Keep derived values only. Timings are relative to the pull. Half-open 30-second windows include the final
+  endpoint in the last window. Count positive damage for landed swings. Keep all attempts separately in
+  Windfury's original per-raider table. Show intervals between casts or landed swings without assuming
+  the ability was available. A missing or incomplete page suppresses that track. A missing aura is unknown.
+- Movement sums straight segments between player cast positions within a window. Mana is the lowest
+  sampled value. Position ownership follows resourceActor (1 source, 2 target). Compare matching maps
+  only, dividing coordinate differences by 100. A proximity sample requires a player cast within 1.5s
+  after a Windfury placement. Never infer continuous range or totem lifetime from a sample.
+- The raid review looks between observed Windfury strikes on the same target instance, allowing one
+  intervening strike. Require at least 30 seconds and 40 normal damaging melee hits by at least three
+  players. Show the qualifying interval with the most melee hits, its target displacement and the
+  same target outside the interval. This retrospective selection is exploratory. It is not a probability
+  test, an estimate of eligible attacks, or a finding about a shaman’s performance.
+- The timeline, ability details and chat export share the same observations. Full events and coordinates
+  are discarded after processing. Wipes still require their own analysis.
 
 ## The budget
 
@@ -67,7 +114,7 @@ ranked kills never change, so a group is fetched once and kept for seven days.
 | | points |
 |---|---|
 | A group (rankings 1 + ten reports' actors 10 + ten players × 3 tables 30) | 41 |
-| One of our players on one fight | 3 |
+| One of our players on one fight | 3 base tables plus event fields, 12 reserved |
 | A night's report (fights, players, specs) | 3 |
 | Hyjal Summit, all 13 bosses × about 12 specs, groups | about 6,400 |
 | Barrow Deeps, 8 bosses × about 8 specs, groups | about 2,600 |
@@ -87,7 +134,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 |---|---|---|---|
 | the guild's report list | `reports` | 1 | 1 |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
-| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 3 | 1 |
+| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 12 reserved | 1 |
 | a group | `group/<encounter>/<class>/<spec>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.
@@ -137,13 +184,14 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
    that report, which is stable and puts no name in the address). `<guild id>` is the Warcraft Logs guild
    id; `<key>` matches `/^[a-z0-9]{12}$/`, as crafting's does. `/logs/*` joins `run_worker_first`; the
    page is served `noindex`, with a preview title of "raid logs · <guild name>" and nothing else.
-   `/api/logs/…` is wired in `worker/index.ts` before `api()`, as crafting's is.
+   `/api/logs/…` is wired in `worker/index.ts` before `api()`, as crafting's is. On the page, a night and its kill are
+   `?night=<report>&kill=<fight>` on the guild's address, so back and forward move between them.
 2. **Which guilds:** `LOGS_GUILDS`, a Worker **secret** of `id:key` pairs (`842090:<key>` to start), put
    with `wrangler secret put` on `muster` and on `muster-preview`. It is a secret because the repository
    is public and `wrangler.jsonc` is committed; the end-to-end run passes its own with `--var`. An id or
    key that doesn't match gets "this page doesn't exist", checked first, so a stranger learns nothing.
    Then, with `WCL_CLIENT_SECRET` unset, the page says logs aren't set up and nothing is fetched: that is
-   how production stays dark until "Before production" is done.
+   how production stays dark until the credentials are installed.
 3. **Storage:** one new SQLite Durable Object class, `LogsObject` (binding `LOGS`, migration `v4`, also
    bound in `preview`), one instance per Warcraft Logs guild id. Permanent from the first merge.
 4. **What is kept:** only what the fact sheet needs, never Warcraft Logs' raw answers.
@@ -217,7 +265,7 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
     The thresholds are named constants at the top of the file. They are a first guess from one fight; the
     trial in slice 1 is where they get set.
 11. **Wording from templates** (`src/core/logs/words.ts`), one per finding type, filled with the numbers:
-    "Supreme Power was up 39% of your fight. All 10 of the comparison players had it up, for 100%."
+    "Supreme Power was up 39%; median 100% (all 10 had it)." The player is named at the top of the page, not in the lines.
     Nothing says "you should". The "copy for chat" bundle is the fact sheet and the group's medians as
     plain text, from the same module.
 
@@ -257,9 +305,19 @@ end of slice 3.
    with 3 sheets a batch. Measured again after that change, on two more real comparisons: ten alarm runs used 0 to
    3 ms each, the comparison itself up to 5 ms, and the Worker's own handler up to 6 ms.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
-   then the comparison: findings, "not yours alone", "not compared", the full fact sheet behind a
-   disclosure, the group with links to each report on Warcraft Logs, pick-one-of-ten, "copy for chat",
-   and the waiting state. `e2e/logs.mjs` gains one browser journey against the same stand-in: open the
+   then a next-pull review. Each item describes an observation and a check for next time. Evidence is closed
+   by default. Ability links select the ability and the window containing the midpoint of its longest gap.
+   Tank output differences share one assignment check. The raid section distinguishes observed Windfury
+   activity from possible explanations and keeps the player comparison separate from the supporting facts.
+   Consumables take one slot when present. The largest personal output gaps
+   come next, followed by buff and lower cast findings if space remains. Each ability expands to show the
+   figures together. Extra casts stay available for checking assignments. Fight length, overall output and
+   raid effects sit alongside on desktop and follow on phones. Further disclosures include other abilities,
+   the ranked group (links to each report on Warcraft Logs, pick-one-of-ten), all
+   casts and buffs, and what was only in this fight; then "copy for chat", and the waiting state. A section with nothing
+   to show is not drawn. The page's tables show the compared casts and buffs; the copied text carries the rest (fight
+   totals, damage by source). When the browser can't reach muster (or gets a 5xx or a non-JSON answer) the page asks again
+   every 5 s; all asking, polling included, is paused while the tab is hidden. `e2e/logs.mjs` gains one browser journey against the same stand-in: open the
    guild, pick the night, kill and player, wait through "fetching", see the expected first finding, pick
    one of the ten, copy the bundle. Screenshots at phone and desktop through `type.mjs`. This slice comes
    to Faye as a preview link before it merges.
@@ -276,15 +334,33 @@ end of slice 3.
 - The same input gives the same findings, in the same order, with the same words.
 - The players list has no numbers and no sorting; the link preview names no player.
 
-## Before production
+## Reading a kill
 
-- Faye reads the Warcraft Logs API terms. If they limit keeping data, decision 4's durations change; if
-  they ask for attribution, the page carries it.
+[Warcraft Logs review](https://www.wowhead.com/de/guide/how-to-use-warcraft-logs-6341),
+[WoWAnalyzer timing](https://www.wowhead.com/ptr/guide/how-to-use-wowanalyzer-6138) and
+[Classic healing assignments](https://guildloot.de/en/log-analysis/improve-healing/) informed these checks.
+The nearest duration button selects from the existing sample. Gear, assignments and phase timings can still differ.
+The first roster death anchors the raid review. Count deaths in the following ten seconds and include the selected
+player’s preceding ten seconds of casts only for a healer or the player who died first. No cause is inferred.
+
+For damage dealers, use distinct timestamps of successful casts and landed normal swings before their first death.
+With at least twelve timestamps, flag at most one internal gap of at least twelve seconds and three times the median.
+These are conservative display thresholds, not class rules. Skip incomplete casts, melee or deaths, including
+casts without a matching spell. The gap is a replay prompt. Neither idle time nor cooldown readiness is measured.
+
+## Production checklist
+
+- [Archon’s API documentation](https://www.archon.gg/wow/articles/help/api-documentation) recommends
+  short caching for recent reports and permits indefinite caching of completed fight data. The page
+  credits Warcraft Logs and links to the reports. The separate terms page still needs a manual check.
 - `WCL_CLIENT_SECRET` and `LOGS_GUILDS` put on `muster` (`wrangler secret put`).
-- `ideas.md` updated: logs move out of "Not doing".
+
 
 ## Later
 
+- Killing blows, verified cooldown opportunities, channel and cast-start coverage.
+- A comparison with someone a step ahead, and with your own earlier kill.
+- For the guild: a kill's raid-wide preparation, and a wipe beside a kill.
 - The group view: a wipe beside a kill (its own plan).
 - Filling groups in ahead of time after a raid.
 - A nearer comparison group; tanks (damage taken, mitigation uptime) and healers (overhealing, mana);

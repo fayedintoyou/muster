@@ -1,8 +1,9 @@
+import { investigate, windText } from './windfury.ts';
 import { describe, expect, it } from 'vitest';
 import { buildFacts, FACTS_VERSION } from './facts.ts';
 import { compare } from './findings.ts';
 import { matchActor } from './players.ts';
-import { copyBundle, describeFinding } from './words.ts';
+import { copyBundle, describeFinding, describeHeadline, describeLead } from './words.ts';
 import type { Role, Tags } from './types.ts';
 
 // Hand-made tables in the shape Warcraft Logs answers with, and made-up names. The fight is 60 s long, so a
@@ -14,8 +15,8 @@ type Aura = { name: string; guid: number; bands: ReturnType<typeof band>[] };
 const up = (name: string, share: number, guid = 1): Aura => ({ name, guid, bands: [band(0, share * 60000)] });
 const cast = (name: string, total: number, guid = 1) => ({ name, guid, total });
 
-function sheet(casts: ReturnType<typeof cast>[] = [], auras: Aura[] = [], role: Role = 'dps') {
-  return buildFacts({ casts: { entries: casts }, output: { entries: [] }, buffs: { auras } }, fight, role, 'damage');
+function sheet(casts: ReturnType<typeof cast>[] = [], auras: Aura[] = [], role: Role = 'dps', output: ReturnType<typeof cast>[] = []) {
+  return buildFacts({ casts: { entries: casts }, output: { entries: output }, buffs: { auras } }, fight, role, 'damage');
 }
 const ten = (make: (i: number) => ReturnType<typeof sheet>) => Array.from({ length: 10 }, (_, i) => make(i));
 const names = (c: ReturnType<typeof compare>) => c.findings.map((f) => f.name);
@@ -141,14 +142,32 @@ describe('findings', () => {
     expect(compare(mine, group, { tags }).rows.find((r) => r.name === 'Kings')?.player).toBe(0.75);
   });
 
+  it('keeps food damage out of the main ability gaps', () => {
+    const group = ten(() => sheet([], [], 'dps', [cast('Dragonbreath Chili', 600, 42)]));
+    const result = compare(sheet([], [], 'dps', []), group, { tags: { spells: {}, groups: [] } });
+    expect(result.damage[0].kind).toBe('consumable');
+    expect(result.largestGaps).toEqual([]);
+  });
+
   it('orders consumables, own rows, then questions, by gap then name; keeps healers to buffs', () => {
     const tags: Tags = {
       spells: { '1': { name: 'Flask', kind: 'consumable' }, '2': { name: 'Buff A', kind: 'own' }, '3': { name: 'Buff B', kind: 'own' } },
       groups: [],
+      groupNames: ['Windfury Totem'],
     };
-    const group = ten(() => sheet([cast('Bolt', 4, 11), cast('Nova', 2, 12), cast('Zap', 4, 13)], [up('Flask', 1, 1), up('Buff A', 1, 2), up('Buff B', 1, 3)]));
-    const me = sheet([cast('Bolt', 3, 11), cast('Nova', 4, 12), cast('Zap', 3, 13)], [up('Flask', 0.5, 1), up('Buff A', 0.7, 2), up('Buff B', 0.7, 3)]);
-    expect(compare(me, group, { tags }).findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B', 'Bolt', 'Zap', 'Nova']);
+    // 60 s fights, so a total is sixty times the per second: the group does 20 + 10 + 5 + 1 = 36, this player 10 + 9 + 0 + 2 = 21.
+    const damage = (bolt: number, zap: number, totem: number, nova: number) => [cast('Bolt', bolt * 60, 11), cast('Zap', zap * 60, 13), cast('Windfury Totem', totem * 60, 14), cast('Nova', nova * 60, 12)];
+    const group = ten(() => sheet([cast('Bolt', 4, 11), cast('Nova', 2, 12), cast('Zap', 4, 13)], [up('Flask', 1, 1), up('Buff A', 1, 2), up('Buff B', 1, 3)], 'dps', damage(20, 10, 5, 1)));
+    const me = sheet([cast('Bolt', 3, 11), cast('Nova', 4, 12), cast('Zap', 3, 13)], [up('Flask', 0.5, 1), up('Buff A', 0.7, 2), up('Buff B', 0.7, 3)], 'dps', damage(10, 9, 0, 2));
+    const all = compare(me, group, { tags });
+    expect(all.findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B', 'Bolt', 'Zap', 'Nova']);
+    // damage by source: largest gap first, the totem kept apart, a source done more than the group's is last
+    expect(all.damage.map((d) => [d.name, d.kind, d.gap])).toEqual([['Bolt', 'own', 10], ['Windfury Totem', 'group', 5], ['Zap', 'own', 1], ['Nova', 'own', -1]]);
+    expect([all.perSecond, all.medianPerSecond]).toEqual([21, 36]);
+    // the lead names gaps of at least 5% of the median total (1.8 a second): Zap's 1 is too small
+    expect(all.largestGaps).toEqual(['Bolt']);
+    expect(describeLead(all)).toBe('Largest gaps: Bolt. 1 consumable missing or short.');
+    expect(describeHeadline(all)).toBe('21 damage a second; the 10 top-ranked kills’ median was 36.');
     const healer = compare({ ...me, role: 'healer' }, group, { tags });
     expect(healer.restricted).toBe(true);
     expect(healer.findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B']);
@@ -158,8 +177,9 @@ describe('findings', () => {
     const tags: Tags = { spells: { '1': { name: 'Glow', kind: 'own' } }, groups: [] };
     const c = compare(sheet([cast('Bolt', 1)]), [sheet([cast('Bolt', 4)], [up('Glow', 1)])], { tags, picked: true });
     expect(c.findings.map((f) => f.name)).toEqual(['Glow', 'Bolt']);
-    expect(describeFinding(c.findings[0]!, true)).toBe('Glow was not up in your fight. The player you picked had it up for 100%.');
-    expect(copyBundle(sheet(), c, { class: 'Mage', spec: 'Fire', boss: 'Test Boss', rankedBy: 'damage per second' })).toContain('one picked ranked player');
+    expect(describeFinding(c.findings[0]!, 'Rival')).toBe('Glow wasn’t up; Rival had it up 100%.');
+    const bundle = copyBundle(sheet(), c, { playerFull: 'Ana Brightwell', player: 'Ana', class: 'Mage', spec: 'Fire', boss: 'Test Boss', rankedBy: 'damage per second', picked: { full: 'Rival Acaster', short: 'Rival' } });
+    expect(bundle).toContain('Ana Brightwell, Fire Mage (dps) on Test Boss, compared with Rival Acaster (ranked by damage per second).');
   });
 });
 
@@ -174,5 +194,46 @@ describe('finding a ranked player in a report', () => {
     expect(matchActor(actors, 'Tamsin Vale', 'Hunter')?.id).toBe(7);
     expect(matchActor(actors, 'Tamsin Vale', 'Warlock')).toBeUndefined();
     expect(matchActor(actors, 'Mira Dusk', 'Priest')).toBeUndefined();
+  });
+});
+
+describe('Windfury evidence', () => {
+  const hit = (ms: number, sourceID = 1) => ({ type: 'damage', timestamp: START + ms, amount: 10, sourceID });
+  const page = (...data: unknown[]) => ({ data, nextPageTimestamp: null });
+  const melee = page(...[1, 2, 3, 30000, 32000, 34000].map(t => hit(t)));
+  const wind = page(hit(4000, 2), hit(5000, 3), hit(5500, 3), { type: 'cast', timestamp: START + 40000 }, { ...hit(32000), amount: 0 });
+  it('distinguishes a shared lull from hits by others, without inferring uptime', () => {
+    const w = investigate(sheet(), fight, 1, wind, melee)!;
+    expect(w.windows.map(b => [b.melee, b.own, b.others])).toEqual([[3, 0, 3], [3, 0, 0]]);
+    expect(w.check).toContain('0:30–1:00');
+    expect(w.check).toContain('Others recorded 3');
+    expect(w.limit).toContain('No Windfury uptime');
+    expect(w.limit).toContain('before any logged in-fight cast');
+    expect(windText(w)).toContain('Recorded casts: 0:40');
+  });
+  it('uses aura bands for uptime and counts only earlier swings', () => {
+    const w = investigate(sheet([], [up('Windfury Totem', 0.5)]), fight, 1, page(hit(30000)), melee)!;
+    expect(w.limit).toContain('50%');
+    expect(w.observed).toContain('after 3 melee events');
+  });
+  it('keeps pre-pull placement separate and compares active raiders including zero-hit players', () => {
+    const roster = [{ id: 1, name: 'Ana' }, { id: 2, name: 'Dev' }, { id: 3, name: 'Fen' }];
+    const pre = page({ type: 'cast', sourceID: 2, timestamp: START - 4000 }, { type: 'cast', timestamp: START });
+    const w = investigate(sheet(), fight, 1, page(hit(5000, 2), hit(5000, 99)), page(hit(1000), hit(30000, 3), hit(22, 99)), roster, pre)!;
+    expect(w.placements).toEqual(['−0:04 · Dev']);
+    expect(w.players.map(p => [p.name, p.melee, p.hits])).toEqual([['Ana', 1, 0], ['Fen', 1, 0], ['Dev', 0, 1]]);
+    expect(w.players[1].bins[1].melee).toBe(1);
+    expect(w.windows[0].others).toBe(1);
+    expect(w.prePull).toContain('may have been active');
+    expect(w.limit).not.toContain('parties');
+    expect(windText(w)).toContain('Fen | 1 | 0');
+  });
+  it('suppresses incomplete, missing or unrelated evidence', () => {
+    for (const partial of [undefined, {}, page(null), { ...wind, nextPageTimestamp: 55000 }]) {
+      expect(investigate(sheet(), fight, 1, partial, melee)).toBeNull();
+      expect(investigate(sheet(), fight, 1, wind, partial)).toBeNull();
+    }
+    expect(investigate(sheet(), fight, 1, page(), melee)).toBeNull();
+    expect(investigate(sheet(), fight, 1, wind, page())).toBeNull();
   });
 });
