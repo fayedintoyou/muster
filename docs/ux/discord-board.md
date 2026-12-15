@@ -299,7 +299,7 @@ What the review changed:
 - **Panels are short-lived.** The review says a press on a panel older than 15 minutes fails. That is
   unverified here (a press is a new interaction), so don't promise either way: build panels to rebuild
   from current state on every press, and try an old panel in real Discord during the pilot.
-- **Privacy is Discord-only for now.** The page's public state still carries notes and who is out. The
+- **Notes are private in Discord only, for now.** The page's public state still carries notes. The
   panel's member view hides them, but the link beside it does not, until the page's state is filtered.
 
 The pull requests, in order:
@@ -370,8 +370,8 @@ as written there):
 
 `e2e/bot.mjs` (mock Discord) cases the output review will look for: nothing changes with the setting off;
 switch-over posts one board with no mentions and edits upcoming cards; the whole panel flow including
-late, spec, alt and note; an unlinked account is not signed up by looking; a member's panel hides others'
-notes and who is out, an officer's shows them, and standing an officer down takes effect on the next
+late, spec, alt and note; an unlinked account is not signed up by looking; a member's panel names who
+is out and hides others' notes, an officer's shows the notes, and standing an officer down takes effect on the next
 press; a press on a called-off night; reminders, call-offs and moves to 40 or more people across several
 alarms with no duplicates, one blocked person, and a 429; the heads-up once a week; the officer's ask; a deleted board, a
 deleted channel and a lost permission; a channel override added and removed; and turning the setting off
@@ -383,7 +383,7 @@ Built with the first option unless she says otherwise.
 
 - **Heads-up cadence**: once a week on Monday morning (an officer-triggered ping for a short night is separate; see
   "Decisions the owner has made").
-- **Who sees names in the panel**: everyone sees names and lateness, and only officers see others' notes
-  and who is out. A stricter option shows members counts only.
+- **Who sees names in the panel**: decided 2026-12-15. Everyone sees names and lateness, and who is out by
+  name; only officers see others' notes.
 - **Pinning**: built as the bot asking for Pin Messages and pinning once, best effort; officers pin by hand if it
   is refused. The invite's permission number does not include it yet.

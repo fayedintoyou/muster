@@ -311,6 +311,8 @@ describe('the private panel', () => {
     expect(memberJson).toContain('dps3 · ');
     expect(memberJson).not.toContain('family thing');
     expect(officer).toContain('❌ Out 1');
+    const posted = entryFrom(input(curated, { curation: { published: true } }));
+    expect(JSON.stringify(eventPanel({ ...base, entry: posted, event: curated, viewer: 'dps1', officer: false }))).toContain('dps3 · ');
   });
 
   it('fits a full 40 with long notes inside one embed', () => {
