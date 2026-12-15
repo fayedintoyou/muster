@@ -61,7 +61,7 @@ describe('readiness', () => {
   });
 
   it('has no size and nothing short for a raid of no set size', () => {
-    const open = roster(people, event, raid, null, { ...poll, size: 0, makeup: {} });
+    const open = roster(people, event, raid, null, { ...poll, size: 0, makeup: {} }, null);
     expect(readiness(open.seating)).toMatchObject({ size: 0, short: {} });
   });
 });

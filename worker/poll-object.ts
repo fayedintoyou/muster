@@ -8,6 +8,7 @@ import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
 import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
+import { elsewhere, overlappingNights, rosterFor } from '../src/core/clash';
 import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseDay, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
 import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
@@ -411,6 +412,7 @@ export class PollObject extends DurableObject<Env> {
       r.raid,
       r.seats,
       poll,
+      null,
     ).seating.seated.map((s) => s.id);
     const count = groupCount(r.seats ? r.seats.size : poll.size, seated.length);
     return { seated, count, ...arrange(this.kv.get<Groups>(`g:${eventKey(owner, night)}`), seated, count) };
@@ -1495,6 +1497,8 @@ export class PollObject extends DurableObject<Env> {
     if (!keys) this.withdrawStale();
     const dirty = new Set(this.kv.get<string[]>('bot-dirty') ?? []);
     for (const k of keys ?? ['*']) dirty.add(k);
+    // An answer on one night changes who is yet to answer on any night over the same time: those cards are drawn again too.
+    for (const k of keys ?? []) for (const o of this.overlapsOf(k)) dirty.add(eventKey(o.owner, o.night));
     this.kv.put('bot-dirty', [...dirty]);
     this.wake(this.now() + this.brief(1500));
   }
@@ -1561,11 +1565,25 @@ export class PollObject extends DurableObject<Env> {
     if (this.kv.get<{ user: string }>('bot-dm-error')?.user === user) this.kv.delete('bot-dm-error');
   }
 
+  /** The other raids' nights over the same time as an event key's night (see `overlappingNights`). */
+  private overlapsOf(key: string): { owner: string; night: string }[] {
+    const poll = this.poll();
+    const slash = key.indexOf('/');
+    if (!poll || slash < 0) return [];
+    const owner = key.slice(0, slash);
+    const raids = this.raids();
+    const r = raids.find((x) => x.owner === owner);
+    const n = r && nightsOf(poll, r, this.now() - DAY, 8).find((x) => x.night === key.slice(slash + 1));
+    return n ? overlappingNights(raids, poll, owner, n) : [];
+  }
+
   /** Someone who has answered for a night needs no nudge for it; if the answer is out, no reminder either. */
   private answered(owner: string, night: string, personId: string, status?: Signup['status']): void {
     const user = this.discordIdOf(personId);
     if (!user) return;
     this.kv.delete(noticeKey('nudge', eventKey(owner, night), user));
+    // Coming on this night, they're elsewhere on any night over it: a nudge already waiting for one is taken back.
+    if (status === 'in' || status === 'late') for (const o of this.overlapsOf(eventKey(owner, night))) this.kv.delete(noticeKey('nudge', eventKey(o.owner, o.night), user));
     if (status === 'out') this.kv.delete(noticeKey('remind', eventKey(owner, night), user));
   }
 
@@ -1856,6 +1874,7 @@ export class PollObject extends DurableObject<Env> {
       url: this.raidUrl(owner, night),
       gone: gone ?? (n.off ? 'off' : undefined),
       emojis,
+      elsewhere: elsewhere(state, owner, n),
     });
   }
 
@@ -2516,7 +2535,7 @@ export class PollObject extends DurableObject<Env> {
               const state = this.state()!;
               // Someone away on dated absence isn't asked.
               const absences = Object.fromEntries(this.people().flatMap((p) => (p.absences ? [[p.id, p.absences]] : [])));
-              const list = roster(state.people, state.signups[key], r.raid, r.seats, poll, { night: n.night, of: absences });
+              const list = rosterFor(state, r, n, absences);
               const s = Math.floor(n.start / 1000);
               for (const { id } of list.unanswered) {
                 const user = this.discordIdOf(id);

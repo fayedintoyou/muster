@@ -232,7 +232,8 @@ export function nextNight(
     run.raid,
     run.seats,
     state.poll,
-    absences ? { night: night.night, of: absences } : undefined,
+    // Only its seating is read, so who is elsewhere is not asked.
+    absences ? { night: night.night, of: absences } : null,
   );
   const closed = !!run.seats?.closed;
   return {

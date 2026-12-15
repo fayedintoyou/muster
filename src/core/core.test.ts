@@ -457,7 +457,7 @@ describe('sign-ups', () => {
       people: { guest1: at(1), guest2: at(2), tankA: at(3), healA: at(4), dpsA: at(5) },
       moves: {},
     };
-    const r = roster(people, event, raid, team, poll);
+    const r = roster(people, event, raid, team, poll, null);
     expect(r.seating.seated.map((s) => s.id).sort()).toEqual(['dpsA', 'guest1', 'healA', 'tankA']);
     expect(r.standby).toEqual(['guest2']);
     expect(r.unanswered.map((u) => u.id)).toEqual(['dpsB']);
@@ -467,7 +467,7 @@ describe('sign-ups', () => {
     const people = [person('a', {}, ['dps']), person('b', {}, ['dps']), person('c', {}, ['dps'])];
     const team = { members: ['a', 'b'], size: 2, makeup: {} };
     const event = { people: { a: at(1), b: at(2), c: at(3) }, moves: { c: 'seat' as const, a: 'bench' as const } };
-    const r = roster(people, event, raid, team, poll);
+    const r = roster(people, event, raid, team, poll, null);
     expect(r.seating.seated.map((s) => s.id).sort()).toEqual(['b', 'c']);
     expect(r.standby).toEqual(['a']);
   });
@@ -702,6 +702,7 @@ describe('discord cards and bot settings', () => {
       night: { night: '2026-12-10', start: NOW, end: NOW + 180 * 60_000, off: false },
       event: { people: { p1: { status: 'in', at: 1, note: 'can flex dps' }, p2: { status: 'out', at: 2, note: 'out of town' } }, moves: {} },
       url: 'https://muster.fayelore.com/e/abcdefgh',
+      elsewhere: new Set(),
       emojis: { tank: { id: '111', name: 'muster_tank' }, warrior: { id: '222', name: 'muster_warrior' } },
     });
     const json = JSON.stringify(card);
