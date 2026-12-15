@@ -26,6 +26,7 @@ import {
   describeNotCompared,
   describeRestriction,
   describeSheet,
+  shortNames,
 } from '../../src/core/logs/words.ts';
 
 const ORIGIN = 'https://www.warcraftlogs.com';
@@ -134,7 +135,7 @@ console.log('\nNOT YOURS ALONE');
 for (const f of result.notYoursAlone) console.log(`- [${f.kind}] ${describeFinding(f)}`);
 if (!result.notYoursAlone.length) console.log('- none');
 console.log('\nNOT COMPARED');
-for (const r of result.notCompared) console.log(`- [${r.kind}] ${describeNotCompared(r)}`);
+for (const r of result.notCompared) console.log(`- [${r.kind}] ${describeNotCompared(r, result.groupSize)}`);
 if (!result.notCompared.length) console.log('- none');
 
 if (process.env.TRY_DUMP_GROUP) {
@@ -151,5 +152,5 @@ if (process.env.TRY_DUMP_ROWS) {
   for (const r of result.rows) console.log(`${r.type}\t${r.kind}\t${r.name}\tyou ${r.player.toFixed(3)}\tmedian ${r.median.toFixed(3)}\thad ${r.had}`);
 }
 
-console.log(`\n${line}\nCOPY FOR CHAT\n${line}\n${copyBundle(mine, result, { class: me.class, spec: me.spec, boss: fight.name, rankedBy: metric === 'hps' ? 'healing per second' : 'damage per second' })}`);
+console.log(`\n${line}\nCOPY FOR CHAT\n${line}\n${copyBundle(mine, result, { playerFull: name, player: shortNames(name, null).player, class: me.class, spec: me.spec, boss: fight.name, rankedBy: metric === 'hps' ? 'healing per second' : 'damage per second' })}`);
 if (rate) console.log(`\n${line}\nPoints spent this hour: ${rate.pointsSpentThisHour} of ${rate.limitPerHour} (resets in ${rate.pointsResetIn} s)`);

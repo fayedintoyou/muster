@@ -137,7 +137,8 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
    that report, which is stable and puts no name in the address). `<guild id>` is the Warcraft Logs guild
    id; `<key>` matches `/^[a-z0-9]{12}$/`, as crafting's does. `/logs/*` joins `run_worker_first`; the
    page is served `noindex`, with a preview title of "raid logs · <guild name>" and nothing else.
-   `/api/logs/…` is wired in `worker/index.ts` before `api()`, as crafting's is.
+   `/api/logs/…` is wired in `worker/index.ts` before `api()`, as crafting's is. On the page, a night and its kill are
+   `?night=<report>&kill=<fight>` on the guild's address, so back and forward move between them.
 2. **Which guilds:** `LOGS_GUILDS`, a Worker **secret** of `id:key` pairs (`842090:<key>` to start), put
    with `wrangler secret put` on `muster` and on `muster-preview`. It is a secret because the repository
    is public and `wrangler.jsonc` is committed; the end-to-end run passes its own with `--var`. An id or
@@ -217,7 +218,7 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
     The thresholds are named constants at the top of the file. They are a first guess from one fight; the
     trial in slice 1 is where they get set.
 11. **Wording from templates** (`src/core/logs/words.ts`), one per finding type, filled with the numbers:
-    "Supreme Power was up 39% of your fight. All 10 of the comparison players had it up, for 100%."
+    "Supreme Power was up 39%; median 100% (all 10 had it)." The player is named at the top of the page, not in the lines.
     Nothing says "you should". The "copy for chat" bundle is the fact sheet and the group's medians as
     plain text, from the same module.
 
@@ -259,7 +260,9 @@ end of slice 3.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
    then the comparison: findings, "not yours alone", "not compared", the full fact sheet behind a
    disclosure, the group with links to each report on Warcraft Logs, pick-one-of-ten, "copy for chat",
-   and the waiting state. `e2e/logs.mjs` gains one browser journey against the same stand-in: open the
+   and the waiting state. The page's tables show the compared casts and buffs; the copied text carries the rest (fight
+   totals, damage by source). When the browser can't reach muster (or gets a 5xx or a non-JSON answer) the page asks again
+   every 5 s; all asking, polling included, is paused while the tab is hidden. `e2e/logs.mjs` gains one browser journey against the same stand-in: open the
    guild, pick the night, kill and player, wait through "fetching", see the expected first finding, pick
    one of the ten, copy the bundle. Screenshots at phone and desktop through `type.mjs`. This slice comes
    to Faye as a preview link before it merges.

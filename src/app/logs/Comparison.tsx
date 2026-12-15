@@ -1,12 +1,15 @@
-import { useId, useState, type ReactNode } from 'react';
-import { useCopied } from '../copy';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { copyText } from '../copy';
 import type { ComparedRow } from '../../core/logs/types';
 import { COPY } from './copy';
-import { Cue, Heading, Link, go } from './shared';
+import { Cue, Heading, Link, day, go } from './shared';
 import type { ComparisonReady, Other } from './types';
 import { useAnswer } from './useAnswer';
 
 const FIRST = 5;
+/** Hiding one or two findings would only add a button: show all of them then. */
+const SLACK = 2;
+const WCL_REPORTS = 'https://forever.warcraftlogs.com/reports/';
 const pct = (share: number) => `${Math.round(share * 100)}%`;
 const rate = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
@@ -27,7 +30,9 @@ export function Comparison({ base, api, report, fight, actor, pick }: Props) {
   return (
     <>
       <p className="logs-back">
-        <Link to={`${base}?night=${report}&kill=${fight}`}>{COPY.backToPlayers}</Link>
+        <Link to={`${base}?night=${report}&kill=${fight}`} title={ready?.fight.name}>
+          {ready ? day(ready.night.start) : COPY.backToPlayers}
+        </Link>
       </p>
       <Heading text={ready?.fight.name} />
       {ready ? <Ready answer={ready} own={own} pick={pick} /> : <div className="logs-slot"><Cue answer={answer as Other | null} /></div>}
@@ -38,11 +43,23 @@ export function Comparison({ base, api, report, fight, actor, pick }: Props) {
 function Ready({ answer, own, pick }: { answer: ComparisonReady; own: string; pick: number | null }) {
   const { words, comparison: c, group } = answer;
   const [all, setAll] = useState(false);
-  const [copied, copy] = useCopied();
-  const shown = all ? words.findings : words.findings.slice(0, FIRST);
+  const [copied, setCopied] = useState<'copied' | 'failed' | ''>('');
+  const fresh = useRef<HTMLLIElement>(null);
+  const folded = words.findings.length > FIRST + SLACK && !all;
+  const shown = folded ? words.findings.slice(0, FIRST) : words.findings;
+  const { names } = answer;
+  // Opening the rest puts the keyboard on the first finding that wasn't there.
+  useEffect(() => {
+    if (all) fresh.current?.focus({ preventScroll: true });
+  }, [all]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(''), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
   return (
     <div className="logs-body">
-      <p className="logs-who">{`${answer.player.spec} ${answer.player.class}`}</p>
+      <p className="logs-who">{`${answer.player.name}, ${answer.player.spec} ${answer.player.class}`}</p>
       {words.lengths && <p>{words.lengths}</p>}
       {words.restriction && <p className="logs-meta">{words.restriction}</p>}
 
@@ -50,13 +67,15 @@ function Ready({ answer, own, pick }: { answer: ComparisonReady; own: string; pi
         {shown.length ? (
           <ul className="logs-findings">
             {shown.map((sentence, i) => (
-              <li key={i}>{sentence}</li>
+              <li key={i} ref={all && i === FIRST ? fresh : undefined} tabIndex={all && i === FIRST ? -1 : undefined}>
+                {sentence}
+              </li>
             ))}
           </ul>
         ) : (
-          <p>{COPY.noFindings}</p>
+          <p>{COPY.noFindings(names.picked)}</p>
         )}
-        {!all && words.findings.length > FIRST && (
+        {folded && (
           <button type="button" className="text-button" onClick={() => setAll(true)}>
             {COPY.showAll(words.findings.length)}
           </button>
@@ -75,7 +94,7 @@ function Ready({ answer, own, pick }: { answer: ComparisonReady; own: string; pi
       )}
 
       {words.notCompared.length > 0 && (
-        <Disclosure label={COPY.notCompared}>
+        <Disclosure label={COPY.notCompared(words.notCompared.length)}>
           <ul className="logs-findings">
             {words.notCompared.map((sentence, i) => (
               <li key={i}>{sentence}</li>
@@ -85,15 +104,16 @@ function Ready({ answer, own, pick }: { answer: ComparisonReady; own: string; pi
       )}
 
       <Disclosure label={COPY.factSheet}>
-        <Rows rows={c.rows.filter((r) => r.type === 'cast')} caption={COPY.castsTable} size={c.groupSize} picked={c.picked} format={rate} />
-        <Rows rows={c.rows.filter((r) => r.type === 'buff')} caption={COPY.buffsTable} size={c.groupSize} picked={c.picked} format={pct} />
+        <Rows rows={c.rows.filter((r) => r.type === 'cast')} caption={COPY.castsTable} size={c.groupSize} names={names} format={rate} />
+        <Rows rows={c.rows.filter((r) => r.type === 'buff')} caption={COPY.buffsTable} size={c.groupSize} names={names} format={pct} />
+        {!c.picked && <p className="logs-meta">{COPY.zeroMedianNote}</p>}
       </Disclosure>
 
       <section className="logs-part">
         <div className="logs-group-head">
           <h2 className="panel-title">{COPY.group}</h2>
           {pick !== null && (
-            <button type="button" className="text-button" onClick={() => go(own)}>
+            <button type="button" className="text-button" onClick={() => go(own, answer.fight.name)}>
               {COPY.allOfThem(group.length)}
             </button>
           )}
@@ -101,11 +121,11 @@ function Ready({ answer, own, pick }: { answer: ComparisonReady; own: string; pi
         <ul className="logs-list">
           {group.map((m) => (
             <li key={m.index} className="logs-ranked">
-              <a href={`https://www.warcraftlogs.com/reports/${m.report}#fight=${m.fight}`} target="_blank" rel="noopener noreferrer" className="logs-name">
+              <a href={`${WCL_REPORTS}${m.report}#fight=${m.fight}`} target="_blank" rel="noopener noreferrer" className="logs-name">
                 {m.name}
               </a>
               <span className="logs-meta">{COPY.seconds(m.seconds)}</span>
-              <button type="button" className="toggle quiet" aria-pressed={pick === m.index} onClick={() => go(pick === m.index ? own : `${own}?pick=${m.index}`)}>
+              <button type="button" className="toggle quiet" aria-pressed={pick === m.index} onClick={() => go(pick === m.index ? own : `${own}?pick=${m.index}`, answer.fight.name)}>
                 {COPY.compareAlone}
               </button>
             </li>
@@ -114,11 +134,11 @@ function Ready({ answer, own, pick }: { answer: ComparisonReady; own: string; pi
       </section>
 
       <div className="logs-copy">
-        <button type="button" className="button" onClick={() => copy('bundle', words.bundle)}>
+        <button type="button" className="button" onClick={() => void copyText(words.bundle).then((ok) => setCopied(ok ? 'copied' : 'failed'))}>
           {COPY.copyForChat}
         </button>
         <span className="logs-meta" role="status">
-          {copied === 'bundle' ? COPY.copied : ''}
+          {copied === 'copied' ? COPY.copied : copied === 'failed' ? COPY.copyFailed : ''}
         </span>
       </div>
     </div>
@@ -140,16 +160,23 @@ function Disclosure({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-function Rows({ rows, caption, size, picked, format }: { rows: ComparedRow[]; caption: string; size: number; picked: boolean; format: (n: number) => string }) {
+function Rows({ rows, caption, size, names, format }: { rows: ComparedRow[]; caption: string; size: number; names: { player: string; picked: string | null }; format: (n: number) => string }) {
   if (!rows.length) return null;
+  const picked = names.picked !== null;
   return (
     <table className="logs-table">
       <caption>{caption}</caption>
+      <colgroup>
+        <col className={picked ? 'wide' : 'name'} />
+        <col />
+        <col />
+        {!picked && <col className="had" />}
+      </colgroup>
       <thead>
         <tr>
           <td />
-          <th scope="col">{COPY.you}</th>
-          <th scope="col">{picked ? COPY.theirFigure : COPY.groupMedian}</th>
+          <th scope="col">{names.player}</th>
+          <th scope="col">{picked ? names.picked : COPY.groupMedian}</th>
           {!picked && <th scope="col">{COPY.hadIt}</th>}
         </tr>
       </thead>

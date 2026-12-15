@@ -11,6 +11,7 @@ import {
   describeNotCompared,
   describeRestriction,
   describeSheet,
+  shortNames,
 } from '../../src/core/logs/words';
 import { AUTH_HOLD_MS, SUBREQUEST_CAP } from '../../src/core/outbox';
 import { MAX_RANKED, Wcl, WclError, type Fight, type ListedReport, type Ranked, type Rate, type Token } from './wcl';
@@ -69,7 +70,11 @@ export type NightAnswer = { status: 'ready'; night: NightView } | Other;
 
 export interface ComparisonView {
   fight: { id: number; name: string; seconds: number };
-  player: { class: string; spec: string; role: Role };
+  /** The player's full character name, and the first words the page and the words use ("Ana"; the full name when it clashes with the picked player's). */
+  player: { name: string; class: string; spec: string; role: Role };
+  names: { player: string; picked: string | null };
+  /** When the night began, ms: the page says which night this is. */
+  night: { start: number };
   /** The group the figures come from: names and where to read their reports. */
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];
   picked: number | null;
@@ -129,10 +134,10 @@ const FAIL_MEMORY_MS = 5 * MINUTE;
 const UNKNOWN_RESET_MS = 10 * MINUTE;
 
 const WORDS: Record<Wanted, string> = {
-  reports: 'reading the guild’s reports',
-  report: 'reading that night',
-  sheet: 'fetching ten ranked kills to compare with',
-  group: 'fetching ten ranked kills to compare with',
+  reports: 'Reading the guild’s reports.',
+  report: 'Reading that night.',
+  sheet: 'Fetching ten ranked kills to compare with.',
+  group: 'Fetching ten ranked kills to compare with.',
 };
 const COULD_NOT: Record<Wanted, string> = {
   reports: 'The guild’s reports couldn’t be read.',
@@ -431,25 +436,31 @@ export class LogsObject extends DurableObject<Env> {
     if (pick !== null && pick >= members.length) return { status: 'refused', code: 404, message: 'There is no such player in the comparison group.' };
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const result = compare(sheet, against, { picked: pick !== null });
-    const picked = result.picked;
+    const pickedMember = pick === null ? null : members[pick]!;
+    const names = shortNames(player.name, pickedMember?.name ?? null);
     return {
       status: 'ready',
       fight: { id: fight.id, name: fight.name, seconds: sheet.fightSeconds },
-      player: { class: player.class, spec: player.spec, role: player.role },
+      player: { name: player.name, class: player.class, spec: player.spec, role: player.role },
+      names,
+      night: { start: report.start },
       group: members.map((m, index) => ({ index, name: m.name, report: m.code, fight: m.fight, seconds: m.sheet.fightSeconds })),
       picked: pick,
       comparison: result,
       words: {
-        lengths: describeLengths(result),
+        lengths: describeLengths(result, names.picked),
         restriction: describeRestriction(result),
-        findings: result.findings.map((f) => describeFinding(f, picked)),
-        notYoursAlone: result.notYoursAlone.map((f) => describeFinding(f, picked)),
-        notCompared: result.notCompared.map(describeNotCompared),
+        findings: result.findings.map((f) => describeFinding(f, names.picked)),
+        notYoursAlone: result.notYoursAlone.map((f) => describeFinding(f, names.picked)),
+        notCompared: result.notCompared.map((r) => describeNotCompared(r, result.groupSize, names.picked)),
         sheet: describeSheet(sheet),
         bundle: copyBundle(sheet, result, {
+          playerFull: player.name,
+          player: names.player,
           class: player.class,
           spec: player.spec,
           boss: fight.name,
+          ...(pickedMember ? { picked: { full: pickedMember.name, short: names.picked! } } : {}),
           rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
         }),
       },

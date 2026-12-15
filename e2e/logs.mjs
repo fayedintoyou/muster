@@ -324,9 +324,9 @@ try {
   await waitUntil(async () => ((ready = await comparison(NIGHT_ONE, ANA)).body.status === 'ready'), 'the comparison to be ready');
   assert.equal(ready.status, 200);
   assert.equal(ready.body.comparison.findings[0].name, 'Greater Arcane Elixir');
-  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was up 20% of your fight\. All 10 of the comparison players had it up/);
+  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was up 20%; median 100% \(all 10 had it\)\.$/);
   assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
-  assert.ok(!JSON.stringify(ready.body).includes('Ana Brightwell'), 'the answer carries no name of ours');
+  assert.equal(ready.body.player.name, 'Ana Brightwell', 'the answer carries the player’s name, for the page to show');
   assert.equal(wcl.count('Rankings'), 1, 'the page polled many times, and the rankings were asked for once');
   assert.equal(wcl.count('Sheet', (v) => v.code === NIGHT_ONE && v.actor === ANA), 1, 'and so was our player’s sheet');
 
@@ -408,7 +408,7 @@ try {
     await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
     await typeCheck(page, name);
   };
-  const FIRST = 'Greater Arcane Elixir was up 20% of your fight.';
+  const FIRST = 'Greater Arcane Elixir was up 20%; median 100%';
   const firstFinding = (page) => page.locator('.logs-findings li').first();
   const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await open(phone);
@@ -431,42 +431,37 @@ try {
   await firstFinding(page).waitFor();
   assert.ok((await firstFinding(page).innerText()).startsWith(FIRST), 'the first finding is the elixir');
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
-  await page.click('button:has-text("not compared")');
-  await page.click('button:has-text("full fact sheet")');
+  assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
+  await page.click('button:has-text("only in this fight")');
+  await page.click('button:has-text("all casts and buffs")');
   await shot(page, 'logs-03-comparison-phone');
   const link = await page.locator('.logs-ranked a').first().getAttribute('href');
-  assert.match(link, /^https:\/\/www\.warcraftlogs\.com\/reports\/RankReport\d{6}#fight=1$/, 'each ranked player links to their report');
+  assert.match(link, /^https:\/\/forever\.warcraftlogs\.com\/reports\/RankReport\d{6}#fight=1$/, 'each ranked player links to their report');
   assert.equal(await page.locator('.logs-ranked').count(), 10);
 
   await page.click('.logs-ranked:nth-child(2) button');
-  await page.waitForFunction(() => document.body.innerText.includes('The player you picked'));
+  await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
   assert.match(page.url(), /\?pick=1$/);
   assert.equal(await page.locator('.logs-ranked button[aria-pressed="true"]').count(), 1);
-  await page.click('button:has-text("all 10")');
-  await page.waitForFunction(() => !document.body.innerText.includes('The player you picked'));
-  assert.ok((await firstFinding(page).innerText()).includes('All 10 of the comparison players'), 'all ten again');
+  await page.click('button:has-text("compare all 10")');
+  await page.waitForFunction(() => !document.body.innerText.includes('Rival had it up'));
+  assert.ok((await firstFinding(page).innerText()).includes('(all 10 had it)'), 'all ten again');
   await page.click('button:has-text("copy for chat")');
   await page.waitForSelector('[role=status]:has-text("copied")');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  assert.equal(copied.split('\n')[0], 'Mage Fire (dps) on Test Boss, compared with 10 ranked players ranked by damage per second.');
+  assert.equal(copied.split('\n')[0], 'Ana Brightwell, Fire Mage (dps) on Test Boss, compared with 10 top-ranked players by damage per second.');
   await page.goBack();
-  await page.waitForFunction(() => document.body.innerText.includes('The player you picked'));
+  await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
 
   // A comparison's address opened cold, at desktop size.
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const wide = await open(desk);
-  await wide.goto(`${shown.base}${base}`);
-  await wide.waitForSelector('.logs-list a');
-  await shot(wide, 'logs-01-nights-desk');
-  await wide.goto(`${shown.base}${base}?night=${NIGHT_ONE}&kill=1`);
-  await wide.waitForSelector('.logs-list a:has-text("Ana Brightwell")');
-  await shot(wide, 'logs-02-kill-desk');
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
   await firstFinding(wide).waitFor();
   assert.ok((await firstFinding(wide).innerText()).startsWith(FIRST), 'a comparison opened cold');
   await shot(wide, 'logs-03-comparison-desk');
-  await wide.click('button:has-text("not compared")');
-  await wide.click('button:has-text("full fact sheet")');
+  await wide.click('button:has-text("only in this fight")');
+  await wide.click('button:has-text("all casts and buffs")');
   await shot(wide, 'logs-04-comparison-open-desk');
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();

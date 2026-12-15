@@ -158,8 +158,9 @@ describe('findings', () => {
     const tags: Tags = { spells: { '1': { name: 'Glow', kind: 'own' } }, groups: [] };
     const c = compare(sheet([cast('Bolt', 1)]), [sheet([cast('Bolt', 4)], [up('Glow', 1)])], { tags, picked: true });
     expect(c.findings.map((f) => f.name)).toEqual(['Glow', 'Bolt']);
-    expect(describeFinding(c.findings[0]!, true)).toBe('Glow was not up in your fight. The player you picked had it up for 100%.');
-    expect(copyBundle(sheet(), c, { class: 'Mage', spec: 'Fire', boss: 'Test Boss', rankedBy: 'damage per second' })).toContain('one picked ranked player');
+    expect(describeFinding(c.findings[0]!, 'Rival')).toBe('Glow wasn’t up; Rival had it up 100%.');
+    const bundle = copyBundle(sheet(), c, { playerFull: 'Ana Brightwell', player: 'Ana', class: 'Mage', spec: 'Fire', boss: 'Test Boss', rankedBy: 'damage per second', picked: { full: 'Rival Acaster', short: 'Rival' } });
+    expect(bundle).toContain('Ana Brightwell, Fire Mage (dps) on Test Boss, compared with Rival Acaster (ranked by damage per second).');
   });
 });
 

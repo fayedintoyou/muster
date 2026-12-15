@@ -3,8 +3,10 @@ import { COPY } from './copy';
 import type { Other } from './types';
 
 // Reads one address of the API. A waiting answer is asked for again after two seconds, except when it carries a
-// reset time: then not again until then. Ready answers are kept by address, so going back shows the page at once
-// and the read that follows only refreshes it.
+// reset time or a retry time: then not again until then. A list that is being read again (`refreshing`) is asked
+// for every two seconds too, and replaced in place. Nothing is asked while the tab is hidden; coming back asks at
+// once. A 5xx, or an answer that isn't JSON, is treated as being offline. Ready answers are kept by address, so
+// going back shows the page at once and the read that follows only refreshes it.
 
 const POLL_MS = 2000;
 const RETRY_OFFLINE_MS = 5000;
@@ -21,23 +23,39 @@ export function useAnswer<A extends { status: string }>(url: string): Read<A> {
   useEffect(() => {
     const control = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let due = false;
+    const later = (ms: number) => {
+      timer = setTimeout(() => {
+        if (document.visibilityState === 'visible') void ask();
+        else due = true;
+      }, ms);
+    };
+    const visible = () => {
+      if (due && document.visibilityState === 'visible') {
+        due = false;
+        void ask();
+      }
+    };
     const ask = async () => {
       let next: A | Other;
       let again = 0;
       try {
         const response = await fetch(url, { signal: control.signal });
         const body = (await response.json().catch(() => undefined)) as (Record<string, unknown> & { status?: string }) | undefined;
-        if (body?.status === 'waiting') {
+        if (control.signal.aborted) return;
+        if (!body || (response.status >= 500 && body.status !== 'not-set-up')) throw new Error('offline');
+        if (body.status === 'waiting') {
           next = body as unknown as Other;
-          const resetAt = typeof body.resetAt === 'number' ? body.resetAt : 0;
-          again = body.why === 'budget' && resetAt > Date.now() ? resetAt - Date.now() + 1000 : POLL_MS;
-        } else if (body?.status === 'ready') {
+          const at = Number(body.why === 'budget' ? body.resetAt : body.why === 'down' ? body.retryAt : 0) || 0;
+          again = Math.max(POLL_MS, at - Date.now() + (body.why === 'budget' ? 1000 : 0));
+        } else if (body.status === 'ready') {
           next = body as unknown as A;
           kept.set(url, next);
+          if (body.refreshing === true) again = POLL_MS;
         } else {
-          const message = body?.message ?? body?.error;
-          next = { status: body?.status === 'not-set-up' ? 'not-set-up' : 'refused', message: typeof message === 'string' ? message : COPY.unreadable } as Other;
-          if (body?.status === 'unreadable') next = { status: 'unreadable', message: next.message };
+          const message = body.message ?? body.error;
+          const status = body.status === 'not-set-up' || body.status === 'unreadable' ? body.status : 'refused';
+          next = { status, message: typeof message === 'string' ? message : COPY.unreadable };
         }
       } catch {
         if (control.signal.aborted) return;
@@ -45,12 +63,14 @@ export function useAnswer<A extends { status: string }>(url: string): Read<A> {
         again = RETRY_OFFLINE_MS;
       }
       setRead({ answer: next, url });
-      if (again) timer = setTimeout(ask, again);
+      if (again) later(again);
     };
+    document.addEventListener('visibilitychange', visible);
     void ask();
     return () => {
       control.abort();
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visible);
     };
   }, [url]);
   // An address already read shows its kept answer at once; the read that follows only refreshes it.

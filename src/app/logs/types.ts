@@ -7,6 +7,7 @@ export interface Waiting {
   message: string;
   why?: 'budget' | 'down';
   resetAt?: number;
+  retryAt?: number;
 }
 export interface Failed {
   status: 'refused' | 'unreadable' | 'not-set-up' | 'offline';
@@ -21,7 +22,7 @@ export interface Night {
   end: number;
   zoneName: string;
 }
-export type NightsAnswer = { status: 'ready'; guild: string | null; nights: Night[] } | Other;
+export type NightsAnswer = { status: 'ready'; guild: string | null; refreshing: boolean; nights: Night[] } | Other;
 
 export interface PlayerView {
   id: number;
@@ -41,7 +42,9 @@ export type NightAnswer = { status: 'ready'; night: NightView } | Other;
 export interface ComparisonReady {
   status: 'ready';
   fight: { id: number; name: string; seconds: number };
-  player: { class: string; spec: string };
+  player: { name: string; class: string; spec: string };
+  names: { player: string; picked: string | null };
+  night: { start: number };
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];
   picked: number | null;
   comparison: Comparison;

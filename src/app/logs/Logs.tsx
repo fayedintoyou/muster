@@ -3,7 +3,7 @@ import { Wordmark } from '../App';
 import { Comparison } from './Comparison';
 import { Cue, Heading, Link, day } from './shared';
 import { COPY } from './copy';
-import type { NightAnswer, NightsAnswer, NightView, Other } from './types';
+import type { FightView, NightAnswer, NightsAnswer, NightView, Other } from './types';
 import { useAnswer } from './useAnswer';
 import './logs.css';
 
@@ -61,7 +61,7 @@ function NightsPage({ base, api }: { base: string; api: string }) {
             <ul className="logs-list">
               {nights.map((n) => (
                 <li key={n.code}>
-                  <Link className="logs-row stack" to={`${base}?night=${n.code}`}>
+                  <Link className="logs-row stack" to={`${base}?night=${n.code}`} title={day(n.start)}>
                     <span className="logs-name">{day(n.start)}</span>
                     <span className="logs-meta">{n.zoneName}</span>
                   </Link>
@@ -98,7 +98,7 @@ function NightPage({ base, api, code, kill }: { base: string; api: string; code:
             {fight.players.map((p) => (
               <li key={p.id}>
                 {p.spec ? (
-                  <Link className="logs-row" to={`${base}/${code}/${fight.id}/${p.id}`}>
+                  <Link className="logs-row" to={`${base}/${code}/${fight.id}/${p.id}`} title={fight.name}>
                     <span className="logs-name">{p.name}</span>
                     <span className="logs-meta">{`${p.spec} ${p.class}`}</span>
                   </Link>
@@ -122,20 +122,28 @@ function NightPage({ base, api, code, kill }: { base: string; api: string; code:
   );
 }
 
+/** The night's kills, with the wipes between them: consecutive wipes of one boss are one row. */
+function rows(fights: FightView[]): { id: number; name: string; kill: boolean; wipes: number }[] {
+  const out: { id: number; name: string; kill: boolean; wipes: number }[] = [];
+  for (const f of fights) {
+    const last = out[out.length - 1];
+    if (!f.kill && last && !last.kill && last.name === f.name) last.wipes++;
+    else out.push({ id: f.id, name: f.name, kill: f.kill, wipes: 1 });
+  }
+  return out;
+}
+
 function KillList({ base, night }: { base: string; night: NightView }) {
   return (
     <ul className="logs-list">
-      {night.fights.map((f) => (
+      {rows(night.fights).map((f) => (
         <li key={f.id}>
           {f.kill ? (
-            <Link className="logs-row" to={`${base}?night=${night.code}&kill=${f.id}`}>
+            <Link className="logs-row" to={`${base}?night=${night.code}&kill=${f.id}`} title={f.name}>
               <span className="logs-name">{f.name}</span>
             </Link>
           ) : (
-            <span className="logs-row off">
-              <span>{f.name}</span>
-              <span className="logs-meta">{COPY.wipe}</span>
-            </span>
+            <span className="logs-row off">{COPY.wipes(f.name, f.wipes)}</span>
           )}
         </li>
       ))}
