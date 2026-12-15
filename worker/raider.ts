@@ -400,9 +400,15 @@ export function raider(
           first = i + 1;
         }
       });
+      const answered = Object.keys(me.marks).length > 0;
+      if (lines.length && minutes.some((m) => !me.marks[slotKey(day, m)])) lines.push('Other hours · Unavailable');
       return pages(
         intro + title,
-        lines.length ? lines : ['When can you play? Choose **Available** or **If needed**, then pick your hours.'],
+        lines.length
+          ? lines
+          : answered
+            ? [`You’re marked **unavailable** for ${dayName(day)}. To change that, choose **Available** or **If needed**, then pick your hours.`]
+            : ['When can you play? Choose **Available** or **If needed**, then pick your hours.'],
         'day:' + day,
         +page,
         [

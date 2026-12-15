@@ -108,6 +108,16 @@ describe('Private raider controls', () => {
 
 describe('Discord availability picker', () => {
   const full = { ...state, poll: { ...state.poll, start: 0, end: 0, slot: 15 as const } };
+  it('says a night left empty is unavailable once someone has answered', () => {
+    const view = (who: Person, day: string) => {
+      const result = raider(state, who, [], 'day:' + day);
+      if (!('replace' in result)) throw Error('expected day view');
+      return result.replace.content!;
+    };
+    expect(view(me, 'w2')).toContain('You’re marked **unavailable** for Tuesday.');
+    expect(view(me, 'w3')).toContain('8pm – 8:30pm · If needed\nOther hours · Unavailable');
+    expect(view({ ...me, marks: {} }, 'w2')).toContain('When can you play?');
+  });
   it('offers every quarter hour and keeps the shortcuts in the fifth row', () => {
     const picker = raider(full, me, [], 'pick:w2:2');
     if (!('replace' in picker)) throw Error('expected picker');
