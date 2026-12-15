@@ -141,6 +141,13 @@ describe('findings', () => {
     expect(compare(mine, group, { tags }).rows.find((r) => r.name === 'Kings')?.player).toBe(0.75);
   });
 
+  it('keeps food damage out of the main ability gaps', () => {
+    const group = ten(() => sheet([], [], 'dps', [cast('Dragonbreath Chili', 600, 42)]));
+    const result = compare(sheet([], [], 'dps', []), group, { tags: { spells: {}, groups: [] } });
+    expect(result.damage[0].kind).toBe('consumable');
+    expect(result.largestGaps).toEqual([]);
+  });
+
   it('orders consumables, own rows, then questions, by gap then name; keeps healers to buffs', () => {
     const tags: Tags = {
       spells: { '1': { name: 'Flask', kind: 'consumable' }, '2': { name: 'Buff A', kind: 'own' }, '3': { name: 'Buff B', kind: 'own' } },

@@ -416,7 +416,7 @@ try {
     await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
     await typeCheck(page, name);
   };
-  const firstRow = (page) => page.locator('.logs-states li').first(); // before the pull
+  const firstRow = (page) => page.locator('.logs-main .logs-states li').first(); // before the pull
   const ranked = (page) => page.click('button:has-text("compared with 10 top-ranked kills")');
   const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await open(phone);
@@ -440,8 +440,11 @@ try {
   const elixir = await firstRow(page).innerText();
   assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('up 20%') && elixir.includes('10 of 10 had it'), 'the first row before the pull is the elixir');
   assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
-  const went = page.locator('section:has(h2:text("where the damage went")) .logs-pair');
-  assert.ok((await went.first().innerText()).startsWith('Pyroblast'), 'the first row under where the damage went is the source with the largest gap');
+  const source = page.locator('.logs-review').nth(1);
+  assert.match(await source.innerText(), /^Pyroblast/);
+  await shot(page, 'logs-review-phone');
+  await source.locator('summary').click();
+  assert.match(await source.locator('table').innerText(), /damage\/sec/);
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
   assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
   await page.click('button:has-text("only in this fight")');

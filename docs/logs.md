@@ -270,11 +270,11 @@ end of slice 3.
    with 3 sheets a batch. Measured again after that change, on two more real comparisons: ten alarm runs used 0 to
    3 ms each, the comparison itself up to 5 ms, and the Worker's own handler up to 6 ms.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
-   then the comparison, in one column and this order: the verdict (the player's damage or healing a second against the
-   group's median as a sentence and a pair of bars, then a lead naming the largest gaps and the consumables missing),
-   "before the pull" (consumables), "where the damage went" (the six largest gaps among the player's own sources, then
-   what depends on the group), "pressed less often" and "pressed more often", "buffs kept up", "group and other
-   buffs", then three disclosures: the ranked group (links to each report on Warcraft Logs, pick-one-of-ten), all
+   then up to three review items. Consumables take one slot when present. The largest personal output gaps
+   come next, followed by buff and lower cast findings if space remains. Each ability expands to show the
+   figures together. Extra casts stay available for checking assignments. Fight length, overall output and
+   raid effects sit alongside on desktop and follow on phones. Further disclosures include other abilities,
+   the ranked group (links to each report on Warcraft Logs, pick-one-of-ten), all
    casts and buffs, and what was only in this fight; then "copy for chat", and the waiting state. A section with nothing
    to show is not drawn. The page's tables show the compared casts and buffs; the copied text carries the rest (fight
    totals, damage by source). When the browser can't reach muster (or gets a 5xx or a non-JSON answer) the page asks again

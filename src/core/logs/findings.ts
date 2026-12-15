@@ -220,7 +220,9 @@ export function compare(
     const name = (mine ?? present[0] ?? others.find((r) => r)!).name;
     const ids = [...(mine?.ids ?? []), ...others.flatMap((r) => r?.ids ?? [])];
     // A source is the player's own unless it is tagged, or named, as someone else's.
-    const kind: DamageRow['kind'] = groupNames.has(name) || kindOf(ids, tags, 'own') === 'group' ? 'group' : 'own';
+    const tag = kindOf(ids, tags, 'own');
+    const kind: DamageRow['kind'] = groupNames.has(name) || tag === 'group' ? 'group'
+      : tag === 'consumable' || name === 'Dragonbreath Chili' ? 'consumable' : 'own';
     const player_ = mine?.value ?? 0;
     const med = median(others.map((r) => r?.value ?? 0));
     result.damage.push({ name, kind, player: player_, median: med, had: present.length, gap: med - player_ });

@@ -124,7 +124,7 @@ export interface ComparedRow {
 export interface DamageRow {
   name: string;
   /** `own`, or `group` for a source that depends on someone else (a totem). */
-  kind: 'own' | 'group';
+  kind: 'own' | 'group' | 'consumable';
   player: number;
   median: number;
   /** How many of the group had the source. */
