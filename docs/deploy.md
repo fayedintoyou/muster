@@ -13,8 +13,13 @@ inside that.
 
 ## How it deploys
 
+Run `npm run test:quick` for the rendered calendar and raid size controls. PRs, main and manual
+runs split the checks across four jobs. The required `test` check waits for all four.
+After `npm run build`, run `node e2e/run.mjs board` or `node e2e/run.mjs guild` to repeat either
+browser job on its own. The complete local command is still `npm run test:e2e`.
+
 Every push to `main` runs the tests (unit, typecheck and the Chrome e2e run), then `npm run deploy`
-(`.github/workflows/deploy.yml`). Pushes to other branches and pull requests run the tests only.
+(`.github/workflows/deploy.yml`). Pull requests run the checks without deploying. A branch push without a pull request does not run this workflow.
 
 ## Previews
 

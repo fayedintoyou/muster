@@ -13,6 +13,9 @@ import { chromium } from 'playwright-core';
 import { renderedContrast, typeCheck, typeReport } from './type.mjs';
 import { BENCHED, seedGuild } from './guild.mjs';
 
+const suite = process.argv[2] ?? 'all';
+assert.ok(['all', 'board', 'guild'].includes(suite), 'expected board, guild or all');
+
 const CHROME =
   process.env.CHROME ??
   (process.platform === 'darwin'
@@ -148,7 +151,16 @@ const marks = (page, prefix) =>
   );
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
-try {
+const newPhone = () => browser.newContext({
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+  timezoneId: 'America/New_York',
+  locale: 'en-US',
+});
+
+async function boardChecks() {
   // The verification links must serve real text to a signed-out visitor, even without JavaScript.
   for (const width of [390, 1366]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, javaScriptEnabled: false });
@@ -163,14 +175,7 @@ try {
     await page.close();
   }
   // ---- A phone in New York makes the poll ----
-  const phone = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-    timezoneId: 'America/New_York',
-    locale: 'en-US',
-  });
+  const phone = await newPhone();
   await phone.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
   const p1 = await phone.newPage();
   watch(p1, 'phone');
@@ -1954,6 +1959,11 @@ try {
   await fullDesk.waitForSelector('.heat .empty-band');
   await shot(fullDesk, '13c-full-day-folded-desk');
 
+  console.log(`ok: ${pollUrl}`);
+  return p1;
+}
+
+async function guildChecks(p1) {
   // ---- A guild-sized raid night (guild.mjs): every row full, long notes, and a crowd who haven't answered ----
   {
     const guild = await seedGuild(BASE);
@@ -2497,8 +2507,22 @@ try {
     await big.close();
   }
 
-  typeReport('run');
-  console.log(`ok: ${pollUrl}`);
+}
+
+try {
+  // The local full run keeps its returning phone. The independent guild job starts
+  // with just the completed tour and seeds the same member through seedGuild.
+  let page;
+  if (suite !== 'guild') page = await boardChecks();
+  if (suite !== 'board') {
+    if (!page) {
+      page = await (await newPhone()).newPage();
+      watch(page, 'guild phone');
+      await page.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
+    }
+    await guildChecks(page);
+  }
+  typeReport(suite === 'all' ? 'run' : suite);
 } finally {
   await browser.close();
   discord?.close();
