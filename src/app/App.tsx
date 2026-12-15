@@ -12,6 +12,18 @@ const Crafting = lazy(() =>
   ),
 );
 
+// The raid logs page is a chunk of its own too: the nights and a comparison are read from the API, not bundled.
+const Logs = lazy(() =>
+  import('./logs/Logs').then(
+    (m) => ({ default: m.Logs }),
+    () => ({ default: LogsUnavailable }),
+  ),
+);
+
+function LogsUnavailable(_: { guild: string; pageKey: string }) {
+  return <CraftingUnavailable edit={false} id="" token="" />;
+}
+
 function CraftingUnavailable(_: { edit: boolean; id: string; token: string }) {
   return (
     <main className="page narrow">
@@ -55,6 +67,20 @@ export function App() {
         }
       >
         <Crafting key={path} edit={Boolean(craft[1])} id={craft[2]} token={craft[3]} />
+      </Suspense>
+    );
+  }
+  const logs = /^\/logs\/(\d+)\/([a-z0-9]{12})(\/[A-Za-z0-9]+\/\d+\/\d+)?\/?$/.exec(path);
+  if (logs) {
+    return (
+      <Suspense
+        fallback={
+          <main className="page">
+            <Wordmark />
+          </main>
+        }
+      >
+        <Logs key={`${logs[1]}/${logs[2]}`} guild={logs[1]!} pageKey={logs[2]!} />
       </Suspense>
     );
   }

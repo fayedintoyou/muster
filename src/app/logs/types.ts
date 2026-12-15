@@ -1,0 +1,57 @@
+import type { Comparison } from '../../core/logs/types';
+
+// The shapes of the API's answers (worker/logs/object.ts) that the page reads.
+
+export interface Waiting {
+  status: 'waiting';
+  message: string;
+  why?: 'budget' | 'down';
+  resetAt?: number;
+}
+export interface Failed {
+  status: 'refused' | 'unreadable' | 'not-set-up' | 'offline';
+  message: string;
+}
+export type Other = Waiting | Failed;
+
+export interface Night {
+  code: string;
+  title: string;
+  start: number;
+  end: number;
+  zoneName: string;
+}
+export type NightsAnswer = { status: 'ready'; guild: string | null; nights: Night[] } | Other;
+
+export interface PlayerView {
+  id: number;
+  name: string;
+  class: string;
+  spec: string | null;
+}
+export interface FightView {
+  id: number;
+  name: string;
+  kill: boolean;
+  players: PlayerView[];
+}
+export type NightView = Night & { fights: FightView[] };
+export type NightAnswer = { status: 'ready'; night: NightView } | Other;
+
+export interface ComparisonReady {
+  status: 'ready';
+  fight: { id: number; name: string; seconds: number };
+  player: { class: string; spec: string };
+  group: { index: number; name: string; report: string; fight: number; seconds: number }[];
+  picked: number | null;
+  comparison: Comparison;
+  words: {
+    lengths: string;
+    restriction: string;
+    findings: string[];
+    notYoursAlone: string[];
+    notCompared: string[];
+    bundle: string;
+  };
+}
+export type ComparisonAnswer = ComparisonReady | Other;

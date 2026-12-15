@@ -1,0 +1,73 @@
+/* The raid logs page (/logs/<guild>/<key>…), in muster's own tokens. Loaded with its chunk. Everything read is
+   Fraunces at --text-s or above; a rule, not a box, separates one part from the next. */
+
+.logs { --logs-measure: 40rem; padding-bottom: 5rem; }
+.logs .title { margin-bottom: 0.4rem; }
+.logs-back { margin: 0.75rem 0 0; font-size: var(--text-m); }
+.logs-back a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+
+/* Where the answer will be. Its height is kept while a cue stands in for it, so nothing below moves. */
+.logs-slot, .logs-body { max-width: var(--logs-measure); }
+.logs-slot { min-height: 16rem; margin-top: 1.25rem; }
+.logs-sub { margin: 0 0 0.75rem; }
+.logs-meta { color: var(--muted); font-size: var(--text-s); }
+.logs-sentence { margin: 0; max-width: 34rem; }
+
+.logs-wait { display: flex; align-items: center; gap: 0.7rem; margin: 0; color: var(--muted); }
+.logs-dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--lamp);
+  animation: logs-breathe 2.4s ease-in-out infinite;
+}
+@keyframes logs-breathe { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .logs-dot { animation: none; opacity: 0.8; } }
+
+/* Nights, kills, players and the ranked group: rows between rules. */
+.logs-list { list-style: none; margin: 0; padding: 0; }
+.logs-list > li { border-top: 1px solid var(--line); }
+.logs-list > li:last-child { border-bottom: 1px solid var(--line); }
+.logs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.25rem;
+  text-decoration: none;
+}
+.logs-row .logs-name { text-decoration: underline; text-decoration-color: var(--brass); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.logs-row:hover .logs-name { text-decoration-color: var(--lamp); }
+.logs-row.off { color: var(--muted); }
+
+/* One comparison. */
+.logs-body { padding-top: 0.25rem; }
+.logs-who { font-size: var(--text-l); margin: 0 0 0.5rem; }
+.logs-part { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.logs-who + p, .logs-body > p { margin-bottom: 0.5rem; }
+.logs-findings { list-style: none; margin: 0 0 0.75rem; padding: 0; }
+.logs-findings li { padding: 0.65rem 0; border-top: 1px solid var(--line); }
+.logs-findings li:first-child { border-top: 0; padding-top: 0; }
+/* The first finding is the one to read: it leads. */
+.logs-part:first-of-type .logs-findings li:first-child { font-size: var(--text-l); }
+.logs-open { margin-top: 0.75rem; }
+.logs-group-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; margin-bottom: 0.5rem; }
+.logs-group-head .panel-title { margin-bottom: 0; }
+.logs-ranked { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0 0.75rem; min-height: 2.75rem; padding: 0.25rem 0.25rem; }
+.logs-ranked .logs-name { overflow-wrap: anywhere; }
+.logs-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+
+.logs-table { width: 100%; border-collapse: collapse; margin: 0 0 1.25rem; font-size: var(--text-m); }
+.logs-table caption { text-align: left; color: var(--muted); font-size: var(--text-s); padding-bottom: 0.35rem; }
+.logs-table th, .logs-table td { padding: 0.4rem 0.5rem 0.4rem 0; border-top: 1px solid var(--line); text-align: right; font-weight: 400; font-variant-numeric: tabular-nums; vertical-align: baseline; }
+.logs-table thead th { color: var(--muted); font-size: var(--text-s); }
+.logs-table th[scope='row'] { text-align: left; overflow-wrap: anywhere; }
+.logs-table tr > :last-child { padding-right: 0; }
+@media (max-width: 560px) { .logs-table { font-size: var(--text-s); } }
+
+/* A night's date and its raid always on two lines, so the rows match. */
+.logs-row.stack { flex-direction: column; align-items: flex-start; gap: 0; }
+.logs-table td, .logs-table thead th { white-space: nowrap; }

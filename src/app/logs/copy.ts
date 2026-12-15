@@ -1,0 +1,33 @@
+// Every interface word the logs page adds. Sentences about the logs themselves (the findings, the lengths, the
+// restriction for healers and tanks, what is being fetched, a refusal) come from the API and are shown as sent.
+
+export const COPY = {
+  title: 'raid logs',
+  backToNights: 'all nights',
+  backToPlayers: 'players',
+  noNights: 'No raid nights in the guild’s latest reports.',
+  wipe: 'wipe',
+  noSpec: 'no spec recorded',
+  noFindings: 'Nothing stood out against the comparison group.',
+  showAll: (count: number) => `show all (${count})`,
+  notYoursAlone: 'not yours alone',
+  notCompared: 'not compared',
+  factSheet: 'full fact sheet',
+  castsTable: 'casts a minute',
+  buffsTable: 'buff uptime',
+  you: 'you',
+  groupMedian: 'group median',
+  theirFigure: 'their figure',
+  hadIt: 'had it',
+  hadOf: (had: number, of: number) => `${had} of ${of}`,
+  group: 'comparison group',
+  compareAlone: 'compare alone',
+  allOfThem: (count: number) => `all ${count}`,
+  seconds: (n: number) => `${Math.round(n)} s`,
+  copyForChat: 'copy for chat',
+  copied: 'copied',
+  copyFailed: 'couldn’t copy',
+  resetsAt: (time: string) => `Resets at ${time}.`,
+  offline: 'Couldn’t reach muster. Trying again.',
+  unreadable: 'That couldn’t be read.',
+} as const;
