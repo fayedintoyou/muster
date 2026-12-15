@@ -53,8 +53,11 @@ the raid) present logs points the same way:
   sourceID: <actor>)` (for Buffs, `sourceID` means the player wearing the buff). With `sourceID` the default
   view already lists every ability, so `viewBy` is not needed. Buff entries carry `bands` (start and end of
   each time the buff was up).
-- Guild damage and tank sheets also request up to 1,000 Windfury Totem events across the raid and
-  1,000 player melee events (DamageDone, ability 1). Ranked sheets stay unchanged. Only derived counts,
+- Guild damage and tank sheets also request up to 1,000 Windfury Totem events, 5,000 raid melee events
+  (DamageDone, ability 1), and 100 Windfury casts in the five minutes before the pull.
+  Count only participating players for the comparison, including players with melee events and no Windfury hits.
+  The [Forever spell description](https://warcraftforever.wiki/wiki/Shaman) gives a five-minute lifetime
+  and a 30-yard raid-wide radius. A cast does not establish continuous coverage. Ranked sheets stay unchanged. Only derived counts,
   cast offsets and the review are stored. Missing or paginated answers suppress the timeline.
   Each 30-second window with at least three melee events and zero personal Windfury hits is highlighted.
   The first such window with no raid hits and the busiest melee window with at least three hits from others prompt checks.
@@ -106,7 +109,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 |---|---|---|---|
 | the guild's report list | `reports` | 1 | 1 |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
-| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | up to 5 | 1 |
+| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | up to 6 | 1 |
 | a group | `group/<encounter>/<class>/<spec>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.

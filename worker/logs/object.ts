@@ -1,4 +1,4 @@
-import { windCheck, windText } from '../../src/core/logs/windfury';
+import { windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
 import { FACTS_VERSION } from '../../src/core/logs/facts';
 import { compare } from '../../src/core/logs/findings';
@@ -121,7 +121,7 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 5, group: 41 };
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 6, group: 41 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
@@ -355,8 +355,7 @@ export class LogsObject extends DurableObject<Env> {
       .toArray()[0];
     if (!r || r.version !== FACTS_VERSION || !(r.final || now - r.fetched < FRESH_MS)) return undefined;
     const sheet = JSON.parse(r.facts) as FactSheet;
-    if (sheet.windfury) sheet.windfury.check = windCheck(sheet.windfury.windows);
-    return sheet.windfury === undefined ? undefined : sheet;
+    return sheet.windfury === undefined || (sheet.windfury && !sheet.windfury.players) ? undefined : sheet;
   }
 
   private keptGroup(key: string, now: number): Member[] | undefined {
@@ -638,7 +637,7 @@ export class LogsObject extends DurableObject<Env> {
     const fight = kept?.fights.find((f) => f.id === fightId);
     const player = kept?.players.find((p) => p.id === actor);
     if (!kept || !fight || !player) throw new WclError('malformed', 'the report this sheet is for is not kept');
-    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, player.role);
+    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, player.role, kept.players.filter(p => fight.players.includes(p.id)));
     const now = Date.now();
     this.commit(job, () =>
       this.sql.exec(

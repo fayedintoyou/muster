@@ -11,6 +11,9 @@ interface Window {
 }
 
 export interface Windfury {
+  players: { name: string; selected: boolean; melee: number; hits: number; bins: { melee: number; hits: number }[] }[];
+  prePull: string;
+  placements: string[];
   windows: Window[];
   casts: number[];
   observed: string;
@@ -32,7 +35,15 @@ function complete(page: unknown) {
   return page.data as unknown[];
 }
 
-export function investigate(sheet: FactSheet, times: FightTimes, actor: number, windPage: unknown, meleePage: unknown): Windfury | null {
+export function investigate(
+  sheet: FactSheet,
+  times: FightTimes,
+  actor: number,
+  windPage: unknown,
+  meleePage: unknown,
+  roster: { id: number; name: string }[] = [],
+  prePage?: unknown,
+): Windfury | null {
   const wind = complete(windPage);
   const melee = complete(meleePage);
   const duration = times.end - times.start;
@@ -41,6 +52,29 @@ export function investigate(sheet: FactSheet, times: FightTimes, actor: number, 
   for (let start = 0; start < duration; start += 30000) {
     windows.push({ start, end: Math.min(start + 30000, duration), melee: 0, own: 0, others: 0 });
   }
+  const players = new Map(
+    roster.map((p) => [
+      p.id,
+      { name: p.name, selected: p.id === actor, melee: 0, hits: 0, bins: windows.map(() => ({ melee: 0, hits: 0 })) },
+    ]),
+  );
+  const pre = complete(prePage);
+  const placements: { time: number; name: string }[] = [];
+  function recordCast(event: object, time: number) {
+    const caster = 'sourceID' in event && typeof event.sourceID === 'number' ? players.get(event.sourceID) : undefined;
+    placements.push({ time, name: caster?.name ?? 'unknown caster' });
+  }
+  for (const e of pre ?? []) {
+    if (!e || typeof e !== 'object' || !('timestamp' in e) || typeof e.timestamp !== 'number' || !('type' in e) || e.type !== 'cast')
+      continue;
+    const t = e.timestamp - times.start;
+    if (t < 0 && t >= -300000) recordCast(e, t);
+  }
+  const prePull = placements.length
+    ? 'A pre-pull cast was logged. The totem may have been active at the pull.'
+    : !pre
+      ? 'Pre-pull records unavailable.'
+      : 'No cast logged in the available five-minute lookback. A pre-pull totem is still possible.';
   const casts: number[] = [];
   let first = Infinity;
   let raidFirst = Infinity;
@@ -59,15 +93,29 @@ export function investigate(sheet: FactSheet, times: FightTimes, actor: number, 
         return null;
       const t = event.timestamp - times.start;
       if (t < 0 || t > duration) continue;
-      const bin = windows[Math.min(windows.length - 1, Math.floor(t / 30000))]!;
-      if (page === wind && event.type === 'cast') casts.push(t);
+      const index = Math.min(windows.length - 1, Math.floor(t / 30000));
+      const bin = windows[index]!;
+      if (page === wind && event.type === 'cast') {
+        casts.push(t);
+        recordCast(event, t);
+      }
       if (event.type !== 'damage') continue;
       if (!('sourceID' in event) || typeof event.sourceID !== 'number') return null;
+      const player = players.get(event.sourceID);
+      if (roster.length && !player) continue;
       if (page === melee) {
+        if (player) {
+          player.melee++;
+          player.bins[index]!.melee++;
+        }
         if (event.sourceID !== actor) continue;
         swings.push(t);
         bin.melee++;
       } else if ('amount' in event && typeof event.amount === 'number' && event.amount > 0) {
+        if (player) {
+          player.hits++;
+          player.bins[index]!.hits++;
+        }
         raidFirst = Math.min(raidFirst, t);
         if (event.sourceID === actor) {
           first = Math.min(first, t);
@@ -89,17 +137,19 @@ export function investigate(sheet: FactSheet, times: FightTimes, actor: number, 
     : 'No Windfury uptime was reported for this player.';
   const early =
     Number.isFinite(raidFirst) && raidFirst < (casts[0] ?? Infinity)
-      ? ` Raid damage from Windfury at ${clock(raidFirst)} ${casts.length ? 'came before the first logged cast.' : 'appears without a logged cast.'}`
+      ? ` The raid recorded Windfury damage at ${clock(raidFirst)}, before any logged in-fight cast.`
       : '';
   return {
+    players: [...players.values()]
+      .filter((p) => p.selected || p.melee || p.hits)
+      .sort((a, b) => Number(b.selected) - Number(a.selected) || b.melee - a.melee),
+    placements: placements.sort((a, b) => a.time - b.time).map((p) => `${p.time < 0 ? '−' : ''}${clock(Math.abs(p.time))} · ${p.name}`),
+    prePull,
     windows,
     casts,
     observed,
     check: windCheck(windows),
-    limit:
-      coverage +
-      early +
-      ' Hits and casts alone can’t distinguish totem downtime, range or chance. Other players may be in different parties.',
+    limit: coverage + early + ' Windfury reaches raid members within 30 yards. Hits alone can’t distinguish range, downtime or chance.',
   };
 }
 
@@ -109,7 +159,10 @@ export function windText(w: Windfury) {
     w.observed,
     w.check,
     w.limit,
-    'Recorded casts: ' + (w.casts.map(clock).join(', ') || 'none'),
+    w.prePull,
+    'Recorded casts: ' + (w.placements.join(', ') || 'none'),
+    'Player | melee events | Windfury hits (not a proc rate)',
+    ...w.players.map((p) => `${p.name} | ${p.melee} | ${p.hits}`),
     'Time | melee events | Windfury hits (player) | Windfury hits (others)',
     ...w.windows.map((b) => `${clock(b.start)}–${clock(b.end)} | ${b.melee} | ${b.own} | ${b.others}`),
   ].join('\n');
@@ -126,7 +179,7 @@ export function windCheck(windows: Window[]) {
         ? `${range(quiet)} had ${quiet.melee} melee events for this player and no Windfury damage across the raid. Check movement and totem placement.`
         : '',
       apart
-        ? `${range(apart)} had ${apart.melee} melee events for this player without Windfury damage. Others recorded ${apart.others} hits. Check party assignments and positioning.`
+        ? `${range(apart)} had ${apart.melee} melee events for this player without Windfury damage. Others recorded ${apart.others} hits. Check positioning relative to the totem.`
         : '',
     ]
       .filter(Boolean)

@@ -208,13 +208,25 @@ describe('Windfury evidence', () => {
     expect(w.check).toContain('0:30–1:00');
     expect(w.check).toContain('Others recorded 3');
     expect(w.limit).toContain('No Windfury uptime');
-    expect(w.limit).toContain('before the first logged cast');
+    expect(w.limit).toContain('before any logged in-fight cast');
     expect(windText(w)).toContain('Recorded casts: 0:40');
   });
   it('uses aura bands for uptime and counts only earlier swings', () => {
     const w = investigate(sheet([], [up('Windfury Totem', 0.5)]), fight, 1, page(hit(30000)), melee)!;
     expect(w.limit).toContain('50%');
     expect(w.observed).toContain('after 3 melee events');
+  });
+  it('keeps pre-pull placement separate and compares active raiders including zero-hit players', () => {
+    const roster = [{ id: 1, name: 'Ana' }, { id: 2, name: 'Dev' }, { id: 3, name: 'Fen' }];
+    const pre = page({ type: 'cast', sourceID: 2, timestamp: START - 4000 }, { type: 'cast', timestamp: START });
+    const w = investigate(sheet(), fight, 1, page(hit(5000, 2), hit(5000, 99)), page(hit(1000), hit(30000, 3), hit(22, 99)), roster, pre)!;
+    expect(w.placements).toEqual(['−0:04 · Dev']);
+    expect(w.players.map(p => [p.name, p.melee, p.hits])).toEqual([['Ana', 1, 0], ['Fen', 1, 0], ['Dev', 0, 1]]);
+    expect(w.players[1].bins[1].melee).toBe(1);
+    expect(w.windows[0].others).toBe(1);
+    expect(w.prePull).toContain('may have been active');
+    expect(w.limit).not.toContain('parties');
+    expect(windText(w)).toContain('Fen | 1 | 0');
   });
   it('suppresses incomplete, missing or unrelated evidence', () => {
     for (const partial of [undefined, {}, page(null), { ...wind, nextPageTimestamp: 55000 }]) {

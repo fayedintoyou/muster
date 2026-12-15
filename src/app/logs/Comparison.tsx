@@ -125,6 +125,9 @@ function Ability({ name, c, names }: { name: string; c: Result; names: Compariso
 }
 
 function WindReview({ data }: { data: Windfury }) {
+  const [index, setIndex] = useState(0);
+  const peer = index ? data.players[index] : undefined;
+  const me = data.players[0];
   return (
     <section className="logs-wind">
       <h3>Windfury during this kill</h3>
@@ -135,26 +138,89 @@ function WindReview({ data }: { data: Windfury }) {
       <p className="logs-meta">{data.limit}</p>
       <details className="logs-review">
         <summary>view Windfury timeline</summary>
-        <p>Recorded totem casts · {data.casts.map(clock).join(', ') || 'none'}</p>
+        <p>{data.prePull}</p>
+        <p>Recorded totem casts · {data.placements.join(', ') || 'none'}</p>
         <table className="logs-table">
-          <caption>Melee events for this player and Windfury hits for this player vs the rest of the raid</caption>
+          <caption>Whole fight · select a raider to compare below</caption>
           <thead>
             <tr>
-              <th scope="col">time</th>
+              <th scope="col">raider</th>
               <th scope="col">melee</th>
-              <th scope="col">player</th>
-              <th scope="col">others</th>
+              <th scope="col">Windfury</th>
             </tr>
           </thead>
           <tbody>
-            {data.windows.map((w) => (
+            {data.players.map((player, i) => (
+              <tr key={i} className={player.selected || (peer && index === i) ? 'quiet-window' : ''}>
+                <th scope="row">
+                  {player.selected ? (
+                    player.name
+                  ) : (
+                    <button className="text-button" type="button" aria-pressed={index === i} onClick={() => setIndex(index === i ? 0 : i)}>
+                      {player.name}
+                    </button>
+                  )}
+                </th>
+                <td>{player.melee}</td>
+                <td>{player.hits}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="logs-meta">
+          Melee counts include swings that may not qualify for Windfury. Windfury counts damaging totem hits only, excluding Windfury
+          Weapon.
+        </p>
+        {peer && (
+          <button className="text-button" type="button" onClick={() => setIndex(0)}>
+            show all other raiders
+          </button>
+        )}
+        <table className="logs-table">
+          <caption>
+            {peer
+              ? 'Melee events / Windfury hits'
+              : 'Melee events for this player and Windfury hits for this player vs the rest of the raid'}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">time</th>
+              {peer ? (
+                <>
+                  <th scope="col">{me?.name}</th>
+                  <th scope="col">{peer.name}</th>
+                </>
+              ) : (
+                <>
+                  <th scope="col">melee</th>
+                  <th scope="col">player</th>
+                  <th scope="col">others</th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {data.windows.map((w, i) => (
               <tr key={w.start} className={w.melee >= 3 && !w.own ? 'quiet-window' : ''}>
                 <th scope="row">
                   {clock(w.start)}–{clock(w.end)}
                 </th>
-                <td>{w.melee}</td>
-                <td>{w.own}</td>
-                <td>{w.others}</td>
+                {peer ? (
+                  <>
+                    <td>
+                      {w.melee} / {w.own}
+                    </td>
+                    <td>
+                      {peer.bins[i]?.melee} / {peer.bins[i]?.hits}
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td>{w.melee}</td>
+                    <td>{w.own}</td>
+                    <td>{w.others}</td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>

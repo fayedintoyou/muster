@@ -242,12 +242,12 @@ export class Wcl {
   }
 
   /** One player's fact sheet on one fight. Throws `malformed` when the tables are not the expected shape or hold nothing. */
-  async sheet(code: string, fightId: number, actor: number, times: FightTimes, role: Role): Promise<FactSheet> {
-    const data = await this.call(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code, fights: [fightId], actor }, true);
+  async sheet(code: string, fightId: number, actor: number, times: FightTimes, role: Role, players: { id: number; name: string }[]): Promise<FactSheet> {
+    const data = await this.call(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code, fights: [fightId], actor, before: Math.max(0, times.start - 300000), pull: times.start }, true);
     const sheet = factsFrom(pick(data, 'reportData', 'report'), times, role);
     if (!sheet) throw bad('no rows for that player');
     const report = pick(data, 'reportData', 'report');
-    sheet.windfury = role === 'healer' ? null : investigate(sheet, times, actor, pick(report, 'wind'), pick(report, 'melee'));
+    sheet.windfury = role === 'healer' ? null : investigate(sheet, times, actor, pick(report, 'wind'), pick(report, 'melee'), players, pick(report, 'pre'));
     return sheet;
   }
 

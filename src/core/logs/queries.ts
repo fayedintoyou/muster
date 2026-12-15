@@ -27,11 +27,12 @@ export const PLAYER_DETAILS = `query Players($code: String!, $fights: [Int]) {
   ${RATE}
 }`;
 
-const sheet = (output: 'DamageDone' | 'Healing') => `query Sheet($code: String!, $fights: [Int], $actor: Int!) {
+const sheet = (output: 'DamageDone' | 'Healing') => `query Sheet($code: String!, $fights: [Int], $actor: Int!${output === 'DamageDone' ? ', $before: Float!, $pull: Float!' : ''}) {
   reportData { report(code: $code) {
     ${output === 'DamageDone' ? String.raw`
+    pre: events(startTime: $before, endTime: $pull, filterExpression: "ability.name = \"Windfury Totem\" and type = \"cast\"", limit: 100) { data nextPageTimestamp }
     wind: events(fightIDs: $fights, filterExpression: "ability.name = \"Windfury Totem\"", limit: 1000) { data nextPageTimestamp }
-    melee: events(fightIDs: $fights, dataType: DamageDone, sourceID: $actor, abilityID: 1, limit: 1000) { data nextPageTimestamp }` : ''}
+    melee: events(fightIDs: $fights, dataType: DamageDone, abilityID: 1, limit: 5000) { data nextPageTimestamp }` : ''}
     casts: table(fightIDs: $fights, dataType: Casts, sourceID: $actor)
     output: table(fightIDs: $fights, dataType: ${output}, sourceID: $actor)
     buffs: table(fightIDs: $fights, dataType: Buffs, sourceID: $actor)
@@ -41,7 +42,7 @@ const sheet = (output: 'DamageDone' | 'Healing') => `query Sheet($code: String!,
 
 /** One player's casts, damage by ability and buffs on one fight, by actor id (for Buffs, `sourceID` is the player
  *  wearing the buff, and it includes buffs already up at the pull, which a name filter would miss). Variables:
- *  code, fights, actor (Int). Includes two bounded event pages for the guild player. */
+ *  code, fights, actor (Int). Includes three bounded event pages for the guild player. */
 export const SHEET_DAMAGE = sheet('DamageDone');
 /** The same for a healer, with the Healing table in place of DamageDone. */
 export const SHEET_HEALING = sheet('Healing');

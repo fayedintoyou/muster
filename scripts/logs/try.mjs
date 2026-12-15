@@ -72,7 +72,7 @@ const asObject = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 
 /** One player's fact sheet on one fight, three tables, by actor id. `times` are ms on that report's clock. */
 async function sheetFor(reportCode, fight, actor, times, role) {
-  const data = await gql(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code: reportCode, fights: [fight], actor });
+  const data = await gql(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code: reportCode, fights: [fight], actor, before: Math.max(0, times.start - 300000), pull: times.start });
   const r = data.reportData.report;
   const tables = { casts: r.casts.data, output: r.output.data, buffs: r.buffs.data };
   return buildFacts(tables, times, role, role === 'healer' ? 'healing' : 'damage');

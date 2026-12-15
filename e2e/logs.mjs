@@ -175,6 +175,7 @@ async function fakeWcl() {
         const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
         if (!healer) {
           const hit = (offset, sourceID) => ({ type: 'damage', timestamp: FIGHT_START + offset, sourceID, amount: 100 });
+          report.pre = { data: [{ type: 'cast', timestamp: FIGHT_START - 15000, sourceID: DEV }], nextPageTimestamp: null };
           report.wind = { data: [hit(2000, DEV), hit(65000, ANA), { type: 'cast', timestamp: FIGHT_START + 90000 }], nextPageTimestamp: null };
           report.melee = { data: [31000, 35000, 39000].map(t => hit(t, ANA)), nextPageTimestamp: null };
         }
@@ -451,7 +452,11 @@ try {
   await page.click('.logs-wind summary');
   assert.match(await page.locator('.logs-wind').innerText(), /0:30–1:00 had 3 melee events/);
   assert.match(await page.locator('.logs-wind').innerText(), /1:30/);
+  assert.match(await page.locator('.logs-wind').innerText(), /−0:15/);
+  await page.click('.logs-wind button:has-text("Dev Hollowmere")');
+  assert.match(await page.locator('.logs-wind table').last().innerText(), /0 \/ 1/);
   await shot(page, 'logs-review-phone');
+  await page.click('.logs-wind button:has-text("show all other raiders")');
   await source.locator('summary').click();
   assert.match(await source.locator('table').innerText(), /damage\/sec/);
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
