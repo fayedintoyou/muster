@@ -64,6 +64,7 @@
       "name": "Demonic Rune",
       "kind": "consumable"
     },
+    "17038": { "name": "Winterfall Firewater", "kind": "consumable" },
     "17534": {
       "name": "Healing Potion",
       "kind": "consumable"

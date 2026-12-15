@@ -1,3 +1,4 @@
+import type { GearAnswer, GearPage, Choices } from '../../src/core/logs/gear';
 import { EVIDENCE_VERSION, describeSources, evidenceText, type Evidence, type Detail } from '../../src/core/logs/evidence';
 import { windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
@@ -28,7 +29,7 @@ import { MAX_RANKED, Wcl, WclError, type Fight, type ListedReport, type Ranked, 
 // reads and writes with no await between them, so two people asking at once make one job, and the alarm's own
 // awaits (on fetches) are followed by one synchronous commit that doesn't assume the queue is as it was.
 
-export type Wanted = 'reports' | 'report' | 'sheet' | 'group';
+export type Wanted = 'reports' | 'report' | 'sheet' | 'group' | 'gear' | 'equipment';
 
 export type Waiting = {
   status: 'waiting';
@@ -124,13 +125,13 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 12, group: 41 };
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 12, group: 41, gear: 5, equipment: 2 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
 const GROUP_SHEET_BATCH = 3;
 /** Fetches a run's job can take at most (a group is a step a run), with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 4 };
+const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 4, gear: 4, equipment: 4 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -143,12 +144,16 @@ const FAIL_MEMORY_MS = 5 * MINUTE;
 const UNKNOWN_RESET_MS = 10 * MINUTE;
 
 const WORDS: Record<Wanted, string> = {
+  gear: 'Reading ranked gear and weapon buffs.',
+  equipment: 'Reading equipment for this kill.',
   reports: 'Reading the guild’s reports.',
   report: 'Reading that night.',
   sheet: 'Fetching ten ranked kills to compare with.',
   group: 'Fetching ten ranked kills to compare with.',
 };
 const COULD_NOT: Record<Wanted, string> = {
+  gear: 'Ranked gear is unavailable right now.',
+  equipment: 'Equipment is unavailable for this kill.',
   reports: 'The guild’s reports couldn’t be read.',
   report: 'That night couldn’t be read from Warcraft Logs.',
   sheet: 'That comparison couldn’t be read from Warcraft Logs.',
@@ -176,6 +181,7 @@ export class LogsObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS ranked_groups (
         key TEXT PRIMARY KEY, members TEXT NOT NULL, version INTEGER NOT NULL, fetched INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS gear_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, fetched INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS group_progress (key TEXT PRIMARY KEY, state TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, args TEXT NOT NULL,
@@ -414,7 +420,14 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   /** One player on one kill, compared with the first ten ranked players of their class and spec, or with one of them. */
-  async comparison(guild: number, code: string, fightId: number, actor: number, pick: number | null): Promise<ComparisonAnswer> {
+  async comparison(
+    guild: number,
+    code: string,
+    fightId: number,
+    actor: number,
+    pick: number | null,
+    gear = false,
+  ): Promise<ComparisonAnswer | GearAnswer> {
     const now = Date.now();
     this.setSetting('guild', guild);
     const pending: Wanted[] = [];
@@ -430,6 +443,27 @@ export class LogsObject extends DurableObject<Env> {
     const player = fight.players.includes(actor) ? report.players.find((p) => p.id === actor) : undefined;
     if (!player) return { status: 'refused', code: 404, message: 'That player wasn’t in that fight.' };
     if (!player.spec) return { status: 'refused', code: 422, message: 'Warcraft Logs recorded no spec for that player.' };
+
+    if (gear) {
+      const key = `gear/${fight.encounterID}/${player.class}/${player.spec}`;
+      const ownKey = `equipment/${code}/${fightId}`;
+      const cache = (key: string) =>
+        this.sql
+          .exec<{ value: string; fetched: number }>('SELECT value,fetched FROM gear_cache WHERE key=? AND fetched>?', key, now - DAY_MS)
+          .toArray()[0];
+      const own = cache(ownKey);
+      const sample = cache(key);
+      if (!own) return this.finish(pending, this.ask('equipment', ownKey, { code, fight: fightId }, now, pending), now);
+      if (!sample)
+        return this.finish(
+          pending,
+          this.ask('gear', key, { encounter: fight.encounterID, cls: player.class, spec: player.spec, role: player.role }, now, pending),
+          now,
+        );
+      const players = JSON.parse(own.value) as Record<number, Choices>;
+      const { total, ranked } = JSON.parse(sample.value) as GearPage;
+      return { status: 'ready', player: players[actor] ?? null, ranked, total, fetched: sample.fetched };
+    }
 
     const sheet = this.keptSheet(code, fightId, actor, now);
     const groupKey = `group/${fight.encounterID}/${player.class}/${player.spec}`;
@@ -530,6 +564,7 @@ export class LogsObject extends DurableObject<Env> {
 
   /** Housekeeping at the start of a run: old groups, old failures, and jobs that have waited too long. */
   private expire(now: number) {
+    this.sql.exec('DELETE FROM gear_cache WHERE fetched < ?', now - DAY_MS);
     this.sql.exec('DELETE FROM ranked_groups WHERE fetched < ?', now - GROUP_TTL_MS);
     this.sql.exec('DELETE FROM failed WHERE at < ?', now - FAIL_MEMORY_MS);
     for (const job of this.sql.exec<JobRow>('SELECT * FROM jobs WHERE added < ?', now - MAX_JOB_AGE_MS).toArray()) this.drop(job, GAVE_UP, now);
@@ -540,6 +575,10 @@ export class LogsObject extends DurableObject<Env> {
     try {
       const args = JSON.parse(job.args) as Record<string, unknown>;
       switch (job.kind) {
+        case 'equipment':
+        case 'gear':
+          await this.readGear(job, wcl, args);
+          break;
         case 'reports':
           await this.readList(wcl, Number(args.guild), job);
           break;
@@ -611,6 +650,18 @@ export class LogsObject extends DurableObject<Env> {
       this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id);
       this.sql.exec('DELETE FROM group_progress WHERE key = ?', job.key);
     });
+  }
+
+  // One page per alarm keeps the two large rankings responses in separate CPU budgets.
+  private async readGear(job: JobRow, wcl: Wcl, args: Record<string, unknown>) {
+    const save = (value: unknown) =>
+      this.commit(job, () => this.sql.exec('INSERT OR REPLACE INTO gear_cache VALUES (?,?,?)', job.key, JSON.stringify(value), Date.now()));
+    if (job.kind === 'equipment') return save(await wcl.gearSummary(String(args.code), Number(args.fight)));
+    const first = args.first as GearPage | undefined;
+    const page = await wcl.gearPage(Number(args.encounter), String(args.cls), String(args.spec), args.role as Role, first ? 2 : 1);
+    if (first) return save({ total: first.total + page.total, ranked: [...first.ranked, ...page.ranked] });
+    if (!page.more) return save(page);
+    this.sql.exec('UPDATE jobs SET args=?,tries=0 WHERE id=?', JSON.stringify({ ...args, first: page }), job.id);
   }
 
   private async readList(wcl: Wcl, guild: number, job: JobRow) {

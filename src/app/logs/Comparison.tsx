@@ -1,3 +1,4 @@
+import { Equipment } from './Equipment';
 import { moments } from '../../core/logs/moments';
 import { preparationReading, readAbility } from './reading';
 import { FightTimeline } from './FightTimeline';
@@ -372,6 +373,21 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
       detail={answer.details?.find((d) => d.name === name)}
     />
   );
+  const supplies = c.rows.filter((r) => r.kind === 'consumable').sort((a, b) => b.had - a.had || a.name.localeCompare(b.name));
+  const strong = c.rows
+    .filter(
+      (r) =>
+        r.type === 'buff' &&
+        ['consumable', 'own'].includes(r.kind) &&
+        r.player >= 0.95 &&
+        r.player >= r.median &&
+        r.had >= c.groupSize / 2 &&
+        r.median >= 0.8,
+    )
+    .sort((a, b) => b.player - a.player || b.had - a.had);
+  const standout = c.damage.find(
+    (d) => !c.restricted && d.kind === 'own' && d.median > 0 && d.player > d.median && d.player >= c.perSecond * 0.1,
+  );
   const totalScale = Math.max(c.perSecond, c.medianPerSecond);
 
   return (
@@ -385,18 +401,59 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
             ? `Comparing ${names.player} with ${picked} on this boss.`
             : `Comparing ${names.player} with ${c.groupSize} top-ranked ${answer.player.spec} ${answer.player.class} kills.`}
         </p>
-        {!pause && !preparation && !priority.length && !(tank && c.largestGaps.length) && (
+        {!strong.length && !standout && !pause && !preparation && !priority.length && !(tank && c.largestGaps.length) && (
           <p>No major personal gaps stood out in this comparison.</p>
         )}
-        {preparation && (
+        {(strong.length > 0 || standout) && (
+          <article className="logs-advice">
+            <span className="logs-category">Keep it up</span>
+            <h3>{strong.length ? 'Steady buff coverage' : 'Strong ' + standout?.name + ' damage'}</h3>
+            {strong.length > 0 && (
+              <p>
+                {names.player} matched or beat {ref} on uptime for{' '}
+                {new Intl.ListFormat('en').format(strong.slice(0, 3).map((r) => r.name + ' (' + pct(r.player) + ')'))}.
+              </p>
+            )}
+            {standout && (
+              <p>
+                {standout.name} contributed {rate(standout.player)} damage per second for {names.player}, above {rate(standout.median)} for{' '}
+                {ref}.
+              </p>
+            )}
+          </article>
+        )}
+        {(preparation || supplies.length > 0) && (
           <article className="logs-advice logs-prep">
             <span className="logs-category">Preparation</span>
-            <h3>Check consumables</h3>
-            <p>{prep.observation}</p>
-            <p className="logs-next">{prep.action}</p>
+            <h3>{preparation ? 'Check consumables' : 'Consumables'}</h3>
+            {preparation && (
+              <>
+                <p>{prep.observation}</p>
+                <p className="logs-next">{prep.action}</p>
+              </>
+            )}
             <details className="logs-review">
-              <summary>check the buffs and consumables</summary>
+              <summary>compare consumables · {picked ?? c.groupSize + ' ranked kills'}</summary>
               <ul className="logs-states">
+                {supplies.map((f) => (
+                  <li key={f.type + f.name}>
+                    <span>
+                      {f.name} · {f.type === 'buff' ? 'buff' : 'casts'}
+                    </span>
+                    <span>{!f.player ? 'not seen' : f.type === 'buff' ? COPY.up(pct(f.player)) : COPY.aMinute(rate(f.player))}</span>
+                    <span className="logs-meta">
+                      {picked
+                        ? !f.had
+                          ? picked + ' · not seen'
+                          : f.type === 'buff'
+                            ? COPY.pickedHadUp(picked, pct(f.median))
+                            : COPY.pickedCast(picked, rate(f.median))
+                        : (f.type === 'buff' ? COPY.hadItOf(f.had, c.groupSize) : f.had + ' of ' + c.groupSize + ' used it') +
+                          ' · ' +
+                          pct(f.had / c.groupSize)}
+                    </span>
+                  </li>
+                ))}
                 {food.map((d) => (
                   <li key={d.name}>
                     <span>{d.name}</span>
@@ -406,25 +463,11 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
                     </span>
                   </li>
                 ))}
-                {consumables.map((f) => (
-                  <li key={f.name}>
-                    <span>{f.name}</span>
-                    <span className="logs-state">
-                      {f.player === 0 ? COPY.missing : f.type === 'buff' ? COPY.up(pct(f.player)) : COPY.aMinute(rate(f.player))}
-                    </span>
-                    <span className="logs-meta">
-                      {picked
-                        ? f.type === 'buff'
-                          ? COPY.pickedHadUp(picked, pct(f.median))
-                          : COPY.pickedCast(picked, rate(f.median))
-                        : COPY.hadItOf(f.had, f.of)}
-                    </span>
-                  </li>
-                ))}
               </ul>
             </details>
           </article>
         )}
+        <Equipment player={names.player} url={'/api' + own + '?gear=1'} spec={answer.player.spec + ' ' + answer.player.class} />
         {tank && c.largestGaps.length > 0 && (
           <article className="logs-advice">
             <span className="logs-category">Raid assignment</span>

@@ -73,7 +73,18 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
   if (fight === undefined || actor === undefined || !SMALL_INT.test(fight) || !SMALL_INT.test(actor)) return bad();
   const picked = url.searchParams.get('pick');
   if (picked !== null && !PICK.test(picked)) return bad();
-  return respond(yield* rpc(() => object.comparison(guild, report, Number(fight), Number(actor), picked === null ? null : Number(picked))));
+  return respond(
+    yield* rpc(() =>
+      object.comparison(
+        guild,
+        report,
+        Number(fight),
+        Number(actor),
+        picked === null ? null : Number(picked),
+        url.searchParams.get('gear') === '1',
+      ),
+    ),
+  );
 });
 
 function escapeAttr(text: string): string {
