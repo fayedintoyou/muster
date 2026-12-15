@@ -263,7 +263,9 @@ describe('the private panel', () => {
     expect(JSON.stringify(eventPanel({ ...base, entry: e, event: signups, viewer: 'heal1', officer: false }))).toContain('You’re coming 30m late, with a seat.');
     expect(member).not.toContain('hard stop 11');
     expect(member).not.toContain('family thing');
-    expect(member).toContain('1 can’t make it');
+    // Who is out is named for everyone; why stays with the officers.
+    expect(member).toContain('❌ Out 1');
+    expect(member).toContain('dps3 · ');
     expect(member).toContain('Bring fire resistance');
     const officer = JSON.stringify(eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: true }));
     expect(officer).toContain('family thing');
@@ -304,6 +306,13 @@ describe('the private panel', () => {
     const officer = JSON.stringify(eventPanel({ ...base, entry: draft, event: curated, viewer: 'dps1', officer: true }));
     expect(officer).toContain('Picked so far (only officers see this) 1/10');
     expect(officer).toContain('Available, not picked 2');
+    // A curated night names who can't come too, for members and officers.
+    expect(memberJson).toContain('❌ Out 1');
+    expect(memberJson).toContain('dps3 · ');
+    expect(memberJson).not.toContain('family thing');
+    expect(officer).toContain('❌ Out 1');
+    const posted = entryFrom(input(curated, { curation: { published: true } }));
+    expect(JSON.stringify(eventPanel({ ...base, entry: posted, event: curated, viewer: 'dps1', officer: false }))).toContain('dps3 · ');
   });
 
   it('fits a full 40 with long notes inside one embed', () => {
@@ -388,7 +397,7 @@ describe('the panel counts what it cuts', () => {
       for (const f of embed.fields) {
         expect(f.value.length).toBeLessThanOrEqual(1024);
         const total = f.name.match(/(?:Tanks|Healers|DPS|Standby|Maybe|Out) (\d+)/);
-        if (!total || f.value.endsWith('can’t make it')) continue;
+        if (!total) continue;
         const lines = f.value.split('\n');
         const more = lines.at(-1)!.match(/^…and (\d+) more on muster$/);
         const shown = more ? lines.length - 1 : lines.length;
