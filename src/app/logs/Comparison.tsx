@@ -1,3 +1,4 @@
+import { moments } from '../../core/logs/moments';
 import { preparationReading, readAbility } from './reading';
 import { FightTimeline } from './FightTimeline';
 import { longestGap, EVIDENCE_VERSION, describeLull, describeSample, type Detail, type Evidence } from '../../core/logs/evidence';
@@ -304,13 +305,16 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
   const [timeline, setTimeline] = useState<{ skill: string; buff: string; index: number; key: number } | null>(null);
   const timelineHead = useRef<HTMLButtonElement>(null);
   const timelineId = useId();
-  function jump(name: string) {
+  function jump(name: string, moment?: number) {
     const times = answer.evidence.actions.find((a) => a.name === name)?.times ?? [];
     const { left, gap } = longestGap(times);
     let at = gap ? left + gap / 2 : (times[0] ?? 0);
     const buff = answer.evidence.buffs.find((b) => b.name === name);
     if (!times.length && buff) at = buff.spans[0]?.[1] ?? 0;
-    const index = answer.evidence.windows.findIndex((w) => at >= w.start && at < w.end);
+    at = moment ?? at;
+    const index = answer.evidence.windows.findIndex(
+      (w, i) => at >= w.start && (at < w.end || (i === answer.evidence.windows.length - 1 && at === w.end)),
+    );
     setTimeline((prev) => ({
       skill: times.length ? name : '',
       buff: buff?.name ?? '',
@@ -337,9 +341,16 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
   const otherEffects = groupEffects.filter((d) => !showWind || d.name !== 'Windfury Totem');
   const personal = c.findings.filter((f) => f.kind !== 'consumable');
   const tank = c.restricted && c.metric === 'damage';
+  const { death, pause } = current
+    ? moments(answer.evidence, names.player, tank ? 'tank' : c.metric === 'healing' ? 'healer' : 'dps')
+    : { death: undefined, pause: undefined };
+  const closest = group.reduce<(typeof group)[number] | undefined>(
+    (best, m) => (!best || Math.abs(m.seconds - c.playerSeconds) < Math.abs(best.seconds - c.playerSeconds) ? m : best),
+    undefined,
+  );
   const priority = [
     ...new Set([...(tank ? [] : c.largestGaps), ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)]),
-  ].slice(0, preparation ? 2 : 3);
+  ].slice(0, 3 - Number(preparation) - Number(!!pause) - Number(tank && !!c.largestGaps.length));
   const remaining = [
     ...new Set([
       ...personal.map((f) => f.name),
@@ -374,7 +385,9 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
             ? `Comparing ${names.player} with ${picked} on this boss.`
             : `Comparing ${names.player} with ${c.groupSize} top-ranked ${answer.player.spec} ${answer.player.class} kills.`}
         </p>
-        {!preparation && !priority.length && !(tank && c.largestGaps.length) && <p>No major personal gaps stood out in this comparison.</p>}
+        {!pause && !preparation && !priority.length && !(tank && c.largestGaps.length) && (
+          <p>No major personal gaps stood out in this comparison.</p>
+        )}
         {preparation && (
           <article className="logs-advice logs-prep">
             <span className="logs-category">Preparation</span>
@@ -435,6 +448,17 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
           </article>
         )}
         {priority.map(ability)}
+        {pause && (
+          <article className="logs-advice">
+            <span className="logs-category">Personal review</span>
+            <h3>{pause.title}</h3>
+            <p>{pause.observation}</p>
+            <p className="logs-next">{pause.action}</p>
+            <button type="button" className="text-button logs-jump" onClick={() => jump('', pause.at)}>
+              see the break on the timeline ↓
+            </button>
+          </article>
+        )}
       </div>
       <aside className="logs-part logs-verdict">
         <h2 className="panel-title">With the raid</h2>
@@ -448,6 +472,25 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
                 : undefined
             }
           />
+        )}
+        {death && (
+          <article className="logs-advice">
+            <span className="logs-category">Survival</span>
+            <h3>{death.title}</h3>
+            <p>{death.observation}</p>
+            <p className="logs-next">{death.action}</p>
+            <button type="button" className="text-button logs-jump" onClick={() => jump('', death.at)}>
+              see the first death on the timeline ↓
+            </button>
+            {death.lead.length > 1 && (
+              <details className="logs-review">
+                <summary>{names.player}’s casts in the preceding ten seconds</summary>
+                {death.lead.map((line, i) => (
+                  <p key={i}>{line}</p>
+                ))}
+              </details>
+            )}
+          </article>
         )}
         {otherEffects.length > 0 && (
           <article className="logs-advice">
@@ -506,8 +549,13 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
             <p className="logs-next">
               {c.playerSeconds > c.groupSecondsMax
                 ? 'Short bursts of damage can account for more of a fast kill. Compare cooldown timing before treating the gap as lost damage.'
-                : 'Choose a kill of similar length to compare cooldown timing.'}
+                : 'Compare when each player used cooldowns and how many uses fit into each kill.'}
             </p>
+          )}
+          {!picked && closest && (
+            <button type="button" className="text-button logs-jump" onClick={() => go(own + '?pick=' + closest.index, answer.fight.name)}>
+              compare the closest kill by duration · {closest.name} ({clock(Math.round(closest.seconds) * 1000)})
+            </button>
           )}
           <details className="logs-review">
             <summary>compare {c.metric} per second</summary>
@@ -603,7 +651,11 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
           <button
             type="button"
             className="button"
-            onClick={() => void copyText(words.bundle).then((ok) => setCopied(ok ? 'copied' : 'failed'))}
+            onClick={() =>
+              void copyText(
+                [words.bundle, ...[pause, death].flatMap((m) => (m ? [m.title, m.observation, m.action] : []))].join('\n'),
+              ).then((ok) => setCopied(ok ? 'copied' : 'failed'))
+            }
           >
             {COPY.copyForChat}
           </button>

@@ -464,7 +464,8 @@ try {
   assert.match(timeline, /2 Fireball · 100% buff uptime/);
   assert.match(timeline, /6 yd moved · lowest sampled mana 45%/);
   assert.match(timeline, /Cast at 0:01, 0:07/);
-  await page.locator('.logs-chart button').nth(1).click();
+  await page.click('button:has-text("see the first death on the timeline")');
+  assert.equal(await page.locator('.logs-chart button').nth(1).getAttribute('aria-pressed'),'true');
   assert.match(await page.locator('.logs-events').innerText(), /Dev Hollowmere died/);
   await shot(page, 'logs-evidence-phone');
   await page.click('button:has-text("fight timeline")');
@@ -490,6 +491,10 @@ try {
   assert.match(link, /^https:\/\/forever\.warcraftlogs\.com\/reports\/RankReport\d{6}#fight=1$/, 'each ranked player links to their report');
   assert.equal(await page.locator('.logs-ranked').count(), 10);
 
+  await page.click('button:has-text("compare the closest kill by duration")');
+  await page.waitForURL(/\?pick=0$/);
+  await page.click('button:has-text("compare all 10")');
+  await page.waitForSelector('button:has-text("compare the closest kill by duration")');
   await page.click('.logs-ranked:nth-child(2) button');
   await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
   assert.match(page.url(), /\?pick=1$/);
@@ -500,6 +505,7 @@ try {
   await page.click('button:has-text("copy for chat")');
   await page.waitForSelector('[role=status]:has-text("copied")');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /First death at 0:50/);
   assert.equal(copied.split('\n')[0], 'Ana Brightwell, Fire Mage (dps) on Test Boss, compared with 10 top-ranked players by damage per second.');
   await page.goBack();
   await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));

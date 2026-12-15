@@ -79,7 +79,7 @@ the raid) present logs points the same way:
 - Not measured: pets (a hunter's or warlock's fight), healers, CPU time on the deployed Worker, how
   Warcraft Logs answers when the budget is spent. Slice 1's trial and slice 2's preview check cover these.
 - Not done: the API terms (keeping data, attribution) are unread. The site puts a human check in front of
-  them, so Faye reads them. See "Before production".
+  them, so Faye reads them. See "Production checklist".
 
 ## Evidence behind a comparison
 
@@ -191,7 +191,7 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
    is public and `wrangler.jsonc` is committed; the end-to-end run passes its own with `--var`. An id or
    key that doesn't match gets "this page doesn't exist", checked first, so a stranger learns nothing.
    Then, with `WCL_CLIENT_SECRET` unset, the page says logs aren't set up and nothing is fetched: that is
-   how production stays dark until "Before production" is done.
+   how production stays dark until the credentials are installed.
 3. **Storage:** one new SQLite Durable Object class, `LogsObject` (binding `LOGS`, migration `v4`, also
    bound in `preview`), one instance per Warcraft Logs guild id. Permanent from the first merge.
 4. **What is kept:** only what the fact sheet needs, never Warcraft Logs' raw answers.
@@ -334,16 +334,31 @@ end of slice 3.
 - The same input gives the same findings, in the same order, with the same words.
 - The players list has no numbers and no sorting; the link preview names no player.
 
-## Before production
+## Reading a kill
 
-- Faye reads the Warcraft Logs API terms. If they limit keeping data, decision 4's durations change; if
-  they ask for attribution, the page carries it.
+[Warcraft Logs review](https://www.wowhead.com/de/guide/how-to-use-warcraft-logs-6341),
+[WoWAnalyzer timing](https://www.wowhead.com/ptr/guide/how-to-use-wowanalyzer-6138) and
+[Classic healing assignments](https://guildloot.de/en/log-analysis/improve-healing/) informed these checks.
+The nearest duration button selects from the existing sample. Gear, assignments and phase timings can still differ.
+The first roster death anchors the raid review. Count deaths in the following ten seconds and include the selected
+player’s preceding ten seconds of casts only for a healer or the player who died first. No cause is inferred.
+
+For damage dealers, use distinct timestamps of successful casts and landed normal swings before their first death.
+With at least twelve timestamps, flag at most one internal gap of at least twelve seconds and three times the median.
+These are conservative display thresholds, not class rules. Skip incomplete casts, melee or deaths, including
+casts without a matching spell. The gap is a replay prompt. Neither idle time nor cooldown readiness is measured.
+
+## Production checklist
+
+- [Archon’s API documentation](https://www.archon.gg/wow/articles/help/api-documentation) recommends
+  short caching for recent reports and permits indefinite caching of completed fight data. The page
+  credits Warcraft Logs and links to the reports. The separate terms page still needs a manual check.
 - `WCL_CLIENT_SECRET` and `LOGS_GUILDS` put on `muster` (`wrangler secret put`).
-- `ideas.md` updated: logs move out of "Not doing".
+
 
 ## Later
 
-- The player's deaths (when and to what), cooldowns used against possible, time not casting.
+- Killing blows, verified cooldown opportunities, channel and cast-start coverage.
 - A comparison with someone a step ahead, and with your own earlier kill.
 - For the guild: a kill's raid-wide preparation, and a wipe beside a kill.
 - The group view: a wipe beside a kill (its own plan).

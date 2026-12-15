@@ -1,3 +1,4 @@
+import { moments } from './moments.ts';
 import { describe, expect, it } from 'vitest';
 import { buildFacts } from './facts.ts';
 import { buildEvidence, describeSources, evidenceText } from './evidence.ts';
@@ -53,7 +54,7 @@ describe('fight evidence', () => {
     });
     expect(e.windows[0]).toMatchObject({ movement: 3, mana: 50, casts: 3, wind: null, raidHits: null });
     expect(e.windows[1]).toMatchObject({ movement: null, deaths: ['Two'], casts: 1 });
-    expect(e.samples[0]).toMatchObject({yards:3,delay:250});
+    expect(e.samples[0]).toMatchObject({ yards: 3, delay: 250 });
     expect(e.actions[0].times).toEqual([0, 300, 350, 30000]);
     expect(evidenceText(e, [])).toContain('0:30 Two died');
   });
@@ -62,7 +63,7 @@ describe('fight evidence', () => {
     const wind = page(hit(0), hit(12000), hit(52000));
     const run = (melee: unknown) => buildEvidence(sheet(), fight, 1, roster, { wind, melee });
     const e = run(page(...swings, hit(3500, 88), { ...hit(4400), amount: 0 }));
-    expect(e.lull).toMatchObject({players:3,melee:50,wind:1});
+    expect(e.lull).toMatchObject({ players: 3, melee: 50, wind: 1 });
     expect(e.lull?.shift).toBe(49);
     expect(run(page(...swings.map((s) => ({ ...s, targetInstance: 2 })))).lull).toBeUndefined();
     expect(run(page(...swings.map((s) => ({ ...s, sourceID: 1 })))).lull).toBeUndefined();
@@ -89,5 +90,38 @@ describe('fight evidence', () => {
     const d = describeSources(s, [s])[0];
     expect(d.measures[1].player).toBe(30);
     expect(d.measures.find((m) => m.label === 'overheal %')?.player).toBe(25);
+  });
+});
+
+describe('review moments', () => {
+  const actions = page(...Array.from({ length: 12 }, (_, i) => cast(i * 2000 + (i >= 6 ? 14000 : 0), 100)));
+  const death = (time: number, targetID: number) => ({ type: 'death', timestamp: fight.start + time, targetID });
+  const read = (extra: Record<string, unknown> = {}) =>
+    buildEvidence(sheet(), fight, 1, roster, { actions, melee: page(), deaths: page(), ...extra });
+  it('compares the player with their own cadence and counts melee during a cast gap', () => {
+    expect(moments(read(), 'One', 'dps').pause?.at).toBe(18000);
+    expect(moments(read({ melee: page(hit(18000)) }), 'One', 'dps').pause).toBeUndefined();
+    for (const role of ['tank', 'healer'] as const) expect(moments(read(), 'One', role).pause).toBeUndefined();
+  });
+  it('suppresses gaps for missing events, unmapped spells, death or a sparse rotation', () => {
+    for (const extra of [
+      { melee: null },
+      { deaths: null },
+      { deaths: page(death(15000, 1)) },
+      { actions: page(...actions.data, { ...cast(17000, 100), abilityGameID: 7 }) },
+      { actions: page(...actions.data.slice(1)) },
+    ])
+      expect(moments(read(extra), 'One', 'dps').pause).toBeUndefined();
+  });
+  it('separates an earlier totem cast from the first death and shows only relevant lead-up casts', () => {
+    const e = read({
+      deaths: page(death(10000, 2), death(19000, 1), death(21000, 3)),
+      totems: page({ ...cast(100, 100), abilityGameID: 10614 }),
+    });
+    const d = moments(e, 'One', 'dps').death!;
+    expect(d.observation).toBe('Two died. The raid recorded 2 deaths in ten seconds. One died at 0:19.');
+    expect(d.lead).toEqual([]);
+    expect(moments(e, 'One', 'healer').death?.lead).toHaveLength(5);
+    expect(moments(read({ deaths: page(death(10000, 1)) }), 'One', 'dps').death?.observation).toContain('Test at 0:08');
   });
 });
