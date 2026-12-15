@@ -426,7 +426,7 @@ function RaidCard({
   const nights = nightsOf(poll, of, Date.now(), of.mode === 'weekly' ? 4 : 1);
   const night = (picked ? nights.find((n) => n.night === picked) : null) ?? nights.find((n) => !n.off) ?? nights[0] ?? first;
   const key = eventKey(owner, night.night);
-  const { seating } = useRoster(poll, state, of, night.night);
+  const { seating } = useRoster(state, of, night);
   const seated = seating.seated.length;
   const size = team ? team.size : poll.size;
   const need = size ? needs(seating) : '';
@@ -889,7 +889,7 @@ function NextRaid({
   const sending = useState(false);
   const headingId = useId();
   const { of, night, title } = next;
-  const r = rosterOf(poll, state, of, night.night, absences);
+  const r = rosterOf(state, of, night, absences);
   const mine = state.signups[eventKey(of.owner, night.night)]?.people[me.id];
   const place = placeOf(r, me.id);
   const { answer, seat } = standing(mine, place, Boolean(!mine && awayOn(absences[me.id], night.night)));
@@ -984,7 +984,7 @@ function Agenda({
       </h2>
       <ul className="agenda-list">
         {nights.map((n) => {
-          const r = rosterOf(poll, state, n.of, n.night.night, absences);
+          const r = rosterOf(state, n.of, n.night, absences);
           const size = n.of.seats ? n.of.seats.size : poll.size;
           const ready = readiness(r.seating);
           const gap = shortWords(ready.short);

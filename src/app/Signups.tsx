@@ -5,7 +5,8 @@ import { type RaidOf, teamNamesOf } from '../core/event';
 import type { RaidNight } from '../core/raid';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
-import { LATE_STEPS, SIGNUP_NOTE_MAX, type EventSignups, type Move, type Roster, type Signup, type SignupStatus, type Usually, eventKey, playing, roster } from '../core/signup';
+import { LATE_STEPS, SIGNUP_NOTE_MAX, type EventSignups, type Move, type Roster, type Signup, type SignupStatus, type Usually, eventKey, playing } from '../core/signup';
+import { rosterFor } from '../core/clash';
 import type { Seating } from '../core/seating';
 import { type Absence, awayOn } from '../core/absence';
 import { type Fill, candidates, readiness } from '../core/readiness';
@@ -26,13 +27,13 @@ type Auth = { token?: string; admin?: string };
 const LABELS: Record<SignupStatus, string> = { in: 'in', late: 'late', tentative: 'maybe', out: 'out' };
 
 /** One night's roster, dated absences counted: the card's head and the panel under it read the same one. */
-export function useRoster(poll: Poll, state: PollState, of: RaidOf, night: string) {
-  return rosterOf(poll, state, of, night, useContext(AbsencesContext));
+export function useRoster(state: PollState, of: RaidOf, night: RaidNight) {
+  return rosterOf(state, of, night, useContext(AbsencesContext));
 }
 
 /** The same roster outside a component, for a list of nights: dated absences count only where they're known. */
-export function rosterOf(poll: Poll, state: PollState, of: RaidOf, night: string, absences: Record<string, readonly Absence[]>): Roster {
-  return roster(state.people, state.signups[eventKey(of.owner, night)], of.raid, of.seats, poll, { night, of: absences });
+export function rosterOf(state: PollState, of: RaidOf, night: RaidNight, absences: Record<string, readonly Absence[]>): Roster {
+  return rosterFor(state, of, night, absences);
 }
 
 /** "needs 1 tank, 3 healers, 1 dps" while seats are short, else nothing. */
@@ -388,7 +389,7 @@ export function EventPanel({
   const editing = Boolean(seatsOpen[night.night]);
   const event = state.signups[eventKey(owner, night.night)];
   const byId = new Map(state.people.map((p) => [p.id, p]));
-  const r = useRoster(poll, state, of, night.night);
+  const r = useRoster(state, of, night);
   const meAway = me && !Boolean(event?.people[me.id]) ? awayOn(absences[me.id], night.night) : undefined;
   const members = new Set(team?.members ?? []);
   const moves = event?.moves ?? {};
@@ -503,7 +504,7 @@ export function EventPanel({
           {nights.map((n) => {
             // For officers, each night says how ready it is, so the one that needs work shows at a glance.
             // Nobody else sees it: to a raider it would read as pressure.
-            const ready = auth.admin && size && !n.off ? readiness(rosterOf(poll, state, of, n.night, absences).seating) : null;
+            const ready = auth.admin && size && !n.off ? readiness(rosterOf(state, of, n, absences).seating) : null;
             const short = ready ? Object.keys(ready.short).length > 0 : false;
             return (
               <button
@@ -643,6 +644,18 @@ export function EventPanel({
                       <span key={a.id} className="event-person" data-back>
                         {name(a.id)}
                         {a.note && <span className="signup-note">{a.note}</span>}
+                      </span>
+                    ))}
+                  </span>
+                </p>
+              )}
+              {r.elsewhere.length > 0 && (
+                <p className="event-line">
+                  <span className="event-role">in another raid then</span>
+                  <span className="event-people">
+                    {r.elsewhere.map((id) => (
+                      <span key={id} className="event-person" data-back>
+                        {name(id)}
                       </span>
                     ))}
                   </span>

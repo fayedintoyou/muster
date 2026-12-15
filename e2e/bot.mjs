@@ -2618,12 +2618,13 @@ try {
     await settings(crowd2, { boards: [chan(21)] });
     const crowdBoard = await firstBoard(chan(21), 0);
     const cb = base();
-    const evN = await addEvent(crowd2, 'Crowd night', cb + 100 * MIN);
-    const evM = await addEvent(crowd2, 'Nudge night', cb + 105 * MIN);
-    const evK = await addEvent(crowd2, 'Cut night', cb + 110 * MIN);
+    // Short and apart: someone coming on one night over another's time isn't nudged for it.
+    const evN = await addEvent(crowd2, 'Crowd night', cb + 100 * MIN, { minutes: 15 });
+    const evM = await addEvent(crowd2, 'Nudge night', cb + 120 * MIN, { minutes: 15 });
+    const evK = await addEvent(crowd2, 'Cut night', cb + 140 * MIN, { minutes: 15 });
     const nNight = nightOf(cb + 100 * MIN);
-    const mNight = nightOf(cb + 105 * MIN);
-    const kNight = nightOf(cb + 110 * MIN);
+    const mNight = nightOf(cb + 120 * MIN);
+    const kNight = nightOf(cb + 140 * MIN);
     for (const who of crowdPeople) await answerTo(crowd2, evN, nNight, who, { status: 'in' });
     for (const who of crowdPeople.slice(0, 3)) await answerTo(crowd2, evK, kNight, who, { status: 'in' });
     await wait(2000);
@@ -2633,7 +2634,7 @@ try {
     await settings(crowd2, { nudge: 12 });
     await until('the queue to be held with nudges waiting', () => sent.slice(dMark).some((m) => m.status === 429 && isDmMessage(m)));
     const heldAt = sent.slice(dMark).find((m) => m.status === 429 && isDmMessage(m)).at;
-    await api('PUT', `${crowd2.api}/events/${evK}`, eventBody('Cut night', cb + 110 * MIN, { off: true }), crowd2.admin);
+    await api('PUT', `${crowd2.api}/events/${evK}`, eventBody('Cut night', cb + 140 * MIN, { off: true, minutes: 15 }), crowd2.admin);
     await until('every nudge for the other night', () => crowdUsers.every((u) => delivered(u, dMark, (m) => /Coming\?/.test(m.body.content) && m.body.content.includes('Nudge night')).length >= 1), 60_000);
     const afterHold = sent.slice(dMark).filter((m) => isDmMessage(m) && m.status === 200 && m.at > heldAt);
     const offAt = afterHold.findIndex((m) => /is called off/.test(m.body.content));
@@ -2946,6 +2947,58 @@ try {
       assert.equal(channelPosts(chan(28), mark4).length, 0, 'and no card is posted');
     }
 
+    // ---- (k) An officer's words to go with a post ----
+    lap('(k) An officer\'s words to go with a post');
+    {
+      const wd = await makePoll('Notices words', chan(60));
+      const [kit] = await linkedPeople(wd, [person(401)], ['Kit']);
+      const team = (await api('POST', `${wd.api}/teams`, { name: 'Words team', members: [kit.person.id], size: 4, makeup: {} }, wd.admin)).teams.find((t) => t.name === 'Words team');
+      await settings(wd, { channels: { [team.id]: chan(61) }, boards: [chan(61)], pings: { raid: 'none', [team.id]: 'none' } });
+      await firstBoard(chan(61), 0);
+      const cardNight = base() + 30 * HOUR;
+      const evCards = await addEvent(wd, 'Words night', cardNight);
+      await addEvent(wd, 'Board words night', cardNight + HOUR, { team: team.id });
+      await cardPost(chan(60), 'Words night', 0);
+      const post = (body, admin = wd.admin) => api('POST', `${wd.api}/bot/post`, body, admin);
+      const words = '@everyone @here <@&900000000000000009> <@310000000000000001>\nSign up above.\nSee you Friday.';
+      // Refused: not an organizer, a role that reaches everyone or isn't a role, a channel the poll doesn't post to, and words that are too long.
+      await assert.rejects(post({ words: 'REFUSED', channel: chan(60), ping: 'none' }, { 'x-admin-token': 'not-the-organizer' }), /403/, 'only an organizer');
+      for (const [what, body] of [
+        ['the server’s own role', { words: 'REFUSED', channel: chan(60), ping: GUILD }],
+        ['something that isn’t a role id', { words: 'REFUSED', channel: chan(60), ping: 'everyone' }],
+        ['a channel the raids aren’t posted in', { words: 'REFUSED', channel: chan(62), ping: 'none' }],
+        ['words that are too long', { words: 'x'.repeat(1001), channel: chan(60), ping: 'none' }],
+        ['no words', { words: ' \n ', channel: chan(60), ping: 'none' }],
+      ]) await assert.rejects(post(body), /400/, `refused: ${what}`);
+
+      // A card with a change waiting, and the message asked for with the role: the card is edited first, then one message.
+      // The press comes while a run is waiting on Discord, with a night that run doesn't know of: the message is not that
+      // run's to post, and the run the press asked for is not lost when the first one ends.
+      const wMark = sent.length;
+      const heldEdit = hold((m) => m.method === 'PATCH' && m.path.startsWith(`channels/${chan(60)}/messages/`) && /Kit/.test(embedText(m)));
+      await answerTo(wd, evCards, nightOf(cardNight), kit, { status: 'in' });
+      await heldEdit.arrivedAt;
+      await addEvent(wd, 'Later words night', cardNight + 2 * HOUR);
+      await post({ words, channel: chan(60), ping: ROLE });
+      heldEdit.release();
+      const said = await waitFor('the message', (m) => m.method === 'POST' && m.path === `channels/${chan(60)}/messages` && (m.body?.content ?? '').includes('Sign up above.'), wMark);
+      assert.equal(said.body.content, `<@&${ROLE}>\n${words}`, 'the role first, then the words as typed');
+      assert.deepEqual(said.body.allowed_mentions, { roles: [ROLE] }, 'only that role, whatever the words say');
+      const edit = sent.slice(wMark).find((m) => m.method === 'PATCH' && m.path.startsWith(`channels/${chan(60)}/messages/`) && /Kit/.test(embedText(m)));
+      assert.ok(edit, 'the card shows Kit');
+      assert.ok(sent.indexOf(edit) < sent.indexOf(said), 'and was edited before the message went up');
+      const later = cardPosts(chan(60), 'Later words night', wMark)[0];
+      assert.ok(later && sent.indexOf(later) < sent.indexOf(said), 'and the night added while the bot waited has its card above the message');
+
+      // In a channel with a schedule, with no one pinged.
+      await post({ words, channel: chan(61), ping: 'none' });
+      const onBoard = await waitFor('the message in the schedule’s channel', (m) => m.method === 'POST' && m.path === `channels/${chan(61)}/messages` && (m.body?.content ?? '').includes('Sign up above.'), wMark);
+      assert.equal(onBoard.body.content, words);
+      assert.deepEqual(onBoard.body.allowed_mentions, { parse: [] }, 'no one at all');
+      assert.equal(sent.slice(wMark).filter((m) => m.method === 'POST' && /Sign up above\.|REFUSED/.test(m.body?.content ?? '')).length, 2, 'two messages in all, and none of the refused');
+      assert.equal(await problemOf(wd), null);
+    }
+
     // ---- The night that started before its reminder could go: nothing arrived after the start ----
     lap('The night that started before its reminder could go: nothing arrived after the start');
     const queued = () => api('GET', '/api/test-clock/' + late.id);
@@ -3021,6 +3074,31 @@ try {
     assert.equal(await boardsOf(), undefined, 'switched back, nothing stored');
     assert.equal(await channelNote.count(), 0, 'and nothing left to say');
     await waitFor('the schedule taken down', (m) => m.method === 'DELETE' && m.path === `channels/${CHANNEL}/messages/${board.id}`, switchMark);
+
+    // A message of the officer's own to go with the posts: opened in place, sent to the channel picked, then cleared and closed.
+    const wordsMark = sent.length;
+    const wordsBox = page.locator('.org-words');
+    assert.equal(await wordsBox.count(), 0, 'closed until asked for');
+    const wordsSelect = (label) => wordsBox.locator('label', { has: page.locator('span', { hasText: new RegExp(`^${label}$`) }) }).locator('select');
+    await page.getByRole('button', { name: 'add a message' }).click();
+    await page.getByRole('textbox', { name: 'message' }).fill('Posts are up.\nSign up above. @everyone');
+    assert.equal(await wordsSelect('in').inputValue(), CHANNEL, 'the connected channel unless another is picked');
+    await wordsSelect('in').selectOption(ALT_CHANNEL);
+    assert.equal(await wordsSelect('ping').inputValue(), 'none', 'no one unless a role is picked');
+    await wordsSelect('ping').selectOption(ROLE);
+    await page.locator('.org-discord').scrollIntoViewIfNeeded();
+    await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-words-${name}.png` });
+    await typeCheck(page, `bot-words-${name}`);
+    await page.getByRole('button', { name: 'post with message' }).click();
+    const wordsPost = await waitFor('the message', (m) => m.method === 'POST' && m.path === `channels/${ALT_CHANNEL}/messages` && /Posts are up\./.test(m.body?.content ?? ''), wordsMark);
+    assert.equal(wordsPost.body.content, `<@&${ROLE}>\nPosts are up.\nSign up above. @everyone`);
+    assert.deepEqual(wordsPost.body.allowed_mentions, { roles: [ROLE] });
+    await page.getByRole('button', { name: 'posted' }).waitFor();
+    assert.equal(await wordsBox.count(), 0, 'cleared and closed once posted');
+    await page.getByRole('button', { name: 'add a message' }).click();
+    assert.equal(await page.getByRole('textbox', { name: 'message' }).inputValue(), '', 'and nothing is left in it');
+    await page.getByRole('button', { name: 'no message' }).click();
+    assert.equal(await wordsBox.count(), 0, 'no message closes it');
 
     const { id: freshId, admin: freshAdmin } = await api('POST', '/api/polls', { title: 'Onyxia', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: TZ });
     await page.goto(`${BASE}/e/${freshId}#admin=${freshAdmin}`);

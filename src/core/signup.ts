@@ -192,6 +192,21 @@ export interface Roster {
   unanswered: { id: string; usually: Usually }[];
   /** The raid's people with a dated absence over this night and no answer for it: out, without asking. */
   away: { id: string; note: string }[];
+  /** The raid's people in or late on another raid night that overlaps this one, with no answer for it: not asked either. */
+  elsewhere: string[];
+}
+
+/**
+ * What decides who still has to answer, beyond the night's own answers: the night's date and dated absences
+ * (known only to officers and the person themselves), and who is coming on a raid night over the same time.
+ * `rosterFor` in `clash.ts` makes it; a caller that only reads the seating passes null, and then gets no
+ * `away` or `elsewhere` and must not read `unanswered`.
+ */
+export interface RosterContext {
+  night: string;
+  of?: Record<string, readonly Absence[]>;
+  /** Who is coming on a raid night over the same time; null only where nobody is counted as yet to answer. */
+  elsewhere: ReadonlySet<string> | null;
 }
 
 /** Who's seated first and how many a raid holds: a team, or a one-off event's. */
@@ -209,7 +224,8 @@ export interface Seats {
  * first served. Benched people wait on standby. Each is placed as who they're playing that night.
  *
  * Someone with a dated absence over the night counts as away, not unanswered, unless they've answered for
- * it anyway: an answer for the night wins, so coming back early is one tap.
+ * it anyway: an answer for the night wins, so coming back early is one tap. The same goes for someone coming
+ * on another raid night that overlaps this one: they're elsewhere, not unanswered.
  */
 export function roster(
   people: Person[],
@@ -217,7 +233,7 @@ export function roster(
   raid: Pick<Raid, 'start' | 'minutes'>,
   team: Seats | null,
   poll: Pick<PollSettings, 'size' | 'makeup' | 'slot' | 'roles' | 'mode'>,
-  absences?: { night: string; of: Record<string, readonly Absence[]> },
+  context: RosterContext | null,
 ): Roster {
   const signups = event?.people ?? {};
   const moves = event?.moves ?? {};
@@ -260,17 +276,19 @@ export function roster(
   const pool = (team ? team.members : people.map((p) => p.id)).filter((id) => byId.has(id) && !signups[id]);
   const away = new Map<string, Absence>();
   for (const id of pool) {
-    const absence = absences && awayOn(absences.of[id], absences.night);
+    const absence = context?.of && awayOn(context.of[id], context.night);
     if (absence) away.set(id, absence);
   }
+  const elsewhere = pool.filter((id) => !away.has(id) && context?.elsewhere?.has(id));
   return {
     seating,
     standby: [...seating.extra, ...benched],
     tentative: answered(['tentative']),
     out: answered(['out']),
     unanswered: pool
-      .filter((id) => byId.has(id) && !away.has(id))
+      .filter((id) => byId.has(id) && !away.has(id) && !elsewhere.includes(id))
       .map((id) => ({ id, usually: usuallyFree(byId.get(id)!, raid, poll.slot, poll.mode) })),
     away: [...away].map(([id, a]) => ({ id, note: a.note })),
+    elsewhere,
   };
 }

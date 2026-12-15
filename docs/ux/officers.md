@@ -26,7 +26,7 @@ All of this ships today, and the proposal builds on it rather than replacing it.
 | Capability | Where |
 |---|---|
 | Honest seating: one seat per person, in a role they play; a matching, so a flex player moves to free a seat | `src/core/seating.ts` `seat()` |
-| A night's roster: seated by role, standby, tentative (maybe), out, away (dated absence), not answered | `src/core/signup.ts` `roster()` |
+| A night's roster: seated by role, standby, tentative (maybe), out, away (dated absence), in another raid then, not answered | `src/core/signup.ts` `roster()`, `src/core/clash.ts` `rosterFor()` |
 | "needs 1 healer, 1 dps" while seats are short | `src/app/Signups.tsx` `needs()` |
 | Not-answered people grouped by what the poll says: usually free, if needed, not usually free | `usuallyFree()`, `EventPanel` |
 | Per-night notes ("can flex heal", "hard stop at 11") shown beside the name | `Signup.note` |
@@ -68,8 +68,9 @@ bet first. Candidates come from data muster already holds, ranked:
 4. **Not answered, usually free** who play the role.
 5. **Not answered, free if needed** who play the role.
 
-Never listed: people who answered out, people away on a dated absence, and people on a team-only raid
-who aren't on the team. Not usually free people are left out by default and shown behind "more".
+Never listed: people who answered out, people away on a dated absence, people in or late on another raid
+night over the same time (they show as "in another raid then", and the card, the page and the nudges don't count
+them as yet to answer; an answer for the night itself wins), and people on a team-only raid who aren't on the team. Not usually free people are left out by default and shown behind "more".
 
 Each candidate shows what they'd be playing (class, spec, alt), their note if any, and why they're
 listed ("standby", "maybe", "usually free, hasn't answered").

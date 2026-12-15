@@ -224,6 +224,8 @@ export interface CardInput {
   gone?: 'off' | 'moved';
   /** Optional custom Discord Application Emojis for roles and classes. */
   emojis?: EmojiMap;
+  /** Who is coming on another raid night over this one (`elsewhere` in clash.ts): they are not yet to answer here. */
+  elsewhere: ReadonlySet<string>;
 }
 
 export function cardTitle(input: Pick<CardInput, 'poll' | 'team' | 'night'>): string {
@@ -257,7 +259,7 @@ export function raidCard(input: CardInput): DiscordMessage {
   }
 
   const byId = new Map(people.map((p) => [p.id, p]));
-  const r: Roster = roster(people, input.event, input.raid, team, poll);
+  const r: Roster = roster(people, input.event, input.raid, team, poll, { night: night.night, elsewhere: input.elsewhere });
   const signups = input.event?.people ?? {};
   const extraOf = (id: string, includeLate = true) => {
     const s = signups[id];
