@@ -79,6 +79,8 @@ export interface Tags {
   spells: Record<string, { name: string; kind: Exclude<Kind, 'unknown'> }>;
   /** Names that mean the same buff; the first name is the one shown. */
   groups: string[][];
+  /** Damage or healing sources that are someone else's (a totem's), by name: kept apart from the player's own. */
+  groupNames?: string[];
 }
 
 export type FindingType = 'buff' | 'cast-less' | 'cast-more';
@@ -118,7 +120,31 @@ export interface ComparedRow {
   had: number;
 }
 
+/** One damage (or healing) source: per second for the player and the group's median, the group's median counting a missing source as 0. */
+export interface DamageRow {
+  name: string;
+  /** `own`, or `group` for a source that depends on someone else (a totem). */
+  kind: 'own' | 'group';
+  player: number;
+  median: number;
+  /** How many of the group had the source. */
+  had: number;
+  /** The median less the player's figure: positive when the player did less. */
+  gap: number;
+}
+
 export interface Comparison {
+  /** What the output rows measure: damage, or healing for a healer. */
+  metric: Metric;
+  /** The player's total per second, and the group's median total. */
+  perSecond: number;
+  medianPerSecond: number;
+  /** Every source, the largest gap first, ties by name. */
+  damage: DamageRow[];
+  /** The names of up to three largest gaps among the player's own sources, each at least 5% of the group's median total. */
+  largestGaps: string[];
+  /** Consumable buff findings: missing or short. */
+  consumablesShort: number;
   /** Compared with one picked player, not the group's median. */
   picked: boolean;
   /** Healers and tanks get buff findings only. */

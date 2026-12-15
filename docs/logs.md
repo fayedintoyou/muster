@@ -25,6 +25,18 @@ definition of which wipe to show.
 - **Separate what a player controls from what they don't.** Rotation and consumables are theirs. Another
   player's buff, group make-up and fight length are the group's.
 
+## What people want from a comparison
+
+How WoWAnalyzer (suggestions ranked from major to minor, a checklist, downtime), Warcraft Logs' own guides (compare one
+category at a time and note one to three differences) and Wipefest (insights per mechanic, deaths, consumables for
+the raid) present logs points the same way:
+
+- A verdict first: one line and one picture of how the kill went, before any list.
+- The few largest things first, largest first, with the small things out of the way.
+- A fixed order people learn: before the pull, where the damage went, how often things were pressed.
+- What depends on the group (a totem, someone else's buff) kept apart from what the player controls.
+- Figures compared by eye, as paired bars with the numbers beside them, not read out as sentences.
+
 ## What was measured (2026-12-15, Faye's API client, guild 842090)
 
 - Forever data is served by `https://www.warcraftlogs.com/api/v2/client` (GraphQL), with a token from
@@ -258,9 +270,13 @@ end of slice 3.
    with 3 sheets a batch. Measured again after that change, on two more real comparisons: ten alarm runs used 0 to
    3 ms each, the comparison itself up to 5 ms, and the Worker's own handler up to 6 ms.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
-   then the comparison: findings, "not yours alone", "not compared", the full fact sheet behind a
-   disclosure, the group with links to each report on Warcraft Logs, pick-one-of-ten, "copy for chat",
-   and the waiting state. The page's tables show the compared casts and buffs; the copied text carries the rest (fight
+   then the comparison, in one column and this order: the verdict (the player's damage or healing a second against the
+   group's median as a sentence and a pair of bars, then a lead naming the largest gaps and the consumables missing),
+   "before the pull" (consumables), "where the damage went" (the six largest gaps among the player's own sources, then
+   what depends on the group), "pressed less often" and "pressed more often", "buffs kept up", "group and other
+   buffs", then three disclosures: the ranked group (links to each report on Warcraft Logs, pick-one-of-ten), all
+   casts and buffs, and what was only in this fight; then "copy for chat", and the waiting state. A section with nothing
+   to show is not drawn. The page's tables show the compared casts and buffs; the copied text carries the rest (fight
    totals, damage by source). When the browser can't reach muster (or gets a 5xx or a non-JSON answer) the page asks again
    every 5 s; all asking, polling included, is paused while the tab is hidden. `e2e/logs.mjs` gains one browser journey against the same stand-in: open the
    guild, pick the night, kill and player, wait through "fetching", see the expected first finding, pick
@@ -288,6 +304,9 @@ end of slice 3.
 
 ## Later
 
+- The player's deaths (when and to what), cooldowns used against possible, time not casting.
+- A comparison with someone a step ahead, and with your own earlier kill.
+- For the guild: a kill's raid-wide preparation, and a wipe beside a kill.
 - The group view: a wipe beside a kill (its own plan).
 - Filling groups in ahead of time after a raid.
 - A nearer comparison group; tanks (damage taken, mitigation uptime) and healers (overhealing, mana);

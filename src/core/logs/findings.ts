@@ -1,6 +1,6 @@
 import { joinSpans, spanTotal } from './facts.ts';
 import tagsData from './tags.json' with { type: 'json' };
-import type { Comparison, FactSheet, Finding, Kind, Span, Tags } from './types.ts';
+import type { Comparison, DamageRow, FactSheet, Finding, Kind, Span, Tags } from './types.ts';
 
 // First-guess thresholds, from one fight. The slice-1 trial and Faye's replies set them.
 /** A buff is a finding when its uptime is at least this far under the median (as a share of the fight)... */
@@ -15,6 +15,10 @@ export const CAST_MORE_FACTOR = 2;
 export const CAST_MORE_ABS = 1;
 /** A rule needs this share of the group (rounded up) to have the row. */
 export const GATE_SHARE_PERCENT = 70;
+/** A damage source is named among the largest gaps when it is this share of the group's median total. */
+export const LEAD_GAP_SHARE = 0.05;
+/** At most this many sources are named in the lead. */
+export const LEAD_NAMES = 3;
 /** Findings shown before "show all" (the page uses it; kept here with the other numbers). */
 export const SHOWN_FINDINGS = 5;
 
@@ -95,6 +99,18 @@ function kindOf(ids: readonly number[], tags: Tags, fallback: Kind): Kind {
   return fallback;
 }
 
+function outputRows(sheet: FactSheet, keyOf: ReturnType<typeof keyer>): Map<string, Row> {
+  const out = new Map<string, Row>();
+  for (const o of sheet.output) {
+    const k = keyOf(o.name);
+    const r = out.get(k.key) ?? { key: k.key, name: k.name, ids: [], value: 0 };
+    r.ids.push(...o.ids);
+    r.value += o.perSecond;
+    out.set(k.key, r);
+  }
+  return out;
+}
+
 const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /**
@@ -113,6 +129,12 @@ export function compare(
   const restricted = player.role !== 'dps';
 
   const result: Comparison = {
+    metric: player.metric,
+    perSecond: player.perSecond,
+    medianPerSecond: median(group.map((g) => g.perSecond)),
+    damage: [],
+    largestGaps: [],
+    consumablesShort: 0,
     picked: opts.picked ?? false,
     restricted,
     groupSize: n,
@@ -185,9 +207,32 @@ export function compare(
     }
   }
 
+  // Damage (or healing) by source: the player's per second against the group's median, a missing source counting as 0.
+  const mineOut = outputRows(player, keyOf);
+  const theirOut = group.map((g) => outputRows(g, keyOf));
+  const sources = new Set<string>(mineOut.keys());
+  theirOut.forEach((m) => m.forEach((_, k) => sources.add(k)));
+  const groupNames = new Set(tags.groupNames ?? []);
+  for (const key of sources) {
+    const mine = mineOut.get(key);
+    const others = theirOut.map((m) => m.get(key));
+    const present = others.filter((r): r is Row => r !== undefined && r.value > 0);
+    const name = (mine ?? present[0] ?? others.find((r) => r)!).name;
+    const ids = [...(mine?.ids ?? []), ...others.flatMap((r) => r?.ids ?? [])];
+    // A source is the player's own unless it is tagged, or named, as someone else's.
+    const kind: DamageRow['kind'] = groupNames.has(name) || kindOf(ids, tags, 'own') === 'group' ? 'group' : 'own';
+    const player_ = mine?.value ?? 0;
+    const med = median(others.map((r) => r?.value ?? 0));
+    result.damage.push({ name, kind, player: player_, median: med, had: present.length, gap: med - player_ });
+  }
+  result.damage.sort((a, b) => b.gap - a.gap || byName(a, b));
+  const big = result.medianPerSecond * LEAD_GAP_SHARE;
+  result.largestGaps = result.damage.filter((d) => d.kind === 'own' && d.gap > 0 && d.gap >= big - EPS).slice(0, LEAD_NAMES).map((d) => d.name);
+
   const order = (a: Finding, b: Finding) => b.gap - a.gap || byName(a, b);
   found.sort((a, b) => a.bucket - b.bucket || order(a, b));
   result.findings = found.map(({ bucket: _b, ...f }) => f);
+  result.consumablesShort = result.findings.filter((f) => f.type === 'buff' && f.kind === 'consumable').length;
   result.notYoursAlone.sort(order);
   result.notCompared.sort((a, b) => byName(a, b) || (a.type < b.type ? -1 : 1));
   result.rows.sort((a, b) => (a.type === b.type ? byName(a, b) : a.type < b.type ? -1 : 1));

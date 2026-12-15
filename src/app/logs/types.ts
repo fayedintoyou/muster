@@ -49,6 +49,8 @@ export interface ComparisonReady {
   picked: number | null;
   comparison: Comparison;
   words: {
+    headline: string;
+    lead: string;
     lengths: string;
     restriction: string;
     findings: string[];

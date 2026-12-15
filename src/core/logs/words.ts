@@ -5,7 +5,9 @@ import type { Comparison, ComparedRow, FactSheet, Finding, NotCompared } from '.
 
 const pct = (share: number) => `${Math.round(share * 100)}%`;
 const rate = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
-const secs = (n: number) => `${Math.round(n)} s`;
+/** A whole number with thousands separators, the same wherever it is read. */
+export const whole = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const secs = (n: number) => `${Math.round(n)}\u00a0s`;
 
 /** The first word of a character's name; the full name when the player and the picked player would share it. */
 export function shortNames(player: string, picked: string | null): { player: string; picked: string | null } {
@@ -17,6 +19,9 @@ export function shortNames(player: string, picked: string | null): { player: str
 const whomOf = (had: number, of: number, verb: string) => `${had === of ? `all ${of}` : `${had} of ${of}`} ${verb}`;
 
 /** A finding in words. `picked` is the picked player's short name, or null for the group. The player is named at the page's top, not here. */
+/** The question that follows a cast the player pressed far more than the group did. */
+export const CAST_MORE_QUESTION = 'Needed for this fight?';
+
 export function describeFinding(f: Finding, picked: string | null = null): string {
   switch (f.type) {
     case 'buff': {
@@ -32,9 +37,9 @@ export function describeFinding(f: Finding, picked: string | null = null): strin
     }
     case 'cast-more': {
       const mine = `${f.name} was cast ${rate(f.player)} a minute`;
-      if (picked !== null) return `${mine}; ${picked} cast it ${rate(f.median)}. Needed for this fight?`;
+      if (picked !== null) return `${mine}; ${picked} cast it ${rate(f.median)}. ${CAST_MORE_QUESTION}`;
       const others = f.had >= gate(f.of) ? '' : ', others counted as 0';
-      return `${mine}; median ${rate(f.median)} (${whomOf(f.had, f.of, 'cast it')}${others}). Needed for this fight?`;
+      return `${mine}; median ${rate(f.median)} (${whomOf(f.had, f.of, 'cast it')}${others}). ${CAST_MORE_QUESTION}`;
     }
   }
 }
@@ -51,6 +56,27 @@ export function describeLengths(c: Comparison, picked: string | null = null): st
   const theirs =
     secs(c.groupSecondsMin) === secs(c.groupSecondsMax) ? secs(c.groupSecondsMin) : `${secs(c.groupSecondsMin)} to ${secs(c.groupSecondsMax)}`;
   return `This kill ran ${secs(c.playerSeconds)}; the ${c.groupSize} top-ranked kills ran ${theirs}.`;
+}
+
+/** The verdict's headline: the player's output a second against the group's median (or the picked player's). */
+export function describeHeadline(c: Comparison, picked: string | null = null): string {
+  const what = c.metric === 'healing' ? 'healing' : 'damage';
+  const mine = `${whole(c.perSecond)} ${what} a second`;
+  return picked !== null
+    ? `${mine}; ${picked}’s was ${whole(c.medianPerSecond)}.`
+    : `${mine}; the ${c.groupSize} top-ranked kills’ median was ${whole(c.medianPerSecond)}.`;
+}
+
+const andList = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** The one-line lead: the largest gaps among the player's own sources, and how many consumables are missing or short. Empty when neither. */
+export function describeLead(c: Comparison): string {
+  return [
+    c.largestGaps.length ? `Largest gaps: ${andList(c.largestGaps)}.` : '',
+    c.consumablesShort ? `${c.consumablesShort} ${c.consumablesShort === 1 ? 'consumable' : 'consumables'} missing or short.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 export function describeRestriction(c: Comparison): string {
@@ -104,8 +130,17 @@ export function copyBundle(player: FactSheet, c: Comparison, info: BundleInfo): 
       ? `${what}, compared with ${picked.full} (ranked by ${info.rankedBy}).`
       : `${what}, compared with ${c.groupSize} top-ranked players by ${info.rankedBy}.`,
     ...(picked ? [] : ['Players without a row count as 0 in the median.']),
+    describeHeadline(c, names.picked),
+    ...(describeLead(c) ? [describeLead(c)] : []),
     describeLengths(c, names.picked),
     ...(c.restricted ? [describeRestriction(c)] : []),
+    '',
+    `${c.metric === 'healing' ? 'Healing' : 'Damage'} per second by source, against the group:`,
+    ...c.damage.map((d) =>
+      names.picked === null
+        ? `  ${d.name}: ${names.player} ${rate(d.player)}, median ${rate(d.median)}, ${d.had} of ${c.groupSize} had it`
+        : `  ${d.name}: ${names.player} ${rate(d.player)}, ${names.picked} ${rate(d.median)}`,
+    ),
     '',
     'Fact sheet:',
     describeSheet(player),

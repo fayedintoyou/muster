@@ -7,6 +7,8 @@ import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import {
   copyBundle,
   describeFinding,
+  describeHeadline,
+  describeLead,
   describeLengths,
   describeNotCompared,
   describeRestriction,
@@ -80,6 +82,8 @@ export interface ComparisonView {
   picked: number | null;
   comparison: Comparison;
   words: {
+    headline: string;
+    lead: string;
     lengths: string;
     restriction: string;
     findings: string[];
@@ -448,6 +452,8 @@ export class LogsObject extends DurableObject<Env> {
       picked: pick,
       comparison: result,
       words: {
+        headline: describeHeadline(result, names.picked),
+        lead: describeLead(result),
         lengths: describeLengths(result, names.picked),
         restriction: describeRestriction(result),
         findings: result.findings.map((f) => describeFinding(f, names.picked)),

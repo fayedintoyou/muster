@@ -7,7 +7,8 @@
 .logs-back a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 
 /* Where the answer will be. Its height is kept while a cue stands in for it, so nothing below moves. */
-.logs-slot, .logs-body { max-width: var(--logs-measure); }
+.logs-slot { max-width: var(--logs-measure); }
+.logs-body { max-width: 46rem; }
 .logs-slot { min-height: 16rem; }
 .logs-slot, .logs-body { margin-top: 1.25rem; }
 .logs-sub { margin: 0 0 0.75rem; }
@@ -51,8 +52,6 @@
 .logs-findings { list-style: none; margin: 0 0 0.75rem; padding: 0; }
 .logs-findings li { padding: 0.65rem 0; border-top: 1px solid var(--line); }
 .logs-findings li:first-child { border-top: 0; padding-top: 0; }
-/* The first finding is the one to read: it leads. */
-.logs-part:first-of-type .logs-findings li:first-child { font-size: var(--text-l); }
 .logs-open { margin-top: 0.75rem; }
 .logs-group-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; margin-bottom: 0.5rem; }
 .logs-group-head .panel-title { margin-bottom: 0; }
@@ -74,3 +73,34 @@
 .logs-table col.name { width: 40%; }
 .logs-table col.wide { width: 46%; }
 .logs-table col.had { width: 24%; }
+
+/* The verdict, and the paired bars: the player's in the lamp, the comparison's muted, both on the section's one scale. */
+.logs-verdict { margin-top: 1.25rem; }
+.logs-headline { font-size: var(--head-s); line-height: 1.3; margin: 0 0 0.9rem; }
+.logs-lead { margin: 0 0 0.4rem; }
+.logs-lengths { margin: 0; }
+.logs-note { margin: 0; }
+.logs-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.45rem; margin: 0.6rem 0 1rem; font-size: var(--text-s); color: var(--muted); }
+.logs-swatch { display: inline-block; width: 0.9rem; height: 7px; border-radius: 999px; }
+.logs-swatch.them { margin-left: 0.75rem; }
+.logs-bars { display: grid; gap: 3px; }
+.logs-bar-row { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem; align-items: center; gap: 0.6rem; }
+.logs-track { display: block; height: 7px; }
+.logs-bar { display: block; height: 100%; border-radius: 999px; }
+.logs-bar.you, .logs-swatch.you { background: var(--lamp); }
+.logs-bar.them, .logs-swatch.them { background: var(--muted); }
+.logs-num { text-align: right; font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.logs-pairs { list-style: none; margin: 0; padding: 0; }
+.logs-pair { display: grid; gap: 0.4rem; padding: 0.7rem 0; border-top: 1px solid var(--line); }
+.logs-pair:first-child { border-top: 0; padding-top: 0; }
+.logs-pair-name { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.logs-sub-head { margin: 1.25rem 0 0.5rem; font-size: var(--text); font-weight: 400; color: var(--muted); }
+@media (min-width: 720px) {
+  .logs-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem; align-items: center; }
+}
+/* Before the pull: a name, how it stood, and who else had it. No bars: it was there or it wasn't. */
+.logs-states { list-style: none; margin: 0; padding: 0; }
+.logs-states li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 1rem; padding: 0.6rem 0; border-top: 1px solid var(--line); }
+.logs-states li:first-child { border-top: 0; padding-top: 0; }
+.logs-states li > :nth-child(3) { grid-column: 1 / -1; }
+.logs-state { font-weight: 500; text-align: right; }

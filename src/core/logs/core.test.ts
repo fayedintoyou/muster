@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildFacts, FACTS_VERSION } from './facts.ts';
 import { compare } from './findings.ts';
 import { matchActor } from './players.ts';
-import { copyBundle, describeFinding } from './words.ts';
+import { copyBundle, describeFinding, describeHeadline, describeLead } from './words.ts';
 import type { Role, Tags } from './types.ts';
 
 // Hand-made tables in the shape Warcraft Logs answers with, and made-up names. The fight is 60 s long, so a
@@ -14,8 +14,8 @@ type Aura = { name: string; guid: number; bands: ReturnType<typeof band>[] };
 const up = (name: string, share: number, guid = 1): Aura => ({ name, guid, bands: [band(0, share * 60000)] });
 const cast = (name: string, total: number, guid = 1) => ({ name, guid, total });
 
-function sheet(casts: ReturnType<typeof cast>[] = [], auras: Aura[] = [], role: Role = 'dps') {
-  return buildFacts({ casts: { entries: casts }, output: { entries: [] }, buffs: { auras } }, fight, role, 'damage');
+function sheet(casts: ReturnType<typeof cast>[] = [], auras: Aura[] = [], role: Role = 'dps', output: ReturnType<typeof cast>[] = []) {
+  return buildFacts({ casts: { entries: casts }, output: { entries: output }, buffs: { auras } }, fight, role, 'damage');
 }
 const ten = (make: (i: number) => ReturnType<typeof sheet>) => Array.from({ length: 10 }, (_, i) => make(i));
 const names = (c: ReturnType<typeof compare>) => c.findings.map((f) => f.name);
@@ -145,10 +145,21 @@ describe('findings', () => {
     const tags: Tags = {
       spells: { '1': { name: 'Flask', kind: 'consumable' }, '2': { name: 'Buff A', kind: 'own' }, '3': { name: 'Buff B', kind: 'own' } },
       groups: [],
+      groupNames: ['Windfury Totem'],
     };
-    const group = ten(() => sheet([cast('Bolt', 4, 11), cast('Nova', 2, 12), cast('Zap', 4, 13)], [up('Flask', 1, 1), up('Buff A', 1, 2), up('Buff B', 1, 3)]));
-    const me = sheet([cast('Bolt', 3, 11), cast('Nova', 4, 12), cast('Zap', 3, 13)], [up('Flask', 0.5, 1), up('Buff A', 0.7, 2), up('Buff B', 0.7, 3)]);
-    expect(compare(me, group, { tags }).findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B', 'Bolt', 'Zap', 'Nova']);
+    // 60 s fights, so a total is sixty times the per second: the group does 20 + 10 + 5 + 1 = 36, this player 10 + 9 + 0 + 2 = 21.
+    const damage = (bolt: number, zap: number, totem: number, nova: number) => [cast('Bolt', bolt * 60, 11), cast('Zap', zap * 60, 13), cast('Windfury Totem', totem * 60, 14), cast('Nova', nova * 60, 12)];
+    const group = ten(() => sheet([cast('Bolt', 4, 11), cast('Nova', 2, 12), cast('Zap', 4, 13)], [up('Flask', 1, 1), up('Buff A', 1, 2), up('Buff B', 1, 3)], 'dps', damage(20, 10, 5, 1)));
+    const me = sheet([cast('Bolt', 3, 11), cast('Nova', 4, 12), cast('Zap', 3, 13)], [up('Flask', 0.5, 1), up('Buff A', 0.7, 2), up('Buff B', 0.7, 3)], 'dps', damage(10, 9, 0, 2));
+    const all = compare(me, group, { tags });
+    expect(all.findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B', 'Bolt', 'Zap', 'Nova']);
+    // damage by source: largest gap first, the totem kept apart, a source done more than the group's is last
+    expect(all.damage.map((d) => [d.name, d.kind, d.gap])).toEqual([['Bolt', 'own', 10], ['Windfury Totem', 'group', 5], ['Zap', 'own', 1], ['Nova', 'own', -1]]);
+    expect([all.perSecond, all.medianPerSecond]).toEqual([21, 36]);
+    // the lead names gaps of at least 5% of the median total (1.8 a second): Zap's 1 is too small
+    expect(all.largestGaps).toEqual(['Bolt']);
+    expect(describeLead(all)).toBe('Largest gaps: Bolt. 1 consumable missing or short.');
+    expect(describeHeadline(all)).toBe('21 damage a second; the 10 top-ranked kills’ median was 36.');
     const healer = compare({ ...me, role: 'healer' }, group, { tags });
     expect(healer.restricted).toBe(true);
     expect(healer.findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B']);

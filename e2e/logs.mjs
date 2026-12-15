@@ -81,7 +81,15 @@ function tables(length, elixir, healer, ours = false) {
   const aura = (name, guid, share) => ({ name, guid, bands: [{ startTime: FIGHT_START, endTime: FIGHT_START + length * share }] });
   return {
     casts: { data: { entries: casts } },
-    [healer ? 'healing' : 'damage']: { data: { entries: [{ name: 'Fireball', guid: 100, total: 90 * (length / 1000) }] } },
+    // Ours does less Pyroblast and Fireball than the ranked players, and none of the totem (someone else's source).
+    [healer ? 'healing' : 'damage']: {
+      data: {
+        entries: (ours
+          ? [['Fireball', 100, 80], ['Pyroblast', 101, 20], ['Ignite', 102, 28]]
+          : [['Fireball', 100, 90], ['Pyroblast', 101, 40], ['Ignite', 102, 30], ['Windfury Totem', 103, 10]]
+        ).map(([name, guid, perSecond]) => ({ name, guid, total: perSecond * (length / 1000) })),
+      },
+    },
     buffs: {
       data: {
         auras: [
@@ -408,8 +416,8 @@ try {
     await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
     await typeCheck(page, name);
   };
-  const FIRST = 'Greater Arcane Elixir was up 20%; median 100%';
-  const firstFinding = (page) => page.locator('.logs-findings li').first();
+  const firstRow = (page) => page.locator('.logs-states li').first(); // before the pull
+  const ranked = (page) => page.click('button:has-text("compared with 10 top-ranked kills")');
   const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await open(phone);
   await page.goto(`${shown.base}${base}`);
@@ -428,12 +436,17 @@ try {
   await shot(page, 'logs-02-kill-phone');
   await page.click('.logs-list a:has-text("Ana Brightwell")');
   await page.waitForSelector('.logs-wait'); // fetching ten ranked kills to compare with
-  await firstFinding(page).waitFor();
-  assert.ok((await firstFinding(page).innerText()).startsWith(FIRST), 'the first finding is the elixir');
+  await firstRow(page).waitFor();
+  const elixir = await firstRow(page).innerText();
+  assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('up 20%') && elixir.includes('10 of 10 had it'), 'the first row before the pull is the elixir');
+  assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
+  const went = page.locator('section:has(h2:text("where the damage went")) .logs-pair');
+  assert.ok((await went.first().innerText()).startsWith('Pyroblast'), 'the first row under where the damage went is the source with the largest gap');
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
   assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
   await page.click('button:has-text("only in this fight")');
   await page.click('button:has-text("all casts and buffs")');
+  await ranked(page);
   await shot(page, 'logs-03-comparison-phone');
   const link = await page.locator('.logs-ranked a').first().getAttribute('href');
   assert.match(link, /^https:\/\/forever\.warcraftlogs\.com\/reports\/RankReport\d{6}#fight=1$/, 'each ranked player links to their report');
@@ -445,7 +458,7 @@ try {
   assert.equal(await page.locator('.logs-ranked button[aria-pressed="true"]').count(), 1);
   await page.click('button:has-text("compare all 10")');
   await page.waitForFunction(() => !document.body.innerText.includes('Rival had it up'));
-  assert.ok((await firstFinding(page).innerText()).includes('(all 10 had it)'), 'all ten again');
+  assert.ok((await firstRow(page).innerText()).includes('10 of 10 had it'), 'all ten again');
   await page.click('button:has-text("copy for chat")');
   await page.waitForSelector('[role=status]:has-text("copied")');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -457,11 +470,12 @@ try {
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const wide = await open(desk);
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
-  await firstFinding(wide).waitFor();
-  assert.ok((await firstFinding(wide).innerText()).startsWith(FIRST), 'a comparison opened cold');
+  await firstRow(wide).waitFor();
+  assert.ok((await firstRow(wide).innerText()).includes('Greater Arcane Elixir'), 'a comparison opened cold');
   await shot(wide, 'logs-03-comparison-desk');
   await wide.click('button:has-text("only in this fight")');
   await wide.click('button:has-text("all casts and buffs")');
+  await wide.click('button:has-text("compared with 10 top-ranked kills")');
   await shot(wide, 'logs-04-comparison-open-desk');
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();
