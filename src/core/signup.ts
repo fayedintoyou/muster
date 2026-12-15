@@ -205,7 +205,8 @@ export interface Roster {
 export interface RosterContext {
   night: string;
   of?: Record<string, readonly Absence[]>;
-  elsewhere?: ReadonlySet<string>;
+  /** Who is coming on a raid night over the same time; null only where nobody is counted as yet to answer. */
+  elsewhere: ReadonlySet<string> | null;
 }
 
 /** Who's seated first and how many a raid holds: a team, or a one-off event's. */

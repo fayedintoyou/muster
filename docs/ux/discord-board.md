@@ -273,13 +273,15 @@ with message"; with none it is the plain post. Once it is posted the box clears 
 - **One waiting for each channel** (`words:<channel>`): a newer one replaces one not yet posted. It is written in the same
   step as the post-now request, and the alarm posts it.
 - **After the nights.** In a run, the message goes out only once that run has brought the cards and boards up to date, so
-  "sign up above" is true. A run with no room left on its meter leaves it for the next run, which comes soon.
+  "sign up above" is true. A run with no room left on its meter leaves it for the next run, which comes soon. A run
+  posts only the messages that were waiting when it began: one sent while it waits on Discord belongs to the run its own
+  press asks for, which the first run comes back for when it ends.
 - **What it says**: the role mention on the first line when there is one, then the words as typed, markdown untouched. The
   message mentions that one role, or no one (`allowed_mentions: { parse: [] }`), so an `@everyone`, `@here`, role or
   person typed into the words pings nobody. It carries a nonce made from its channel and the time it was asked for, so a
   run cut off after Discord took it can't post it twice.
 - **Dropped unsent** when its channel stops being one the poll posts to or Discord is disconnected (disconnecting clears
-  it). One that keeps failing is given up on after five tries and the organizer is told in the problem note.
+  it). One that keeps failing is given up on after five tries and the organizer is told in a note that stays for a day.
 - It doesn't say who sent it.
 
 ## Not in this pull request

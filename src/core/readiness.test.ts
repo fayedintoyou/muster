@@ -52,7 +52,7 @@ const event: EventSignups = {
   // Benched by an officer, so he waits on standby though a healer seat is empty.
   moves: { Brannoc: 'bench' },
 };
-const absences = { night: '2026-12-17', of: { Corwin: [{ from: '2026-12-14', to: '2026-12-20', note: 'holiday' }] } };
+const absences = { night: '2026-12-17', of: { Corwin: [{ from: '2026-12-14', to: '2026-12-20', note: 'holiday' }] }, elsewhere: null };
 const r = roster(people, event, raid, team, poll, absences);
 
 describe('readiness', () => {

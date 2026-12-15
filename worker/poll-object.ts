@@ -1715,10 +1715,12 @@ export class PollObject extends DurableObject<Env> {
     // A schedule board that can't be updated stays noted until a later run gets through.
     const board = [...this.kv.list<BoardHold>({ prefix: 'bh:' })].map(([, h]) => h.problem).find((p): p is string => Boolean(p));
     const orphan = this.kv.get<{ message: string; at: number }>('bot-orphan');
+    const unposted = this.kv.get<{ message: string; at: number }>('bot-words-error');
     const problem =
       this.kv.get<{ message: string }>('bot-error')?.message ??
       board ??
       (undelivered && noteFresh(undelivered.at, this.now()) ? undelivered.message : null) ??
+      (unposted && noteFresh(unposted.at, this.now()) ? unposted.message : null) ??
       (orphan && noteFresh(orphan.at, this.now()) ? orphan.message : null);
     return { ok: true, link: this.bot() ?? null, problem };
   }
@@ -1752,7 +1754,7 @@ export class PollObject extends DurableObject<Env> {
     // Boards come down (and the cards turned into pointers to them), best effort and after the disconnect: what is on the
     // list outlives the connection, and the alarm takes it down with the bot's own token.
     this.retireAllBoards();
-    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-dm-hold', 'bot-auth-hold', 'bot-dm-error', 'bot-emojis']) this.kv.delete(k);
+    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-words-error', 'bot-dm-hold', 'bot-auth-hold', 'bot-dm-error', 'bot-emojis']) this.kv.delete(k);
     for (const prefix of ['c:', 'q:', 'dm:', 'words:']) for (const [k] of this.kv.list({ prefix })) this.kv.delete(k);
     this.bumpGen();
     this.bumpConn();
@@ -2293,6 +2295,9 @@ export class PollObject extends DurableObject<Env> {
     const postNowAt = this.kv.get<number>('bot-post-now') ?? 0;
     const postNow = postNowAt > now;
     this.kv.delete('bot-post-now');
+    // The messages waiting as the run begins, by when each was asked for. One sent while this run waits on Discord came
+    // with a post-now this run never read, so it is the next run's: here it would go up without its nights.
+    const wordsDue = new Map([...this.kv.list<WordsRecord>({ prefix: 'words:' })].map(([k, r]) => [k, r.at]));
     const postOwners = new Set(this.kv.get<string[]>('bot-post-owners') ?? []);
     this.kv.delete('bot-post-owners');
     const all = dirty.has('*');
@@ -2617,7 +2622,7 @@ export class PollObject extends DurableObject<Env> {
         await this.asks(rest, afford);
         // After the nights: a message that says "sign up above" goes out only once this run has brought the cards and
         // boards up to date, and not at all when there was no room left to.
-        if (!boardShort) await this.words(rest, afford);
+        if (!boardShort) await this.words(rest, afford, wordsDue);
       } catch (e) {
         if (e instanceof DiscordError && e.status === 401) throw new BadToken(e.message);
         if (e instanceof Unlinked || e instanceof BadToken) throw e;
@@ -2647,6 +2652,10 @@ export class PollObject extends DurableObject<Env> {
     if (undelivered && !noteFresh(undelivered.at, this.now())) this.kv.delete('bot-dm-error');
     next = nextRaidAlarm(now, problem, next, boardWake, headsUpWake);
     if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, this.now() + this.brief(1500));
+    // A post-now pressed while this run waited on Discord, and any message that came with it, set a wake this run's own
+    // is about to replace: come back for them.
+    const pressed = Boolean(this.kv.get('bot-post-now')) || [...this.kv.list<WordsRecord>({ prefix: 'words:' })].some(([k, r]) => wordsDue.get(k) !== r.at);
+    if (pressed) next = Math.min(next, this.now() + this.brief(1500));
     // Messages still waiting: soon if they can go now, else when the first is due or the rate limit ends.
     const waiting = [...this.kv.list<Notice>({ prefix: 'q:' })].map(([, row]) => row);
     next = Math.min(next, queueWake(waiting, this.now(), this.kv.get<number>('bot-dm-hold') ?? 0, this.brief(1_500)));
@@ -2811,12 +2820,17 @@ export class PollObject extends DurableObject<Env> {
 
   /**
    * The officers' messages to go up with the raid nights ('words:<channel>'): one post each, in its channel, by the
-   * run's own meter, after the cards and boards. A message whose channel the poll no longer posts to is dropped unsent.
-   * A post that keeps failing is given up on after five tries, and the organizer is told in the problem note.
+   * run's own meter, after the cards and boards. Only those waiting when the run began (`due`, by when each was asked
+   * for) go: a later one belongs to the run its own post-now starts. A message whose channel the poll no longer posts
+   * to is dropped unsent. A post that keeps failing is given up on after five tries, and the organizer is told in a
+   * note that stays a day ('bot-words-error').
    */
-  private async words(run: BoardRun, afford: (worst: number) => boolean): Promise<void> {
-    const { calls, link, here } = run;
+  private async words(run: BoardRun, afford: (worst: number) => boolean, due: ReadonlyMap<string, number>): Promise<void> {
+    const { calls, link, live, here } = run;
     for (const [k, record] of [...this.kv.list<WordsRecord>({ prefix: 'words:' })]) {
+      if (due.get(k) !== record.at) continue;
+      // The channels are this run's copy of the settings: after a save, the next run decides.
+      if (!live()) throw new Unlinked();
       const channel = k.slice('words:'.length);
       if (!postsTo(link, channel)) {
         this.kv.delete(k);
@@ -2840,7 +2854,8 @@ export class PollObject extends DurableObject<Env> {
         }
         this.kv.delete(k);
         const where = channel === link.channel ? `#${link.channelName}` : `the channel with id ${channel}`;
-        throw new Error(`The message for ${where} wasn’t posted: ${e instanceof Error ? e.message : String(e)}`);
+        this.kv.put('bot-words-error', { message: `The message for ${where} wasn’t posted: ${e instanceof Error ? e.message : String(e)}`, at: this.now() });
+        throw e;
       }
       // Discord has it: it is done, unless a newer message replaced it while the call waited. No await since the read.
       if (this.kv.get<WordsRecord>(k)?.at === record.at) this.kv.delete(k);

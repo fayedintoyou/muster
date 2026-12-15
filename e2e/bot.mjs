@@ -2972,15 +2972,23 @@ try {
       ]) await assert.rejects(post(body), /400/, `refused: ${what}`);
 
       // A card with a change waiting, and the message asked for with the role: the card is edited first, then one message.
+      // The press comes while a run is waiting on Discord, with a night that run doesn't know of: the message is not that
+      // run's to post, and the run the press asked for is not lost when the first one ends.
       const wMark = sent.length;
+      const heldEdit = hold((m) => m.method === 'PATCH' && m.path.startsWith(`channels/${chan(60)}/messages/`) && /Kit/.test(embedText(m)));
       await answerTo(wd, evCards, nightOf(cardNight), kit, { status: 'in' });
+      await heldEdit.arrivedAt;
+      await addEvent(wd, 'Later words night', cardNight + 2 * HOUR);
       await post({ words, channel: chan(60), ping: ROLE });
+      heldEdit.release();
       const said = await waitFor('the message', (m) => m.method === 'POST' && m.path === `channels/${chan(60)}/messages` && (m.body?.content ?? '').includes('Sign up above.'), wMark);
       assert.equal(said.body.content, `<@&${ROLE}>\n${words}`, 'the role first, then the words as typed');
       assert.deepEqual(said.body.allowed_mentions, { roles: [ROLE] }, 'only that role, whatever the words say');
       const edit = sent.slice(wMark).find((m) => m.method === 'PATCH' && m.path.startsWith(`channels/${chan(60)}/messages/`) && /Kit/.test(embedText(m)));
       assert.ok(edit, 'the card shows Kit');
       assert.ok(sent.indexOf(edit) < sent.indexOf(said), 'and was edited before the message went up');
+      const later = cardPosts(chan(60), 'Later words night', wMark)[0];
+      assert.ok(later && sent.indexOf(later) < sent.indexOf(said), 'and the night added while the bot waited has its card above the message');
 
       // In a channel with a schedule, with no one pinged.
       await post({ words, channel: chan(61), ping: 'none' });

@@ -233,7 +233,7 @@ export function nextNight(
     run.seats,
     state.poll,
     // Only its seating is read, so who is elsewhere is not asked.
-    absences ? { night: night.night, of: absences } : null,
+    absences ? { night: night.night, of: absences, elsewhere: null } : null,
   );
   const closed = !!run.seats?.closed;
   return {
