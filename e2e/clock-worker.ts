@@ -1,6 +1,6 @@
 // Local Wrangler entry only. Production has no route or RPC for moving time.
 import worker, { PollObject as Poll } from '../worker/index';
-export { GuildObject, CraftingObject } from '../worker/index';
+export { GuildObject, CraftingObject, LogsObject } from '../worker/index';
 
 export class PollObject extends Poll {
   protected override get clockOffset() {
