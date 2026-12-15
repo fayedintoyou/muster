@@ -1,0 +1,209 @@
+-- The addon outside the game, with LuaJIT (Lua 5.1, like WoW). From the repository's root:
+--   luajit addon/tests/run.lua
+-- It reads addon/tests/fixture.txt, the text muster's own test produces (src/core/gameCalendar.test.ts),
+-- and runs the addon's real files against a small stand-in for the game's calendar. The stand-in follows
+-- what the Guild Raids & Events addon found of WoW Forever: an event is made only inside a click.
+
+local ns = {}
+local function Load(file)
+    assert(loadfile("addon/Muster/" .. file))("Muster", ns)
+end
+
+local say = print
+local failed = 0
+local function check(name, got, want)
+    if got ~= want then
+        failed = failed + 1
+        say(("FAIL %s: got %s, wanted %s"):format(name, tostring(got), tostring(want)))
+    end
+end
+
+-- The game ------------------------------------------------------------------------------------------
+
+local world = { events = {}, clock = 0, timers = {}, said = {}, inClick = false }
+local handler, draft, open, selected
+
+local function Fire(event, ...)
+    handler(nil, event, ...)
+end
+
+-- The events of a day, in the order the calendar numbers them.
+local function Day(offset, day)
+    local month, year = 12 + offset, 2026
+    if month > 12 then
+        month, year = month - 12, year + 1
+    end
+    local list = {}
+    for _, ev in ipairs(world.events) do
+        if ev.y == year and ev.m == month and ev.d == day then
+            list[#list + 1] = ev
+        end
+    end
+    return list
+end
+
+local function Draft(kind)
+    return function()
+        draft = { kind = kind, mine = true }
+    end
+end
+
+C_Calendar = {
+    OpenCalendar = function() Fire("CALENDAR_UPDATE_EVENT_LIST") end,
+    CanAddEvent = function() return true end,
+    IsActionPending = function() return false end,
+    GetMonthInfo = function(offset)
+        return offset == 0 and { year = 2026, month = 12, numDays = 31 } or { year = 2027, month = 1, numDays = 31 }
+    end,
+    GetNumDayEvents = function(offset, day) return #Day(offset, day) end,
+    GetDayEvent = function(offset, day, index)
+        local ev = Day(offset, day)[index]
+        return { title = ev.title, calendarType = ev.kind, modStatus = ev.mine and "CREATOR" or "",
+            startTime = { year = ev.y, month = ev.m, monthDay = ev.d, hour = ev.hour, minute = ev.minute } }
+    end,
+    CreateGuildAnnouncementEvent = Draft("GUILD_ANNOUNCEMENT"),
+    CreateGuildSignUpEvent = Draft("GUILD_EVENT"),
+    EventSetTitle = function(title) draft.title = title end,
+    EventSetType = function() end,
+    EventSetDate = function(m, d, y) draft.m, draft.d, draft.y = m, d, y end,
+    EventSetTime = function(hour, minute) draft.hour, draft.minute = hour, minute end,
+    EventSetDescription = function(text) draft.description = text end,
+    EventSetLocked = function() draft.locked = true end,
+    AddEvent = function()
+        if not world.inClick then
+            return Fire("ADDON_ACTION_BLOCKED", "Muster", "AddEvent()")
+        end
+        world.events[#world.events + 1] = draft
+        Fire("CALENDAR_UPDATE_EVENT_LIST")
+    end,
+    OpenEvent = function(offset, day, index) open = Day(offset, day)[index] end,
+    IsEventOpen = function() return open ~= nil end,
+    GetEventInfo = function() return { title = open.title } end,
+    CloseEvent = function() open = nil end,
+    ContextMenuEventCanRemove = function() return true end,
+    ContextMenuSelectEvent = function(offset, day, index) selected = Day(offset, day)[index] end,
+    ContextMenuEventRemove = function()
+        for i, ev in ipairs(world.events) do
+            if ev == selected then
+                table.remove(world.events, i)
+            end
+        end
+        Fire("CALENDAR_UPDATE_EVENT_LIST")
+    end,
+}
+C_DateAndTime = { GetCurrentCalendarTime = function()
+    return { year = 2026, month = 12, monthDay = 15, hour = 12, minute = 0 }
+end }
+C_Timer = {
+    After = function(_, fn) world.timers[#world.timers + 1] = fn end,
+    NewTicker = function() end,
+}
+Enum = { CalendarEventType = { Raid = 0 } }
+function CreateFrame()
+    return { RegisterEvent = function() end, SetScript = function(_, _, fn) handler = fn end }
+end
+function GetTime() return world.clock end
+function UnitName() return "Faye" end
+function GetRealmName() return "Blackwater" end
+function print(text) world.said[#world.said + 1] = text end
+
+local function Click(fn)
+    world.inClick = true
+    fn()
+    world.inClick = false
+end
+
+-- Runs what was put off with C_Timer.After, and what that put off in turn.
+local function RunTimers()
+    while #world.timers > 0 do
+        table.remove(world.timers, 1)()
+    end
+end
+
+-- The tests -----------------------------------------------------------------------------------------
+
+Load("Codec.lua")
+Load("Plan.lua")
+Load("Calendar.lua")
+function ns.Changed() end
+local Codec, Calendar = ns.Codec, ns.Calendar
+
+local file = assert(io.open("addon/tests/fixture.txt"))
+local fixture = file:read("*a")
+file:close()
+
+-- muster's text reads as muster wrote it.
+local text = assert(Codec.Read(fixture))
+check("poll", text.poll, "hub1")
+check("nights", #text.nights, 5)
+check("first title", text.nights[1].title, "Barrow Deeps cffff0000Murky r a")
+check("first description", text.nights[1].description, "Sign up in #murky on Discord. Bring flasks.")
+check("first hour", text.nights[1].hour, 20)
+check("called off", text.nights[2].off, true)
+
+-- A paste cut short, at any length, is refused rather than read as fewer nights.
+local whole = fixture:gsub("%s+", "")
+for length = 0, #whole - 1 do
+    if Codec.Read(whole:sub(1, length)) then
+        check("cut at " .. length, "read", "refused")
+        break
+    end
+end
+check("not muster's", Codec.Read("hello"), nil)
+
+MusterDB = { text = text }
+Calendar.Init()
+check("scanned", Calendar.scanned, true)
+
+-- Another officer already added Sunday's raid: it isn't asked for again.
+world.events[1] = { kind = "GUILD_EVENT", title = "Hyjal Summit", y = 2026, m = 12, d = 20, hour = 18, minute = 30 }
+Fire("CALENDAR_UPDATE_EVENT_LIST")
+local work = Calendar.Work()
+check("to create", #work.create, 2)
+check("soonest", work.create[1].key, "barrow/2026-12-18")
+check("then", work.create[2].key, "hyjal1/2027-01-03")
+check("present", work.present, 1)
+
+-- Outside a click the game refuses, and nothing counts as made.
+Calendar.Create(work.create[2])
+check("refused outside a click", #world.events, 1)
+check("says so", Calendar.error ~= nil, true)
+check("nothing recorded", next(Calendar.Made()), nil)
+MusterDB.kind = nil
+
+-- In a click it goes in as an announcement, in server time, and is remembered as ours.
+Click(function() Calendar.Create(work.create[1]) end)
+local made = world.events[2]
+check("kind", made.kind, "GUILD_ANNOUNCEMENT")
+check("when", ("%d/%d/%d %d:%02d"):format(made.m, made.d, made.y, made.hour, made.minute), "12/18/2026 20:00")
+check("description", made.description, "Sign up in #murky on Discord. Bring flasks.")
+work = Calendar.Work()
+check("one left", #work.create, 1)
+check("remembered", Calendar.Made()["barrow/2026-12-18"] ~= nil, true)
+
+-- Without announcements in the game, a locked sign-up event goes in instead.
+local announcement = C_Calendar.CreateGuildAnnouncementEvent
+C_Calendar.CreateGuildAnnouncementEvent = nil
+Click(function() Calendar.Create(work.create[1]) end)
+check("fallback kind", world.events[3].kind, "GUILD_EVENT")
+check("fallback locked", world.events[3].locked, true)
+C_Calendar.CreateGuildAnnouncementEvent = announcement
+check("all in", #Calendar.Work().create, 0)
+
+-- muster calls Friday off: our event comes out with no click; the other officer's stays.
+text.nights[1].off = true
+work = Calendar.Work()
+check("to remove", #work.remove, 1)
+Calendar.RemoveNext(work)
+RunTimers()
+check("removed", #world.events, 2)
+check("theirs stays", world.events[1].title, "Hyjal Summit")
+check("forgotten", Calendar.Made()["barrow/2026-12-18"], nil)
+check("said so", world.said[#world.said]:find("took Barrow Deeps", 1, true) ~= nil, true)
+
+-- A text from another guild says nothing about this guild's nights.
+MusterDB.text = { poll = "other", nights = {} }
+check("other guild removes nothing", #Calendar.Work().remove, 0)
+
+say(failed == 0 and "addon tests passed" or (failed .. " failed"))
+os.exit(failed == 0 and 0 or 1)

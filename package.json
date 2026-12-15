@@ -13,6 +13,7 @@
     "pretypecheck": "wrangler types worker/worker-configuration.d.ts >/dev/null",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
+    "test:addon": "luajit addon/tests/run.lua",
     "test:e2e": "vite build && node e2e/together.mjs board guild bot.mjs craft.mjs",
     "types": "wrangler types worker/worker-configuration.d.ts",
     "art": "node scripts/art.mjs",

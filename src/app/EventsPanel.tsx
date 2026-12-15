@@ -17,6 +17,9 @@ import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } f
 import { seatsFor } from '../core/seating';
 import { discordTimestamps, nextOccurrence } from '../core/occurrence';
 import { api } from './api';
+import { type BotLink, channelOf } from '../core/bot';
+import { gameCalendarText, gameNights } from '../core/gameCalendar';
+import { read } from './runtime';
 import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
 import { EventPanel, SignupButtons, StandbyNote, needs, rosterOf, shortWords, useRoster } from './Signups';
@@ -190,6 +193,18 @@ export function EventsPanel({
     })),
   );
   const next = me ? nextFor(nights, now) : null;
+
+  // Where each raid's sign-ups are, for the game's calendar: its Discord channel once the bot is connected,
+  // else this page. Read ahead of the click, since a copy that waits on a request loses the tap in Safari.
+  const [bot, setBot] = useState<{ link: BotLink | null; channels: { id: string; name: string }[] } | null>(null);
+  useEffect(() => (admin ? read(api.bot(poll.id, admin), setBot) : undefined), [poll.id, admin]);
+  const [gameCopied, copyGame] = useCopied();
+  const signUpsAt = (owner: string) => {
+    const link = bot?.link;
+    const id = link && channelOf(link, owner);
+    const name = id && (id === link.channel ? link.channelName : bot.channels.find((ch) => ch.id === id)?.name);
+    return name ? `#${name} on Discord` : `${location.host}/e/${poll.id}`;
+  };
   const [preferList, setPreferList] = useState(() => {
     try {
       const view = localStorage.getItem('muster:raid-view');
@@ -219,11 +234,22 @@ export function EventsPanel({
     <div className="events">
       <div className="teams-bar">
         <h2 className="panel-heading">Raids</h2>
-        {admin && !making && (
-          <button type="button" className="button small" onClick={() => setMaking(true)}>
-            new event
-          </button>
-        )}
+        <div className="teams-bar-actions">
+          {admin && !making && coming.length > 0 && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => copyGame('game', gameCalendarText(poll.id, gameNights(poll, all, signUpsAt, now)))}
+            >
+              {gameCopied ? 'copied: paste it in /muster' : 'copy for the game'}
+            </button>
+          )}
+          {admin && !making && (
+            <button type="button" className="button small" onClick={() => setMaking(true)}>
+              new event
+            </button>
+          )}
+        </div>
       </div>
 
       {admin && making && (
