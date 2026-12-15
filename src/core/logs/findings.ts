@@ -7,6 +7,8 @@ import type { Comparison, FactSheet, Finding, Kind, Span, Tags } from './types.t
 export const BUFF_GAP = 0.2;
 /** ...and a cast when it is at least this share under the median. */
 export const CAST_LESS_SHARE = 0.25;
+/** ...and the median must exceed the player's rate by at least this many casts a minute. */
+export const MIN_CAST_GAP_PER_MINUTE = 0.5;
 /** "Cast more" needs at least this multiple of the median... */
 export const CAST_MORE_FACTOR = 2;
 /** ...and at least this many more casts a minute. */
@@ -158,7 +160,7 @@ export function compare(
       if (side.type === 'buff') {
         if (med - value >= BUFF_GAP - EPS && had >= need) f = { ...base, type: 'buff', gap: (med - value) / med };
       } else {
-        if (value <= med * (1 - CAST_LESS_SHARE) + EPS && had >= need) {
+        if (value <= med * (1 - CAST_LESS_SHARE) + EPS && med - value >= MIN_CAST_GAP_PER_MINUTE - EPS && had >= need) {
           f = { ...base, type: 'cast-less', gap: (med - value) / med };
         } else if (med > 0 && value >= med * CAST_MORE_FACTOR - EPS && value - med >= CAST_MORE_ABS - EPS) {
           f = { ...base, type: 'cast-more', gap: (value - med) / med };
@@ -166,6 +168,7 @@ export function compare(
       }
       if (!f) continue;
       if (restricted && f.type !== 'buff') continue;
+      if (kind === 'auto' && f.type !== 'buff') continue;
       if (f.type === 'buff' && (kind === 'group' || kind === 'unknown')) {
         result.notYoursAlone.push(f);
         continue;

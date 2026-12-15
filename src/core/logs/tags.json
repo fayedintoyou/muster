@@ -1,5 +1,9 @@
 {
   "spells": {
+    "75": {
+      "name": "Auto Shot",
+      "kind": "auto"
+    },
     "1020": {
       "name": "Divine Shield",
       "kind": "own"
@@ -50,6 +54,14 @@
     },
     "17538": {
       "name": "Elixir of the Mongoose",
+      "kind": "consumable"
+    },
+    "17539": {
+      "name": "Greater Arcane Elixir",
+      "kind": "consumable"
+    },
+    "17626": {
+      "name": "Flask of the Titans",
       "kind": "consumable"
     },
     "18288": {
@@ -132,6 +144,10 @@
       "name": "Prayer of Spirit",
       "kind": "group"
     },
+    "400588": {
+      "name": "Missile Barrage",
+      "kind": "own"
+    },
     "400589": {
       "name": "Missile Barrage",
       "kind": "own"
@@ -139,6 +155,26 @@
     "1238640": {
       "name": "Ghost Wolf",
       "kind": "own"
+    },
+    "1248420": {
+      "name": "Well Fed",
+      "kind": "consumable"
+    },
+    "1248422": {
+      "name": "Well Fed",
+      "kind": "consumable"
+    },
+    "1249519": {
+      "name": "Well Fed",
+      "kind": "consumable"
+    },
+    "1249520": {
+      "name": "Well Fed",
+      "kind": "consumable"
+    },
+    "1249927": {
+      "name": "Well Fed",
+      "kind": "consumable"
     },
     "1250926": {
       "name": "Greater Cleric's Elixir",

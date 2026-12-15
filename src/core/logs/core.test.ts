@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildFacts, FACTS_VERSION } from './facts.ts';
 import { compare } from './findings.ts';
+import { matchActor } from './players.ts';
 import { copyBundle, describeFinding } from './words.ts';
 import type { Role, Tags } from './types.ts';
 
@@ -70,6 +71,21 @@ describe('findings', () => {
     expect(names(compare(sheet([cast('Trinket', 1)]), rare))).toEqual([]);
   });
 
+  it('needs the median to exceed the player by half a cast a minute for cast-less', () => {
+    const group = ten(() => sheet([cast('Bolt', 1)]));
+    expect(names(compare(sheet([cast('Bolt', 0.6)]), group))).toEqual([]); // 40% under, but 0.4 a minute
+    expect(names(compare(sheet([cast('Bolt', 0.5)]), group))).toEqual(['Bolt']);
+  });
+
+  it('leaves rows tagged auto out of cast findings but keeps them in the sheet', () => {
+    const tags: Tags = { spells: { '1': { name: 'Auto', kind: 'auto' } }, groups: [] };
+    const me = sheet([cast('Auto', 10)]);
+    const group = ten(() => sheet([cast('Auto', 20)]));
+    expect(names(compare(me, group, { tags: NO_TAGS }))).toEqual(['Auto']);
+    expect(names(compare(me, group, { tags }))).toEqual([]);
+    expect(me.casts.map((c) => c.name)).toEqual(['Auto']);
+  });
+
   it('never makes a finding of a row only the player has', () => {
     const c = compare(sheet([cast('Bolt', 4), cast('Secret', 5)], [up('Aura', 0.5)]), ten(() => sheet([cast('Bolt', 4)])), { tags: NO_TAGS });
     expect(c.findings).toEqual([]);
@@ -118,5 +134,19 @@ describe('findings', () => {
     expect(c.findings.map((f) => f.name)).toEqual(['Glow', 'Bolt']);
     expect(describeFinding(c.findings[0]!, true)).toBe('Glow was not up in your fight. The player you picked had it up for 100%.');
     expect(copyBundle(sheet(), c)).toContain('one picked ranked player');
+  });
+});
+
+describe('finding a ranked player in a report', () => {
+  const actors = [
+    { id: 4, name: 'Mira Dusk', subType: 'Mage', server: 'Normal' },
+    { id: 7, name: 'Tamsin', subType: 'Hunter', server: 'Vale' },
+    { id: 9, name: 'Tamsin', subType: 'Priest', server: 'Vale' },
+  ];
+  it('matches the whole name, or the name and server together, and the class', () => {
+    expect(matchActor(actors, 'Mira Dusk', 'Mage')?.id).toBe(4);
+    expect(matchActor(actors, 'Tamsin Vale', 'Hunter')?.id).toBe(7);
+    expect(matchActor(actors, 'Tamsin Vale', 'Warlock')).toBeUndefined();
+    expect(matchActor(actors, 'Mira Dusk', 'Priest')).toBeUndefined();
   });
 });

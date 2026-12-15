@@ -36,12 +36,20 @@ definition of which wipe to show.
 - A report's fights, players and `playerDetails` (specs) cost about 1 point each.
 - `worldData.encounter(id).characterRankings(className, specName, metric)`: 1 point for 100 players, each
   with the report code and fight id of their ranked kill.
-- **One player on one fight is 3 points, with no lookup of ids first:** `table(dataType: Casts, viewBy:
-  Ability, filterExpression: 'source.name = "<full name>"')`, the same for `DamageDone`, and
-  `table(dataType: Buffs, filterExpression: 'target.name = "<full name>"')`. Buff entries carry `bands`
-  (start and end of each time the buff was up). Without `viewBy: Ability` a table lists only each
-  player's top five abilities.
-- So a comparison group of ten costs about 31 points, and the player's own fight 3.
+- **One player on one fight is 3 points, asked for by actor id:** `table(fightIDs, dataType: Casts,
+  sourceID: <actor>)`, the same for `DamageDone` (or `Healing`), and `table(fightIDs, dataType: Buffs,
+  sourceID: <actor>)` (for Buffs, `sourceID` means the player wearing the buff). With `sourceID` the default
+  view already lists every ability, so `viewBy` is not needed. Buff entries carry `bands` (start and end of
+  each time the buff was up).
+- **A name filter does not work for buffs.** `filterExpression: 'target.name = "…"'` on the Buffs table
+  returned only the auras applied during the fight, so everything already up at the pull (elixirs, food,
+  blessings, raid buffs) was missing; the first trial read as if none of the ranked players had any. With
+  `sourceID` those buffs are there. No name is sent to Warcraft Logs at all.
+- A ranked player's actor id comes from that report's `masterData { actors(type: "Player") { id name subType
+  server } }`: the actor whose `name` equals the ranked name (or `name + ' ' + server` does) and whose
+  `subType` is the class. Ten reports' actors can be asked for in one aliased request, about a point each.
+- So a comparison group of ten costs about 41 points (rankings 1, ten reports' actors 10, ten sheets 30), in
+  five requests, and the player's own fight 3.
 - Data quirks found: one spell can appear as two entries with the same name and different ids (Seal of
   Command), which must be added together; rankings give a full two-part name ("End Fury"), which matches
   `source.name`; a buff can go by different names in different groups (Blessing of Kings and Greater
@@ -58,13 +66,13 @@ ranked kills never change, so a group is fetched once and kept for seven days.
 
 | | points |
 |---|---|
-| A group (rankings + ten players × 3 tables) | 31 |
+| A group (rankings 1 + ten reports' actors 10 + ten players × 3 tables 30) | 41 |
 | One of our players on one fight | 3 |
 | A night's report (fights, players, specs) | 3 |
-| Hyjal Summit, all 13 bosses × about 12 specs, groups | about 4,800 |
-| Barrow Deeps, 8 bosses × about 8 specs, groups | about 2,000 |
+| Hyjal Summit, all 13 bosses × about 12 specs, groups | about 6,400 |
+| Barrow Deeps, 8 bosses × about 8 specs, groups | about 2,600 |
 
-Everything is fetched on demand, about 29 new groups an hour. Opening a comparison whose group is not
+Everything is fetched on demand, about 21 new groups an hour. Opening a comparison whose group is not
 kept waits a few seconds; a whole spec's night is then kept for the week. Filling groups in ahead of time
 is in "Later", to add if real use shows long waits.
 
@@ -80,7 +88,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 | the guild's report list | `reports` | 1 | 1 |
 | a report's fights, players, specs | `report/<code>` | 3 | 1 |
 | one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 3 | 1 |
-| a group | `group/<encounter>/<class>/<spec>` | 31 | 4 (rankings, then ten players in three batches) |
+| a group | `group/<encounter>/<class>/<spec>` | 41 | 5 (rankings, the ten reports' actors, then ten players in three batches) |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.
 - A request that adds a job wakes the alarm (crafting's `wake` rule). At the end of each run the next
@@ -136,8 +144,8 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 5. **Input from the address** is checked before use: the report code against a pattern and against the
    guild's kept report list; the fight against that report's fights; the player index against that
    fight's players, by actor id. All values reach Warcraft Logs as GraphQL variables, never pasted into a
-   query. A name goes into a filter expression only if it came from Warcraft Logs (the report's own
-   player list, or rankings), and with `\` and `"` escaped; a name with a control character is refused.
+   query. Names never reach Warcraft Logs at all: a player is asked for by actor id, and a ranked player's id
+   is found by matching the ranked name against that report's own player list.
 6. **One module talks to Warcraft Logs** (`worker/logs/wcl.ts`), using `WCL_ORIGIN` (a var,
    `https://www.warcraftlogs.com`), `WCL_CLIENT_ID` (a var) and `WCL_CLIENT_SECRET` (a secret). The query
    texts live in `src/core/logs/queries.ts`, one named constant each, so the Worker, the trial script and
@@ -170,7 +178,9 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
     an even count it is the mean of the two middle values. "7 of the ten" means 70% of the group, rounded
     up, when a group has fewer than ten. A row becomes a finding when:
     - **buff:** uptime at least 20 points under the median, and at least 7 of the ten had it;
-    - **cast less:** casts per minute at least 25% under the median, and at least 7 of the ten cast it;
+    - **cast less:** casts per minute at least 25% under the median and at least 0.5 a minute under it
+      (`MIN_CAST_GAP_PER_MINUTE`, so a once-a-fight ability is not a finding), and at least 7 of the ten
+      cast it;
     - **cast more** (worded as a question, since it may have been assigned): the median is above 0, and
       the player casts it at least twice as often and at least 1 a minute more.
     A row the player has and none of the ten has is never a finding; it goes under "not compared", so a
@@ -178,7 +188,8 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
     player had it" and the median is their figure.
     Each row has a kind from a hand-kept table (`src/core/logs/tags.json`, keyed by spell id, with names
     that mean the same buff grouped): `consumable`, `own` (the player's own abilities and buffs), `group`
-    (someone else's buff or totem). A row not in the table is `unknown`. The table is built from the ids
+    (someone else's buff or totem), `auto` (rows that are not chosen casts, such as Auto Shot: never a cast
+    finding, still in the fact sheet). A row not in the table is `unknown`. The table is built from the ids
     and names actually seen in the trial fights, not from memory of the game.
     Order: consumables, then `own` buffs and casts, then questions; within each, by the gap relative to
     the median, largest first; ties by name. `group` and `unknown` rows that meet a rule go in a separate

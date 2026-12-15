@@ -5,10 +5,11 @@
 //
 // It finds the player's class, spec and role, fetches their sheet and the first ten ranked players' sheets for
 // the same boss, class and spec, then prints the fact sheet, the findings in words and the copy-for-chat bundle.
-// About 35 points of the hour's 1,000. Set TRY_DUMP_GROUP=1 to also list every cast and buff name and id the
+// About 45 points of the hour's 1,000. Set TRY_DUMP_GROUP=1 to also list every cast and buff name and id the
 // group had (to build tags.json).
 import { buildFacts } from '../../src/core/logs/facts.ts';
 import { compare } from '../../src/core/logs/findings.ts';
+import { matchActor, parsePlayerDetails } from '../../src/core/logs/players.ts';
 import {
   PLAYER_DETAILS,
   RANKINGS,
@@ -16,8 +17,7 @@ import {
   SHEET_DAMAGE,
   SHEET_HEALING,
   rankingMetric,
-  sourceFilter,
-  targetFilter,
+  reportActors,
 } from '../../src/core/logs/queries.ts';
 import {
   copyBundle,
@@ -54,7 +54,7 @@ async function token() {
 const bearer = await token();
 let rate = null;
 
-async function gql(query, variables) {
+async function gql(query, variables, partial = false) {
   const res = await fetch(`${ORIGIN}/api/v2/client`, {
     method: 'POST',
     headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
@@ -63,20 +63,15 @@ async function gql(query, variables) {
   if (!res.ok) throw new Error(`Warcraft Logs answered ${res.status}`);
   const body = await res.json();
   if (body.data?.rateLimitData) rate = body.data.rateLimitData;
-  if (body.errors?.length) throw new Error(body.errors.map((e) => e.message).join('; '));
+  if (body.errors?.length && !(partial && body.data)) throw new Error(body.errors.map((e) => e.message).join('; '));
   return body.data;
 }
 
 const asObject = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
 
-/** One player's fact sheet on one fight, three tables. `times` are ms on that report's clock. */
-async function sheetFor(reportCode, fight, playerName, times, role) {
-  const data = await gql(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, {
-    code: reportCode,
-    fights: [fight],
-    source: sourceFilter(playerName),
-    target: targetFilter(playerName),
-  });
+/** One player's fact sheet on one fight, three tables, by actor id. `times` are ms on that report's clock. */
+async function sheetFor(reportCode, fight, actor, times, role) {
+  const data = await gql(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code: reportCode, fights: [fight], actor });
   const r = data.reportData.report;
   const tables = { casts: r.casts.data, output: r.output.data, buffs: r.buffs.data };
   return buildFacts(tables, times, role, role === 'healer' ? 'healing' : 'damage');
@@ -88,35 +83,41 @@ const fight = report.fights.find((f) => f.id === fightId);
 if (!fight) throw new Error('that fight is not in the report');
 if (!fight.kill) throw new Error('that fight is a wipe; only kills have rankings');
 
-// 2. The player's class, spec and role.
+// 2. The player's class, spec, role and actor id.
 const details = asObject((await gql(PLAYER_DETAILS, { code, fights: [fightId] })).reportData.report.playerDetails).data.playerDetails;
-const ROLE = { dps: 'dps', healers: 'healer', tanks: 'tank' };
-let me = null;
-for (const [section, role] of Object.entries(ROLE)) {
-  const p = (details[section] ?? []).find((x) => x.name === name);
-  if (p) me = { role, class: p.type, spec: [...(p.specs ?? [])].sort((a, b) => b.count - a.count)[0]?.spec };
-}
+const me = parsePlayerDetails(details).find((p) => p.name === name);
 if (!me) throw new Error('that player is not on the fight');
 if (!me.spec) throw new Error('Warcraft Logs recorded no spec for that player');
 
 // 3. Their sheet.
-const mine = await sheetFor(code, fightId, name, { start: fight.startTime, end: fight.endTime }, me.role);
+const mine = await sheetFor(code, fightId, me.id, { start: fight.startTime, end: fight.endTime }, me.role);
 
-// 4. The first page of rankings, then the first ten readable sheets.
+// 4. The first page of rankings, then the first ten readable sheets. Actor ids come ten reports at a time.
 const metric = rankingMetric(me.role);
 const rankings = asObject(
   (await gql(RANKINGS, { encounter: fight.encounterID, class: me.class, spec: me.spec, metric })).worldData.encounter.characterRankings,
 ).rankings;
 const group = [];
 let tried = 0;
-for (const r of rankings) {
-  if (group.length >= GROUP || tried >= MAX_TRIES) break;
-  tried++;
-  const start = r.startTime - r.report.startTime;
-  try {
-    group.push(await sheetFor(r.report.code, r.report.fightID, r.name, { start, end: start + r.duration }, me.role));
-  } catch (e) {
-    console.error(`skipped a ranked player (${e.message})`);
+while (group.length < GROUP && tried < Math.min(MAX_TRIES, rankings.length)) {
+  const batch = rankings.slice(tried, Math.min(tried + GROUP - group.length, MAX_TRIES));
+  tried += batch.length;
+  const codes = [...new Set(batch.map((r) => r.report.code))];
+  const vars = Object.fromEntries(codes.map((c, i) => [`c${i}`, c]));
+  const answer = (await gql(reportActors(codes.length), vars, true)).reportData;
+  for (const r of batch) {
+    const actors = answer[`r${codes.indexOf(r.report.code)}`]?.masterData?.actors ?? [];
+    const actor = matchActor(actors, r.name, me.class);
+    if (!actor) {
+      console.error('skipped a ranked player (no matching actor in their report)');
+      continue;
+    }
+    const start = r.startTime - r.report.startTime;
+    try {
+      group.push(await sheetFor(r.report.code, r.report.fightID, actor.id, { start, end: start + r.duration }, me.role));
+    } catch (e) {
+      console.error(`skipped a ranked player (${e.message})`);
+    }
   }
 }
 

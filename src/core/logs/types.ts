@@ -71,7 +71,8 @@ export interface FactSheet {
   buffs: BuffFact[];
 }
 
-export type Kind = 'consumable' | 'own' | 'group' | 'unknown';
+/** `auto`: rows that are not chosen casts (Auto Shot and the like): left out of cast findings. */
+export type Kind = 'consumable' | 'own' | 'group' | 'auto' | 'unknown';
 
 export interface Tags {
   /** Keyed by spell id. */

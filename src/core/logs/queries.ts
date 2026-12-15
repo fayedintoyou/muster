@@ -1,5 +1,5 @@
 // The GraphQL texts for Warcraft Logs' client API (https://www.warcraftlogs.com/api/v2/client). Values reach
-// the API only as variables; the one thing built as text is a filter expression, by the helpers below.
+// the API only as variables, and no name is ever sent: a player is asked for by actor id.
 // Every query also asks for the hour's points (free inside another query).
 
 const RATE = 'rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }';
@@ -26,20 +26,37 @@ export const PLAYER_DETAILS = `query Players($code: String!, $fights: [Int]) {
   ${RATE}
 }`;
 
-const sheet = (output: 'DamageDone' | 'Healing') => `query Sheet($code: String!, $fights: [Int], $source: String, $target: String) {
+const sheet = (output: 'DamageDone' | 'Healing') => `query Sheet($code: String!, $fights: [Int], $actor: Int!) {
   reportData { report(code: $code) {
-    casts: table(fightIDs: $fights, dataType: Casts, viewBy: Ability, filterExpression: $source)
-    output: table(fightIDs: $fights, dataType: ${output}, viewBy: Ability, filterExpression: $source)
-    buffs: table(fightIDs: $fights, dataType: Buffs, filterExpression: $target)
+    casts: table(fightIDs: $fights, dataType: Casts, sourceID: $actor)
+    output: table(fightIDs: $fights, dataType: ${output}, sourceID: $actor)
+    buffs: table(fightIDs: $fights, dataType: Buffs, sourceID: $actor)
   } }
   ${RATE}
 }`;
 
-/** One player's casts, damage by ability and buffs on one fight. Variables: code, fights, source and target
- *  (the filter expressions from sourceFilter and targetFilter). Three points. */
+/** One player's casts, damage by ability and buffs on one fight, by actor id (for Buffs, `sourceID` is the player
+ *  wearing the buff, and it includes buffs already up at the pull, which a name filter would miss). Variables:
+ *  code, fights, actor (Int). Three points. */
 export const SHEET_DAMAGE = sheet('DamageDone');
 /** The same for a healer, with the Healing table in place of DamageDone. */
 export const SHEET_HEALING = sheet('Healing');
+
+/** The players of several reports, to find a ranked player's actor id in each. Variables c0, c1, ... (String).
+ *  The query text is built for n reports, but the codes are variables. About a point per report. */
+export function reportActors(n: number): string {
+  const vars = Array.from({ length: n }, (_, i) => `$c${i}: String!`).join(', ');
+  const fields = Array.from(
+    { length: n },
+    (_, i) => `r${i}: report(code: $c${i}) { masterData { actors(type: "Player") { id name subType server } } }`,
+  ).join('\n    ');
+  return `query Actors(${vars}) {
+  reportData {
+    ${fields}
+  }
+  ${RATE}
+}`;
+}
 
 /** The first page of rankings for a boss, class, spec and metric. Variables: encounter (Int), class, spec
  *  (String), metric ("dps" or "hps"). One point for up to 100 players. */
@@ -47,19 +64,6 @@ export const RANKINGS = `query Rankings($encounter: Int!, $class: String!, $spec
   worldData { encounter(id: $encounter) { name characterRankings(className: $class, specName: $spec, metric: $metric) } }
   ${RATE}
 }`;
-
-/** Quotes and escapes a name for a filter expression. Refuses control characters rather than guessing. */
-function quoteName(name: string): string {
-  if (name.length === 0 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)) {
-    throw new Error('name is empty or has a control character');
-  }
-  return `"${name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
-/** `source.name = "<name>"`, for casts and damage or healing done by that player. */
-export const sourceFilter = (name: string) => `source.name = ${quoteName(name)}`;
-/** `target.name = "<name>"`, for buffs on that player. */
-export const targetFilter = (name: string) => `target.name = ${quoteName(name)}`;
 
 /** The rankings metric for a role: healing for healers, damage for everyone else. */
 export const rankingMetric = (role: 'dps' | 'healer' | 'tank') => (role === 'healer' ? 'hps' : 'dps');
