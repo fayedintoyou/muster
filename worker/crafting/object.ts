@@ -5,7 +5,9 @@ import { professionName } from '../../src/core/crafting/professions';
 import { recipe as recipeById } from '../../src/core/crafting/recipes';
 import type { Actor } from './discord';
 import { DiscordError, Unlinked, Wire, botReady, type Calls, type DmChannels, type Guards } from '../discord-api';
-import { AUTH_HOLD_MS, SUBREQUEST_CAP, dmWorstCost } from '../../src/core/outbox';
+import * as Effect from 'effect/Effect';
+import { BOARD_DELAY_MS, craftingAlarm, type Leftover, type Wake } from './alarm';
+import { SUBREQUEST_CAP, dmWorstCost } from '../../src/core/outbox';
 import { boardMessage, type BoardExtras } from './board';
 import { COOLDOWNS, cooldown as cooldownByKey, hasCooldown } from '../../src/core/crafting/crafting';
 import { STALE_DAYS } from '../../src/core/crafting/stale';
@@ -70,21 +72,6 @@ interface CharacterRow extends Record<string, SqlStorageValue> {
 const PAGE_KEY_LENGTH = 12;
 const EDIT_TOKEN_LENGTH = 24;
 const EDIT_LINK_MS = 2 * 60 * 60 * 1000;
-const BOARD_DELAY_MS = 30_000;
-/** A run's work that passed a limit or that Discord said no to for now. */
-interface Leftover {
-  /** Due items the run had no room for: the next run is at once. */
-  deferred?: boolean;
-  /** A failure that may pass: the next run waits, longer each time in a row it happens. */
-  failed?: boolean;
-  /** Discord refused the bot's token: every call would fail the same way, so the next run waits out the hold. */
-  halt?: boolean;
-  /** Discord answered at least one call this run (took it, or refused it for good): it isn't down, so a failure
-   *  beside it (a rate limit, one item it won't take) doesn't lengthen the wait. */
-  answered?: boolean;
-}
-/** The longest wait between tries while Discord keeps failing, in board delays: ten minutes at the usual 30 seconds. */
-const MAX_RETRY_DELAYS = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Open requests older than this drop off the board. */
 const REQUEST_DAYS = 14;
@@ -715,10 +702,10 @@ export class CraftingObject extends DurableObject<Env> {
    *  the hold after a refused token. Without that, a server with more due than one run can send would run back
    *  to back for as long as Discord was down. Something that comes due sooner than the wait (a cooldown still
    *  running, the digest) keeps its own time. */
-  private nextAlarm(now: number, left: Leftover = {}, tries = 1): number | undefined {
-    if (left.failed) {
-      if (left.halt) return Math.ceil(now + (AUTH_HOLD_MS * this.boardDelay) / BOARD_DELAY_MS);
-      const due = [now + this.boardDelay * Math.min(2 ** Math.max(0, tries - 1), MAX_RETRY_DELAYS)];
+  private nextAlarm(now: number, wake: Wake = { kind: 'normal', deferred: false }): number | undefined {
+    if (wake.kind === 'hold') return wake.at;
+    if (wake.kind === 'retry') {
+      const due = [wake.at];
       const coming = this.sql.exec<{ ends: number | null }>('SELECT MIN(ends) AS ends FROM cooldowns WHERE notified = 0 AND ends > ?', now).one().ends;
       if (coming) due.push(coming);
       const digest = Number(this.setting('digestAt') ?? 0);
@@ -733,7 +720,7 @@ export class CraftingObject extends DurableObject<Env> {
     const digestAt = Number(this.setting('digestAt') ?? 0);
     if (digestAt && this.setting('boardChannel')) due.push(digestAt);
     if (this.sql.exec('SELECT 1 FROM characters LIMIT 1').toArray().length) due.push(now + DAY_MS * this.scale);
-    if (left.deferred) due.push(now);
+    if (wake.deferred) due.push(now);
     return due.length ? Math.ceil(Math.max(Math.min(...due), now)) : undefined;
   }
 
@@ -862,41 +849,31 @@ export class CraftingObject extends DurableObject<Env> {
     }
   }
 
-  async alarm() {
-    const now = Date.now();
-    const left: Leftover = {};
-    try {
-      if (!botReady(this.env)) {
-        this.withoutBot(now);
-        return;
-      }
-      // Every call this run makes is counted on this one meter (the free plan stops an invocation at 50 fetches),
-      // and each asks the board's guard once Discord has answered: the board is the one this run began under.
-      const { calls } = this.requestCalls();
-      this.showReady(now);
-      await this.sendPosts(now, calls, left);
-      if (this.setting('boardDirty')) await this.editBoard(calls, left);
-      await this.cooldownsReady(now, calls, left);
-      await this.nudgeStale(now, calls, left);
-    } catch (e) {
-      // Unlinked: the board changed under the run, which stopped. What it hadn't done is still due.
-      if (e instanceof Unlinked) left.deferred = true;
-      else {
-        console.error(e);
-        left.failed = true;
-        if (e instanceof DiscordError && e.status === 401) left.halt = true;
-      }
-    } finally {
-      // Always set the next run, even after a failure above: a run that threw here would otherwise leave
-      // no alarm at all, and nothing would be due again until someone used the guild.
-      // Runs in a row that Discord answered nothing of, for the wait before the next. A run it answered any
-      // part of starts the count again: it is up, and what failed beside that waits one delay.
-      const tries = left.failed ? (left.answered ? 1 : Number(this.setting('failedRuns') ?? 0) + 1) : 0;
-      if (tries) this.setSetting('failedRuns', String(tries));
-      else this.sql.exec("DELETE FROM settings WHERE name = 'failedRuns'");
-      const next = this.nextAlarm(Date.now(), left, tries);
-      if (next !== undefined) await this.ctx.storage.setAlarm(next);
-    }
+  alarm(): Promise<void> {
+    return Effect.runPromise(craftingAlarm({
+      boardDelay: this.boardDelay,
+      failedRuns: () => Number(this.setting('failedRuns') ?? 0),
+      deliver: async (now, left) => {
+        if (!botReady(this.env)) {
+          this.withoutBot(now);
+          return;
+        }
+        // Every call this run makes is counted on this one meter (the free plan stops an invocation at 50 fetches),
+        // and each asks the board's guard once Discord has answered: the board is the one this run began under.
+        const { calls } = this.requestCalls();
+        this.showReady(now);
+        await this.sendPosts(now, calls, left);
+        if (this.setting('boardDirty')) await this.editBoard(calls, left);
+        await this.cooldownsReady(now, calls, left);
+        await this.nudgeStale(now, calls, left);
+      },
+      reschedule: async (now, tries, wake) => {
+        if (tries) this.setSetting('failedRuns', String(tries));
+        else this.sql.exec("DELETE FROM settings WHERE name = 'failedRuns'");
+        const next = this.nextAlarm(now, wake);
+        if (next !== undefined) await this.ctx.storage.setAlarm(next);
+      },
+    }));
   }
 
   /** Without the bot's token nothing can be sent: what is waiting is dropped, as it would be refused. */

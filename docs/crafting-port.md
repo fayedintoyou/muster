@@ -151,3 +151,22 @@ and adds almost none:
   a checklist link; an expired or wrong token gets nothing.
 - anvil's tables and stored ids are unchanged.
 - The hub page's first load did not grow by the recipe data.
+
+## Trying Effect in the crafting alarm
+
+`worker/crafting/alarm.ts` runs one alarm and decides how to resume it. A board change defers
+unfinished work. A refused token holds the entire guild. Other failures back off from 30 seconds
+to ten minutes, with a partial answer resetting the wait to 30 seconds.
+
+`CraftingObject` still owns SQLite, the Discord meter and guards, and the actual Cloudflare alarm.
+It can bring an ordinary retry forward for a newly due cooldown or digest. Keep delivery sequential.
+Replaying a whole batch could send messages twice, and an in-memory timer would disappear if
+the object were evicted. A storage error must reach the Worker runtime.
+
+Run `npx vitest run worker/crafting/alarm.test.ts` for the scheduling policy. The simulated week
+advances Effect's clock directly to each requested wake time. It supplies delivery outcomes, so
+it does not test SQL or Discord. Run `npm run build && node e2e/craft.mjs` for the Worker,
+browser and local Discord stand-in, including the 60-message backlog and outages.
+
+The first local Wrangler dry run against `a998132` went from 182.65 to 204.76 KiB compressed.
+Check that cost again with `npx wrangler deploy --dry-run` before extending the experiment.
