@@ -22,6 +22,7 @@ export const SHOWN_FINDINGS = 5;
 const EPS = 1e-9;
 
 export const TAGS: Tags = tagsData as Tags;
+keyer(TAGS); // a name in two name groups throws when this module loads
 
 /** How many of a group of n must have a row: 70%, rounded up. With one picked player, that player. */
 export const gate = (n: number) => Math.ceil((n * GATE_SHARE_PERCENT) / 100);
@@ -44,7 +45,12 @@ interface Row {
 
 function keyer(tags: Tags) {
   const groupOf = new Map<string, number>();
-  tags.groups.forEach((names, i) => names.forEach((n) => groupOf.set(n, i)));
+  tags.groups.forEach((names, i) =>
+    names.forEach((n) => {
+      if (groupOf.has(n)) throw new Error(`tags: "${n}" is in two name groups`);
+      groupOf.set(n, i);
+    }),
+  );
   return (name: string) => {
     const g = groupOf.get(name);
     return g === undefined ? { key: `n:${name}`, name } : { key: `g:${g}`, name: tags.groups[g]![0]! };
@@ -167,9 +173,10 @@ export function compare(
         }
       }
       if (!f) continue;
-      if (restricted && f.type !== 'buff') continue;
+      // healers and tanks: buff findings, and consumable use; no other cast findings
+      if (restricted && f.type !== 'buff' && kind !== 'consumable') continue;
       if (kind === 'auto' && f.type !== 'buff') continue;
-      if (f.type === 'buff' && (kind === 'group' || kind === 'unknown')) {
+      if ((f.type === 'buff' && (kind === 'group' || kind === 'unknown')) || (f.type !== 'buff' && kind === 'group')) {
         result.notYoursAlone.push(f);
         continue;
       }

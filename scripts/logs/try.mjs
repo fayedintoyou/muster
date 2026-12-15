@@ -107,7 +107,7 @@ while (group.length < GROUP && tried < Math.min(MAX_TRIES, rankings.length)) {
   const answer = (await gql(reportActors(codes.length), vars, true)).reportData;
   for (const r of batch) {
     const actors = answer[`r${codes.indexOf(r.report.code)}`]?.masterData?.actors ?? [];
-    const actor = matchActor(actors, r.name, me.class);
+    const actor = matchActor(actors, r.name, me.class, r.server?.name);
     if (!actor) {
       console.error('skipped a ranked player (no matching actor in their report)');
       continue;
@@ -151,5 +151,5 @@ if (process.env.TRY_DUMP_ROWS) {
   for (const r of result.rows) console.log(`${r.type}\t${r.kind}\t${r.name}\tyou ${r.player.toFixed(3)}\tmedian ${r.median.toFixed(3)}\thad ${r.had}`);
 }
 
-console.log(`\n${line}\nCOPY FOR CHAT\n${line}\n${copyBundle(mine, result)}`);
+console.log(`\n${line}\nCOPY FOR CHAT\n${line}\n${copyBundle(mine, result, { class: me.class, spec: me.spec, boss: fight.name, rankedBy: metric === 'hps' ? 'healing per second' : 'damage per second' })}`);
 if (rate) console.log(`\n${line}\nPoints spent this hour: ${rate.pointsSpentThisHour} of ${rate.limitPerHour} (resets in ${rate.pointsResetIn} s)`);

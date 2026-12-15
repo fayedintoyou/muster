@@ -51,8 +51,8 @@ definition of which wipe to show.
 - So a comparison group of ten costs about 41 points (rankings 1, ten reports' actors 10, ten sheets 30), in
   five requests, and the player's own fight 3.
 - Data quirks found: one spell can appear as two entries with the same name and different ids (Seal of
-  Command), which must be added together; rankings give a full two-part name ("End Fury"), which matches
-  `source.name`; a buff can go by different names in different groups (Blessing of Kings and Greater
+  Command), which must be added together; rankings give a full two-part name ("Ana Brightwell"), which is what a report's player list carries (the name, or the name and server
+  split across two fields); a buff can go by different names in different groups (Blessing of Kings and Greater
   Blessing of Kings); a top-ten comparison had kills a minute shorter than ours.
 - Not measured: pets (a hunter's or warlock's fight), healers, CPU time on the deployed Worker, how
   Warcraft Logs answers when the budget is spent. Slice 1's trial and slice 2's preview check cover these.
@@ -189,7 +189,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
     Each row has a kind from a hand-kept table (`src/core/logs/tags.json`, keyed by spell id, with names
     that mean the same buff grouped): `consumable`, `own` (the player's own abilities and buffs), `group`
     (someone else's buff or totem), `auto` (rows that are not chosen casts, such as Auto Shot: never a cast
-    finding, still in the fact sheet). A row not in the table is `unknown`. The table is built from the ids
+    finding, still in the fact sheet). A row not in the table is `unknown`, except that an untagged cast is `own`, since casts are the player's own. The table is built from the ids
     and names actually seen in the trial fights, not from memory of the game.
     Order: consumables, then `own` buffs and casts, then questions; within each, by the gap relative to
     the median, largest first; ties by name. `group` and `unknown` rows that meet a rule go in a separate

@@ -50,10 +50,19 @@ export interface Actor {
 /**
  * The actor in a report for a ranked player: the one whose `name` equals the ranked name, or whose
  * `name + ' ' + server` does (some reports split a two-part name across the two fields), and whose `subType`
- * is the class. The lowest id if several match; undefined if none does, and that player can't be read.
+ * is the class. When the ranked entry carries a server name, an actor whose `server` equals it, or whose joined
+ * form matched, comes first; then the lowest id. Undefined if none matches, and that player can't be read.
  */
-export function matchActor(actors: readonly Actor[], rankedName: string, className: string): Actor | undefined {
-  return actors
-    .filter((a) => a.subType === className && (a.name === rankedName || `${a.name} ${a.server ?? ''}` === rankedName))
-    .sort((a, b) => a.id - b.id)[0];
+export function matchActor(
+  actors: readonly Actor[],
+  rankedName: string,
+  className: string,
+  rankedServer?: string,
+): Actor | undefined {
+  const joined = (a: Actor) => `${a.name} ${a.server ?? ''}` === rankedName;
+  const found = actors
+    .filter((a) => a.subType === className && (a.name === rankedName || joined(a)))
+    .sort((a, b) => a.id - b.id);
+  const onServer = rankedServer ? found.filter((a) => a.server === rankedServer || joined(a)) : [];
+  return (onServer.length ? onServer : found)[0];
 }

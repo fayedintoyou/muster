@@ -86,6 +86,32 @@ describe('findings', () => {
     expect(me.casts.map((c) => c.name)).toEqual(['Auto']);
   });
 
+  it('takes the mean of the two middle values as the median of an even group', () => {
+    // sorted: 0 0 0 2 2 6 6 6 6 6 -> middles 2 and 6, median 4; 2.9 is under 75% of 4 but not of 6 or over 2
+    const casts = [0, 0, 0, 2, 2, 6, 6, 6, 6, 6];
+    const c = compare(sheet([cast('Bolt', 2.9)]), casts.map((n) => sheet(n ? [cast('Bolt', n)] : [])));
+    expect(c.findings.map((f) => [f.name, f.median])).toEqual([['Bolt', 4]]);
+    expect(compare(sheet([cast('Bolt', 3.5)]), casts.map((n) => sheet(n ? [cast('Bolt', n)] : []))).findings).toEqual([]);
+  });
+
+  it('sets a cast finding of kind group aside as not yours alone', () => {
+    const tags: Tags = { spells: { '1': { name: 'Totem', kind: 'group' } }, groups: [] };
+    const c = compare(sheet([cast('Totem', 1)]), ten(() => sheet([cast('Totem', 4)])), { tags });
+    expect(c.findings).toEqual([]);
+    expect(c.notYoursAlone.map((f) => [f.name, f.type])).toEqual([['Totem', 'cast-less']]);
+  });
+
+  it('keeps a consumable cast finding for a tank and drops an own one', () => {
+    const tags: Tags = { spells: { '2': { name: 'Potion', kind: 'consumable' } }, groups: [] };
+    const group = ten(() => sheet([cast('Bolt', 4, 1), cast('Potion', 2, 2)], [], 'tank'));
+    const c = compare(sheet([cast('Bolt', 1, 1)], [], 'tank'), group, { tags });
+    expect(c.findings.map((f) => f.name)).toEqual(['Potion']);
+  });
+
+  it('refuses a table with a negative total', () => {
+    expect(() => sheet([cast('Bolt', -1)])).toThrow(/malformed answer/);
+  });
+
   it('never makes a finding of a row only the player has', () => {
     const c = compare(sheet([cast('Bolt', 4), cast('Secret', 5)], [up('Aura', 0.5)]), ten(() => sheet([cast('Bolt', 4)])), { tags: NO_TAGS });
     expect(c.findings).toEqual([]);
@@ -120,9 +146,9 @@ describe('findings', () => {
       spells: { '1': { name: 'Flask', kind: 'consumable' }, '2': { name: 'Buff A', kind: 'own' }, '3': { name: 'Buff B', kind: 'own' } },
       groups: [],
     };
-    const group = ten(() => sheet([cast('Bolt', 4), cast('Nova', 2), cast('Zap', 4)], [up('Flask', 1, 1), up('Buff A', 1, 2), up('Buff B', 1, 3)]));
-    const me = sheet([cast('Bolt', 3), cast('Nova', 4), cast('Zap', 3)], [up('Flask', 0.5, 1), up('Buff A', 0.7, 2), up('Buff B', 0.7, 3)]);
-    expect(compare(me, group, { tags }).findings.map((f) => f.name)).toEqual(['Flask', 'Bolt', 'Zap', 'Buff A', 'Buff B', 'Nova']);
+    const group = ten(() => sheet([cast('Bolt', 4, 11), cast('Nova', 2, 12), cast('Zap', 4, 13)], [up('Flask', 1, 1), up('Buff A', 1, 2), up('Buff B', 1, 3)]));
+    const me = sheet([cast('Bolt', 3, 11), cast('Nova', 4, 12), cast('Zap', 3, 13)], [up('Flask', 0.5, 1), up('Buff A', 0.7, 2), up('Buff B', 0.7, 3)]);
+    expect(compare(me, group, { tags }).findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B', 'Bolt', 'Zap', 'Nova']);
     const healer = compare({ ...me, role: 'healer' }, group, { tags });
     expect(healer.restricted).toBe(true);
     expect(healer.findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B']);
@@ -133,7 +159,7 @@ describe('findings', () => {
     const c = compare(sheet([cast('Bolt', 1)]), [sheet([cast('Bolt', 4)], [up('Glow', 1)])], { tags, picked: true });
     expect(c.findings.map((f) => f.name)).toEqual(['Glow', 'Bolt']);
     expect(describeFinding(c.findings[0]!, true)).toBe('Glow was not up in your fight. The player you picked had it up for 100%.');
-    expect(copyBundle(sheet(), c)).toContain('one picked ranked player');
+    expect(copyBundle(sheet(), c, { class: 'Mage', spec: 'Fire', boss: 'Test Boss', rankedBy: 'damage per second' })).toContain('one picked ranked player');
   });
 });
 

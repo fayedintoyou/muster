@@ -20,6 +20,10 @@
       "name": "Healing Potion",
       "kind": "consumable"
     },
+    "6150": {
+      "name": "Quick Shots",
+      "kind": "own"
+    },
     "10293": {
       "name": "Devotion Aura",
       "kind": "group"
@@ -36,6 +40,10 @@
       "name": "Battle Shout",
       "kind": "group"
     },
+    "11732": {
+      "name": "Major Healthstone",
+      "kind": "consumable"
+    },
     "11766": {
       "name": "Blood Pact",
       "kind": "group"
@@ -44,9 +52,17 @@
       "name": "Blood Pact",
       "kind": "group"
     },
+    "13241": {
+      "name": "Goblin Sapper Charge",
+      "kind": "consumable"
+    },
     "16188": {
       "name": "Nature's Swiftness",
       "kind": "own"
+    },
+    "16666": {
+      "name": "Demonic Rune",
+      "kind": "consumable"
     },
     "17534": {
       "name": "Healing Potion",
@@ -62,6 +78,14 @@
     },
     "17626": {
       "name": "Flask of the Titans",
+      "kind": "consumable"
+    },
+    "17627": {
+      "name": "Distilled Wisdom",
+      "kind": "consumable"
+    },
+    "17628": {
+      "name": "Supreme Power",
       "kind": "consumable"
     },
     "18288": {
@@ -128,6 +152,10 @@
       "name": "Arcane Brilliance",
       "kind": "group"
     },
+    "23063": {
+      "name": "Dense Dynamite",
+      "kind": "consumable"
+    },
     "24932": {
       "name": "Leader of the Pack",
       "kind": "group"
@@ -144,12 +172,20 @@
       "name": "Prayer of Spirit",
       "kind": "group"
     },
+    "27869": {
+      "name": "Dark Rune",
+      "kind": "consumable"
+    },
     "400588": {
       "name": "Missile Barrage",
       "kind": "own"
     },
     "400589": {
       "name": "Missile Barrage",
+      "kind": "own"
+    },
+    "408510": {
+      "name": "Water Shield",
       "kind": "own"
     },
     "1238640": {
@@ -207,12 +243,20 @@
     "1291101": {
       "name": "Analyzing Weaknesses",
       "kind": "own"
+    },
+    "1317268": {
+      "name": "Holy Hand Grenade",
+      "kind": "consumable"
     }
   },
   "groups": [
     [
       "Blessing of Wisdom",
       "Greater Blessing of Wisdom"
+    ],
+    [
+      "Well Fed",
+      "Well Fed XP Boost"
     ]
   ]
 }

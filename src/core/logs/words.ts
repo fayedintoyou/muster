@@ -28,8 +28,8 @@ export function describeFinding(f: Finding, picked = false): string {
     }
     case 'cast-more':
       return picked
-        ? `${f.name} was cast ${rate(f.player)} a minute in your fight, against ${rate(f.median)} for the player you picked. Was it assigned this fight?`
-        : `${f.name} was cast ${rate(f.player)} a minute in your fight, against a comparison median of ${rate(f.median)}. Was it assigned this fight?`;
+        ? `${f.name} was cast ${rate(f.player)} a minute in your fight, against ${rate(f.median)} a minute for the player you picked. Was there a reason this fight?`
+        : `${f.name} was cast ${rate(f.player)} a minute in your fight, against a comparison median of ${rate(f.median)} a minute. Was there a reason this fight?`;
   }
 }
 
@@ -48,7 +48,7 @@ export function describeLengths(c: Comparison): string {
 
 export function describeRestriction(c: Comparison): string {
   return c.restricted
-    ? 'Only buffs and consumables are compared for healers and tanks: their casts follow what the fight asked of them.'
+    ? 'For healers and tanks only buffs and consumable use are compared: their other casts follow what the fight asked of them.'
     : '';
 }
 
@@ -74,11 +74,21 @@ function rowLine(r: ComparedRow, n: number): string {
 
 const list = (lines: string[]) => (lines.length ? lines.map((l) => `  ${l}`) : ['  none']);
 
+export interface BundleInfo {
+  class: string;
+  spec: string;
+  boss: string;
+  /** What the group is ranked by: "damage per second" or "healing per second". */
+  rankedBy: string;
+}
+
 /** "Copy for chat": the player's sheet beside the group's medians, then the findings, as plain text. */
-export function copyBundle(player: FactSheet, c: Comparison): string {
+export function copyBundle(player: FactSheet, c: Comparison, info: BundleInfo): string {
   const who = c.picked ? 'one picked ranked player' : `${c.groupSize} ranked players`;
   return [
-    `Raid log comparison with ${who}. ${describeLengths(c)}`,
+    `${info.class} ${info.spec} (${player.role}) on ${info.boss}, compared with ${who} ranked by ${info.rankedBy}.`,
+    'A comparison player without a row counts as 0 in the median.',
+    describeLengths(c),
     ...(c.restricted ? [describeRestriction(c)] : []),
     '',
     'The fact sheet:',

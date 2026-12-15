@@ -3,6 +3,28 @@ import type { BuffFact, CastFact, FactSheet, FightTimes, Metric, OutputFact, Rol
 /** Raise when the fact sheet's own shape changes: kept sheets with an older number are fetched again. */
 export const FACTS_VERSION = 1;
 
+/** A table answer with a total or a time that is not a finite number, or a negative total: the Worker treats it as
+ *  an answer in the wrong shape. */
+export class MalformedAnswerError extends Error {
+  constructor(what: string) {
+    super(`malformed answer: ${what}`);
+    this.name = 'MalformedAnswerError';
+  }
+}
+
+const bad = (n: unknown) => typeof n !== 'number' || !Number.isFinite(n);
+
+function check(tables: Tables, fight: FightTimes) {
+  if (bad(fight.start) || bad(fight.end)) throw new MalformedAnswerError('fight time is not a number');
+  for (const e of [...tables.casts.entries, ...tables.output.entries]) {
+    if (bad(e.total) || e.total < 0 || bad(e.guid)) throw new MalformedAnswerError(`bad total for ${e.name}`);
+  }
+  for (const a of tables.buffs.auras) {
+    if (bad(a.guid)) throw new MalformedAnswerError(`bad id for ${a.name}`);
+    for (const b of a.bands) if (bad(b.startTime) || bad(b.endTime)) throw new MalformedAnswerError(`bad time for ${a.name}`);
+  }
+}
+
 const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /** Joins spans so overlaps count once. Input in any order; output ascending and non-overlapping. */
@@ -38,6 +60,7 @@ function mergeAbilities(entries: readonly { name: string; guid: number; total: n
  * uptime a share of the fight. Different names are never merged here.
  */
 export function buildFacts(tables: Tables, fight: FightTimes, role: Role, metric: Metric): FactSheet {
+  check(tables, fight);
   const ms = fight.end - fight.start;
   if (!(ms > 0)) throw new Error('fight has no length');
   const seconds = ms / 1000;
