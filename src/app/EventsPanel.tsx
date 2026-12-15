@@ -235,11 +235,11 @@ export function EventsPanel({
       <div className="teams-bar">
         <h2 className="panel-heading">Raids</h2>
         <div className="teams-bar-actions">
-          {admin && !making && coming.length > 0 && (
+          {admin && !making && coming.length > 0 && poll.realm && (
             <button
               type="button"
               className="text-button"
-              onClick={() => copyGame('game', gameCalendarText(poll.id, gameNights(poll, all, signUpsAt, now)))}
+              onClick={() => copyGame('game', gameCalendarText(poll.id, gameNights(poll, all, signUpsAt, now), now))}
             >
               {gameCopied ? 'copied: paste it in /muster' : 'copy for the game'}
             </button>

@@ -44,7 +44,7 @@ describe('the text for the game', () => {
   });
 
   it('matches the file the addon is tested against', async () => {
-    const text = gameCalendarText(poll.id, nights);
+    const text = gameCalendarText(poll.id, nights, now);
     expect(text.startsWith(GAME_PREFIX)).toBe(true);
     await expect(`${text}\n`).toMatchFileSnapshot('../../addon/tests/fixture.txt');
   });

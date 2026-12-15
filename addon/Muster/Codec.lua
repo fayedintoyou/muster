@@ -2,7 +2,7 @@
 -- written by src/core/gameCalendar.ts and both sides are checked against addon/tests/fixture.txt:
 --
 --   muster1:<base64 of the lines below>
---   muster <tab> 1 <tab> poll id <tab> how many nights follow
+--   muster <tab> 1 <tab> poll id <tab> how many nights follow <tab> when it was copied (Unix seconds)
 --   key <tab> year <tab> month <tab> day <tab> hour <tab> minute <tab> 1 if called off <tab> title <tab> description
 --   end
 --
@@ -50,7 +50,7 @@ end
 local NOT_MUSTER = "That isn't a text from muster. Copy it again from the raids tab."
 local CUT_SHORT = "Only part of the text arrived. Copy it again from muster."
 
--- The nights in a pasted text: { poll = id, nights = { { key, title, description, y, m, d, hour, minute,
+-- The nights in a pasted text: { poll = id, at = when it was copied, nights = { { key, title, description, y, m, d, hour, minute,
 -- off } } }, or nil and why not.
 function Codec.Read(text)
     if type(text) ~= "string" then
@@ -69,8 +69,8 @@ function Codec.Read(text)
         lines[#lines + 1] = line
     end
     local head = Split(lines[1] or "")
-    local count = tonumber(head[4])
-    if head[1] ~= "muster" or head[2] ~= "1" or not head[3] or head[3] == "" or not count then
+    local count, at = tonumber(head[4]), tonumber(head[5])
+    if head[1] ~= "muster" or head[2] ~= "1" or not head[3] or head[3] == "" or not count or not at then
         return nil, NOT_MUSTER
     end
     if #lines - 2 ~= count or lines[#lines] ~= "end" then
@@ -91,5 +91,5 @@ function Codec.Read(text)
         end
         nights[#nights + 1] = night
     end
-    return { poll = head[3], nights = nights }
+    return { poll = head[3], at = at, nights = nights }
 end

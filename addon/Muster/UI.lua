@@ -95,6 +95,9 @@ local function Build()
             return
         end
         local read, why = Codec.Read(text)
+        if read and ns.Plan.Stale(read, MusterDB.text) then
+            read, why = nil, "That text is older than the one already pasted. Copy it again from muster."
+        end
         pasteProblem = why
         if read then
             MusterDB.text = read

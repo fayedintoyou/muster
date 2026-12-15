@@ -19,7 +19,13 @@ After that the addon looks after what it can:
 - A night muster has called off, moved or renamed is taken out of the calendar by itself, if this
   character made it. A moved night is then offered again at its new time.
 
-It learns of changes in muster only from a new paste.
+It learns of changes in muster only from a new paste. An older copy pasted after a newer one is refused.
+
+The button shows only when the guild's settings name the server's time zone, since the calendar shows
+server time.
+
+It takes out only events it made itself on this character, known by the calendar's own id for each, and
+never one made by hand or by someone else.
 
 ## Installing
 

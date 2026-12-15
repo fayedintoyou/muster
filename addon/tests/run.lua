@@ -20,7 +20,7 @@ end
 
 -- The game ------------------------------------------------------------------------------------------
 
-local world = { events = {}, clock = 0, timers = {}, said = {}, inClick = false }
+local world = { events = {}, clock = 0, wall = 1000000, timers = {}, said = {}, inClick = false, nextId = 100 }
 local handler, draft, open, selected
 
 local function Fire(event, ...)
@@ -58,7 +58,10 @@ C_Calendar = {
     GetNumDayEvents = function(offset, day) return #Day(offset, day) end,
     GetDayEvent = function(offset, day, index)
         local ev = Day(offset, day)[index]
-        return { title = ev.title, calendarType = ev.kind, modStatus = ev.mine and "CREATOR" or "",
+        if not ev then
+            return nil
+        end
+        return { title = ev.title, calendarType = ev.kind, modStatus = ev.mine and "CREATOR" or "", eventID = ev.id,
             startTime = { year = ev.y, month = ev.m, monthDay = ev.d, hour = ev.hour, minute = ev.minute } }
     end,
     CreateGuildAnnouncementEvent = Draft("GUILD_ANNOUNCEMENT"),
@@ -73,12 +76,17 @@ C_Calendar = {
         if not world.inClick then
             return Fire("ADDON_ACTION_BLOCKED", "Muster", "AddEvent()")
         end
+        world.nextId = world.nextId + 1
+        draft.id = world.nextId
         world.events[#world.events + 1] = draft
         Fire("CALENDAR_UPDATE_EVENT_LIST")
     end,
     OpenEvent = function(offset, day, index) open = Day(offset, day)[index] end,
     IsEventOpen = function() return open ~= nil end,
-    GetEventInfo = function() return { title = open.title } end,
+    GetEventInfo = function()
+        return { title = open.title,
+            time = { year = open.y, month = open.m, monthDay = open.d, hour = open.hour, minute = open.minute } }
+    end,
     CloseEvent = function() open = nil end,
     ContextMenuEventCanRemove = function() return true end,
     ContextMenuSelectEvent = function(offset, day, index) selected = Day(offset, day)[index] end,
@@ -103,6 +111,7 @@ function CreateFrame()
     return { RegisterEvent = function() end, SetScript = function(_, _, fn) handler = fn end }
 end
 function GetTime() return world.clock end
+function time() return world.wall end
 function UnitName() return "Faye" end
 function GetRealmName() return "Blackwater" end
 function print(text) world.said[#world.said + 1] = text end
@@ -142,7 +151,8 @@ check("first hour", text.nights[1].hour, 20)
 check("called off", text.nights[2].off, true)
 
 -- A paste cut short, at any length, is refused rather than read as fewer nights.
-local whole = fixture:gsub("%s+", "")
+-- (The "=" that pad the end carry nothing: without them the text is still whole.)
+local whole = fixture:gsub("%s+", ""):gsub("=+$", "")
 for length = 0, #whole - 1 do
     if Codec.Read(whole:sub(1, length)) then
         check("cut at " .. length, "read", "refused")
@@ -156,7 +166,7 @@ Calendar.Init()
 check("scanned", Calendar.scanned, true)
 
 -- Another officer already added Sunday's raid: it isn't asked for again.
-world.events[1] = { kind = "GUILD_EVENT", title = "Hyjal Summit", y = 2026, m = 12, d = 20, hour = 18, minute = 30 }
+world.events[1] = { id = 7, kind = "GUILD_EVENT", title = "Hyjal Summit", y = 2026, m = 12, d = 20, hour = 18, minute = 30 }
 Fire("CALENDAR_UPDATE_EVENT_LIST")
 local work = Calendar.Work()
 check("to create", #work.create, 2)
@@ -169,6 +179,7 @@ Calendar.Create(work.create[2])
 check("refused outside a click", #world.events, 1)
 check("says so", Calendar.error ~= nil, true)
 check("nothing recorded", next(Calendar.Made()), nil)
+check("offered again", #Calendar.Work().create, 2)
 MusterDB.kind = nil
 
 -- In a click it goes in as an announcement, in server time, and is remembered as ours.
@@ -190,19 +201,34 @@ check("fallback locked", world.events[3].locked, true)
 C_Calendar.CreateGuildAnnouncementEvent = announcement
 check("all in", #Calendar.Work().create, 0)
 
--- muster calls Friday off: our event comes out with no click; the other officer's stays.
+-- muster calls Friday off. While our event is being opened, another officer adds one earlier that day,
+-- which renumbers the day's events: nothing is taken out, since the one about to go is no longer ours.
 text.nights[1].off = true
 work = Calendar.Work()
 check("to remove", #work.remove, 1)
 Calendar.RemoveNext(work)
+table.insert(world.events, 1, { id = 8, kind = "GUILD_EVENT", title = "Officer meeting", y = 2026, m = 12, d = 18,
+    hour = 12, minute = 0 })
 RunTimers()
-check("removed", #world.events, 2)
-check("theirs stays", world.events[1].title, "Hyjal Summit")
+check("nothing removed on a mismatch", #world.events, 4)
+check("still recorded", Calendar.Made()["barrow/2026-12-18"] ~= nil, true)
+
+-- A while later it is read afresh and goes, with no click; the other officers' stay.
+world.clock = world.clock + 200
+Fire("CALENDAR_UPDATE_EVENT_LIST")
+Calendar.RemoveNext(Calendar.Work())
+RunTimers()
+check("removed", #world.events, 3)
+check("theirs stay", world.events[1].title .. ", " .. world.events[2].title, "Officer meeting, Hyjal Summit")
 check("forgotten", Calendar.Made()["barrow/2026-12-18"], nil)
 check("said so", world.said[#world.said]:find("took Barrow Deeps", 1, true) ~= nil, true)
 
+-- An older copy pasted after a newer one is refused.
+check("older copy", ns.Plan.Stale({ poll = "hub1", at = text.at - 60 }, text), true)
+check("newer copy", ns.Plan.Stale({ poll = "hub1", at = text.at + 60 }, text), false)
+
 -- A text from another guild says nothing about this guild's nights.
-MusterDB.text = { poll = "other", nights = {} }
+MusterDB.text = { poll = "other", at = text.at + 120, nights = {} }
 check("other guild removes nothing", #Calendar.Work().remove, 0)
 
 say(failed == 0 and "addon tests passed" or (failed .. " failed"))
