@@ -367,3 +367,22 @@ casts without a matching spell. The gap is a replay prompt. Neither idle time no
   comparing with a guildmate or with your own earlier kill; share of the fight spent not casting.
 - A link from a hub and from a raid night's Discord post; matching hub members to characters.
 - A second API client for the preview; other games on the same API.
+
+## What matched and what ranked players equipped
+
+The comparison highlights up to three personal or consumable buffs at 95% uptime or better
+when at least half the comparison had them, the median is at least 80%, and the player
+matches or exceeds it. A damage dealer can also see a source ahead of the comparison
+that accounts for at least a tenth of their output. The preparation disclosure includes
+all tagged casts and buffs, even when the comparison found no gap. Counts are per kill.
+A cast and a buff are different observations and their counts should never be added.
+
+Opening ranked gear requests the same validated comparison address with `?gear=1`.
+A fight summary supplies the guild player's equipment. Up to two pages of rankings with
+combatant info supply the boss and spec sample. Each read runs in a separate metered
+alarm. Cache the selected slots for 24 hours by fight or by encounter, class and spec.
+The rankings expose gear but no consumable auras, so consumables still use the ordinary
+comparison. Missing gear is excluded. Missing temporary effects on equipped weapons
+remain in the denominator. Two identical trinkets count once. Effect labels come from
+Forever summary tables, with numeric IDs for unknown effects. These are equipment
+snapshots and cannot establish activation times, uptime or which choice is optimal.

@@ -96,3 +96,12 @@ export const RANKINGS = `query Rankings($encounter: Int!, $class: String!, $spec
 
 /** The rankings metric for a role: healing for healers, damage for everyone else. */
 export const rankingMetric = (role: 'dps' | 'healer' | 'tank') => (role === 'healer' ? 'hps' : 'dps');
+
+export const GEAR_RANKINGS = `query GearRankings($encounter:Int!, $class:String!, $spec:String!, $metric:CharacterRankingMetricType, $page:Int!) {
+  worldData { encounter(id:$encounter) { characterRankings(className:$class,specName:$spec,metric:$metric,page:$page,includeCombatantInfo:true) } }
+  ${RATE}
+}`;
+export const GEAR_SUMMARY = `query GearSummary($code:String!, $fight:Int!) {
+  reportData { report(code:$code) { table(fightIDs:[$fight],dataType:Summary) } }
+  ${RATE}
+}`;

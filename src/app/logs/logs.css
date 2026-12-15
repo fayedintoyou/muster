@@ -189,3 +189,10 @@
 .logs-advice .logs-jump {display:block; min-height:2.75rem; font-size:var(--text-s); text-align:left;}
 .logs-advice .logs-jump + .logs-review {margin-top:-.25rem;}
 .logs-more button[aria-expanded] {scroll-margin-top:1.25rem;}
+
+.gear-group { border-top:1px solid var(--line); padding:1rem 0; }
+.gear-group h4 { margin:0; font-size:var(--text-m); }
+.gear-group ul { list-style:none; margin:0; padding:0; }
+.gear-group li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.3rem .75rem; margin:.85rem 0; font-size:var(--text-s); border-bottom:2px solid var(--line); }
+.gear-group i { grid-column:1/-1; height:2px; margin-bottom:-2px; background:var(--moon); }
+.gear-group strong { color:var(--lamp); font-weight:500; }

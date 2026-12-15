@@ -1,8 +1,11 @@
+import { choices, type Choices, type GearPage } from '../../src/core/logs/gear';
 import { buildEvidence } from '../../src/core/logs/evidence';
 import { investigate } from '../../src/core/logs/windfury';
 import { buildFacts, MalformedAnswerError } from '../../src/core/logs/facts';
 import { parsePlayerDetails, type Actor, type PlayerInfo } from '../../src/core/logs/players';
 import {
+  GEAR_SUMMARY,
+  GEAR_RANKINGS,
   PLAYER_DETAILS,
   RANKINGS,
   REPORT,
@@ -251,6 +254,35 @@ export class Wcl {
     sheet.windfury = role === 'healer' ? null : investigate(sheet, times, actor, pick(report, 'wind'), pick(report, 'melee'), players, pick(report, 'pre'));
     sheet.evidence = buildEvidence(sheet, times, actor, players, isObject(report) ? report : {});
     return sheet;
+  }
+
+  async gearPage(encounter: number, cls: string, spec: string, role: Role, page: number): Promise<GearPage> {
+    const data = await this.call(GEAR_RANKINGS, { encounter, class: cls, spec, metric: rankingMetric(role), page });
+    const result = asObject(pick(data, 'worldData', 'encounter', 'characterRankings'));
+    if (!isObject(result) || result.page !== page || !Array.isArray(result.rankings)) throw bad('ranked gear');
+    const rows = result.rankings.slice(0, 100);
+    return {
+      total: rows.length,
+      more: result.hasMorePages === true,
+      ranked: rows.flatMap((r) => {
+        const gear = isObject(r) && r.class === cls && r.spec === spec ? choices(r.gear) : null;
+        return gear ? [gear] : [];
+      }),
+    };
+  }
+
+  async gearSummary(code: string, fight: number) {
+    const data = await this.call(GEAR_SUMMARY, { code, fight });
+    const groups = pick(asObject(pick(data, 'reportData', 'report', 'table')), 'data', 'playerDetails');
+    if (!isObject(groups)) throw bad('fight gear');
+    const result: Record<number, Choices> = {};
+    for (const rows of Object.values(groups))
+      if (Array.isArray(rows))
+        for (const p of rows) {
+          const gear = choices(p?.combatantInfo?.gear, true);
+          if (gear && Number.isInteger(p.id)) result[p.id] = gear;
+        }
+    return result;
   }
 
   /** The first page of rankings for a boss, class and spec: at most the first MAX_RANKED readable entries. */

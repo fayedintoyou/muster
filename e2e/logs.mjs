@@ -93,6 +93,7 @@ function tables(length, elixir, healer, ours = false) {
     buffs: {
       data: {
         auras: [
+          aura('Well Fed', 1249520, 1),
           aura('Greater Arcane Elixir', 17539, elixir),
           aura('Arcane Brilliance', 23028, 1),
           aura('Blessing of Kings', 20217, ours ? 0.3 : 1),
@@ -184,6 +185,13 @@ async function fakeWcl() {
         }
         return { reportData: { report }, ...out };
       }
+      case 'GearRankings': {
+        const gear=Array.from({length:18},(_,slot)=>slot===15?{id:42,name:'Dawn',temporaryEnchant:v.page===1?'25':'26'}:{id:0});
+        const rankings=Array.from({length:100},()=>({class:v.class,spec:v.spec,gear}));
+        return {worldData:{encounter:{characterRankings:{page:v.page,hasMorePages:true,rankings}}},...out};
+      }
+      case 'GearSummary':
+        return {reportData:{report:{table:{data:{playerDetails:{dps:[{id:ANA,combatantInfo:{gear:[{slot:15,id:42,name:'Dawn',temporaryEnchant:2506}]}}]}}}}},...out};
       case 'Rankings': {
         state.points += 1;
         const healer = v.class === 'Priest';
@@ -455,7 +463,15 @@ try {
   assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('up 20%') && elixir.includes('10 of 10 had it'), 'the first row before the pull is the elixir');
   await page.click('.logs-verdict summary:has-text("compare damage per second")');
   assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
-  const source = page.locator('.logs-main .logs-advice').nth(1);
+  assert.match(await page.locator('.logs-main').innerText(),/Well Fed/);
+  assert.equal(wcl.count('GearRankings'),0);
+  await page.click('.logs-gear button');
+  await page.waitForSelector('.gear-group');
+  assert.match(await page.locator('.logs-gear').innerText(),/100\/200 · 50%/);
+  assert.match(await page.locator('.logs-gear').innerText(),/Critical \+2%/);
+  await shot(page,'logs-gear-phone');
+  await page.locator('.logs-gear button').first().click();
+  const source = page.locator('.logs-main .logs-advice').filter({hasText:'Pyroblast'}).first();
   assert.match(await source.innerText(), /Pyroblast/);
   await page.click('button:has-text("see Fireball on the timeline")');
   assert.equal(await page.locator('.logs-filters select').first().inputValue(),'Fireball');
@@ -519,6 +535,10 @@ try {
   await wide.click('.logs-prep summary');
   await firstRow(wide).waitFor();
   assert.ok((await firstRow(wide).innerText()).includes('Greater Arcane Elixir'), 'a comparison opened cold');
+  await wide.click('.logs-gear button');
+  await wide.waitForSelector('.gear-group');
+  assert.equal(wcl.count('GearRankings'),2);
+  assert.equal(wcl.count('GearSummary'),1);
   await shot(wide, 'logs-03-comparison-desk');
   await wide.click('button:has-text("only in this fight")');
   await wide.click('button:has-text("all casts and buffs")');
