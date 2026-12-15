@@ -86,7 +86,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 | Job | Key (one job per key at a time) | Points | Requests |
 |---|---|---|---|
 | the guild's report list | `reports` | 1 | 1 |
-| a report's fights, players, specs | `report/<code>` | 3 | 1 |
+| a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
 | one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 3 | 1 |
 | a group | `group/<encounter>/<class>/<spec>` | 41 | 5 (rankings, the ten reports' actors, then ten players in three batches) |
 
@@ -94,25 +94,38 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 - A request that adds a job wakes the alarm (crafting's `wake` rule). At the end of each run the next
   alarm is worked out from what is stored: now if jobs remain and the budget allows, the reset time if
   the budget is why they wait, none if the queue is empty.
-- One run takes jobs only while both hold: its fetches stay under the free plan's limit (44, as
-  `SUBREQUEST_CAP` in `src/core/outbox.ts`), and the points spent this hour plus the job's cost stay
-  under 900. "Points spent" is `rateLimitData` from the last answer with the time it was read; a reading
+- One alarm run takes exactly one job: the free plan gives an invocation 10 ms of CPU, and a group's parsing and
+  fact-building alone is most of that. When jobs remain and the budget allows, the next alarm is set for now.
+  A job starts only if its fetches (with two spare for a token) stay under the free plan's limit (44, as
+  `SUBREQUEST_CAP` in `src/core/outbox.ts`; a group's worst case is 28), and the points spent this hour plus the
+  job's cost stay at or under 900. A group's 41 points are an estimate: replacements can raise it to about 81,
+  which the rule tolerates because the reading is refreshed after every job. Splitting one group across several
+  runs may follow once CPU is measured on a deployed Worker. "Points spent" is `rateLimitData` from the last answer with the time it was read; a reading
   older than its own reset counts as unknown, and one job is allowed to find out.
 - When Warcraft Logs fails:
 
 | What happened | What the runner does |
 |---|---|
-| a 5xx, a timeout, a network error | keeps the job, tries again after 10 s, 30 s, 2 min, then 10 min each time; the page says Warcraft Logs isn't answering |
-| refused for points (429, or its GraphQL error) | keeps the job, sleeps until the reset |
-| 401 | fetches a new token once and retries; a second 401 holds every job and the page says logs aren't set up |
-| a ranked player whose report can't be read (private, deleted, no rows) | takes the next ranked player (11th, 12th, up to the 20th); a group ends with ten, or with fewer; under 7 it is kept as "not enough ranked kills to compare" |
-| an answer in the wrong shape | drops the job, logs it, the page says that comparison couldn't be read |
+| a 5xx, a timeout, a network error | keeps the job, tries again after 10 s, 30 s, 2 min, then 10 min each time, and drops it after 8 tries or 2 hours in the queue, remembered as failed for 5 minutes; the wait delays the whole queue, and a dropped job starts the waits again from 10 s; the page says Warcraft Logs isn't answering |
+| refused for points (HTTP 429, or a GraphQL error that mentions "rate limit" or "too many requests") | keeps the job, sleeps until the reset: its `Retry-After`, else the reset last read, else 10 minutes. In a batch, a rate-limit error fails the batch as out of points rather than giving a short group |
+| 401 | fetches a new token once and retries; a second 401, or a refused token request, holds the queue for 5 minutes and the page says logs aren't set up |
+| a ranked player whose report can't be read (private, deleted, no rows) | takes the next ranked player (11th, 12th, up to the 20th); a group ends with ten, or with fewer; under 7 it is kept for one hour as "not enough ranked kills to compare", so a passing fault cannot lock a spec out for a week. In a batched call a per-report error means that report can't be read |
+| an answer in the wrong shape (including any other GraphQL error on a call for one thing) | drops the job, logs it, the page says that comparison couldn't be read |
 
 - The token is kept in the object's storage with its expiry and fetched again a day before it lapses.
 - Everything on the page that isn't kept yet waits on the runner: the nights list ("reading the guild's
   reports"), a night ("reading that night"), a player's sheet and a group ("fetching ten ranked kills to
   compare with"). The page checks back every two seconds, and once it is shown a reset time, not again
   until then.
+
+## The API's answers
+
+Ready 200, waiting 202 (what is being fetched, and when the budget is why, `resetAt`), refused 404 or 422, not set
+up 503, couldn't be read 422. `?pick=<n>` counts from 0. A night lists each kill's players (the actors in that fight,
+the report's own order, no numbers); a comparison for someone who wasn't in the fight is refused, so no points are
+spent on them. The comparison answer carries the ready-made words and the ranked players' names and report codes
+for links. Each guild's object keeps its own budget reading, so the preview, production and any second guild judge
+the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exists only for the end-to-end run.
 
 ## Decisions
 
@@ -131,13 +144,17 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 3. **Storage:** one new SQLite Durable Object class, `LogsObject` (binding `LOGS`, migration `v4`, also
    bound in `preview`), one instance per Warcraft Logs guild id. Permanent from the first merge.
 4. **What is kept:** only what the fact sheet needs, never Warcraft Logs' raw answers.
-   - the guild's report list (code, title, start, end, zone): refreshed when older than 10 minutes, and
-     only by the page for the nights list, never because an unknown report was asked for;
+   - the guild's report list (code, title, start, end, zone): the last 20 reports, kept to those in the Forever raid
+     zones (`FOREVER_RAID_ZONES` in `src/core/logs/zones.ts`); refreshed when older than 10 minutes, and only by
+     the page for the nights list, never because an unknown report was asked for. A stale list is served marked
+     as refreshing while the new one is read; a stale report or sheet waits. A request with no list kept yet
+     queues it and waits. The guild's name for the preview comes from the same query;
    - a report's fights, players and specs: kept for good once the report ended over six hours ago,
      otherwise 10 minutes;
    - a player's fact sheet for a fight (a few KB), stored with `FACTS_VERSION`: the same rule, and
      fetched again if the version in `facts.ts` has moved on;
-   - a group (its ten players' fact sheets, names and report links): seven days, then chosen again;
+   - a group (its ten players' fact sheets, names and report links): seven days, then chosen again (one hour when it has fewer than 7);
+   - kept sheets and reports are not yet pruned; a later `DELETE` by age needs no new class;
    - a comparison is not stored. It is computed on each request from the kept fact sheets, which is
      cheap, so changing a finding rule or `tags.json` needs no refetch. Only a change to the fact sheet's
      own shape does, by raising `FACTS_VERSION`.
@@ -227,10 +244,11 @@ end of slice 3.
    reporting 950 points spent, kept comparisons are served and a new one waits with a reset time; a
    report code not in the guild's list is refused without a refresh; with no secret, "not set up".
    `env.preview` inherits no vars: `WCL_ORIGIN` and `WCL_CLIENT_ID` are added there too, and
-   `WCL_CLIENT_SECRET` and `LOGS_GUILDS` put on `muster-preview`. There, with the real client, one real
+   `WCL_CLIENT_SECRET` and `LOGS_GUILDS` are put on `muster-preview` when this merges. Before that, on a throwaway Worker with the real client, one real
    comparison is run and the alarm's CPU time read from the Worker's logs against the free plan's limit
    for one invocation (looked up in Cloudflare's current docs, not from memory); if it is over, the batch
-   sizes come down before merge.
+   sizes come down before merge. That check is done on a throwaway deployed Worker, not on `muster-preview`:
+   deploying the new class there would block other branches' preview deploys until this merges.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
    then the comparison: findings, "not yours alone", "not compared", the full fact sheet behind a
    disclosure, the group with links to each report on Warcraft Logs, pick-one-of-ten, "copy for chat",

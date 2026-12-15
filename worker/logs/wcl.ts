@@ -11,6 +11,7 @@ import {
   rankingMetric,
   reportActors,
 } from '../../src/core/logs/queries';
+import { FOREVER_RAID_ZONES } from '../../src/core/logs/zones';
 import type { FactSheet, FightTimes, Metric, Role, Tables } from '../../src/core/logs/types';
 import { SUBREQUEST_CAP } from '../../src/core/outbox';
 
@@ -86,6 +87,8 @@ export interface Fight {
   start: number;
   end: number;
   bossPercentage: number | null;
+  /** Actor ids of the players in this fight (`friendlyPlayers`). */
+  players: number[];
 }
 export interface NightRead extends ListedReport {
   fights: Fight[];
@@ -201,11 +204,11 @@ export class Wcl {
       this.rate = { limitPerHour: rate.limitPerHour, pointsSpentThisHour: rate.pointsSpentThisHour, pointsResetIn: rate.pointsResetIn };
     }
     const errors = Array.isArray(body.errors) ? (body.errors as unknown[]) : [];
-    if (errors.length && !(partial && data)) {
-      const text = errors.map((e) => (isObject(e) && typeof e.message === 'string' ? e.message : '')).join(' ');
-      if (/rate limit|points|too many requests|exceeded/i.test(text)) throw new WclError('points', 'out of points (GraphQL)');
-      throw bad('the query was refused');
-    }
+    // Out of points is HTTP 429, or a GraphQL error that says so. Any other error on a call for one thing is an answer
+    // in the wrong shape; in a batch, an error beside data is one report that can't be read (its part is null).
+    const text = errors.map((e) => (isObject(e) && typeof e.message === 'string' ? e.message : '')).join(' ');
+    if (errors.length && /rate limit|too many requests/i.test(text)) throw new WclError('points', 'out of points (GraphQL)');
+    if (errors.length && !(partial && data)) throw bad('the query was refused');
     if (!data) throw bad('no data');
     return data;
   }
@@ -218,7 +221,7 @@ export class Wcl {
     const rows = pick(data, 'reportData', 'reports', 'data');
     if (!Array.isArray(rows)) throw bad('the report list');
     const name = pick(data, 'guildData', 'guild', 'name');
-    return { name: typeof name === 'string' && name ? name : undefined, reports: rows.map(listed).filter((r): r is ListedReport => !!r) };
+    return { name: typeof name === 'string' && name ? name : undefined, reports: rows.map(listed).filter((r): r is ListedReport => !!r && FOREVER_RAID_ZONES.includes(r.zoneId)) };
   }
 
   /** A report's fights and its players with their specs: two requests (the players need the fights' ids). */
@@ -330,6 +333,7 @@ function fight(f: unknown): Fight | undefined {
     start: f.startTime,
     end: f.endTime,
     bossPercentage: num(f.bossPercentage) ? f.bossPercentage : null,
+    players: Array.isArray(f.friendlyPlayers) ? f.friendlyPlayers.filter(num) : [],
   };
 }
 

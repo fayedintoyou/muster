@@ -43,11 +43,27 @@ type Other = Waiting | NotSetUp | Refused | Unreadable;
 export type Night = ListedReport;
 export type NightsAnswer = { status: 'ready'; guild: string | null; refreshing: boolean; nights: Night[] } | Other;
 
+export interface PlayerView {
+  id: number;
+  name: string;
+  class: string;
+  spec: string | null;
+  role: Role;
+}
+export interface FightView extends Omit<Fight, 'players'> {
+  /** For a kill, who was in it: names, classes, specs and roles in the report's own order, no numbers and no sorting.
+   *  A wipe lists none (wipes can't be compared). */
+  players: PlayerView[];
+}
 export interface NightView extends ListedReport {
   /** The report's fights in its own order (wipes included, not selectable). */
+  fights: FightView[];
+}
+/** What is kept of a report: its fights with the actor ids present in each, and everyone on the night. */
+interface Kept extends ListedReport {
   fights: Fight[];
-  /** Everyone on the night, in the report's own order: names, classes, specs and roles, no numbers. */
-  players: { id: number; name: string; class: string; spec: string | null; role: Role }[];
+  players: PlayerView[];
+  fresh: boolean;
 }
 export type NightAnswer = { status: 'ready'; night: NightView } | Other;
 
@@ -88,6 +104,7 @@ const FRESH_MS = 10 * MINUTE;
 /** A report that ended this long ago can no longer change: what was read from it is kept for good. */
 const FINAL_AFTER_MS = 6 * HOUR;
 const GROUP_TTL_MS = 7 * DAY_MS;
+const SHORT_GROUP_TTL_MS = HOUR;
 /** A group needs this many readable players to be used; fewer is "not enough ranked kills to compare". */
 const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
@@ -95,7 +112,7 @@ const GROUP_SIZE = 10;
 const POINTS_RULE = 900;
 const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 3, group: 41 };
 /** Fetches a job can take at most, with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 27 };
+const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 28 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -201,9 +218,9 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   /** Whether the job's cost fits the points rule. An unknown reading allows one job per run, to find out. */
-  private affords(cost: number, now: number, ran: number): boolean {
+  private affords(cost: number, now: number): boolean {
     const r = this.reading(now);
-    return r ? r.spent + cost <= POINTS_RULE : ran === 0;
+    return r ? r.spent + cost <= POINTS_RULE : true;
   }
 
   /** When the points free up for the job at the head of the queue, if they are why it waits. */
@@ -229,6 +246,7 @@ export class LogsObject extends DurableObject<Env> {
 
   private drop(job: Pick<JobRow, 'id' | 'key' | 'kind'>, why: string, now: number) {
     this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id);
+    this.unset('down_tries'); // the next job starts the waits again from the shortest
     this.sql.exec('INSERT OR REPLACE INTO failed (key, kind, why, at) VALUES (?, ?, ?, ?)', job.key, job.kind, why, now);
   }
 
@@ -292,7 +310,7 @@ export class LogsObject extends DurableObject<Env> {
       .map((r) => ({ code: r.code, title: r.title, start: r.started, end: r.ended, zoneId: r.zone_id, zoneName: r.zone_name }));
   }
 
-  private keptReport(code: string, now: number): (NightView & { fresh: boolean }) | undefined {
+  private keptReport(code: string, now: number): Kept | undefined {
     const r = this.sql
       .exec<{ code: string; title: string; started: number; ended: number; zone_id: number; zone_name: string; fights: string; players: string; fetched: number; final: number }>(
         'SELECT * FROM reports WHERE code = ?',
@@ -325,7 +343,9 @@ export class LogsObject extends DurableObject<Env> {
   private keptGroup(key: string, now: number): Member[] | undefined {
     const r = this.sql.exec<{ members: string; version: number; fetched: number }>('SELECT * FROM ranked_groups WHERE key = ?', key).toArray()[0];
     if (!r || r.version !== FACTS_VERSION || now - r.fetched >= GROUP_TTL_MS) return undefined;
-    return JSON.parse(r.members) as Member[];
+    const members = JSON.parse(r.members) as Member[];
+    // Too few to compare with: kept an hour only, so a passing fault upstream can't lock a spec out for a week.
+    return members.length < MIN_GROUP && now - r.fetched >= SHORT_GROUP_TTL_MS ? undefined : members;
   }
 
   // ---------- requests ----------
@@ -354,8 +374,12 @@ export class LogsObject extends DurableObject<Env> {
     if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
     const kept = this.keptReport(code, now);
     if (kept?.fresh) {
-      const { fresh: _fresh, ...night } = kept;
-      return { status: 'ready', night };
+      const { fresh: _fresh, players, fights, ...head } = kept;
+      const view = fights.map(({ players: present, ...fight }) => ({
+        ...fight,
+        players: fight.kill ? players.filter((p) => present.includes(p.id)) : [],
+      }));
+      return { status: 'ready', night: { ...head, fights: view } };
     }
     const failure = this.ask('report', `report/${code}`, { code }, now, pending);
     return this.finish(pending, failure, now);
@@ -381,8 +405,9 @@ export class LogsObject extends DurableObject<Env> {
     const fight = report.fights.find((f) => f.id === fightId);
     if (!fight) return { status: 'refused', code: 404, message: 'That fight isn’t in this report.' };
     if (!fight.kill || fight.encounterID <= 0) return { status: 'refused', code: 422, message: 'Only kills can be compared: the rankings are of kills.' };
-    const player = report.players.find((p) => p.id === actor);
-    if (!player) return { status: 'refused', code: 404, message: 'That player isn’t in this report.' };
+    // Only a player who was in this fight: nobody who sat it out costs points.
+    const player = fight.players.includes(actor) ? report.players.find((p) => p.id === actor) : undefined;
+    if (!player) return { status: 'refused', code: 404, message: 'That player wasn’t in that fight.' };
     if (!player.spec) return { status: 'refused', code: 422, message: 'Warcraft Logs recorded no spec for that player.' };
 
     const sheet = this.keptSheet(code, fightId, actor, now);
@@ -458,17 +483,15 @@ export class LogsObject extends DurableObject<Env> {
       return;
     }
     this.expire(Date.now());
-    let ran = 0;
-    for (;;) {
-      const now = Date.now();
-      if (now < this.numSetting('held_until') || now < this.numSetting('down_until')) return;
-      const job = this.head();
-      if (!job) return;
-      if (wcl.fetches + WORST_FETCHES[job.kind] > SUBREQUEST_CAP) return;
-      if (!this.affords(COST[job.kind], now, ran)) return;
-      ran++;
-      if (await this.execute(job, wcl)) return;
-    }
+    // One job a run: the free plan gives an invocation 10 ms of CPU, and a group's parsing and fact-building alone
+    // is most of that. The next alarm is set for now if jobs remain and the budget allows (nextAlarm).
+    const now = Date.now();
+    if (now < this.numSetting('held_until') || now < this.numSetting('down_until')) return;
+    const job = this.head();
+    if (!job) return;
+    if (wcl.fetches + WORST_FETCHES[job.kind] > SUBREQUEST_CAP) return;
+    if (!this.affords(COST[job.kind], now)) return;
+    await this.execute(job, wcl);
   }
 
   /** Housekeeping at the start of a run: old groups, old failures, and jobs that have waited too long. */

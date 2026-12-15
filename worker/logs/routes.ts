@@ -105,7 +105,7 @@ export const logsPage = Effect.fnUntraced(function* (request: Request, env: Env,
     },
   });
   return new HTMLRewriter()
-    .on('title', { element: (el) => void el.setInnerContent(`${escapeAttr(title)} · muster`) })
+    .on('title', { element: (el) => void el.setInnerContent(`${title} · muster`) })
     .on('meta[name="description"]', setContent(description))
     .on('meta[property="og:title"]', setContent(title))
     .on('meta[property="og:description"]', setContent(description))

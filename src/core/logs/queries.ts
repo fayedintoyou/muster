@@ -15,7 +15,7 @@ export const REPORT_LIST = `query Reports($guild: Int!) {
 export const REPORT = `query Report($code: String!) {
   reportData { report(code: $code) {
     code title startTime endTime zone { id name }
-    fights(killType: Encounters) { id name encounterID kill startTime endTime bossPercentage }
+    fights(killType: Encounters) { id name encounterID kill startTime endTime bossPercentage friendlyPlayers }
     masterData { actors(type: "Player") { id name subType server } }
   } }
   ${RATE}

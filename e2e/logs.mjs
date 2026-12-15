@@ -20,8 +20,10 @@ const OTHER_KEY = 'a1b2c3d4e5f6';
 const NIGHT_ONE = 'NightOneReport01'; // the night with Ana's kill
 const NIGHT_TWO = 'NightTwoReport02'; // the night with Bo's kill (a healer: a group nobody has fetched)
 const UNLISTED = 'NotInTheList0001';
+const BARRIERS = ['BarrierNight0001', 'BarrierNight0002']; // listed nights with nothing in them: asking for one makes the Worker fetch once, in order
 const BOSS = 9001;
 const ANA = 1;
+const CAI = 2; // on the first night, but sat out the kill
 const BO = 3;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -75,16 +77,30 @@ async function fakeWcl() {
   const night = (code, title) => ({
     code, title, startTime: REPORT_START, endTime: REPORT_END, zone: { id: 3002, name: 'Test Summit' },
   });
-  const fights = (code) => [
-    { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0 },
-    ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31 }] : []),
-  ];
+  const fights = (code) =>
+    BARRIERS.includes(code)
+      ? []
+      : [
+          { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0, friendlyPlayers: code === NIGHT_ONE ? [ANA] : [BO] },
+          ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31, friendlyPlayers: [ANA, CAI] }] : []),
+        ];
   const players = {
-    [NIGHT_ONE]: [{ id: ANA, name: 'Ana Brightwell', subType: 'Mage', server: 'Madeupvale' }],
+    [NIGHT_ONE]: [
+      { id: ANA, name: 'Ana Brightwell', subType: 'Mage', server: 'Madeupvale' },
+      { id: CAI, name: 'Cai Stonemere', subType: 'Warrior', server: 'Madeupvale' },
+    ],
+    ...Object.fromEntries(BARRIERS.map((b) => [b, []])),
     [NIGHT_TWO]: [{ id: BO, name: 'Bo Tideford', subType: 'Priest', server: 'Madeupvale' }],
   };
   const details = {
-    [NIGHT_ONE]: { dps: [{ id: ANA, name: 'Ana Brightwell', type: 'Mage', specs: [{ spec: 'Fire', count: 1 }] }], healers: [], tanks: [] },
+    [NIGHT_ONE]: {
+      dps: [
+        { id: ANA, name: 'Ana Brightwell', type: 'Mage', specs: [{ spec: 'Fire', count: 1 }] },
+        { id: CAI, name: 'Cai Stonemere', type: 'Warrior', specs: [{ spec: 'Arms', count: 1 }] },
+      ],
+      healers: [],
+      tanks: [],
+    },
     [NIGHT_TWO]: { dps: [], healers: [{ id: BO, name: 'Bo Tideford', type: 'Priest', specs: [{ spec: 'Holy', count: 1 }] }], tanks: [] },
   };
   const rankedActors = (code) => {
@@ -105,7 +121,7 @@ async function fakeWcl() {
     switch (op) {
       case 'Reports':
         state.points += 1;
-        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night')] } }, ...out };
+        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night'), ...BARRIERS.map((b) => night(b, 'Quiet night'))] } }, ...out };
       case 'Report':
         state.points += 1;
         return { reportData: { report: players[v.code] ? { ...night(v.code, 'A night'), fights: fights(v.code), masterData: { actors: players[v.code] } } : null }, ...out };
@@ -247,7 +263,15 @@ const get = async (base, path) => {
 };
 const api = (path) => get(main.base, `/api/logs/${GUILD}/${KEY}${path}`);
 const comparison = (report, actor, query = '') => api(`/${report}/1/${actor}${query}`);
-const settled = () => sleep(600); // long enough for anything wrongly queued to have been fetched (retries run 100 ms apart here)
+// Jobs run in the order they were asked for, one an alarm. So once a night nobody has read is ready, whatever was asked
+// before it that should have fetched has been fetched, and what was counted before it is all there will be.
+const isBarrier = (r) => BARRIERS.includes(r.variables?.code);
+const apart = () => wcl.requests.filter((r) => !isBarrier(r)).length;
+let barriers = 0;
+async function barrier() {
+  const code = BARRIERS[barriers++];
+  await waitUntil(async () => (await api(`/${code}`)).body.status === 'ready', `the quiet night ${code} to be read`);
+}
 
 try {
   // 1. A guild id or key that isn't in LOGS_GUILDS is refused, whatever else is asked.
@@ -270,14 +294,16 @@ try {
   assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was up 20% of your fight\. All 10 of the comparison players had it up/);
   assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
   assert.ok(!JSON.stringify(ready.body).includes('Ana Brightwell'), 'the answer carries no name of ours');
+  assert.equal(wcl.count('Rankings'), 1, 'the page polled many times, and the rankings were asked for once');
+  assert.equal(wcl.count('Sheet', (v) => v.code === NIGHT_ONE && v.actor === ANA), 1, 'and so was our player’s sheet');
 
   // 3. Asking again makes no upstream request.
-  const before = wcl.requests.length;
+  const before = apart();
   const again = await comparison(NIGHT_ONE, ANA);
   assert.equal(again.body.status, 'ready');
   assert.deepEqual(again.body.comparison, ready.body.comparison);
-  await settled();
-  assert.equal(wcl.requests.length, before, 'a kept comparison fetches nothing');
+  await barrier();
+  assert.equal(apart(), before, 'a kept comparison fetches nothing');
 
   // 4. A failed request is tried again, and the job succeeds.
   wcl.state.failNext = 1;
@@ -287,15 +313,23 @@ try {
   let nightTwo;
   await waitUntil(async () => ((nightTwo = await api(`/${NIGHT_TWO}`)).body.status === 'ready'), 'the second night to be read after one failure');
   assert.equal(reportAsks(), 2, 'the failed request was tried again, once');
-  assert.deepEqual(nightTwo.body.night.players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
+  assert.deepEqual(nightTwo.body.night.fights[0].players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
+  const nightOne = await api(`/${NIGHT_ONE}`);
+  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell'], []], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
 
   // 6. A report that is not in the guild's list is refused, and the list is not fetched again.
+  // A player who sat the fight out is refused too. Neither spends a request.
   const lists = wcl.count('Reports');
+  const beforeRefusals = apart();
   const unlisted = await api(`/${UNLISTED}`);
   assert.equal(unlisted.status, 404);
   assert.equal((await comparison(UNLISTED, ANA)).status, 404);
-  await settled();
+  const satOut = await comparison(NIGHT_ONE, CAI);
+  assert.equal(satOut.status, 404);
+  assert.match(satOut.body.message, /wasn’t in that fight/);
+  await barrier();
   assert.equal(wcl.count('Reports'), lists, 'an unknown report does not refresh the list');
+  assert.equal(apart(), beforeRefusals, 'a refusal fetches nothing');
 
   // 5. With 950 points spent, a kept comparison is still served and a new one waits with a reset time.
   wcl.state.spent = 950;
@@ -304,14 +338,19 @@ try {
   await waitUntil(async () => ((blocked = await comparison(NIGHT_TWO, BO)).body.why === 'budget'), 'the new comparison to wait on the budget');
   assert.equal(blocked.status, 202);
   assert.ok(blocked.body.resetAt > Date.now(), 'it says when the points reset');
-  await settled();
+  // No barrier here: the spent budget holds the queue, so a night asked for now would wait behind the group. The state
+  // above is the proof: the sheet has been read, and the group's turn is held until the reset.
   assert.equal(wcl.count('Rankings', (v) => v.class === 'Priest'), 0, 'the group was not fetched while the budget was spent');
   assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'and the kept one is still served');
+  assert.equal(wcl.count('Rankings', (v) => v.class === 'Priest'), 0, 'still not fetched');
 
   // 7. A Worker with no client secret says logs are not set up.
   const bareAsk = await get(bare.base, `/api/logs/${GUILD}/${KEY}`);
   assert.equal(bareAsk.status, 503);
   assert.equal(bareAsk.body.status, 'not-set-up');
+  const bareWrong = await get(bare.base, `/api/logs/${GUILD}/${OTHER_KEY}`);
+  assert.equal(bareWrong.status, 404, 'a wrong key is "doesn’t exist" even where nothing is set up');
+  assert.match(bareWrong.body.error, /doesn’t exist/);
 
   console.log(`ok: ${wcl.requests.length} stand-in requests`);
 } catch (e) {
