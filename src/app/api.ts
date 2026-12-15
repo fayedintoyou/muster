@@ -288,8 +288,9 @@ export const api = {
   botSettings(id: string, admin: string, settings: Partial<BotSettings>) {
     return call<{ link: BotLink }>(`/api/polls/${id}/bot`, { method: 'PUT', admin, body: JSON.stringify(settings) });
   },
-  botPostNow(id: string, admin: string) {
-    return call<{ ok: true; note?: string }>(`/api/polls/${id}/bot/post`, { method: 'POST', admin });
+  /** Posts the next raid nights now, with a message of the officer's own after them when `words` is given. */
+  botPostNow(id: string, admin: string, words?: { words: string; channel: string; ping: string }) {
+    return call<{ ok: true; note?: string }>(`/api/polls/${id}/bot/post`, { method: 'POST', admin, ...(words ? { body: JSON.stringify(words) } : {}) });
   },
   botDisconnect(id: string, admin: string) {
     return call<{ ok: true }>(`/api/polls/${id}/bot`, { method: 'DELETE', admin });

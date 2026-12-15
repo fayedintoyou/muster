@@ -32,13 +32,14 @@ import {
   validateSettings,
 } from '../src/core/validate';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
-import { type BotLink, DEFAULT_SETTINGS, channelOf, pingOf, postsTo, validateBotSettings, withKnownBoards } from '../src/core/bot';
+import { type BotLink, DEFAULT_SETTINGS, type Words, channelOf, pingOf, postsTo, validateBotSettings, validateWords, withKnownBoards } from '../src/core/bot';
 import {
   ASK_GAP_MS,
   BOARD_DAYS,
   type BoardEntry,
   type BoardRecord,
   askMessage,
+  wordsMessage,
   board,
   boardSync,
   boardTitle,
@@ -223,6 +224,14 @@ interface Retiring {
 interface AskRecord {
   at: number;
   posted?: boolean;
+  /** Failed posts so far. */
+  tries?: number;
+}
+
+/** An officer's message to go up with the raid nights ('words:<channel>'): one waiting for each channel, a newer one replacing it. */
+interface WordsRecord extends Words {
+  /** When it was asked for: part of its nonce, so a run cut off after Discord took it can't post it twice. */
+  at: number;
   /** Failed posts so far. */
   tries?: number;
 }
@@ -1744,7 +1753,7 @@ export class PollObject extends DurableObject<Env> {
     // list outlives the connection, and the alarm takes it down with the bot's own token.
     this.retireAllBoards();
     for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-dm-hold', 'bot-auth-hold', 'bot-dm-error', 'bot-emojis']) this.kv.delete(k);
-    for (const prefix of ['c:', 'q:', 'dm:']) for (const [k] of this.kv.list({ prefix })) this.kv.delete(k);
+    for (const prefix of ['c:', 'q:', 'dm:', 'words:']) for (const [k] of this.kv.list({ prefix })) this.kv.delete(k);
     this.bumpGen();
     this.bumpConn();
     this.bump();
@@ -1752,12 +1761,20 @@ export class PollObject extends DurableObject<Env> {
     return { ok: true, guild };
   }
 
-  /** Ask the alarm to post the next upcoming night of every active raid right away, even before the lead time. */
-  async botPostNow(admin: string | undefined): Promise<Outcome<{ note?: string }>> {
+  /**
+   * Ask the alarm to post the next upcoming night of every active raid right away, even before the lead time. With
+   * `input`, an officer's message goes up in one channel after them: kept per channel (a newer one replaces one not yet
+   * posted) in the same step as the request, and posted by the alarm once that channel's nights are up to date.
+   */
+  async botPostNow(admin: string | undefined, input?: unknown): Promise<Outcome<{ note?: string }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can post raid nights.');
+    // No await from here.
     const link = this.bot();
     const poll = this.poll();
     if (!link || !poll) return fail(409, 'Connect Discord first.');
+    const words = validateWords(input, link);
+    if (Result.isFailure(words)) return fail(400, words.failure);
+    if (words.success) this.kv.put(`words:${words.success.channel}`, { ...words.success, at: this.now() } satisfies WordsRecord);
     this.kv.put('bot-post-now', this.now() + 60_000);
     this.wake(this.now());
     // In a channel with a board, posting a night means bringing the board up to date now, and the board shows two weeks:
@@ -2598,6 +2615,9 @@ export class PollObject extends DurableObject<Env> {
       try {
         headsUpWake = await this.headsUp(rest, afford);
         await this.asks(rest, afford);
+        // After the nights: a message that says "sign up above" goes out only once this run has brought the cards and
+        // boards up to date, and not at all when there was no room left to.
+        if (!boardShort) await this.words(rest, afford);
       } catch (e) {
         if (e instanceof DiscordError && e.status === 401) throw new BadToken(e.message);
         if (e instanceof Unlinked || e instanceof BadToken) throw e;
@@ -2786,6 +2806,44 @@ export class PollObject extends DurableObject<Env> {
         throw e;
       }
       this.kv.put(k, { ...ask, posted: true });
+    }
+  }
+
+  /**
+   * The officers' messages to go up with the raid nights ('words:<channel>'): one post each, in its channel, by the
+   * run's own meter, after the cards and boards. A message whose channel the poll no longer posts to is dropped unsent.
+   * A post that keeps failing is given up on after five tries, and the organizer is told in the problem note.
+   */
+  private async words(run: BoardRun, afford: (worst: number) => boolean): Promise<void> {
+    const { calls, link, here } = run;
+    for (const [k, record] of [...this.kv.list<WordsRecord>({ prefix: 'words:' })]) {
+      const channel = k.slice('words:'.length);
+      if (!postsTo(link, channel)) {
+        this.kv.delete(k);
+        continue;
+      }
+      if (!afford(2)) return;
+      try {
+        await calls.post('here', channel, wordsMessage(record), { nonce: `wd${channel.slice(-8)}${record.at}` });
+      } catch (e) {
+        // A lost connection is not a failed try.
+        if (e instanceof Unlinked) throw e;
+        if (e instanceof DiscordError && e.status === 401) throw e;
+        if (!here()) throw new Unlinked();
+        // A newer message for the channel is its own, with its own tries.
+        const current = this.kv.get<WordsRecord>(k);
+        if (current?.at !== record.at) throw e;
+        const tries = (record.tries ?? 0) + 1;
+        if (tries < MAX_SEND_TRIES) {
+          this.kv.put(k, { ...record, tries });
+          throw e;
+        }
+        this.kv.delete(k);
+        const where = channel === link.channel ? `#${link.channelName}` : `the channel with id ${channel}`;
+        throw new Error(`The message for ${where} wasn’t posted: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      // Discord has it: it is done, unless a newer message replaced it while the call waited. No await since the read.
+      if (this.kv.get<WordsRecord>(k)?.at === record.at) this.kv.delete(k);
     }
   }
 

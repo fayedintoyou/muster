@@ -792,3 +792,14 @@ export function askMessage(input: { roles: string[]; title: string; needs: strin
   if (!roles.length) return null;
   return { content: `${mentions}\n${text}`, allowed_mentions: { roles } };
 }
+
+/**
+ * An officer's own message, posted after the raid nights: the role mentioned (if any) on the first line, then the words as
+ * typed. It mentions that one role and nothing else, so an `@everyone`, `@here` or mention in the words pings no one.
+ */
+export function wordsMessage(input: { words: string; ping: string }): DiscordMessage {
+  const role = input.ping !== 'none' && SNOWFLAKE.test(input.ping) ? input.ping : null;
+  const head = role ? `<@&${role}>\n` : '';
+  const content = `${head}${input.words}`.slice(0, LIMITS.content);
+  return { content, allowed_mentions: role ? { roles: [role] } : { parse: [] } };
+}

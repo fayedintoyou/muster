@@ -1,5 +1,5 @@
 import * as Result from 'effect/Result';
-import type { Validation } from './validate';
+import { type Validation, cleanText } from './validate';
 
 // The bot's settings for one poll: which Discord server and channel its raid posts go to, and the guild's
 // own choices about when posts go up, reminders, and who each raid pings. Every choice has a default and
@@ -130,4 +130,36 @@ export function validateBotSettings(
   }
   // An absent or empty list is left out, so settings stored before the field existed come back unchanged.
   return Result.succeed({ lead, remind, nudge, pings, channels, ...(boards.length ? { boards } : {}) });
+}
+
+/** The most characters an officer's message to post with the raid nights can have. */
+export const WORDS_MAX = 1000;
+
+/** A message of the officer's own, posted in one channel after the raid nights, optionally pinging one role. */
+export interface Words {
+  words: string;
+  /** A channel this poll posts to. */
+  channel: string;
+  /** A role's id, or 'none'. */
+  ping: string;
+}
+
+/**
+ * Checks an officer's message to go up with the raid nights, or null when there is none. The words keep their line
+ * breaks and lose other control characters; the channel is one this poll posts to (the connected one when left out);
+ * the ping is `none` or a role's id, never the server's own id, which is the role that reaches everyone.
+ */
+export function validateWords(input: unknown, link: Pick<BotLink, 'guild' | 'channel' | 'settings'>): Validation<Words | null> {
+  if (input === undefined || input === null) return Result.succeed(null);
+  if (typeof input !== 'object' || Array.isArray(input)) return Result.fail('Missing the message.');
+  const raw = input as Record<string, unknown>;
+  const words = cleanText(raw.words, Infinity);
+  if (!words) return Result.fail('Write the message first.');
+  if (words.length > WORDS_MAX) return Result.fail(`Keep the message to ${WORDS_MAX} characters.`);
+  const channel = raw.channel === undefined || raw.channel === '' ? link.channel : raw.channel;
+  if (typeof channel !== 'string' || !postsTo(link, channel)) return Result.fail('Pick a channel the raid nights are posted in.');
+  const ping = raw.ping === undefined || raw.ping === '' ? 'none' : raw.ping;
+  if (ping !== 'none' && !(typeof ping === 'string' && SNOWFLAKE.test(ping))) return Result.fail('Ping a role, or no one.');
+  if (ping === link.guild) return Result.fail('Ping a role, or no one: the server’s own role reaches everyone.');
+  return Result.succeed({ words, channel, ping });
 }

@@ -2,7 +2,7 @@ import { after, start } from './runtime';
 import * as Effect from 'effect/Effect';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PollState } from '../core/types';
-import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, channelOf, pingOf } from '../core/bot';
+import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, WORDS_MAX, channelOf, pingOf } from '../core/bot';
 import { POLL_RAID } from '../core/signup';
 import { plural } from '../core/format';
 import { notLinked } from '../core/linked';
@@ -95,10 +95,10 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
               setStatus('Saved Discord setting.');
             })
           }
-          onPostNow={() =>
+          onPostNow={(words) =>
             run(async () => {
-              await Effect.runPromise(api.botPostNow(poll.id, admin));
-              setStatus('Posted next raid nights to Discord.');
+              await Effect.runPromise(api.botPostNow(poll.id, admin, words));
+              setStatus(words ? 'Posted next raid nights to Discord, with your message.' : 'Posted next raid nights to Discord.');
             })
           }
           onDisconnect={() =>
@@ -187,11 +187,16 @@ function Connected({
   state: PollState;
   busy: boolean;
   onChange: (settings: Partial<BotLink['settings']>) => void;
-  onPostNow: () => Promise<boolean>;
+  onPostNow: (words?: { words: string; channel: string; ping: string }) => Promise<boolean>;
   onDisconnect: () => void;
 }) {
   const [leaving, setLeaving] = useState(false);
   const [posted, setPosted] = useState(false);
+  // An officer's own message to go up with the nights: open, what it says, where, and which role it pings.
+  const [writing, setWriting] = useState(false);
+  const [words, setWords] = useState('');
+  const [where, setWhere] = useState('');
+  const [ping, setPing] = useState('none');
   const postedTimer = useRef<(() => void) | undefined>(undefined);
   const disconnectButtonRef = useRef<HTMLButtonElement | null>(null);
   const s = link.settings;
@@ -209,6 +214,15 @@ function Connected({
   const unlinked = state.people.filter((p) => notLinked(p, true));
 
   useEffect(() => () => postedTimer.current?.(), []);
+
+  const channel = channelIds.includes(where) ? where : link.channel;
+  const withWords = writing && words.trim() !== '';
+  const closeWords = () => {
+    setWriting(false);
+    setWords('');
+    setWhere('');
+    setPing('none');
+  };
 
   return (
     <>
@@ -356,23 +370,70 @@ function Connected({
         )}
       </div>
       {raids.length > 0 && (
-        <p className="org-actions">
-          <button
-            type="button"
-            className="button small"
-            disabled={busy}
-            onClick={() => {
-              void onPostNow().then((ok) => {
-                if (!ok) return;
-                setPosted(true);
-                postedTimer.current?.();
-                postedTimer.current = after(2500, () => setPosted(false));
-              });
-            }}
-          >
-            {posted ? 'posted' : 'post next raid nights now'}
-          </button>
-        </p>
+        <>
+          {writing ? (
+            <div className="org-words">
+              <textarea
+                aria-label="message"
+                value={words}
+                maxLength={WORDS_MAX}
+                rows={3}
+                disabled={busy}
+                onChange={(e) => setWords(e.target.value)}
+              />
+              {channelIds.length > 1 && (
+                <label>
+                  <span>in</span>
+                  <select value={channel} disabled={busy} onChange={(e) => setWhere(e.target.value)}>
+                    {channelIds.map((id) => (
+                      <option key={id} value={id}>
+                        {nameOf(id) ? `#${nameOf(id)}` : 'a channel'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                <span>ping</span>
+                <select value={ping} disabled={busy} onChange={(e) => setPing(e.target.value)}>
+                  <option value="none">no one</option>
+                  {info.roles.map((role) => (
+                    <option key={role.id} value={role.id}>
+                      @{role.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="text-button" disabled={busy} onClick={closeWords}>
+                no message
+              </button>
+            </div>
+          ) : (
+            <p className="org-words-open">
+              <button type="button" className="text-button" onClick={() => setWriting(true)}>
+                add a message
+              </button>
+            </p>
+          )}
+          <p className="org-actions">
+            <button
+              type="button"
+              className="button small"
+              disabled={busy}
+              onClick={() => {
+                void onPostNow(withWords ? { words, channel, ping } : undefined).then((ok) => {
+                  if (!ok) return;
+                  closeWords();
+                  setPosted(true);
+                  postedTimer.current?.();
+                  postedTimer.current = after(2500, () => setPosted(false));
+                });
+              }}
+            >
+              {posted ? 'posted' : withWords ? 'post with message' : 'post next raid nights now'}
+            </button>
+          </p>
+        </>
       )}
       <p className="org-do">
         {leaving ? (

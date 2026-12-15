@@ -258,6 +258,30 @@ no role to ask, and no button.
   then, nothing is posted. A post that keeps failing is given up on after five tries and the officer may ask again.
 - The id is `b:<poll>:<owner>:<night>:ask` (33 characters).
 
+## Words to go with a post
+
+Under the organizer tab's Discord section, above "post next raid nights now", a quiet "add a message" opens a box, in
+place, for a few words of the officer's own (up to 1000 characters, line breaks kept), a choice of channel ("in", only
+when the poll posts to more than one: the connected channel and each team's own) and a role to ping ("ping": no one, or
+any role the per-raid ping offers). "no message" closes it and clears it. With words in the box the button reads "post
+with message"; with none it is the plain post. Once it is posted the box clears and closes.
+
+- **Authorized and checked in the Durable Object**, as post now is: officers only, the words trimmed to 1 to 1000 characters
+  with control characters removed, the channel one this poll posts to, the ping `none` or a role's id and never the
+  server's own id (the role that reaches everyone). A request that fails any of it is refused in a plain sentence and
+  posts nothing, nights included.
+- **One waiting for each channel** (`words:<channel>`): a newer one replaces one not yet posted. It is written in the same
+  step as the post-now request, and the alarm posts it.
+- **After the nights.** In a run, the message goes out only once that run has brought the cards and boards up to date, so
+  "sign up above" is true. A run with no room left on its meter leaves it for the next run, which comes soon.
+- **What it says**: the role mention on the first line when there is one, then the words as typed, markdown untouched. The
+  message mentions that one role, or no one (`allowed_mentions: { parse: [] }`), so an `@everyone`, `@here`, role or
+  person typed into the words pings nobody. It carries a nonce made from its channel and the time it was asked for, so a
+  run cut off after Discord took it can't post it twice.
+- **Dropped unsent** when its channel stops being one the poll posts to or Discord is disconnected (disconnecting clears
+  it). One that keeps failing is given up on after five tries and the organizer is told in the problem note.
+- It doesn't say who sent it.
+
 ## Not in this pull request
 
 No `curation` is passed to any builder, and there is no organizer control for any of it.
