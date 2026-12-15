@@ -1,0 +1,69 @@
+// The GraphQL texts for Warcraft Logs' client API (https://www.warcraftlogs.com/api/v2/client). Values reach
+// the API only as variables, and no name is ever sent: a player is asked for by actor id.
+// Every query also asks for the hour's points (free inside another query).
+
+const RATE = 'rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }';
+
+/** The guild's latest reports. Variables: guild (Int). */
+export const REPORT_LIST = `query Reports($guild: Int!) {
+  reportData { reports(guildID: $guild, limit: 20) { data { code title startTime endTime zone { id name } } } }
+  ${RATE}
+}`;
+
+/** A report's kills and wipes and its players. Variables: code (String). */
+export const REPORT = `query Report($code: String!) {
+  reportData { report(code: $code) {
+    code title startTime endTime zone { id name }
+    fights(killType: Encounters) { id name encounterID kill startTime endTime bossPercentage }
+    masterData { actors(type: "Player") { id name subType server } }
+  } }
+  ${RATE}
+}`;
+
+/** Players with their specs for given fights (it errors without fightIDs). Variables: code, fights ([Int]). */
+export const PLAYER_DETAILS = `query Players($code: String!, $fights: [Int]) {
+  reportData { report(code: $code) { playerDetails(fightIDs: $fights) } }
+  ${RATE}
+}`;
+
+const sheet = (output: 'DamageDone' | 'Healing') => `query Sheet($code: String!, $fights: [Int], $actor: Int!) {
+  reportData { report(code: $code) {
+    casts: table(fightIDs: $fights, dataType: Casts, sourceID: $actor)
+    output: table(fightIDs: $fights, dataType: ${output}, sourceID: $actor)
+    buffs: table(fightIDs: $fights, dataType: Buffs, sourceID: $actor)
+  } }
+  ${RATE}
+}`;
+
+/** One player's casts, damage by ability and buffs on one fight, by actor id (for Buffs, `sourceID` is the player
+ *  wearing the buff, and it includes buffs already up at the pull, which a name filter would miss). Variables:
+ *  code, fights, actor (Int). Three points. */
+export const SHEET_DAMAGE = sheet('DamageDone');
+/** The same for a healer, with the Healing table in place of DamageDone. */
+export const SHEET_HEALING = sheet('Healing');
+
+/** The players of several reports, to find a ranked player's actor id in each. Variables c0, c1, ... (String).
+ *  The query text is built for n reports, but the codes are variables. About a point per report. */
+export function reportActors(n: number): string {
+  const vars = Array.from({ length: n }, (_, i) => `$c${i}: String!`).join(', ');
+  const fields = Array.from(
+    { length: n },
+    (_, i) => `r${i}: report(code: $c${i}) { masterData { actors(type: "Player") { id name subType server } } }`,
+  ).join('\n    ');
+  return `query Actors(${vars}) {
+  reportData {
+    ${fields}
+  }
+  ${RATE}
+}`;
+}
+
+/** The first page of rankings for a boss, class, spec and metric. Variables: encounter (Int), class, spec
+ *  (String), metric ("dps" or "hps"). One point for up to 100 players. */
+export const RANKINGS = `query Rankings($encounter: Int!, $class: String!, $spec: String!, $metric: CharacterRankingMetricType) {
+  worldData { encounter(id: $encounter) { name characterRankings(className: $class, specName: $spec, metric: $metric) } }
+  ${RATE}
+}`;
+
+/** The rankings metric for a role: healing for healers, damage for everyone else. */
+export const rankingMetric = (role: 'dps' | 'healer' | 'tank') => (role === 'healer' ? 'hps' : 'dps');

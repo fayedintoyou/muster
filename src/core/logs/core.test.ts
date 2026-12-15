@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest';
+import { buildFacts, FACTS_VERSION } from './facts.ts';
+import { compare } from './findings.ts';
+import { matchActor } from './players.ts';
+import { copyBundle, describeFinding } from './words.ts';
+import type { Role, Tags } from './types.ts';
+
+// Hand-made tables in the shape Warcraft Logs answers with, and made-up names. The fight is 60 s long, so a
+// cast count is also casts a minute and 6000 ms of a buff is 10% of the fight.
+const START = 5000;
+const fight = { start: START, end: START + 60000 };
+const band = (from: number, to: number) => ({ startTime: START + from, endTime: START + to });
+type Aura = { name: string; guid: number; bands: ReturnType<typeof band>[] };
+const up = (name: string, share: number, guid = 1): Aura => ({ name, guid, bands: [band(0, share * 60000)] });
+const cast = (name: string, total: number, guid = 1) => ({ name, guid, total });
+
+function sheet(casts: ReturnType<typeof cast>[] = [], auras: Aura[] = [], role: Role = 'dps') {
+  return buildFacts({ casts: { entries: casts }, output: { entries: [] }, buffs: { auras } }, fight, role, 'damage');
+}
+const ten = (make: (i: number) => ReturnType<typeof sheet>) => Array.from({ length: 10 }, (_, i) => make(i));
+const names = (c: ReturnType<typeof compare>) => c.findings.map((f) => f.name);
+const NO_TAGS: Tags = { spells: {}, groups: [] };
+
+describe('fact sheet', () => {
+  it('merges same-name entries keeping ids, and joins and clips buff spans', () => {
+    const s = buildFacts(
+      {
+        casts: { entries: [cast('Seal of Mud', 6, 10), cast('Seal of Mud', 6, 11), cast('Bolt', 3, 12)] },
+        output: { entries: [{ name: 'Bolt', guid: 12, total: 600 }] },
+        buffs: {
+          auras: [
+            // overlapping spans under one name with two ids count once; the last one runs past the fight's end
+            { name: 'Glow', guid: 20, bands: [band(0, 12000), band(6000, 18000)] },
+            { name: 'Glow', guid: 21, bands: [band(54000, 90000)] },
+            { name: 'Before', guid: 22, bands: [{ startTime: 0, endTime: START }] },
+          ],
+        },
+      },
+      fight,
+      'dps',
+      'damage',
+    );
+    expect(s.version).toBe(FACTS_VERSION);
+    expect(s.casts.find((c) => c.name === 'Seal of Mud')).toMatchObject({ ids: [10, 11], casts: 12, perMinute: 12 });
+    expect(s.output[0]).toMatchObject({ total: 600, perSecond: 10 });
+    expect(s.buffs).toHaveLength(1);
+    expect(s.buffs[0]).toMatchObject({ ids: [20, 21], spans: [[0, 18000], [54000, 60000]], uptime: 0.4 });
+  });
+});
+
+describe('findings', () => {
+  it('fires a buff finding at 20 points under the median and not just inside it', () => {
+    const group = ten(() => sheet([], [up('Glow', 1)]));
+    expect(names(compare(sheet([], [up('Glow', 0.8)]), group, { tags: NO_TAGS }))).toEqual([]); // unknown: set aside
+    const tags: Tags = { spells: { '1': { name: 'Glow', kind: 'own' } }, groups: [] };
+    expect(names(compare(sheet([], [up('Glow', 0.8, 1)]), group, { tags }))).toEqual(['Glow']);
+    expect(names(compare(sheet([], [up('Glow', 0.81, 1)]), group, { tags }))).toEqual([]);
+    const c = compare(sheet([], [up('Glow', 0.8)]), group, { tags: NO_TAGS });
+    expect(c.notYoursAlone.map((f) => f.name)).toEqual(['Glow']);
+  });
+
+  it('fires cast-less at 25% under the median, and asks about cast-more at twice and a minute more', () => {
+    const group = ten(() => sheet([cast('Bolt', 4), cast('Nova', 2)]));
+    expect(names(compare(sheet([cast('Bolt', 3), cast('Nova', 2)]), group))).toEqual(['Bolt']);
+    expect(names(compare(sheet([cast('Bolt', 3.2), cast('Nova', 2)]), group))).toEqual([]);
+    const more = compare(sheet([cast('Bolt', 4), cast('Nova', 4)]), group);
+    expect(more.findings.map((f) => [f.name, f.type])).toEqual([['Nova', 'cast-more']]);
+    expect(names(compare(sheet([cast('Bolt', 4), cast('Nova', 3)]), group))).toEqual([]);
+    // twice the median but under a minute more: not asked
+    const rare = ten((i) => sheet(i < 5 ? [cast('Trinket', 1)] : [])); // median 0.5
+    expect(names(compare(sheet([cast('Trinket', 1)]), rare))).toEqual([]);
+  });
+
+  it('needs the median to exceed the player by half a cast a minute for cast-less', () => {
+    const group = ten(() => sheet([cast('Bolt', 1)]));
+    expect(names(compare(sheet([cast('Bolt', 0.6)]), group))).toEqual([]); // 40% under, but 0.4 a minute
+    expect(names(compare(sheet([cast('Bolt', 0.5)]), group))).toEqual(['Bolt']);
+  });
+
+  it('leaves rows tagged auto out of cast findings but keeps them in the sheet', () => {
+    const tags: Tags = { spells: { '1': { name: 'Auto', kind: 'auto' } }, groups: [] };
+    const me = sheet([cast('Auto', 10)]);
+    const group = ten(() => sheet([cast('Auto', 20)]));
+    expect(names(compare(me, group, { tags: NO_TAGS }))).toEqual(['Auto']);
+    expect(names(compare(me, group, { tags }))).toEqual([]);
+    expect(me.casts.map((c) => c.name)).toEqual(['Auto']);
+  });
+
+  it('takes the mean of the two middle values as the median of an even group', () => {
+    // sorted: 0 0 0 2 2 6 6 6 6 6 -> middles 2 and 6, median 4; 2.9 is under 75% of 4 but not of 6 or over 2
+    const casts = [0, 0, 0, 2, 2, 6, 6, 6, 6, 6];
+    const c = compare(sheet([cast('Bolt', 2.9)]), casts.map((n) => sheet(n ? [cast('Bolt', n)] : [])));
+    expect(c.findings.map((f) => [f.name, f.median])).toEqual([['Bolt', 4]]);
+    expect(compare(sheet([cast('Bolt', 3.5)]), casts.map((n) => sheet(n ? [cast('Bolt', n)] : []))).findings).toEqual([]);
+  });
+
+  it('sets a cast finding of kind group aside as not yours alone', () => {
+    const tags: Tags = { spells: { '1': { name: 'Totem', kind: 'group' } }, groups: [] };
+    const c = compare(sheet([cast('Totem', 1)]), ten(() => sheet([cast('Totem', 4)])), { tags });
+    expect(c.findings).toEqual([]);
+    expect(c.notYoursAlone.map((f) => [f.name, f.type])).toEqual([['Totem', 'cast-less']]);
+  });
+
+  it('keeps a consumable cast finding for a tank and drops an own one', () => {
+    const tags: Tags = { spells: { '2': { name: 'Potion', kind: 'consumable' } }, groups: [] };
+    const group = ten(() => sheet([cast('Bolt', 4, 1), cast('Potion', 2, 2)], [], 'tank'));
+    const c = compare(sheet([cast('Bolt', 1, 1)], [], 'tank'), group, { tags });
+    expect(c.findings.map((f) => f.name)).toEqual(['Potion']);
+  });
+
+  it('refuses a table with a negative total', () => {
+    expect(() => sheet([cast('Bolt', -1)])).toThrow(/malformed answer/);
+  });
+
+  it('never makes a finding of a row only the player has', () => {
+    const c = compare(sheet([cast('Bolt', 4), cast('Secret', 5)], [up('Aura', 0.5)]), ten(() => sheet([cast('Bolt', 4)])), { tags: NO_TAGS });
+    expect(c.findings).toEqual([]);
+    expect(c.notCompared.map((r) => [r.type, r.name])).toEqual([['buff', 'Aura'], ['cast', 'Secret']]);
+  });
+
+  it('needs 7 of the ten, and a median of 0 gives no cast-more', () => {
+    const six = ten((i) => sheet(i < 6 ? [cast('Bolt', 4)] : []));
+    const seven = ten((i) => sheet(i < 7 ? [cast('Bolt', 4)] : []));
+    expect(names(compare(sheet(), six))).toEqual([]);
+    expect(names(compare(sheet(), seven))).toEqual(['Bolt']);
+    const three = ten((i) => sheet(i < 3 ? [cast('Bolt', 4)] : []));
+    expect(compare(sheet([cast('Bolt', 9)]), three).findings).toEqual([]);
+    // a smaller group needs 70% of it, rounded up: 3 of 4
+    const four = (n: number) => Array.from({ length: 4 }, (_, i) => sheet(i < n ? [cast('Bolt', 4)] : []));
+    expect(names(compare(sheet(), four(2)))).toEqual([]);
+    expect(names(compare(sheet(), four(3)))).toEqual(['Bolt']);
+  });
+
+  it('joins a name group across two names', () => {
+    const tags: Tags = { spells: {}, groups: [['Kings', 'Greater Kings']] };
+    const group = ten((i) => sheet([], [up(i % 2 ? 'Kings' : 'Greater Kings', 1)]));
+    const c = compare(sheet([], [up('Other', 1)]), group, { tags });
+    expect(c.notYoursAlone.map((f) => [f.name, f.had])).toEqual([['Kings', 10]]);
+    // the player's own two names are joined before the share is taken: 50% + overlapping 50% is not 100%
+    const mine = sheet([], [{ name: 'Kings', guid: 1, bands: [band(0, 30000)] }, { name: 'Greater Kings', guid: 2, bands: [band(15000, 45000)] }]);
+    expect(compare(mine, group, { tags }).rows.find((r) => r.name === 'Kings')?.player).toBe(0.75);
+  });
+
+  it('orders consumables, own rows, then questions, by gap then name; keeps healers to buffs', () => {
+    const tags: Tags = {
+      spells: { '1': { name: 'Flask', kind: 'consumable' }, '2': { name: 'Buff A', kind: 'own' }, '3': { name: 'Buff B', kind: 'own' } },
+      groups: [],
+    };
+    const group = ten(() => sheet([cast('Bolt', 4, 11), cast('Nova', 2, 12), cast('Zap', 4, 13)], [up('Flask', 1, 1), up('Buff A', 1, 2), up('Buff B', 1, 3)]));
+    const me = sheet([cast('Bolt', 3, 11), cast('Nova', 4, 12), cast('Zap', 3, 13)], [up('Flask', 0.5, 1), up('Buff A', 0.7, 2), up('Buff B', 0.7, 3)]);
+    expect(compare(me, group, { tags }).findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B', 'Bolt', 'Zap', 'Nova']);
+    const healer = compare({ ...me, role: 'healer' }, group, { tags });
+    expect(healer.restricted).toBe(true);
+    expect(healer.findings.map((f) => f.name)).toEqual(['Flask', 'Buff A', 'Buff B']);
+  });
+
+  it('compares with one picked player, who counts as "that player had it"', () => {
+    const tags: Tags = { spells: { '1': { name: 'Glow', kind: 'own' } }, groups: [] };
+    const c = compare(sheet([cast('Bolt', 1)]), [sheet([cast('Bolt', 4)], [up('Glow', 1)])], { tags, picked: true });
+    expect(c.findings.map((f) => f.name)).toEqual(['Glow', 'Bolt']);
+    expect(describeFinding(c.findings[0]!, true)).toBe('Glow was not up in your fight. The player you picked had it up for 100%.');
+    expect(copyBundle(sheet(), c, { class: 'Mage', spec: 'Fire', boss: 'Test Boss', rankedBy: 'damage per second' })).toContain('one picked ranked player');
+  });
+});
+
+describe('finding a ranked player in a report', () => {
+  const actors = [
+    { id: 4, name: 'Mira Dusk', subType: 'Mage', server: 'Normal' },
+    { id: 7, name: 'Tamsin', subType: 'Hunter', server: 'Vale' },
+    { id: 9, name: 'Tamsin', subType: 'Priest', server: 'Vale' },
+  ];
+  it('matches the whole name, or the name and server together, and the class', () => {
+    expect(matchActor(actors, 'Mira Dusk', 'Mage')?.id).toBe(4);
+    expect(matchActor(actors, 'Tamsin Vale', 'Hunter')?.id).toBe(7);
+    expect(matchActor(actors, 'Tamsin Vale', 'Warlock')).toBeUndefined();
+    expect(matchActor(actors, 'Mira Dusk', 'Priest')).toBeUndefined();
+  });
+});
