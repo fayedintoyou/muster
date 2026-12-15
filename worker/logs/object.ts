@@ -13,7 +13,7 @@ import {
   describeSheet,
 } from '../../src/core/logs/words';
 import { AUTH_HOLD_MS, SUBREQUEST_CAP } from '../../src/core/outbox';
-import { MAX_RANKED, SHEET_BATCH, Wcl, WclError, type Fight, type ListedReport, type Rate, type Token } from './wcl';
+import { MAX_RANKED, Wcl, WclError, type Fight, type ListedReport, type Ranked, type Rate, type Token } from './wcl';
 
 // One object per Warcraft Logs guild id. Its SQLite storage holds what was read from Warcraft Logs (only fact
 // sheets, never raw answers), the hour's points as last read, the token, and the queue of jobs.
@@ -111,8 +111,12 @@ const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
 const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 3, group: 41 };
-/** Fetches a job can take at most, with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 28 };
+/** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
+const GROUP_FIRST_STEP_POINTS = 11;
+/** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
+const GROUP_SHEET_BATCH = 3;
+/** Fetches a run's job can take at most (a group is a step a run), with two for a new token: a job starts only when they still fit under the cap. */
+const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 4 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -158,6 +162,7 @@ export class LogsObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS ranked_groups (
         key TEXT PRIMARY KEY, members TEXT NOT NULL, version INTEGER NOT NULL, fetched INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS group_progress (key TEXT PRIMARY KEY, state TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, args TEXT NOT NULL,
         added INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
@@ -224,9 +229,9 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   /** When the points free up for the job at the head of the queue, if they are why it waits. */
-  private budgetResetFor(kind: JobKind, now: number): number | undefined {
+  private budgetResetFor(job: JobRow, now: number): number | undefined {
     const r = this.reading(now);
-    return r && r.spent + COST[kind] > POINTS_RULE ? r.resetAt : undefined;
+    return r && r.spent + this.costOf(job) > POINTS_RULE ? r.resetAt : undefined;
   }
 
   // ---------- the queue ----------
@@ -246,6 +251,7 @@ export class LogsObject extends DurableObject<Env> {
 
   private drop(job: Pick<JobRow, 'id' | 'key' | 'kind'>, why: string, now: number) {
     this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id);
+    this.sql.exec('DELETE FROM group_progress WHERE key = ?', job.key);
     this.unset('down_tries'); // the next job starts the waits again from the shortest
     this.sql.exec('INSERT OR REPLACE INTO failed (key, kind, why, at) VALUES (?, ?, ?, ?)', job.key, job.kind, why, now);
   }
@@ -255,7 +261,7 @@ export class LogsObject extends DurableObject<Env> {
   private nextAlarm(now: number): number | undefined {
     const job = this.head();
     if (!job) return undefined;
-    const at = Math.max(now, this.numSetting('held_until'), this.numSetting('down_until'), this.budgetResetFor(job.kind, now) ?? 0);
+    const at = Math.max(now, this.numSetting('held_until'), this.numSetting('down_until'), this.budgetResetFor(job, now) ?? 0);
     return Math.ceil(at);
   }
 
@@ -272,7 +278,7 @@ export class LogsObject extends DurableObject<Env> {
   private waitingAnswer(pending: Wanted[], now: number): Waiting | NotSetUp {
     if (now < this.numSetting('held_until')) return { status: 'not-set-up', message: 'Logs aren’t set up yet.' };
     const head = this.head();
-    const resetAt = head ? this.budgetResetFor(head.kind, now) : undefined;
+    const resetAt = head ? this.budgetResetFor(head, now) : undefined;
     const base = { status: 'waiting' as const, waiting: pending };
     if (resetAt !== undefined) {
       return { ...base, message: 'Warcraft Logs’ allowance for this hour is used up; this carries on when it resets.', why: 'budget', resetAt };
@@ -490,7 +496,7 @@ export class LogsObject extends DurableObject<Env> {
     const job = this.head();
     if (!job) return;
     if (wcl.fetches + WORST_FETCHES[job.kind] > SUBREQUEST_CAP) return;
-    if (!this.affords(COST[job.kind], now)) return;
+    if (!this.affords(this.costOf(job), now)) return;
     await this.execute(job, wcl);
   }
 
@@ -575,6 +581,7 @@ export class LogsObject extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       write();
       this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id);
+      this.sql.exec('DELETE FROM group_progress WHERE key = ?', job.key);
     });
   }
 
@@ -618,39 +625,80 @@ export class LogsObject extends DurableObject<Env> {
     );
   }
 
+  /** Where a group's next step is: the candidates' actors (and, first, the rankings), or a batch of sheets. */
+  private groupProgress(key: string): Progress | undefined {
+    const r = this.sql.exec<{ state: string }>('SELECT state FROM group_progress WHERE key = ?', key).toArray()[0];
+    return r ? (JSON.parse(r.state) as Progress) : undefined;
+  }
+
+  /** The ranked players the next actors step asks about: as many as the group still lacks, from the cursor on. */
+  private nextCandidates(p: Progress): Ranked[] {
+    const room = GROUP_SIZE - p.members.length - p.queue.length;
+    return p.ranked.slice(p.cursor, p.cursor + Math.max(0, room));
+  }
+
+  /** The points of the job's next step: a whole job for the small ones; for a group, this step's. */
+  private costOf(job: JobRow): number {
+    if (job.kind !== 'group') return COST[job.kind];
+    const p = this.groupProgress(job.key);
+    if (!p) return GROUP_FIRST_STEP_POINTS; // the rankings, and the first ten ranked players' actors
+    if (p.queue.length) return 3 * Math.min(GROUP_SHEET_BATCH, p.queue.length);
+    return new Set(this.nextCandidates(p).map((r) => r.code)).size; // a replacement round's actors
+  }
+
   /**
-   * A group: the rankings, then the first ten ranked players' actors in one request and their sheets in batches; a
-   * ranked player who can't be matched or read is replaced by the next, down to the 20th. It is kept whole or not at all.
+   * A group, one step per alarm run (a run that parsed all of it used 15 ms of CPU; the free plan gives 10):
+   *  - the first step reads the rankings and the first ten ranked players' actors in one request;
+   *  - then one batch of GROUP_SHEET_BATCH sheets per run;
+   *  - a ranked player who can't be matched or read is replaced by the next, down to the 20th: the actors of the
+   *    replacements are one more step, their sheets later steps like the rest.
+   * Progress is kept in `group_progress`, written with each step's results. When ten are read, or the ranked players
+   * run out, the group is kept whole and the job and its progress go. A failed step is tried again, not the group.
    */
   private async readGroup(wcl: Wcl, encounter: number, cls: string, spec: string, role: Role, job: JobRow) {
-    const ranked = await wcl.rankings(encounter, cls, spec, role);
-    const members: Member[] = [];
-    let next = 0;
-    while (members.length < GROUP_SIZE && next < Math.min(ranked.length, MAX_RANKED)) {
-      const take = ranked.slice(next, next + (GROUP_SIZE - members.length));
-      next += take.length;
-      const actors = await wcl.actors([...new Set(take.map((r) => r.code))]);
-      const matched = take.flatMap((r) => {
-        const a = matchActor(actors.get(r.code) ?? [], r.name, cls, r.server);
-        return a ? [{ r, actor: a.id }] : [];
+    let p = this.groupProgress(job.key);
+    if (!p) p = { ranked: await wcl.rankings(encounter, cls, spec, role), cursor: 0, queue: [], members: [] };
+    if (p.queue.length) {
+      const batch = p.queue.slice(0, GROUP_SHEET_BATCH);
+      const sheets = await wcl.sheets(
+        batch.map(({ r, actor }) => ({ code: r.code, fight: r.fight, actor, times: { start: r.start, end: r.start + r.duration } })),
+        role,
+      );
+      batch.forEach(({ r }, n) => {
+        const sheet = sheets[n];
+        if (sheet) p.members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
       });
-      for (let i = 0; i < matched.length; i += SHEET_BATCH) {
-        const batch = matched.slice(i, i + SHEET_BATCH);
-        const sheets = await wcl.sheets(
-          batch.map(({ r, actor }) => ({ code: r.code, fight: r.fight, actor, times: { start: r.start, end: r.start + r.duration } })),
-          role,
-        );
-        batch.forEach(({ r }, n) => {
-          const sheet = sheets[n];
-          if (sheet) members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
-        });
+      p.queue.splice(0, batch.length);
+    } else {
+      const take = this.nextCandidates(p);
+      if (take.length) {
+        const actors = await wcl.actors([...new Set(take.map((r) => r.code))]);
+        for (const r of take) {
+          const a = matchActor(actors.get(r.code) ?? [], r.name, cls, r.server);
+          if (a) p.queue.push({ r, actor: a.id });
+        }
+        p.cursor += take.length;
       }
     }
+    const done = p.members.length >= GROUP_SIZE || (!p.queue.length && p.cursor >= Math.min(p.ranked.length, MAX_RANKED));
     const now = Date.now();
-    this.commit(job, () =>
-      this.sql.exec('INSERT OR REPLACE INTO ranked_groups VALUES (?, ?, ?, ?)', `group/${encounter}/${cls}/${spec}`, JSON.stringify(members), FACTS_VERSION, now),
-    );
+    if (done) {
+      this.commit(job, () =>
+        this.sql.exec('INSERT OR REPLACE INTO ranked_groups VALUES (?, ?, ?, ?)', job.key, JSON.stringify(p.members), FACTS_VERSION, now),
+      );
+    } else {
+      this.sql.exec('INSERT OR REPLACE INTO group_progress (key, state) VALUES (?, ?)', job.key, JSON.stringify(p));
+    }
   }
+}
+
+/** A group half-read: the ranked players, how far down them the actors have been asked about, the matched ones whose
+ *  sheets are still to read, and the sheets read so far. */
+interface Progress {
+  ranked: Ranked[];
+  cursor: number;
+  queue: { r: Ranked; actor: number }[];
+  members: Member[];
 }
 
 /** One of a group's ranked players: who, where to read their report, and their fact sheet. */

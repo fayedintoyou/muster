@@ -67,8 +67,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 15_000;
 /** How far down the ranking a group looks for readable players: the 20th. */
 export const MAX_RANKED = 20;
-/** Sheets asked for in one request: ten players are three requests (4, 4, 2). */
-export const SHEET_BATCH = 4;
 const REPORT_CODE = /^[A-Za-z0-9]{8,24}$/;
 
 export interface ListedReport {

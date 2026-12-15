@@ -88,7 +88,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 | the guild's report list | `reports` | 1 | 1 |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
 | one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 3 | 1 |
-| a group | `group/<encounter>/<class>/<spec>` | 41 | 5 (rankings, the ten reports' actors, then ten players in three batches) |
+| a group | `group/<encounter>/<class>/<spec>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.
 - A request that adds a job wakes the alarm (crafting's `wake` rule). At the end of each run the next
@@ -98,9 +98,12 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
   fact-building alone is most of that. When jobs remain and the budget allows, the next alarm is set for now.
   A job starts only if its fetches (with two spare for a token) stay under the free plan's limit (44, as
   `SUBREQUEST_CAP` in `src/core/outbox.ts`; a group's worst case is 28), and the points spent this hour plus the
-  job's cost stay at or under 900. A group's 41 points are an estimate: replacements can raise it to about 81,
-  which the rule tolerates because the reading is refreshed after every job. Splitting one group across several
-  runs may follow once CPU is measured on a deployed Worker. "Points spent" is `rateLimitData` from the last answer with the time it was read; a reading
+  job's cost stay at or under 900. A group is done in steps, one a run, and the rule is checked before each step with
+  that step's cost (the first about 11, a batch 3 a sheet). Progress (the candidates left, the sheets read so far)
+  is kept in its own table, written with each step's results and cleared when the group is kept or the job is
+  dropped; the job stays at the head of the queue between steps, and a failed step is tried again, not the group.
+  A group's 41 points are an estimate: replacements can raise it to about 81, which the rule tolerates because
+  the reading is refreshed after every step. "Points spent" is `rateLimitData` from the last answer with the time it was read; a reading
   older than its own reset counts as unknown, and one job is allowed to find out.
 - When Warcraft Logs fails:
 
@@ -248,7 +251,10 @@ end of slice 3.
    comparison is run and the alarm's CPU time read from the Worker's logs against the free plan's limit
    for one invocation (looked up in Cloudflare's current docs, not from memory); if it is over, the batch
    sizes come down before merge. That check is done on a throwaway deployed Worker, not on `muster-preview`:
-   deploying the new class there would block other branches' preview deploys until this merges.
+   deploying the new class there would block other branches' preview deploys until this merges. Measured there with
+   the real API (one comparison): the report-list, report and sheet runs each used about 3 ms of CPU, and the run that
+   fetched a whole group 15 ms, against 10 ms a run on the free plan. Hence a group is done in steps, one a run,
+   with 3 sheets a batch; the CPU is measured again after that change.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
    then the comparison: findings, "not yours alone", "not compared", the full fact sheet behind a
    disclosure, the group with links to each report on Warcraft Logs, pick-one-of-ten, "copy for chat",
