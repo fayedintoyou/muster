@@ -126,7 +126,7 @@ function miscounted(m: DiscordMessage): string[] {
   const bad: string[] = [];
   for (const f of ((m.embeds?.[0] as Embed).fields ?? [])) {
     const total = f.name.match(/ (\d+)(?:\/\d+)?$/);
-    if (!total || f.name === 'Your answer' || /can’t make it$/.test(f.value) || /^Available \d+$/.test(f.name)) continue;
+    if (!total || f.name === 'Your answer' || /^Available \d+$/.test(f.name)) continue;
     const lines = f.value.split('\n');
     const more = lines.at(-1)!.match(/^…and (\d+) more on muster$/);
     const shown = more ? lines.length - 1 : f.value === '—' ? 0 : lines.length;

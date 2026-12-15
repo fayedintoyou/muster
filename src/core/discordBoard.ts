@@ -509,7 +509,7 @@ export interface PanelInput {
   detail?: string[];
   /** The muster person behind whoever opened it, or null for a Discord account muster doesn't know yet. */
   viewer: string | null;
-  /** Officers also see out notes and, for a curated night, who is available but not picked. */
+  /** Officers also see everyone's notes and, for a curated night, who is available but not picked. */
   officer: boolean;
   /** Show the officer's "ask for people" button: the caller says so only for an officer, on a night that is short and still to come, whose raid pings a role. */
   ask?: boolean;
@@ -591,7 +591,6 @@ export function eventPanel(input: PanelInput): DiscordMessage {
     }
     if (r.standby.length) fields.push({ name: `🪑 Standby ${r.standby.length}`, lines: r.standby.map(name) });
     if (r.tentative.length) fields.push({ name: `❓ Maybe ${r.tentative.length}`, lines: r.tentative.map(name) });
-    if (r.out.length) fields.push({ name: `❌ Out ${r.out.length}`, ...(officer ? { lines: r.out.map(name) } : { text: `${r.out.length} can’t make it` }) });
   } else {
     const c = curatedPicks(input);
     if (entry.published || officer) {
@@ -608,6 +607,9 @@ export function eventPanel(input: PanelInput): DiscordMessage {
       fields.push({ name: `Available ${entry.waiting}`, text: summary || '—' });
     }
   }
+  // Who can't come is named for everyone, on open and curated nights alike; `name` keeps their notes to officers.
+  const out = roster(people, event, input.raid, input.team, poll).out;
+  if (out.length) fields.push({ name: `❌ Out ${out.length}`, lines: out.map(name) });
 
   const id = (press: Press | 'refresh' | 'ask') => panelId(entry.poll, entry.owner, entry.night, press);
   const on = (status: SignupStatus) => (own?.status === status ? STYLE.success : status === 'out' ? STYLE.secondary : STYLE.primary);

@@ -65,12 +65,15 @@ days" is a Discord relative timestamp, so it counts down without any edits.
     Your answer   You’re in, with a seat.
     Tanks 2/2      Healers 3/3                 DPS 5/5
     Rowan · warrior   Ash · priest (30m late)   …
-    Standby 2 · Maybe 1 · Out 1 — 1 can’t make it
+    Standby 2 · Maybe 1
+    Out 1
+    Wren · hunter
     [in] [late] [maybe] [out]
     [role / spec] [on my alt] [add note] [muster]
 
 The viewer's current answer is the green button. A member sees each person's name, class and lateness,
-but only their own note. An officer sees every note and who is out by name.
+and who is out by name, but only their own note. An officer sees every note. Who is out is listed on curated
+nights too, published or not.
 
 ### Curated nights: signing up is not being picked
 
@@ -101,7 +104,7 @@ out or none. The panel and any future direct message use the same words.
 | in / late (+ how late) / maybe / out | Same presses on the panel, `b:` ids, same `Press` grammar |
 | role / spec, on my alt, add note | Same, on the panel; the asks (`specAsk`, `altAsk`, `lateAsk`, `noteModal`) get a prefix argument so their presses come back as `b:` |
 | Claim your name / join with a class for unlinked accounts | Unchanged: opening a night as an unknown account shows `onboardAsk` first |
-| Roster by role, standby, maybe, out | On the panel. Members see counts for out; officers see names and notes |
+| Roster by role, standby, maybe, out | On the panel, out by name for everyone. Only officers see other people’s notes |
 | Seat / bench by officers, with a private message to the person | Unchanged |
 | Reminder before the night | **A direct message to each person coming** (in or late, seated or standby, and maybe), not a channel post naming them. Once each, and never after the night has started (see "Direct messages" below) |
 | Nudge to those who haven't answered | A direct message, as before; on a board night it points at the schedule message and the page instead of "a button on the raid post" |

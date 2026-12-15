@@ -1715,11 +1715,12 @@ try {
     assert.equal((await submit(QUIN, panelId('note'), 'x'.repeat(5))).body.type, 7);
     assert.equal((await signupOf(quin)).note, 'xxxxx');
 
-    // (f) A member's panel keeps others' notes and who is out to themselves; an officer's shows them; standing the officer down shows on their next press.
+    // (f) A member's panel names who is out but keeps others' notes to themselves; an officer's shows the notes; standing the officer down shows on their next press.
     await api('PUT', `${pApi}/signups/${POLL_RAID}/${tomorrow}/${sol.person.id}`, { status: 'out', note: 'family thing' }, bearer(sol));
     const memberPanel = words((await openBy(QUIN)).body);
-    assert.doesNotMatch(memberPanel, /family thing|Sol|can tank/, 'a member sees neither others’ notes nor who is out');
-    assert.match(memberPanel, /1 can’t make it/, 'only how many');
+    assert.doesNotMatch(memberPanel, /family thing|can tank/, 'a member doesn’t see others’ notes');
+    assert.match(memberPanel, /Out 1/);
+    assert.match(memberPanel, /Sol · rogue(?! —)/, 'but does see who is out, by name');
     assert.match(memberPanel, /xxxxx/, 'but their own note');
     assert.match(memberPanel, /Pia · warrior/, 'names and classes of who is coming are shown');
     const officerPanel = words((await openBy(RUE)).body);
@@ -1729,7 +1730,7 @@ try {
     await api('DELETE', `${pApi}/officers/${rue.person.id}`, undefined, pAdmin);
     res = await via(RUE, panelId('refresh'));
     assertPanel(res, 'refresh after standing down');
-    assert.doesNotMatch(words(res.body), /family thing|Sol|can tank/, 'stood down: the next press shows the member’s panel');
+    assert.doesNotMatch(words(res.body), /family thing|can tank/, 'stood down: the next press shows the member’s panel');
     assert.doesNotMatch(words((await openBy(RUE)).body), /family thing/);
     assert.match(words((await via(SOL, panelId('refresh'))).body), /family thing/, 'someone’s own note is always theirs to see');
 
@@ -1741,7 +1742,7 @@ try {
     assert.equal(res.body.type, 4);
     assert.match(words(res.body), /You haven’t answered yet/, 'sees the night, with no answer of their own');
     assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu']);
-    assert.doesNotMatch(words(res.body), /family thing|Sol/);
+    assert.doesNotMatch(words(res.body), /family thing/);
     assert.equal(await version(), versionBefore, 'looking changes nothing');
     assert.equal((await api('GET', pApi)).people.length, peopleBefore, 'and links no one');
     res = await via(NEO, panelId('in'), { nick: 'Neo' });
