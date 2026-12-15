@@ -205,7 +205,7 @@ export class Wcl {
     // Out of points is HTTP 429, or a GraphQL error that says so. Any other error on a call for one thing is an answer
     // in the wrong shape; in a batch, an error beside data is one report that can't be read (its part is null).
     const text = errors.map((e) => (isObject(e) && typeof e.message === 'string' ? e.message : '')).join(' ');
-    if (errors.length && /rate limit|too many requests/i.test(text)) throw new WclError('points', 'out of points (GraphQL)');
+    if (errors.length && /rate limit|too many requests/i.test(text)) throw new WclError('points', 'out of points (GraphQL)', rate && num(rate.pointsResetIn) ? rate.pointsResetIn : undefined);
     if (errors.length && !(partial && data)) throw bad('the query was refused');
     if (!data) throw bad('no data');
     return data;

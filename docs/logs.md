@@ -254,7 +254,8 @@ end of slice 3.
    deploying the new class there would block other branches' preview deploys until this merges. Measured there with
    the real API (one comparison): the report-list, report and sheet runs each used about 3 ms of CPU, and the run that
    fetched a whole group 15 ms, against 10 ms a run on the free plan. Hence a group is done in steps, one a run,
-   with 3 sheets a batch; the CPU is measured again after that change.
+   with 3 sheets a batch. Measured again after that change, on two more real comparisons: ten alarm runs used 0 to
+   3 ms each, the comparison itself up to 5 ms, and the Worker's own handler up to 6 ms.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
    then the comparison: findings, "not yours alone", "not compared", the full fact sheet behind a
    disclosure, the group with links to each report on Warcraft Logs, pick-one-of-ten, "copy for chat",
