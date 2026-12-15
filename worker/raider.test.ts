@@ -118,18 +118,25 @@ describe('Discord availability picker', () => {
     expect(view(me, 'w3')).toContain('8pm – 8:30pm · If needed\nOther hours · Unavailable');
     expect(view({ ...me, marks: {} }, 'w2')).toContain('When can you play?');
   });
-  it('offers every quarter hour and keeps the shortcuts in the fifth row', () => {
-    const picker = raider(full, me, [], 'pick:w2:2');
-    if (!('replace' in picker)) throw Error('expected picker');
-    const rows = picker.replace.components as { components: { custom_id: string; options?: { value: string }[] }[] }[];
-    expect(rows).toHaveLength(5);
-    const options = rows.flatMap((row) => row.components[0].options ?? []);
-    expect(options.map((o) => Number(o.value))).toEqual(Array.from({ length: 96 }, (_, i) => i * 15));
-    expect(new Set(rows.map((row) => row.components[0].custom_id)).size).toBe(5);
-    expect(raider(full, me, [], 'from:w2:2:72', '1425')).toMatchObject({
-      replace: { content: expect.stringContaining('11:45pm') },
+  it('confirms unavailability after removing the last saved range', () => {
+    expect(raider(state, { ...me, marks: {} }, [], 'day:w3', '', undefined, 'Saved.')).toMatchObject({
+      replace: { content: expect.stringContaining('You’re marked **unavailable** for Wednesday.') },
     });
-    expect(raider(full, me, [], 'until:w2:2:1425:0', '1440')).toMatchObject({ save: { marks: { 'w2/1425': 2 } } });
+  });
+  it('offers one form and a confirmed all-day option for each status', () => {
+    for (const status of ['0', '1', '2']) {
+      expect(raider(full, me, [], 'pick:w2:' + status)).toMatchObject({
+        replace: { components: [{ components: [
+          { label: 'Choose hours', custom_id: 'r:range:w2:' + status },
+          { label: 'All day', custom_id: 'r:whole:w2:' + status },
+          { custom_id: 'r:day:w2' },
+        ] }] },
+      });
+    }
+    expect(raider(full, me, [], 'range:w2:2', '', { from: '11:45pm', to: 'midnight' })).toMatchObject({
+      save: { marks: { 'w2/1425': 2 } },
+    });
+    expect(raider(full, me, [], 'until:w2:2:1425:0', '1440')).not.toHaveProperty('save');
   });
   it('keeps equal times from silently filling a day and confirms whole-day changes', () => {
     expect(raider(full, me, [], 'range:w2:2', '', { from: '00:00', to: 'midnight' })).not.toHaveProperty('save');

@@ -44,23 +44,6 @@ function readTime(text = ''): number | undefined {
   return (period ? (hour % 12) + (period === 'pm' ? 12 : 0) : hour) * 60 + Number(match[2] ?? 0);
 }
 
-// A day has at most 96 quarter hours. Keep every choice visible in at most four selects,
-// leaving the fifth Discord row for shortcuts. Values are poll-local minutes, including after midnight.
-function timeMenus(id: string, prompt: string, times: number[]) {
-  const rows = [];
-  for (let i = 0; i < times.length; i += 24) {
-    const group = times.slice(i, i + 24);
-    const range = group.length === 1 ? timeLabel(group[0]) : spanLabel(group[0], group[group.length - 1]);
-    rows.push(
-      menu(
-        `${id}:${i}`,
-        `${prompt} · ${range}`,
-        group.map((m) => ({ label: timeLabel(m), value: String(m) })),
-      ),
-    );
-  }
-  return rows;
-}
 const field = (custom_id: string, label: string, max_length: number, value = '', required = true, placeholder = '') =>
   row({ type: 4, style: 1, custom_id, label, max_length, value, required, ...(placeholder ? { placeholder } : {}) });
 const form = (id: string, title: string, ...components: object[]): Action => ({
@@ -288,33 +271,21 @@ export function raider(
     const zone = poll.tz.replace(/^America\//, '').replaceAll('_', ' ');
     const title = `${dayName(day)} · ${zone} time${poll.start === 0 && end === 1440 ? '' : ' · ' + spanLabel(poll.start, end)}`;
     if (me && op !== 'day' && op !== 'group') {
-      const status = page === '2' ? 'Available' : page === '1' ? 'If needed' : 'Clear';
+      const status = page === '2' ? 'Available' : page === '1' ? 'If needed' : 'Unavailable';
       if (!['0', '1', '2'].includes(page)) return start();
       const key = `${day}:${page}`;
       const back = button('Back to ' + dayName(day), 'day:' + day);
-      const retry = button('Pick times', 'pick:' + key);
-      const type = button('Type times', 'range:' + key);
+      const choose = button('Choose hours', 'range:' + key, 1);
       const all = poll.start === 0 && end === 1440 ? 'All day' : 'Whole window';
-      const heading = `**${dayName(day)} · ${status}** · ${zone} time`;
-      if (op === 'pick') {
-        return privateView(`${heading}\n**1 of 2** · Choose a start time. You can also type both times.`, [
-          ...timeMenus('from:' + key, 'Start', minutes),
-          row(button(all, 'whole:' + key), type, back),
-        ]);
-      }
-      if (op === 'from') {
-        const first = Number(value);
-        if (!value || !minutes.includes(first))
-          return privateView('That start time is no longer available.', [row(retry, back)]);
-        const ends = minutes.filter((m) => m >= first).map((m) => m + poll.slot);
-        return privateView(`${heading}\n**2 of 2** · Starting at **${timeLabel(first)}**. Choose an end time to save.`, [
-          ...timeMenus(`until:${key}:${first}`, 'End', ends),
-          row(button('Change start', 'pick:' + key), type, back),
-        ]);
+      const options = row(choose, button(all, 'whole:' + key), back);
+      const heading = `**${title}**\nWhich hours should be marked **${status}**?`;
+      // Old dropdowns can still be open after a deploy. Return to the new choices without saving.
+      if (op === 'pick' || op === 'from' || op === 'until') {
+        return privateView(`${heading}\nUse **Choose hours** to change just part of the day (${poll.slot}-minute steps).`, [options]);
       }
       if (op === 'whole') {
         return privateView(
-          `**${title}**\n${status === 'Clear' ? 'Clear all saved times' : 'Replace all saved times with **' + status + '**'} for this window?`,
+          `**${title}**\n${page === '0' ? 'Clear all saved times' : 'Replace all saved times with **' + status + '**'} for this window?`,
           [row(button('Confirm', `apply:${key}:${poll.start}:${end}`, page === '0' ? 4 : 3), back)],
         );
       }
@@ -335,18 +306,11 @@ export function raider(
         const from = readTime(fields.from);
         const to = readTime(fields.to);
         if (from === undefined || to === undefined)
-          return privateView('Use a time like **7pm**, **7:30 pm**, **19:00**, **noon** or **midnight**.', [
-            row(type, retry, back),
-          ]);
+          return privateView(`${heading}\nUse a time like **7pm**, **7:30 pm**, **19:00**, **noon** or **midnight**.`, [options]);
         if (from === to)
-          return privateView(`Start and end are the same. Choose different times or select **${all}**.`, [
-            row(button(all, 'whole:' + key), type, retry, back),
-          ]);
+          return privateView(`${heading}\nStart and end are the same. Choose different times or select **${all}**.`, [options]);
         first = minutes.find((m) => m % 1440 === from);
         last = minutes.map((m) => m + poll.slot).find((m) => m % 1440 === to);
-      } else if (op === 'until' && value) {
-        first = Number(parts[3]);
-        last = Number(value);
       } else if (op === 'apply' && Number(parts[3]) === poll.start && Number(parts[4]) === end) {
         first = poll.start;
         last = end;
@@ -362,7 +326,7 @@ export function raider(
           first !== undefined && last !== undefined && last < first && end === 1440
             ? 'For an overnight range, end at midnight and enter the remaining hours on the next day.'
             : `Choose a start and a later end in ${poll.slot}-minute steps.`;
-        return privateView(`**${title}**\n${hint}`, [row(retry, type, back)]);
+        return privateView(`${heading}\n${hint}`, [options]);
       }
       const marks = { ...me.marks };
       for (let minute = first; minute < last; minute += poll.slot) {
@@ -400,24 +364,25 @@ export function raider(
           first = i + 1;
         }
       });
-      const answered = Object.keys(me.marks).length > 0;
+      const answered = !!notice || Object.keys(me.marks).length > 0;
       if (lines.length && minutes.some((m) => !me.marks[slotKey(day, m)])) lines.push('Other hours · Unavailable');
+      if (lines.length) lines.push('Choose a status below to add or change hours.');
       return pages(
         intro + title,
         lines.length
           ? lines
           : answered
             ? [`You’re marked **unavailable** for ${dayName(day)}. To change that, choose **Available** or **If needed**, then pick your hours.`]
-            : ['When can you play? Choose **Available** or **If needed**, then pick your hours.'],
+            : ['When can you play? Choose **Available** or **If needed**. Unmarked hours count as **unavailable**.'],
         'day:' + day,
         +page,
         [
           row(
             button('Available', 'pick:' + day + ':2', 3),
             button('If needed', 'pick:' + day + ':1'),
-            button('Clear range', 'pick:' + day + ':0'),
-            button('Other nights', 'days'),
+            ...(lines.length ? [button('Unavailable', 'pick:' + day + ':0')] : []),
           ),
+          row(button('Other nights', 'days')),
         ],
       );
     }
