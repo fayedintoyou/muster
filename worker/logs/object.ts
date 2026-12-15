@@ -486,6 +486,7 @@ export class LogsObject extends DurableObject<Env> {
   private async run(wcl: Wcl) {
     if (!this.env.WCL_CLIENT_SECRET) {
       this.sql.exec('DELETE FROM jobs');
+      this.sql.exec('DELETE FROM group_progress');
       return;
     }
     this.expire(Date.now());
@@ -628,7 +629,10 @@ export class LogsObject extends DurableObject<Env> {
   /** Where a group's next step is: the candidates' actors (and, first, the rankings), or a batch of sheets. */
   private groupProgress(key: string): Progress | undefined {
     const r = this.sql.exec<{ state: string }>('SELECT state FROM group_progress WHERE key = ?', key).toArray()[0];
-    return r ? (JSON.parse(r.state) as Progress) : undefined;
+    if (!r) return undefined;
+    const p = JSON.parse(r.state) as Progress;
+    // Sheets read before a change to the fact sheet's shape are thrown away: the group starts again.
+    return p.members.every((m) => m.sheet.version === FACTS_VERSION) ? p : undefined;
   }
 
   /** The ranked players the next actors step asks about: as many as the group still lacks, from the cursor on. */

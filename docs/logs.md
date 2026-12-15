@@ -97,7 +97,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 - One alarm run takes exactly one job: the free plan gives an invocation 10 ms of CPU, and a group's parsing and
   fact-building alone is most of that. When jobs remain and the budget allows, the next alarm is set for now.
   A job starts only if its fetches (with two spare for a token) stay under the free plan's limit (44, as
-  `SUBREQUEST_CAP` in `src/core/outbox.ts`; a group's worst case is 28), and the points spent this hour plus the
+  `SUBREQUEST_CAP` in `src/core/outbox.ts`; a group's step needs at most 4), and the points spent this hour plus the
   job's cost stay at or under 900. A group is done in steps, one a run, and the rule is checked before each step with
   that step's cost (the first about 11, a batch 3 a sheet). Progress (the candidates left, the sheets read so far)
   is kept in its own table, written with each step's results and cleared when the group is kept or the job is
@@ -249,8 +249,8 @@ end of slice 3.
    `env.preview` inherits no vars: `WCL_ORIGIN` and `WCL_CLIENT_ID` are added there too, and
    `WCL_CLIENT_SECRET` and `LOGS_GUILDS` are put on `muster-preview` when this merges. Before that, on a throwaway Worker with the real client, one real
    comparison is run and the alarm's CPU time read from the Worker's logs against the free plan's limit
-   for one invocation (looked up in Cloudflare's current docs, not from memory); if it is over, the batch
-   sizes come down before merge. That check is done on a throwaway deployed Worker, not on `muster-preview`:
+   for one invocation (looked up in Cloudflare's current docs, not from memory); if it is over, the work
+   is split across runs before merge. That check is done on a throwaway deployed Worker, not on `muster-preview`:
    deploying the new class there would block other branches' preview deploys until this merges. Measured there with
    the real API (one comparison): the report-list, report and sheet runs each used about 3 ms of CPU, and the run that
    fetched a whole group 15 ms, against 10 ms a run on the free plan. Hence a group is done in steps, one a run,
