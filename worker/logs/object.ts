@@ -1,0 +1,639 @@
+import { DurableObject } from 'cloudflare:workers';
+import { FACTS_VERSION } from '../../src/core/logs/facts';
+import { compare } from '../../src/core/logs/findings';
+import { matchActor, type PlayerInfo } from '../../src/core/logs/players';
+import { rankingMetric } from '../../src/core/logs/queries';
+import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
+import {
+  copyBundle,
+  describeFinding,
+  describeLengths,
+  describeNotCompared,
+  describeRestriction,
+  describeSheet,
+} from '../../src/core/logs/words';
+import { AUTH_HOLD_MS, SUBREQUEST_CAP } from '../../src/core/outbox';
+import { MAX_RANKED, SHEET_BATCH, Wcl, WclError, type Fight, type ListedReport, type Rate, type Token } from './wcl';
+
+// One object per Warcraft Logs guild id. Its SQLite storage holds what was read from Warcraft Logs (only fact
+// sheets, never raw answers), the hour's points as last read, the token, and the queue of jobs.
+//
+// Only the alarm fetches from Warcraft Logs. A request reads what is kept and adds a job for what isn't (one job
+// per key, however many ask), then wakes the alarm; it never waits on Warcraft Logs. Each request method runs its
+// reads and writes with no await between them, so two people asking at once make one job, and the alarm's own
+// awaits (on fetches) are followed by one synchronous commit that doesn't assume the queue is as it was.
+
+export type Wanted = 'reports' | 'report' | 'sheet' | 'group';
+
+export type Waiting = {
+  status: 'waiting';
+  /** What is being fetched for this request. */
+  waiting: Wanted[];
+  message: string;
+  /** `budget`: the hour's points are why, and `resetAt` says when they reset. `down`: Warcraft Logs isn't answering. */
+  why?: 'budget' | 'down';
+  resetAt?: number;
+  retryAt?: number;
+};
+export type NotSetUp = { status: 'not-set-up'; message: string };
+export type Refused = { status: 'refused'; code: 404 | 422; message: string };
+export type Unreadable = { status: 'unreadable'; message: string };
+type Other = Waiting | NotSetUp | Refused | Unreadable;
+
+export type Night = ListedReport;
+export type NightsAnswer = { status: 'ready'; guild: string | null; refreshing: boolean; nights: Night[] } | Other;
+
+export interface NightView extends ListedReport {
+  /** The report's fights in its own order (wipes included, not selectable). */
+  fights: Fight[];
+  /** Everyone on the night, in the report's own order: names, classes, specs and roles, no numbers. */
+  players: { id: number; name: string; class: string; spec: string | null; role: Role }[];
+}
+export type NightAnswer = { status: 'ready'; night: NightView } | Other;
+
+export interface ComparisonView {
+  fight: { id: number; name: string; seconds: number };
+  player: { class: string; spec: string; role: Role };
+  /** The group the figures come from: names and where to read their reports. */
+  group: { index: number; name: string; report: string; fight: number; seconds: number }[];
+  picked: number | null;
+  comparison: Comparison;
+  words: {
+    lengths: string;
+    restriction: string;
+    findings: string[];
+    notYoursAlone: string[];
+    notCompared: string[];
+    sheet: string;
+    bundle: string;
+  };
+}
+export type ComparisonAnswer = ({ status: 'ready' } & ComparisonView) | Other;
+
+type JobKind = Wanted;
+interface JobRow extends Record<string, SqlStorageValue> {
+  id: number;
+  key: string;
+  kind: JobKind;
+  args: string;
+  added: number;
+  tries: number;
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY_MS = 24 * HOUR;
+/** The guild's report list, and a report or a sheet from a report still running, are kept this long. */
+const FRESH_MS = 10 * MINUTE;
+/** A report that ended this long ago can no longer change: what was read from it is kept for good. */
+const FINAL_AFTER_MS = 6 * HOUR;
+const GROUP_TTL_MS = 7 * DAY_MS;
+/** A group needs this many readable players to be used; fewer is "not enough ranked kills to compare". */
+const MIN_GROUP = 7;
+const GROUP_SIZE = 10;
+/** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
+const POINTS_RULE = 900;
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 3, group: 41 };
+/** Fetches a job can take at most, with two for a new token: a job starts only when they still fit under the cap. */
+const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 27 };
+/** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
+const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
+/** A job that has failed to get an answer this many times is dropped. */
+const MAX_TRIES = 8;
+/** A job still queued after this long is dropped (held jobs, a budget that never frees). */
+const MAX_JOB_AGE_MS = 2 * HOUR;
+/** What a dropped job is remembered as, so asking again doesn't queue it again at once. */
+const FAIL_MEMORY_MS = 5 * MINUTE;
+/** With no reset time from Warcraft Logs, a refusal for points waits this long. */
+const UNKNOWN_RESET_MS = 10 * MINUTE;
+
+const WORDS: Record<Wanted, string> = {
+  reports: 'reading the guild’s reports',
+  report: 'reading that night',
+  sheet: 'fetching ten ranked kills to compare with',
+  group: 'fetching ten ranked kills to compare with',
+};
+const COULD_NOT: Record<Wanted, string> = {
+  reports: 'The guild’s reports couldn’t be read.',
+  report: 'That night couldn’t be read from Warcraft Logs.',
+  sheet: 'That comparison couldn’t be read from Warcraft Logs.',
+  group: 'That comparison couldn’t be read from Warcraft Logs.',
+};
+const GAVE_UP = 'Warcraft Logs didn’t answer. Try again later.';
+
+export class LogsObject extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS report_list (
+        code TEXT PRIMARY KEY, pos INTEGER NOT NULL, title TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL,
+        zone_id INTEGER NOT NULL, zone_name TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS reports (
+        code TEXT PRIMARY KEY, title TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL, zone_id INTEGER NOT NULL,
+        zone_name TEXT NOT NULL, fights TEXT NOT NULL, players TEXT NOT NULL, fetched INTEGER NOT NULL, final INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS sheets (
+        code TEXT NOT NULL, fight INTEGER NOT NULL, actor INTEGER NOT NULL, facts TEXT NOT NULL, version INTEGER NOT NULL,
+        fetched INTEGER NOT NULL, final INTEGER NOT NULL, PRIMARY KEY (code, fight, actor)
+      );
+      CREATE TABLE IF NOT EXISTS ranked_groups (
+        key TEXT PRIMARY KEY, members TEXT NOT NULL, version INTEGER NOT NULL, fetched INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, args TEXT NOT NULL,
+        added INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS failed (key TEXT PRIMARY KEY, kind TEXT NOT NULL, why TEXT NOT NULL, at INTEGER NOT NULL);
+    `);
+  }
+
+  private get sql() {
+    return this.ctx.storage.sql;
+  }
+
+  // ---------- small stores: settings, token, the points reading ----------
+
+  private setting(name: string): string | undefined {
+    return this.sql.exec<{ value: string }>('SELECT value FROM settings WHERE name = ?', name).toArray()[0]?.value;
+  }
+  private numSetting(name: string): number {
+    return Number(this.setting(name) ?? 0);
+  }
+  private setSetting(name: string, value: string | number) {
+    this.sql.exec('INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)', name, String(value));
+  }
+  private unset(...names: string[]) {
+    for (const n of names) this.sql.exec('DELETE FROM settings WHERE name = ?', n);
+  }
+
+  private readonly tokens = {
+    read: (): Token | undefined => {
+      const token = this.setting('token');
+      return token ? { token, expires: this.numSetting('token_expires') } : undefined;
+    },
+    write: (t: Token | undefined) => {
+      if (t) {
+        this.setSetting('token', t.token);
+        this.setSetting('token_expires', t.expires);
+      } else this.unset('token', 'token_expires');
+    },
+  };
+
+  /** CRAFT_TIME_SCALE's counterpart: only the end-to-end run sets WCL_WAIT_SPEED, to shorten the retry and hold waits. */
+  private wait(ms: number): number {
+    const speed = Number(this.env.WCL_WAIT_SPEED ?? 1);
+    return Math.max(1, Math.ceil(ms / (speed > 0 ? speed : 1)));
+  }
+
+  /** The hour's points as last read, with when they reset; undefined (unknown) once that time has passed. */
+  private reading(now: number): { spent: number; resetAt: number } | undefined {
+    const resetAt = this.numSetting('rate_reset_at');
+    if (!resetAt || now >= resetAt) return undefined;
+    return { spent: this.numSetting('rate_spent'), resetAt };
+  }
+
+  private noteRate(rate: Rate, now: number) {
+    this.setSetting('rate_spent', rate.pointsSpentThisHour);
+    this.setSetting('rate_reset_at', Math.ceil(now + rate.pointsResetIn * 1000));
+    this.setSetting('rate_read_at', now);
+  }
+
+  /** Whether the job's cost fits the points rule. An unknown reading allows one job per run, to find out. */
+  private affords(cost: number, now: number, ran: number): boolean {
+    const r = this.reading(now);
+    return r ? r.spent + cost <= POINTS_RULE : ran === 0;
+  }
+
+  /** When the points free up for the job at the head of the queue, if they are why it waits. */
+  private budgetResetFor(kind: JobKind, now: number): number | undefined {
+    const r = this.reading(now);
+    return r && r.spent + COST[kind] > POINTS_RULE ? r.resetAt : undefined;
+  }
+
+  // ---------- the queue ----------
+
+  private head(): JobRow | undefined {
+    return this.sql.exec<JobRow>('SELECT * FROM jobs ORDER BY id LIMIT 1').toArray()[0];
+  }
+
+  /** Adds a job unless one with this key is already queued. */
+  private addJob(kind: JobKind, key: string, args: object, now: number): void {
+    this.sql.exec('INSERT OR IGNORE INTO jobs (key, kind, args, added) VALUES (?, ?, ?, ?)', key, kind, JSON.stringify(args), now);
+  }
+
+  private recentFailure(key: string, now: number): string | undefined {
+    return this.sql.exec<{ why: string }>('SELECT why FROM failed WHERE key = ? AND at > ?', key, now - FAIL_MEMORY_MS).toArray()[0]?.why;
+  }
+
+  private drop(job: Pick<JobRow, 'id' | 'key' | 'kind'>, why: string, now: number) {
+    this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id);
+    this.sql.exec('INSERT OR REPLACE INTO failed (key, kind, why, at) VALUES (?, ?, ?, ?)', job.key, job.kind, why, now);
+  }
+
+  /** When the alarm should next run, from what is stored: now if a job can run, the hold, the retry or the points'
+   *  reset if one of those is why the head of the queue waits, none with an empty queue. */
+  private nextAlarm(now: number): number | undefined {
+    const job = this.head();
+    if (!job) return undefined;
+    const at = Math.max(now, this.numSetting('held_until'), this.numSetting('down_until'), this.budgetResetFor(job.kind, now) ?? 0);
+    return Math.ceil(at);
+  }
+
+  /** Makes sure the alarm will run when the queue next can. Always the last thing a request does (it awaits). */
+  private async wake(at: number | undefined) {
+    if (at === undefined) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || at < current || current < Date.now()) await this.ctx.storage.setAlarm(at);
+  }
+
+  // ---------- what a request answers while it waits ----------
+
+  /** The answer for a request that is waiting on `pending` jobs, saying why when the budget or Warcraft Logs is. */
+  private waitingAnswer(pending: Wanted[], now: number): Waiting | NotSetUp {
+    if (now < this.numSetting('held_until')) return { status: 'not-set-up', message: 'Logs aren’t set up yet.' };
+    const head = this.head();
+    const resetAt = head ? this.budgetResetFor(head.kind, now) : undefined;
+    const base = { status: 'waiting' as const, waiting: pending };
+    if (resetAt !== undefined) {
+      return { ...base, message: 'Warcraft Logs’ allowance for this hour is used up; this carries on when it resets.', why: 'budget', resetAt };
+    }
+    const retryAt = this.numSetting('down_until');
+    if (this.numSetting('down_tries') > 0 && retryAt > now) {
+      return { ...base, message: 'Warcraft Logs isn’t answering; trying again shortly.', why: 'down', retryAt };
+    }
+    return { ...base, message: WORDS[pending[0]!] };
+  }
+
+  /** Asks for a job and says whether the request must wait for it (false: it failed lately, so say that instead). */
+  private ask(kind: JobKind, key: string, args: object, now: number, pending: Wanted[]): string | undefined {
+    const failure = this.recentFailure(key, now);
+    if (failure) return failure;
+    this.addJob(kind, key, args, now);
+    pending.push(kind);
+    return undefined;
+  }
+
+  private async finish(pending: Wanted[], failure: string | undefined, now: number): Promise<Other> {
+    if (failure) return { status: 'unreadable', message: failure };
+    const answer = this.waitingAnswer(pending, now);
+    const next = this.nextAlarm(now);
+    await this.wake(next);
+    return answer;
+  }
+
+  // ---------- kept data ----------
+
+  private keptList(): ListedReport[] {
+    return this.sql
+      .exec<{ code: string; title: string; started: number; ended: number; zone_id: number; zone_name: string }>('SELECT * FROM report_list ORDER BY pos')
+      .toArray()
+      .map((r) => ({ code: r.code, title: r.title, start: r.started, end: r.ended, zoneId: r.zone_id, zoneName: r.zone_name }));
+  }
+
+  private keptReport(code: string, now: number): (NightView & { fresh: boolean }) | undefined {
+    const r = this.sql
+      .exec<{ code: string; title: string; started: number; ended: number; zone_id: number; zone_name: string; fights: string; players: string; fetched: number; final: number }>(
+        'SELECT * FROM reports WHERE code = ?',
+        code,
+      )
+      .toArray()[0];
+    if (!r) return undefined;
+    const players = (JSON.parse(r.players) as PlayerInfo[]).map((p) => ({ id: p.id, name: p.name, class: p.class, spec: p.spec ?? null, role: p.role }));
+    return {
+      code: r.code,
+      title: r.title,
+      start: r.started,
+      end: r.ended,
+      zoneId: r.zone_id,
+      zoneName: r.zone_name,
+      fights: JSON.parse(r.fights) as Fight[],
+      players,
+      fresh: !!r.final || now - r.fetched < FRESH_MS,
+    };
+  }
+
+  private keptSheet(code: string, fight: number, actor: number, now: number): FactSheet | undefined {
+    const r = this.sql
+      .exec<{ facts: string; version: number; fetched: number; final: number }>('SELECT * FROM sheets WHERE code = ? AND fight = ? AND actor = ?', code, fight, actor)
+      .toArray()[0];
+    if (!r || r.version !== FACTS_VERSION || !(r.final || now - r.fetched < FRESH_MS)) return undefined;
+    return JSON.parse(r.facts) as FactSheet;
+  }
+
+  private keptGroup(key: string, now: number): Member[] | undefined {
+    const r = this.sql.exec<{ members: string; version: number; fetched: number }>('SELECT * FROM ranked_groups WHERE key = ?', key).toArray()[0];
+    if (!r || r.version !== FACTS_VERSION || now - r.fetched >= GROUP_TTL_MS) return undefined;
+    return JSON.parse(r.members) as Member[];
+  }
+
+  // ---------- requests ----------
+
+  /** The nights list. Served as kept even when old; an old (or no) list is read again, by the alarm. */
+  async nights(guild: number): Promise<NightsAnswer> {
+    const now = Date.now();
+    this.setSetting('guild', guild);
+    const listedAt = this.numSetting('list_at');
+    const pending: Wanted[] = [];
+    const failure = now - listedAt >= FRESH_MS ? this.ask('reports', 'reports', { guild }, now, pending) : undefined;
+    if (listedAt) {
+      const answer: NightsAnswer = { status: 'ready', guild: this.setting('guild_name') ?? null, refreshing: pending.length > 0, nights: this.keptList() };
+      await this.wake(this.nextAlarm(now));
+      return answer;
+    }
+    return this.finish(pending, failure, now);
+  }
+
+  /** One night: its fights and players. The report must be in the guild's kept list. */
+  async night(guild: number, code: string): Promise<NightAnswer> {
+    const now = Date.now();
+    this.setSetting('guild', guild);
+    const pending: Wanted[] = [];
+    const gate = this.inList(guild, code, now, pending);
+    if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
+    const kept = this.keptReport(code, now);
+    if (kept?.fresh) {
+      const { fresh: _fresh, ...night } = kept;
+      return { status: 'ready', night };
+    }
+    const failure = this.ask('report', `report/${code}`, { code }, now, pending);
+    return this.finish(pending, failure, now);
+  }
+
+  /** Whether the report is one of the guild's. With no list kept yet, asks for it (and waits); never for an unknown code. */
+  private inList(guild: number, code: string, now: number, pending: Wanted[]): 'in' | { wait: string | undefined } | Refused {
+    if (!this.numSetting('list_at')) return { wait: this.ask('reports', 'reports', { guild }, now, pending) };
+    const known = this.sql.exec('SELECT 1 FROM report_list WHERE code = ?', code).toArray().length > 0;
+    return known ? 'in' : { status: 'refused', code: 404, message: 'That report isn’t one of this guild’s.' };
+  }
+
+  /** One player on one kill, compared with the first ten ranked players of their class and spec, or with one of them. */
+  async comparison(guild: number, code: string, fightId: number, actor: number, pick: number | null): Promise<ComparisonAnswer> {
+    const now = Date.now();
+    this.setSetting('guild', guild);
+    const pending: Wanted[] = [];
+    const gate = this.inList(guild, code, now, pending);
+    if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
+    const report = this.keptReport(code, now);
+    if (!report?.fresh) return this.finish(pending, this.ask('report', `report/${code}`, { code }, now, pending), now);
+
+    const fight = report.fights.find((f) => f.id === fightId);
+    if (!fight) return { status: 'refused', code: 404, message: 'That fight isn’t in this report.' };
+    if (!fight.kill || fight.encounterID <= 0) return { status: 'refused', code: 422, message: 'Only kills can be compared: the rankings are of kills.' };
+    const player = report.players.find((p) => p.id === actor);
+    if (!player) return { status: 'refused', code: 404, message: 'That player isn’t in this report.' };
+    if (!player.spec) return { status: 'refused', code: 422, message: 'Warcraft Logs recorded no spec for that player.' };
+
+    const sheet = this.keptSheet(code, fightId, actor, now);
+    const groupKey = `group/${fight.encounterID}/${player.class}/${player.spec}`;
+    const members = this.keptGroup(groupKey, now);
+    let failure: string | undefined;
+    if (!sheet) failure = this.ask('sheet', `sheet/${code}/${fightId}/${actor}`, { code, fight: fightId, actor }, now, pending);
+    if (!members) {
+      const f = this.ask('group', groupKey, { encounter: fight.encounterID, class: player.class, spec: player.spec, role: player.role }, now, pending);
+      failure ??= f;
+    }
+    if (!sheet || !members) return this.finish(pending, failure, now);
+
+    if (members.length < MIN_GROUP) return { status: 'refused', code: 422, message: 'Not enough ranked kills to compare with.' };
+    if (pick !== null && pick >= members.length) return { status: 'refused', code: 404, message: 'There is no such player in the comparison group.' };
+    const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
+    const result = compare(sheet, against, { picked: pick !== null });
+    const picked = result.picked;
+    return {
+      status: 'ready',
+      fight: { id: fight.id, name: fight.name, seconds: sheet.fightSeconds },
+      player: { class: player.class, spec: player.spec, role: player.role },
+      group: members.map((m, index) => ({ index, name: m.name, report: m.code, fight: m.fight, seconds: m.sheet.fightSeconds })),
+      picked: pick,
+      comparison: result,
+      words: {
+        lengths: describeLengths(result),
+        restriction: describeRestriction(result),
+        findings: result.findings.map((f) => describeFinding(f, picked)),
+        notYoursAlone: result.notYoursAlone.map((f) => describeFinding(f, picked)),
+        notCompared: result.notCompared.map(describeNotCompared),
+        sheet: describeSheet(sheet),
+        bundle: copyBundle(sheet, result, {
+          class: player.class,
+          spec: player.spec,
+          boss: fight.name,
+          rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
+        }),
+      },
+    };
+  }
+
+  /** The guild's name for the page's link preview. With no list read yet, asks for it (one point, once). */
+  async pageName(guild: number): Promise<string | null> {
+    const now = Date.now();
+    this.setSetting('guild', guild);
+    if (!this.numSetting('list_at') && !this.recentFailure('reports', now)) {
+      this.addJob('reports', 'reports', { guild }, now);
+      await this.wake(this.nextAlarm(now));
+    }
+    return this.setting('guild_name') ?? null;
+  }
+
+  // ---------- the alarm: the only place that fetches ----------
+
+  async alarm(): Promise<void> {
+    const wcl = new Wcl(this.env, this.tokens);
+    try {
+      await this.run(wcl);
+    } catch (e) {
+      console.error('logs run failed', e instanceof Error ? e.name : 'error');
+    } finally {
+      // Worked out from what is stored, in one synchronous turn, and set outright (a request may have added a job).
+      const next = this.nextAlarm(Date.now());
+      if (next === undefined) await this.ctx.storage.deleteAlarm();
+      else await this.ctx.storage.setAlarm(next);
+    }
+  }
+
+  private async run(wcl: Wcl) {
+    if (!this.env.WCL_CLIENT_SECRET) {
+      this.sql.exec('DELETE FROM jobs');
+      return;
+    }
+    this.expire(Date.now());
+    let ran = 0;
+    for (;;) {
+      const now = Date.now();
+      if (now < this.numSetting('held_until') || now < this.numSetting('down_until')) return;
+      const job = this.head();
+      if (!job) return;
+      if (wcl.fetches + WORST_FETCHES[job.kind] > SUBREQUEST_CAP) return;
+      if (!this.affords(COST[job.kind], now, ran)) return;
+      ran++;
+      if (await this.execute(job, wcl)) return;
+    }
+  }
+
+  /** Housekeeping at the start of a run: old groups, old failures, and jobs that have waited too long. */
+  private expire(now: number) {
+    this.sql.exec('DELETE FROM ranked_groups WHERE fetched < ?', now - GROUP_TTL_MS);
+    this.sql.exec('DELETE FROM failed WHERE at < ?', now - FAIL_MEMORY_MS);
+    for (const job of this.sql.exec<JobRow>('SELECT * FROM jobs WHERE added < ?', now - MAX_JOB_AGE_MS).toArray()) this.drop(job, GAVE_UP, now);
+  }
+
+  /** Runs one job. True when the run should stop (Warcraft Logs is down, out of points or refusing us). */
+  private async execute(job: JobRow, wcl: Wcl): Promise<boolean> {
+    try {
+      const args = JSON.parse(job.args) as Record<string, unknown>;
+      switch (job.kind) {
+        case 'reports':
+          await this.readList(wcl, Number(args.guild), job);
+          break;
+        case 'report':
+          await this.readReport(wcl, String(args.code), job);
+          break;
+        case 'sheet':
+          await this.readSheet(wcl, String(args.code), Number(args.fight), Number(args.actor), job);
+          break;
+        case 'group':
+          await this.readGroup(wcl, Number(args.encounter), String(args.class), String(args.spec), args.role as Role, job);
+          break;
+      }
+      this.unset('down_tries', 'down_until');
+      return false;
+    } catch (e) {
+      return this.failed(job, e, wcl);
+    } finally {
+      if (wcl.rate) {
+        this.noteRate(wcl.rate, Date.now());
+        wcl.rate = undefined;
+      }
+    }
+  }
+
+  /** The failure table. Returns true when the run must stop. */
+  private failed(job: JobRow, e: unknown, wcl: Wcl): boolean {
+    const now = Date.now();
+    if (!(e instanceof WclError)) {
+      // A bug or a job whose arguments are not what they should be: dropped, so it can't come round forever.
+      console.error('logs job failed', job.kind, e instanceof Error ? e.name : 'error');
+      this.drop(job, COULD_NOT[job.kind], now);
+      return false;
+    }
+    switch (e.kind) {
+      case 'transient': {
+        const tries = this.numSetting('down_tries') + 1;
+        this.setSetting('down_tries', tries);
+        this.setSetting('down_until', now + this.wait(RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)]!));
+        if (job.tries + 1 >= MAX_TRIES) this.drop(job, GAVE_UP, now);
+        else this.sql.exec('UPDATE jobs SET tries = tries + 1 WHERE id = ?', job.id);
+        return true;
+      }
+      case 'points': {
+        // The job stays. Its reading is "all spent" until the reset Warcraft Logs named, or a guess.
+        const known = this.reading(now)?.resetAt;
+        const resetAt = e.retryAfter ? now + e.retryAfter * 1000 : (known ?? now + UNKNOWN_RESET_MS);
+        this.setSetting('rate_spent', 1000);
+        this.setSetting('rate_reset_at', Math.ceil(resetAt));
+        wcl.rate = undefined;
+        return true;
+      }
+      case 'unauthorised':
+        // Every job waits: the secret is wrong or has been taken away. Tried again after the hold.
+        this.setSetting('held_until', now + this.wait(AUTH_HOLD_MS));
+        return true;
+      case 'out-of-fetches':
+        return true;
+      case 'malformed':
+        console.error('logs job dropped', job.kind, e.message);
+        this.drop(job, COULD_NOT[job.kind], now);
+        return false;
+    }
+  }
+
+  private commit(job: JobRow, write: () => void) {
+    this.ctx.storage.transactionSync(() => {
+      write();
+      this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id);
+    });
+  }
+
+  private async readList(wcl: Wcl, guild: number, job: JobRow) {
+    const { name, reports } = await wcl.reportList(guild);
+    const now = Date.now();
+    this.commit(job, () => {
+      this.sql.exec('DELETE FROM report_list');
+      reports.forEach((r, pos) =>
+        this.sql.exec('INSERT OR REPLACE INTO report_list VALUES (?, ?, ?, ?, ?, ?, ?)', r.code, pos, r.title, r.start, r.end, r.zoneId, r.zoneName),
+      );
+      this.setSetting('list_at', now);
+      if (name) this.setSetting('guild_name', name);
+    });
+  }
+
+  private async readReport(wcl: Wcl, code: string, job: JobRow) {
+    const r = await wcl.report(code);
+    const now = Date.now();
+    this.commit(job, () =>
+      this.sql.exec(
+        'INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        r.code, r.title, r.start, r.end, r.zoneId, r.zoneName, JSON.stringify(r.fights), JSON.stringify(r.players), now, now - r.end > FINAL_AFTER_MS ? 1 : 0,
+      ),
+    );
+  }
+
+  private async readSheet(wcl: Wcl, code: string, fightId: number, actor: number, job: JobRow) {
+    // The report is whatever was last read, however old: its fights' times and the player's role don't change.
+    const kept = this.keptReport(code, Date.now());
+    const fight = kept?.fights.find((f) => f.id === fightId);
+    const player = kept?.players.find((p) => p.id === actor);
+    if (!kept || !fight || !player) throw new WclError('malformed', 'the report this sheet is for is not kept');
+    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, player.role);
+    const now = Date.now();
+    this.commit(job, () =>
+      this.sql.exec(
+        'INSERT OR REPLACE INTO sheets VALUES (?, ?, ?, ?, ?, ?, ?)',
+        code, fightId, actor, JSON.stringify(sheet), sheet.version, now, now - kept.end > FINAL_AFTER_MS ? 1 : 0,
+      ),
+    );
+  }
+
+  /**
+   * A group: the rankings, then the first ten ranked players' actors in one request and their sheets in batches; a
+   * ranked player who can't be matched or read is replaced by the next, down to the 20th. It is kept whole or not at all.
+   */
+  private async readGroup(wcl: Wcl, encounter: number, cls: string, spec: string, role: Role, job: JobRow) {
+    const ranked = await wcl.rankings(encounter, cls, spec, role);
+    const members: Member[] = [];
+    let next = 0;
+    while (members.length < GROUP_SIZE && next < Math.min(ranked.length, MAX_RANKED)) {
+      const take = ranked.slice(next, next + (GROUP_SIZE - members.length));
+      next += take.length;
+      const actors = await wcl.actors([...new Set(take.map((r) => r.code))]);
+      const matched = take.flatMap((r) => {
+        const a = matchActor(actors.get(r.code) ?? [], r.name, cls, r.server);
+        return a ? [{ r, actor: a.id }] : [];
+      });
+      for (let i = 0; i < matched.length; i += SHEET_BATCH) {
+        const batch = matched.slice(i, i + SHEET_BATCH);
+        const sheets = await wcl.sheets(
+          batch.map(({ r, actor }) => ({ code: r.code, fight: r.fight, actor, times: { start: r.start, end: r.start + r.duration } })),
+          role,
+        );
+        batch.forEach(({ r }, n) => {
+          const sheet = sheets[n];
+          if (sheet) members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
+        });
+      }
+    }
+    const now = Date.now();
+    this.commit(job, () =>
+      this.sql.exec('INSERT OR REPLACE INTO ranked_groups VALUES (?, ?, ?, ?)', `group/${encounter}/${cls}/${spec}`, JSON.stringify(members), FACTS_VERSION, now),
+    );
+  }
+}
+
+/** One of a group's ranked players: who, where to read their report, and their fact sheet. */
+interface Member {
+  name: string;
+  code: string;
+  fight: number;
+  sheet: FactSheet;
+}

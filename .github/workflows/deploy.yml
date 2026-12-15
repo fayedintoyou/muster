@@ -38,7 +38,7 @@ jobs:
       - if: matrix.suite == 'board' || matrix.suite == 'guild'
         run: npm run build && node e2e/run.mjs ${{ matrix.suite }}
       - if: matrix.suite == 'integrations'
-        run: npm run build && node e2e/together.mjs bot.mjs craft.mjs
+        run: npm run build && node e2e/together.mjs bot.mjs craft.mjs logs.mjs
       - uses: actions/upload-artifact@v4
         if: always() && matrix.suite != 'unit'
         with:

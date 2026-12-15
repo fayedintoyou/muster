@@ -11,24 +11,27 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/e/*", "/craft/*", "/auth/*", "/discord/*"]
+    "run_worker_first": ["/api/*", "/e/*", "/craft/*", "/logs/*", "/auth/*", "/discord/*"]
   },
 
   // One Durable Object per poll, holding the poll and everyone's answers in its own SQLite storage.
   // SQLite-backed objects are on the Workers Free plan, and need nothing created beforehand.
   // And one per Discord server, saying which poll each of its channels posts for.
   // And one more per Discord server, holding its crafters, their recipes and the crafting board (worker/crafting/).
+  // And one per Warcraft Logs guild, holding what was read from the logs, its job queue and the points' reading (worker/logs/).
   "durable_objects": {
     "bindings": [
       { "name": "POLLS", "class_name": "PollObject" },
       { "name": "GUILDS", "class_name": "GuildObject" },
-      { "name": "CRAFTING", "class_name": "CraftingObject" }
+      { "name": "CRAFTING", "class_name": "CraftingObject" },
+      { "name": "LOGS", "class_name": "LogsObject" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["PollObject"] },
     { "tag": "v2", "new_sqlite_classes": ["GuildObject"] },
-    { "tag": "v3", "new_sqlite_classes": ["CraftingObject"] }
+    { "tag": "v3", "new_sqlite_classes": ["CraftingObject"] },
+    { "tag": "v4", "new_sqlite_classes": ["LogsObject"] }
   ],
 
   // Sign in with Discord, and the bot. The client secret, the bot's token and the app's public key are Worker
@@ -36,7 +39,17 @@
   // DISCORD_ORIGIN and BOT_WAIT_SPEED are only changed by the end-to-end run, which stands in for Discord
   // and runs the bot's own retry waits faster (1 is real time). The end-to-end run also sets BOT_QUICK_SPEED for the
   // short waits (see `brief` in worker/poll-object.ts); it isn't listed here, so nothing deployed carries it.
-  "vars": { "DISCORD_CLIENT_ID": "1575719104306880626", "DISCORD_ORIGIN": "https://discord.com", "BOT_WAIT_SPEED": "1" },
+  //
+  // Raid logs: WCL_ORIGIN is Warcraft Logs and WCL_CLIENT_ID is Faye's API client's id (an id is not a secret). The client's
+  // secret and LOGS_GUILDS (`id:key` pairs: which guilds' pages exist, and each one's key) are Worker secrets
+  // (wrangler secret put WCL_CLIENT_SECRET, LOGS_GUILDS); with no WCL_CLIENT_SECRET the logs say they aren't set up.
+  "vars": {
+    "DISCORD_CLIENT_ID": "1575719104306880626",
+    "DISCORD_ORIGIN": "https://discord.com",
+    "BOT_WAIT_SPEED": "1",
+    "WCL_ORIGIN": "https://www.warcraftlogs.com",
+    "WCL_CLIENT_ID": "01a27aa1-3396-7014-90df-37d6d375033b"
+  },
 
   // wrangler deploy attaches the subdomain and creates its DNS record, since fayelore.com is on Cloudflare.
   "routes": [{ "pattern": "muster.fayelore.com", "custom_domain": true }],
@@ -49,12 +62,19 @@
       "name": "muster-preview",
       "workers_dev": true,
       "routes": [],
-      "vars": { "DISCORD_CLIENT_ID": "1575719104306880626", "DISCORD_ORIGIN": "https://discord.com", "BOT_WAIT_SPEED": "1" },
+      "vars": {
+        "DISCORD_CLIENT_ID": "1575719104306880626",
+        "DISCORD_ORIGIN": "https://discord.com",
+        "BOT_WAIT_SPEED": "1",
+        "WCL_ORIGIN": "https://www.warcraftlogs.com",
+        "WCL_CLIENT_ID": "01a27aa1-3396-7014-90df-37d6d375033b"
+      },
       "durable_objects": {
         "bindings": [
           { "name": "POLLS", "class_name": "PollObject" },
           { "name": "GUILDS", "class_name": "GuildObject" },
-          { "name": "CRAFTING", "class_name": "CraftingObject" }
+          { "name": "CRAFTING", "class_name": "CraftingObject" },
+          { "name": "LOGS", "class_name": "LogsObject" }
         ]
       }
     }

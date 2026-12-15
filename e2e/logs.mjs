@@ -1,0 +1,325 @@
+// End-to-end run of the raid-logs comparison against `wrangler dev`, over the API only. Warcraft Logs is played by
+// this script: a small server that answers the real API's operations (matched on the GraphQL operation's name and its
+// variables) with made-up fights in the real answers' shape, and counts what it is asked. Nothing here is from a real
+// log: the names, report codes and numbers are invented.
+//
+// Two Workers start together: one with the stand-in's client secret, one without it (for "not set up").
+// WCL_WAIT_SPEED makes the retry wait after a failed request 100 times shorter. Waits are for states, never for times.
+
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { createServer as createPortProbe } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const GUILD = '777001';
+const KEY = 'k7m2q9x4w8bz';
+const OTHER_KEY = 'a1b2c3d4e5f6';
+const NIGHT_ONE = 'NightOneReport01'; // the night with Ana's kill
+const NIGHT_TWO = 'NightTwoReport02'; // the night with Bo's kill (a healer: a group nobody has fetched)
+const UNLISTED = 'NotInTheList0001';
+const BOSS = 9001;
+const ANA = 1;
+const BO = 3;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitUntil(test, what, timeout = 30_000) {
+  for (let waited = 0; waited < timeout; waited += 50) {
+    if (await test()) return;
+    await sleep(50);
+  }
+  assert.fail(`timed out waiting: ${what}`);
+}
+
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createPortProbe();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+
+// ---------- Warcraft Logs, played by this script ----------
+
+const REPORT_START = Date.now() - 30 * 3_600_000; // both nights ended a day ago: what is read from them is kept for good
+const REPORT_END = Date.now() - 28 * 3_600_000;
+const FIGHT_START = 60_000; // on the report's clock
+const FIGHT_LENGTH = 200_000;
+const RANKED_LENGTH = 180_000;
+
+const ranked = (healer, i) => ({
+  name: `Rival ${String.fromCharCode(65 + i)}${healer ? 'healer' : 'caster'}`,
+  code: `${healer ? 'HealReport' : 'RankReport'}${String(i).padStart(6, '0')}`,
+});
+
+/** A player's three tables on a fight: the same casts for everyone, and an elixir up for `elixir` of the fight. */
+function tables(length, elixir, healer) {
+  const casts = [{ name: 'Fireball', guid: 100, total: (length / 60_000) * 18 }];
+  const aura = (name, guid, share) => ({ name, guid, bands: [{ startTime: FIGHT_START, endTime: FIGHT_START + length * share }] });
+  return {
+    casts: { data: { entries: casts } },
+    [healer ? 'healing' : 'damage']: { data: { entries: [{ name: 'Fireball', guid: 100, total: 90 * (length / 1000) }] } },
+    buffs: { data: { auras: [aura('Greater Arcane Elixir', 17539, elixir), aura('Arcane Brilliance', 23028, 1)] } },
+  };
+}
+const asSheet = (t, healer) => ({ casts: t.casts, output: t[healer ? 'healing' : 'damage'], buffs: t.buffs });
+
+async function fakeWcl() {
+  const requests = []; // { op, variables }
+  const state = { failNext: 0, spent: null, tokens: 0, points: 0 };
+  const rate = () => ({ limitPerHour: 1000, pointsSpentThisHour: state.spent ?? state.points, pointsResetIn: 3500 });
+  const night = (code, title) => ({
+    code, title, startTime: REPORT_START, endTime: REPORT_END, zone: { id: 3002, name: 'Test Summit' },
+  });
+  const fights = (code) => [
+    { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0 },
+    ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31 }] : []),
+  ];
+  const players = {
+    [NIGHT_ONE]: [{ id: ANA, name: 'Ana Brightwell', subType: 'Mage', server: 'Madeupvale' }],
+    [NIGHT_TWO]: [{ id: BO, name: 'Bo Tideford', subType: 'Priest', server: 'Madeupvale' }],
+  };
+  const details = {
+    [NIGHT_ONE]: { dps: [{ id: ANA, name: 'Ana Brightwell', type: 'Mage', specs: [{ spec: 'Fire', count: 1 }] }], healers: [], tanks: [] },
+    [NIGHT_TWO]: { dps: [], healers: [{ id: BO, name: 'Bo Tideford', type: 'Priest', specs: [{ spec: 'Holy', count: 1 }] }], tanks: [] },
+  };
+  const rankedActors = (code) => {
+    const m = /^(RankReport|HealReport)(\d{6})$/.exec(code);
+    if (!m) return undefined;
+    const i = Number(m[2]);
+    const healer = m[1] === 'HealReport';
+    // Ranked player 2 is in no actor list: they can't be matched, and the next ranked player takes their place.
+    return i === 2 ? [] : [{ id: 5, name: ranked(healer, i).name, subType: healer ? 'Priest' : 'Mage', server: 'Madeupvale' }];
+  };
+  const rankedTables = (code) => {
+    const healer = code.startsWith('HealReport');
+    return asSheet(tables(RANKED_LENGTH, 1, healer), healer);
+  };
+
+  const answer = (op, v) => {
+    const out = { rateLimitData: rate() };
+    switch (op) {
+      case 'Reports':
+        state.points += 1;
+        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night')] } }, ...out };
+      case 'Report':
+        state.points += 1;
+        return { reportData: { report: players[v.code] ? { ...night(v.code, 'A night'), fights: fights(v.code), masterData: { actors: players[v.code] } } : null }, ...out };
+      case 'Players':
+        state.points += 1;
+        return { reportData: { report: { playerDetails: { data: { playerDetails: details[v.code] } } } }, ...out };
+      case 'Sheet': {
+        state.points += 3;
+        const healer = v.code === NIGHT_TWO;
+        return { reportData: { report: asSheet(tables(FIGHT_LENGTH, 0.2, healer), healer) }, ...out };
+      }
+      case 'Rankings': {
+        state.points += 1;
+        const healer = v.class === 'Priest';
+        const rankings = Array.from({ length: 20 }, (_, i) => ({
+          name: ranked(healer, i).name,
+          class: v.class,
+          spec: v.spec,
+          amount: 1000 + i,
+          duration: RANKED_LENGTH,
+          startTime: REPORT_START + FIGHT_START,
+          report: { code: ranked(healer, i).code, fightID: 1, startTime: REPORT_START },
+          server: { name: 'Madeupvale' },
+        }));
+        return { worldData: { encounter: { name: 'Test Boss', characterRankings: { page: 1, hasMorePages: false, count: 20, rankings } } }, ...out };
+      }
+      case 'Actors': {
+        const codes = Object.keys(v).filter((k) => /^c\d+$/.test(k)).map((k) => v[k]);
+        state.points += codes.length;
+        const reportData = {};
+        codes.forEach((code, i) => (reportData[`r${i}`] = { masterData: { actors: rankedActors(code) } }));
+        return { reportData, ...out };
+      }
+      case 'GroupSheets': {
+        const codes = Object.keys(v).filter((k) => /^c\d+$/.test(k)).map((k) => v[k]);
+        state.points += 3 * codes.length;
+        const reportData = {};
+        codes.forEach((code, i) => (reportData[`s${i}`] = rankedTables(code)));
+        return { reportData, ...out };
+      }
+    }
+    return undefined;
+  };
+
+  const http = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const send = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    if (req.url === '/oauth/token') {
+      state.tokens++;
+      return send(200, { access_token: 'stand-in-token', expires_in: 31_104_000 });
+    }
+    if (req.url !== '/api/v2/client' || req.headers.authorization !== 'Bearer stand-in-token') return send(401, {});
+    const { query, variables } = JSON.parse(text);
+    const op = /query\s+(\w+)/.exec(query)?.[1];
+    requests.push({ op, variables });
+    if (state.failNext > 0) {
+      state.failNext--;
+      return send(503, {});
+    }
+    const data = answer(op, variables);
+    return data ? send(200, { data }) : send(400, { errors: [{ message: 'unknown operation' }] });
+  });
+  http.keepAliveTimeout = 120_000;
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  return {
+    state,
+    requests,
+    url: `http://127.0.0.1:${http.address().port}`,
+    close: () => http.close(),
+    count: (op, match = () => true) => requests.filter((r) => (op === undefined || r.op === op) && match(r.variables)).length,
+  };
+}
+
+// ---------- wrangler dev ----------
+
+async function startWrangler(wcl, vars) {
+  const store = mkdtempSync(join(tmpdir(), 'muster-logs-e2e-'));
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort();
+    const all = [`WCL_ORIGIN:${wcl.url}`, `LOGS_GUILDS:${GUILD}:${KEY}`, 'WCL_WAIT_SPEED:100', `SITE_ORIGIN:http://127.0.0.1:${port}`, ...vars];
+    const proc = spawn(
+      'npx',
+      ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...all.flatMap((v) => ['--var', v])],
+      { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
+    );
+    const log = [];
+    const keep = (d) => log.push(...String(d).split('\n').filter(Boolean)) && log.splice(0, Math.max(0, log.length - 80));
+    proc.stdout.on('data', keep);
+    proc.stderr.on('data', keep);
+    const stop = () => {
+      try {
+        process.kill(-proc.pid, 'SIGTERM');
+      } catch {
+        proc.kill('SIGTERM');
+      }
+    };
+    const started = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('did not start in 60 seconds'), 60_000);
+      const onData = (d) => {
+        if (String(d).includes('Ready on')) resolve('');
+        else if (/Address already in use/.test(log.join('\n'))) resolve('address already in use');
+        else return;
+        clearTimeout(timer);
+      };
+      proc.stdout.on('data', onData);
+      proc.stderr.on('data', onData);
+    });
+    if (!started) {
+      return {
+        base: `http://127.0.0.1:${port}`,
+        log,
+        stop() {
+          stop();
+          proc.stdout.destroy();
+          proc.stderr.destroy();
+          proc.unref();
+          rmSync(store, { recursive: true, force: true });
+        },
+      };
+    }
+    stop();
+    if (attempt === 4 || started !== 'address already in use') throw new Error(`wrangler dev ${started}\n${log.slice(-40).join('\n')}`);
+  }
+}
+
+const wcl = await fakeWcl();
+// The same page keys as `--var` secrets: the real ones are Worker secrets and never in a file.
+const servers = await Promise.all([startWrangler(wcl, ['WCL_CLIENT_SECRET:stand-in-secret']), startWrangler(wcl, [])]);
+const [main, bare] = servers;
+process.on('SIGTERM', () => (servers.forEach((s) => s.stop()), process.exit(1)));
+
+const get = async (base, path) => {
+  const r = await fetch(`${base}${path}`);
+  return { status: r.status, body: await r.json() };
+};
+const api = (path) => get(main.base, `/api/logs/${GUILD}/${KEY}${path}`);
+const comparison = (report, actor, query = '') => api(`/${report}/1/${actor}${query}`);
+const settled = () => sleep(600); // long enough for anything wrongly queued to have been fetched (retries run 100 ms apart here)
+
+try {
+  // 1. A guild id or key that isn't in LOGS_GUILDS is refused, whatever else is asked.
+  for (const path of [`/api/logs/${GUILD}/${OTHER_KEY}`, `/api/logs/999999/${KEY}`, `/api/logs/${GUILD}/${OTHER_KEY}/${NIGHT_ONE}/1/${ANA}`, `/api/logs/${GUILD}/short`]) {
+    const refused = await get(main.base, path);
+    assert.equal(refused.status, 404, `${path} is refused`);
+    assert.match(refused.body.error, /doesn’t exist/);
+  }
+  assert.equal(wcl.requests.length, 0, 'a refused address fetches nothing');
+
+  // 2. A comparison is waiting, then ready, with the expected first finding.
+  const first = await comparison(NIGHT_ONE, ANA);
+  assert.equal(first.status, 202, 'the first ask waits');
+  assert.equal(first.body.status, 'waiting');
+  assert.ok(first.body.waiting.length > 0 && first.body.message, 'it says what is being fetched');
+  let ready;
+  await waitUntil(async () => ((ready = await comparison(NIGHT_ONE, ANA)).body.status === 'ready'), 'the comparison to be ready');
+  assert.equal(ready.status, 200);
+  assert.equal(ready.body.comparison.findings[0].name, 'Greater Arcane Elixir');
+  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was up 20% of your fight\. All 10 of the comparison players had it up/);
+  assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
+  assert.ok(!JSON.stringify(ready.body).includes('Ana Brightwell'), 'the answer carries no name of ours');
+
+  // 3. Asking again makes no upstream request.
+  const before = wcl.requests.length;
+  const again = await comparison(NIGHT_ONE, ANA);
+  assert.equal(again.body.status, 'ready');
+  assert.deepEqual(again.body.comparison, ready.body.comparison);
+  await settled();
+  assert.equal(wcl.requests.length, before, 'a kept comparison fetches nothing');
+
+  // 4. A failed request is tried again, and the job succeeds.
+  wcl.state.failNext = 1;
+  const reportAsks = () => wcl.count('Report', (v) => v.code === NIGHT_TWO);
+  const night = await api(`/${NIGHT_TWO}`);
+  assert.equal(night.body.status, 'waiting');
+  let nightTwo;
+  await waitUntil(async () => ((nightTwo = await api(`/${NIGHT_TWO}`)).body.status === 'ready'), 'the second night to be read after one failure');
+  assert.equal(reportAsks(), 2, 'the failed request was tried again, once');
+  assert.deepEqual(nightTwo.body.night.players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
+
+  // 6. A report that is not in the guild's list is refused, and the list is not fetched again.
+  const lists = wcl.count('Reports');
+  const unlisted = await api(`/${UNLISTED}`);
+  assert.equal(unlisted.status, 404);
+  assert.equal((await comparison(UNLISTED, ANA)).status, 404);
+  await settled();
+  assert.equal(wcl.count('Reports'), lists, 'an unknown report does not refresh the list');
+
+  // 5. With 950 points spent, a kept comparison is still served and a new one waits with a reset time.
+  wcl.state.spent = 950;
+  assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'a kept comparison is served');
+  let blocked;
+  await waitUntil(async () => ((blocked = await comparison(NIGHT_TWO, BO)).body.why === 'budget'), 'the new comparison to wait on the budget');
+  assert.equal(blocked.status, 202);
+  assert.ok(blocked.body.resetAt > Date.now(), 'it says when the points reset');
+  await settled();
+  assert.equal(wcl.count('Rankings', (v) => v.class === 'Priest'), 0, 'the group was not fetched while the budget was spent');
+  assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'and the kept one is still served');
+
+  // 7. A Worker with no client secret says logs are not set up.
+  const bareAsk = await get(bare.base, `/api/logs/${GUILD}/${KEY}`);
+  assert.equal(bareAsk.status, 503);
+  assert.equal(bareAsk.body.status, 'not-set-up');
+
+  console.log(`ok: ${wcl.requests.length} stand-in requests`);
+} catch (e) {
+  for (const [n, s] of servers.entries()) console.error(`\n--- wrangler dev ${n + 1}, last lines ---\n${s.log.join('\n')}`);
+  console.error('stand-in saw:', wcl.requests.map((r) => r.op).join(' '));
+  throw e;
+} finally {
+  wcl.close();
+  for (const s of servers) s.stop();
+}
+process.exit(0);

@@ -1,6 +1,6 @@
 // Runs the named e2e files at the same time, each as its own process, so the suite takes as long as the slowest
-// rather than all of them: `node e2e/together.mjs bot.mjs craft.mjs`. Each one's output is shown as it ends, and the
-// rest are stopped at the first failure. bot.mjs already starts its parts at once; craft.mjs's two Workers add little
+// rather than all of them: `node e2e/together.mjs bot.mjs craft.mjs logs.mjs`. Each one's output is shown as it ends, and the
+// rest are stopped at the first failure. bot.mjs already starts its parts at once; craft.mjs's and logs.mjs's two Workers add little
 // beside them.
 
 import { spawn } from 'node:child_process';

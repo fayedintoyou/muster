@@ -47,4 +47,8 @@
 - `worker/crafting/commands.ts` is loaded by plain Node (`scripts/discord-setup.mjs --craft <server id>`), so it
   imports only `src/core/crafting/types.ts` and `raids.ts`, with `.ts` extensions. Nothing registers `/craft` for
   every server: that flag adds it to one.
+- Raid logs (`/logs`, see `docs/logs.md`) live in `src/core/logs/` (same rule as `src/core/`) and `worker/logs/`.
+  `LogsObject` is named by the Warcraft Logs guild id. Only its alarm fetches from Warcraft Logs, and only through
+  `worker/logs/wcl.ts`; a request reads what is kept and adds a job (one per key), and never waits on Warcraft Logs.
+  Keep `LOGS_GUILDS` and `WCL_CLIENT_SECRET` out of every file: they are Worker secrets.
 - Dependencies earn their way in; add one only when a change needs it.

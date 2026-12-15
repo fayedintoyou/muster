@@ -18,10 +18,12 @@ import { POLL_RAID } from '../src/core/signup';
 import { describePoll } from './describe';
 import { botApi, interactions } from './bot';
 import { craftApi, craftPage } from './crafting/routes';
+import { logsApi, logsPage } from './logs/routes';
 
 export { PollObject };
 export { GuildObject } from './guild-object';
 export { CraftingObject } from './crafting/object';
+export { LogsObject } from './logs/object';
 
 const MAX_BODY = 64 * 1024;
 
@@ -335,12 +337,14 @@ const pollPage = Effect.fnUntraced(function* (request: Request, env: Env, url: U
 const route = Effect.fnUntraced(function* (request: Request, env: Env, ctx: ExecutionContext): Effect.fn.Return<Response, Response> {
   const url = new URL(request.url);
   if (url.pathname.startsWith('/api/craft/')) return yield* craftApi(request, env, url);
+  if (url.pathname.startsWith('/api/logs/')) return yield* logsApi(request, env, url);
   if (url.pathname.startsWith('/api/')) return yield* api(request, env, url);
   if (url.pathname === '/auth/discord/callback') return yield* discordCallback(request, env, url);
   if (url.pathname === '/discord/interactions') return yield* interactions(request, env, url, ctx);
   if (request.method === 'GET' || request.method === 'HEAD') {
     if (url.pathname.startsWith('/e/')) return yield* pollPage(request, env, url);
     if (url.pathname.startsWith('/craft/')) return yield* craftPage(request, env, url);
+    if (url.pathname.startsWith('/logs/')) return yield* logsPage(request, env, url);
   }
   return yield* Effect.promise(() => env.ASSETS.fetch(request));
 });

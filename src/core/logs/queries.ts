@@ -4,8 +4,9 @@
 
 const RATE = 'rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }';
 
-/** The guild's latest reports. Variables: guild (Int). */
+/** The guild's latest reports, and its name (for the page's link preview). Variables: guild (Int). */
 export const REPORT_LIST = `query Reports($guild: Int!) {
+  guildData { guild(id: $guild) { name } }
   reportData { reports(guildID: $guild, limit: 20) { data { code title startTime endTime zone { id name } } } }
   ${RATE}
 }`;
@@ -41,6 +42,27 @@ const sheet = (output: 'DamageDone' | 'Healing') => `query Sheet($code: String!,
 export const SHEET_DAMAGE = sheet('DamageDone');
 /** The same for a healer, with the Healing table in place of DamageDone. */
 export const SHEET_HEALING = sheet('Healing');
+
+/** Several ranked players' sheets in one request: report i's code, the fight and the player's actor id are the
+ *  variables c{i} (String), f{i} (Int) and a{i} (Int); `output` is the table their role asks for. The same three
+ *  tables as `SHEET_DAMAGE`, three points each. The query text is built for n players, the values are variables. */
+export function groupSheets(n: number, output: 'DamageDone' | 'Healing'): string {
+  const vars = Array.from({ length: n }, (_, i) => `$c${i}: String!, $f${i}: Int!, $a${i}: Int!`).join(', ');
+  const fields = Array.from(
+    { length: n },
+    (_, i) => `s${i}: report(code: $c${i}) {
+      casts: table(fightIDs: [$f${i}], dataType: Casts, sourceID: $a${i})
+      output: table(fightIDs: [$f${i}], dataType: ${output}, sourceID: $a${i})
+      buffs: table(fightIDs: [$f${i}], dataType: Buffs, sourceID: $a${i})
+    }`,
+  ).join('\n    ');
+  return `query GroupSheets(${vars}) {
+  reportData {
+    ${fields}
+  }
+  ${RATE}
+}`;
+}
 
 /** The players of several reports, to find a ranked player's actor id in each. Variables c0, c1, ... (String).
  *  The query text is built for n reports, but the codes are variables. About a point per report. */

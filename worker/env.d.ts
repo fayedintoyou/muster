@@ -16,4 +16,10 @@ interface Env {
   CRAFT_TIME_SCALE?: string;
   /** Only the end-to-end run sets it: how long (milliseconds) crafting waits after a change before editing the board, and before trying again after Discord said no for now. */
   CRAFT_BOARD_DELAY_MS?: string;
+  /** Warcraft Logs' API client secret, for the raid logs. Without it the logs say they aren't set up and nothing is fetched. */
+  WCL_CLIENT_SECRET?: string;
+  /** Which guilds' log pages exist: `id:key` pairs (the Warcraft Logs guild id and the page's 12-character key), separated by commas. */
+  LOGS_GUILDS?: string;
+  /** Only the end-to-end run sets it: how many times faster the logs' retry and hold waits run. Not in wrangler.jsonc. */
+  WCL_WAIT_SPEED?: string;
 }
