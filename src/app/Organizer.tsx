@@ -14,6 +14,7 @@ import { api } from './api';
 import { navigate } from './App';
 import { ClassName, ClassPicker } from './ClassPicker';
 import { DiscordPanel } from './DiscordPanel';
+import { GameCalendar } from './GameCalendar';
 import { PollForm } from './PollForm';
 import { useCopied } from './copy';
 import { store } from './store';
@@ -112,6 +113,7 @@ export function Organizer({
     <div className="organizer">
       <h2 className="panel-heading">Organizer</h2>
       <nav className="org-jump" aria-label="Organizer sections">
+        <a href="#org-game">game calendar</a>
         <a href="#org-answers">availability</a>
         <a href="#org-people">people ({people.length})</a>
         {Object.values(current).some((l) => l.length > 0) && <a href="#org-away">away</a>}
@@ -120,6 +122,7 @@ export function Organizer({
         <a href="#org-share">sharing</a>
         <a href="#org-edit">settings</a>
       </nav>
+      <GameCalendar state={state} admin={admin} />
       <section className="org-section" aria-labelledby="org-name">
         <h3 className="org-title" id="org-name">
           Guild hub name

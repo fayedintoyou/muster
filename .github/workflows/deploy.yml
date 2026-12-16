@@ -35,6 +35,8 @@ jobs:
         run: |
           npm test
           npm run typecheck
+          sudo apt-get install -y -q luajit
+          npm run test:addon
       - if: matrix.suite == 'board' || matrix.suite == 'guild'
         run: npm run build && node e2e/run.mjs ${{ matrix.suite }}
       - if: matrix.suite == 'integrations'
