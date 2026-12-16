@@ -38,6 +38,8 @@ interface CatalogData {
   gear: Record<string, GearMeta>;
   gearNames: Record<string, GearMeta>;
   raidBuffs: { ids: number[]; names: string[] };
+  /** The enemy debuffs the simulator's raid setup lists (`var Debuffs` in its buff manifest). */
+  raidDebuffs: { ids: number[]; names: string[] };
   external: string[];
   specs: Record<string, SpecGuide>;
 }
@@ -46,6 +48,8 @@ const DATA = rawCatalog as CatalogData;
 
 const RAID_BUFF_IDS = new Set<number>(DATA.raidBuffs.ids);
 const RAID_BUFF_NAMES = new Set<string>(DATA.raidBuffs.names);
+const RAID_DEBUFF_IDS = new Set<number>(DATA.raidDebuffs.ids);
+const RAID_DEBUFF_NAMES = new Set<string>(DATA.raidDebuffs.names);
 const EXTERNAL_NAMES = new Set<string>(DATA.external);
 
 // Spell names that are class spells for one class (e.g. Warlock Shadow Bolt, Mage Frostbolt)
@@ -124,6 +128,11 @@ export function isRaidBuff(ids: readonly number[], name: string): boolean {
     if (RAID_BUFF_IDS.has(id)) return true;
   }
   return RAID_BUFF_NAMES.has(name);
+}
+
+/** Whether an aura on an enemy is one the simulator's raid setup lists. A rank can have another id, so the name counts. */
+export function isRaidDebuff(id: number, name: string): boolean {
+  return RAID_DEBUFF_IDS.has(id) || RAID_DEBUFF_NAMES.has(name);
 }
 
 export function isExternalBuff(name: string, role?: Role): boolean {

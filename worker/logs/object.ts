@@ -9,7 +9,11 @@ import { resolveSpec, matchActor, type PlayerInfo } from '../../src/core/logs/pl
 import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import { buildPresses, castNames, describePresses, type Presses, type PressesView } from '../../src/core/logs/presses';
-import type { RaidView } from '../../src/core/logs/raid';
+import { encounterNotes } from '../../src/core/logs/encounters';
+import {
+  RAID_VERSION, REFERENCE_KILLS, buildRaidView, pullsOf,
+  type RaidProgress, type RaidReference, type RaidSheet, type RaidView, type RefProgress,
+} from '../../src/core/logs/raid';
 import {
   copyBundle,
   describeFinding,
@@ -132,7 +136,8 @@ const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
 // `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 16, raidref: 22 };
+// A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
@@ -990,16 +995,167 @@ export class LogsObject extends DurableObject<Env> {
 
   // ---------- the raid's view (slice 2 owns everything from here to the end of the class) ----------
 
-  /** One fight read as a group, kill or wipe. See docs/logs-deeper.md. */
+  /** A finished report's sheets are kept for good: a time no clock reaches. */
+  private static readonly RAID_FOREVER = Number.MAX_SAFE_INTEGER;
+  /** Players' buffs asked for in one request: a request a run, and three tables is as much as a run parses. */
+  private static readonly RAID_BUFF_BATCH = 3;
+
+  private keptRaid(code: string, fight: number, now: number): RaidSheet | undefined {
+    const r = this.keptValue<RaidSheet>(`raid/${code}/${fight}`, now);
+    return r && r.value.version === RAID_VERSION ? r.value : undefined;
+  }
+  private keptRef(encounter: number, now: number): RaidReference | undefined {
+    const r = this.keptValue<RaidReference>(`raidref/${encounter}`, now);
+    return r && r.value.version === RAID_VERSION ? r.value : undefined;
+  }
+
+  /** One fight read as a group, kill or wipe. Reads what is kept and queues what is missing; never waits on Warcraft Logs.
+   *  The fight is checked against the kept report before anything is queued. See docs/logs-deeper.md. */
   async raid(guild: number, code: string, fightId: number): Promise<RaidAnswer> {
-    void guild; void code; void fightId;
-    return { status: 'unreadable', message: COULD_NOT.raid };
+    const now = Date.now();
+    this.setSetting('guild', guild);
+    const pending: Wanted[] = [];
+    const gate = this.inList(guild, code, now, pending);
+    if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
+    const report = this.keptReport(code, now);
+    if (!report?.fresh) return this.finish(pending, this.ask('report', `report/${code}`, { code }, now, pending), now);
+    const fight = report.fights.find((f) => f.id === fightId);
+    if (!fight) return { status: 'refused', code: 404, message: 'That fight isn’t in this report.' };
+    if (fight.encounterID <= 0) return { status: 'refused', code: 422, message: 'Only boss fights have a raid view.' };
+
+    const sheet = this.keptRaid(code, fightId, now);
+    const reference = this.keptRef(fight.encounterID, now);
+    const failure = sheet ? undefined : this.ask('raid', `raid/${code}/${fightId}`, { code, fight: fightId }, now, pending);
+    // A reference that failed lately is not waited for: the view says that other guilds' kills could not be read.
+    if (!reference) this.ask('raidref', `raidref/${fight.encounterID}`, { encounter: fight.encounterID }, now, pending);
+    if (failure) return { status: 'unreadable', message: failure };
+    if (!sheet || pending.length) return this.finish(pending, undefined, now);
+    return {
+      status: 'ready',
+      ...buildRaidView({
+        night: { code, start: report.start },
+        fight: { id: fight.id, name: fight.name, encounter: fight.encounterID, kill: fight.kill, seconds: sheet.seconds, bossPercent: sheet.bossPercent },
+        sheet,
+        reference,
+        pulls: pullsOf(report.fights, fight.encounterID),
+        notes: encounterNotes(fight.encounterID),
+      }),
+    };
   }
+
+  /** The points of a raid job's next step. A raid is four steps (the tables, the dispels and ranking, the boss, then each
+   *  player's buffs a batch at a time); a reference is the rankings, then two requests for each kill read in detail. */
   private raidStepCost(job: JobRow): number {
-    return COST[job.kind];
+    if (job.kind === 'raidref') {
+      const p = this.stepProgress<RefProgress>(job.key);
+      return !p || p.version !== RAID_VERSION ? 2 : p.stage === 0 ? 2 : 3;
+    }
+    const p = this.stepProgress<RaidProgress>(job.key);
+    if (!p || p.sheet.version !== RAID_VERSION) return 2;
+    return p.step === 1 ? 6 : p.step === 2 ? 3 : Math.min(LogsObject.RAID_BUFF_BATCH, p.asked.length - p.done);
   }
-  private async readRaid(_wcl: Wcl, _job: JobRow, _args: Record<string, unknown>): Promise<void> {
-    throw new WclError('malformed', 'the raid view is not built yet');
+
+  /** Who was in the fight, in the report's order, with the roles the fight's own lineup gave where that is still kept. */
+  private raidLineup(report: Kept, fight: Fight, now: number): { id: number; name: string; role: Role }[] {
+    const cached = this.sql
+      .exec<{ value: string }>('SELECT value FROM gear_cache WHERE key=? AND fetched>?', `lineup/${report.code}/${fight.id}`, now - DAY_MS)
+      .toArray()[0];
+    const roles = new Map((cached ? (JSON.parse(cached.value) as PlayerInfo[]) : []).map((p) => [p.id, p.role]));
+    return report.players.filter((p) => fight.players.includes(p.id)).map((p) => ({ id: p.id, name: p.name, role: roles.get(p.id) ?? p.role }));
+  }
+
+  /** One step of a `raid` or `raidref` job. Each step is one request, reduced to derived values before it is saved to the
+   *  job's progress; the last step keeps the result and clears the progress. */
+  private async readRaid(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
+    if (job.kind === 'raidref') return this.readRef(wcl, job, args);
+    const code = String(args.code);
+    const now = Date.now();
+    const report = this.keptReport(code, now);
+    const fight = report?.fights.find((f) => f.id === Number(args.fight));
+    if (!report || !fight || fight.encounterID <= 0) throw new WclError('malformed', 'the fight this reading is for is not kept');
+
+    let p = this.stepProgress<RaidProgress>(job.key);
+    if (p && p.sheet.version !== RAID_VERSION) p = undefined;
+    if (!p) {
+      const lineup = this.raidLineup(report, fight, now);
+      const got = await wcl.raidTaken(code, fight, lineup);
+      const roles = { tanks: 0, healers: 0, dps: 0 };
+      for (const m of lineup) roles[m.role === 'tank' ? 'tanks' : m.role === 'healer' ? 'healers' : 'dps']++;
+      this.saveStep(job.key, {
+        step: 1,
+        sheet: { version: RAID_VERSION, seconds: (fight.end - fight.start) / 1000, kill: fight.kill, bossPercent: fight.kill ? 0 : fight.bossPercentage, roles, ...got },
+        asked: lineup.map((m) => ({ actor: m.id, name: m.name })),
+        done: 0,
+      } satisfies RaidProgress);
+      return;
+    }
+    const next: RaidProgress = { ...p, sheet: { ...p.sheet } };
+    if (p.step === 1) {
+      Object.assign(next.sheet, await wcl.raidHandled(code, fight));
+      next.step = 2;
+    } else if (p.step === 2) {
+      Object.assign(next.sheet, await wcl.raidBoss(code, fight));
+      next.step = 3;
+    } else {
+      const batch = p.asked.slice(p.done, p.done + LogsObject.RAID_BUFF_BATCH);
+      const reads = batch.length ? await wcl.raidBuffs(code, fight, batch) : [];
+      next.sheet.prep = [...(p.sheet.prep ?? []), ...reads];
+      next.sheet.prepAsked = p.asked.length;
+      next.step = 4;
+      next.done = p.done + batch.length;
+    }
+    if (next.step >= 3 && next.done >= next.asked.length) {
+      const kept = Date.now();
+      const until = kept - report.end > FINAL_AFTER_MS ? LogsObject.RAID_FOREVER : kept + FRESH_MS;
+      this.commit(job, () => this.keep(`raid/${code}/${fight.id}`, next.sheet, until, kept));
+    } else this.saveStep(job.key, next);
+  }
+
+  /** A boss's reference: the 50 fastest kills in brief, then the first few whose reports can be read, a request each for
+   *  their damage taken and for their dispels, interrupts and debuffs. A report that can't be read (private, deleted, or in
+   *  another shape) moves the cursor to the next of the first ten, so no kill can hold the job. */
+  private async readRef(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
+    const encounter = Number(args.encounter);
+    if (!(encounter > 0)) throw new WclError('malformed', 'no boss for this reference');
+    let p = this.stepProgress<RefProgress>(job.key);
+    if (p && p.version !== RAID_VERSION) p = undefined;
+    if (!p) {
+      const { rows, candidates } = await wcl.fightRankings(encounter);
+      p = { version: RAID_VERSION, rows, candidates, cursor: 0, stage: 0, kills: [] };
+    } else {
+      const c = p.candidates[p.cursor]!;
+      const skip = () => {
+        p!.cursor++;
+        p!.stage = 0;
+        delete p!.part;
+      };
+      try {
+        if (p.stage === 0) {
+          const taken = await wcl.refTaken(c);
+          if (taken) {
+            p.part = { taken: taken.rows, totalTaken: taken.total };
+            p.stage = 1;
+          } else skip();
+        } else {
+          const rest = await wcl.refHandled(c);
+          if (rest?.handled && rest.debuffs && p.part) {
+            p.kills.push({ guild: c.guild, report: c.code, fight: c.fight, seconds: c.seconds, ...p.part, handled: rest.handled, debuffs: rest.debuffs });
+            p.cursor++;
+            p.stage = 0;
+            delete p.part;
+          } else skip();
+        }
+      } catch (e) {
+        if (!(e instanceof WclError) || e.kind !== 'malformed') throw e;
+        skip();
+      }
+    }
+    if (p.kills.length >= REFERENCE_KILLS || p.cursor >= p.candidates.length) {
+      const now = Date.now();
+      const whole: RaidReference = { version: RAID_VERSION, rows: p.rows, kills: p.kills };
+      const until = now + (p.kills.length < REFERENCE_KILLS ? SHORT_GROUP_TTL_MS : GROUP_TTL_MS);
+      this.commit(job, () => this.keep(`raidref/${encounter}`, whole, until, now));
+    } else this.saveStep(job.key, p);
   }
 }
 
