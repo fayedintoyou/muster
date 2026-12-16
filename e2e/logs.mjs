@@ -109,7 +109,7 @@ const asSheet = (t, healer) => ({ casts: t.casts, output: t[healer ? 'healing' :
 // Our kill (fight 1 of the first night) and the other guilds' kills it is read beside. The second of those reports is
 // private. Boss damage is "Chain Lightning" and "Flame Nova", abilities the encounter notes for BOSS name.
 
-const FIGHT_STARTS = { 1: FIGHT_START, 2: 400_000 };
+const FIGHT_STARTS = { 1: FIGHT_START, 2: 400_000, 5: 500_000 }; // the two wipes are 100 s each
 const refIndex = (code) => Number(/^RefReport(\d{4})/.exec(code)?.[1] ?? -1);
 const refCode = (i) => `RefReport${String(i).padStart(4, '0')}XX`;
 const raidTaken = (code, fight) => {
@@ -125,19 +125,19 @@ const raidTaken = (code, fight) => {
   ];
   const start = FIGHT_STARTS[fight] ?? FIGHT_START;
   const died = (id, name, type, at, by) => ({ id, name, type, timestamp: start + at, killingBlow: { name: by }, events: [{ type: 'damage', timestamp: start + at - 400, amount: 900, ability: { name: by } }, { type: 'damage', timestamp: start + at - 3000, amount: 300, ability: { name: 'Flame Nova' } }, { type: 'damage', timestamp: start + at - 9000, amount: 5000, ability: { name: 'Too Early' } }] });
-  const deaths = fight === 2 ? [died(CAI, 'Cai Stonemere', 'Warrior', 30_000, 'Flame Nova')] : ref ? [] : [died(DEV, 'Dev Hollowmere', 'Rogue', 50_000, 'Chain Lightning')];
+  const deaths = fight !== 1 && !ref ? [died(CAI, 'Cai Stonemere', 'Warrior', 30_000, 'Flame Nova')] : ref ? [] : [died(DEV, 'Dev Hollowmere', 'Rogue', 50_000, 'Chain Lightning')];
   return { taken: { data: { entries: rows } }, deaths: { data: { entries: deaths } } };
 };
 const raidHandled = (code, fight, withRankings) => {
   const ref = refIndex(code) >= 0;
-  const length = fight === 2 ? 100_000 : FIGHT_LENGTH;
+  const length = fight === 1 || ref ? FIGHT_LENGTH : 100_000;
   const out = {
     disp: { data: { entries: [{ entries: [{ name: 'Crushing Waters', details: [{ name: 'Ana Brightwell', total: ref ? 3 : 6 }, { name: 'Fen Ashgrove', total: 2 }] }] }] } },
     ints: { data: { entries: [{ entries: [] }] } },
     debuffs: { data: { auras: [{ name: 'Sunder Armor', guid: 11597, totalUptime: length * (ref ? 0.95 : 0.5) }, { name: 'Fireball', guid: 143, totalUptime: 5000 }] } },
   };
   if (withRankings) {
-    out.rankings = fight === 2 ? { data: [] } : { data: [{ fightID: fight, kill: 1, duration: length, deaths: 1, damageTakenExcludingTanks: 5000, roles: { tanks: { characters: [{}, {}] }, healers: { characters: [{}, {}, {}] }, dps: { characters: [] } }, speed: { rank: '~10', best: '~1', totalParses: 3788, rankPercent: 27 } }] };
+    out.rankings = fight !== 1 ? { data: [] } : { data: [{ fightID: fight, kill: 1, duration: length, deaths: 1, damageTakenExcludingTanks: 5000, roles: { tanks: { characters: [{}, {}] }, healers: { characters: [{}, {}, {}] }, dps: { characters: [] } }, speed: { rank: '~10', best: '~1', totalParses: 3788, rankPercent: 27 } }] };
   }
   return out;
 };
@@ -145,8 +145,8 @@ const raidBoss = (fight) => {
   const start = FIGHT_STARTS[fight] ?? FIGHT_START;
   const cast = (t, id, source = 300) => ({ type: 'cast', sourceID: source, abilityGameID: id, timestamp: start + t, fight });
   return {
-    hp: { data: { series: [{ name: 'Test Boss', id: 300, guid: 1, type: 'Boss', data: [[start, 100], [start + 60_000, 60], [start + 130_000, 31], [start + 130_400, 31], [start + (fight === 2 ? 99_000 : 200_000), fight === 2 ? 31 : 0]] }, { name: 'Water Totem', id: 301, guid: 2, type: 'NPC', data: [[start, 100], [start + 1000, 100]] }] } },
-    casts: { data: [10_000, 40_000, 70_000, 100_000].map((t) => cast(t, 777001)).concat([cast(120_000, 1302496), cast(50_000, 5, 301)]), nextPageTimestamp: null },
+    hp: { data: { series: [{ name: 'Test Boss', id: 300, guid: 1, type: 'Boss', data: fight === 1 ? [[start, 100], [start + 60_000, 60], [start + 130_000, 31], [start + 130_400, 31], [start + 200_000, 0]] : [[start, 100], [start + 50_000, 60], [start + 99_000, 31]] }, { name: 'Water Totem', id: 301, guid: 2, type: 'NPC', data: [[start, 100], [start + 1000, 100]] }] } },
+    casts: { data: (fight === 1 ? [10_000, 40_000, 70_000, 100_000] : [10_000, 40_000, 70_000]).map((t) => cast(t, 777001)).concat([cast(fight === 1 ? 120_000 : 90_000, 1302496), cast(50_000, 5, 301)]), nextPageTimestamp: null },
     enemies: { data: { entries: [{ name: 'Test Boss', id: 300, guid: 1, type: 'Boss', total: 5, abilities: [{ guid: 777001, name: 'Chain Lightning', total: 4 }, { guid: 1302496, name: 'Totemic Resurgence', total: 1 }] }, { name: 'Water Totem', id: 301, guid: 2, type: 'NPC', total: 1, abilities: [{ guid: 5, name: 'Totem Pulse', total: 1 }] }] } },
   };
 };
@@ -170,6 +170,7 @@ function raidAnswer(op, v, state, out) {
   const unreadable = () => ({ reportData: { report: null }, ...out, private: true });
   switch (op) {
     case 'RaidTaken':
+    case 'RaidRefTaken':
       state.points += 2;
       return readable ? { reportData: { report: raidTaken(v.code, v.fights[0]) }, ...out } : unreadable();
     case 'RaidHandled':
@@ -204,7 +205,7 @@ async function fakeWcl() {
       ? []
       : [
           { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0, friendlyPlayers: code === NIGHT_ONE ? [ANA, DEV, FEN] : [BO] },
-          ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31, friendlyPlayers: [ANA, CAI] }] : []),
+          ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31, friendlyPlayers: [ANA, CAI] }, { id: 5, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 500_000, endTime: 600_000, bossPercentage: 20, friendlyPlayers: [ANA, CAI] }] : []),
           ...(code === NIGHT_ONE ? [
             { id: 3, name: 'Next Boss', encounterID: 9003, kill: true, startTime: 600_000, endTime: 800_000, bossPercentage: 0, friendlyPlayers: [ANA] },
             { id: 4, name: 'Last Boss', encounterID: 9004, kill: true, startTime: 900_000, endTime: 1_100_000, bossPercentage: 0, friendlyPlayers: [DEV] },
@@ -559,7 +560,7 @@ try {
   assert.equal(reportAsks(), 2, 'the failed request was tried again, once');
   assert.deepEqual(nightTwo.body.night.fights[0].players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
   const nightOne = await api(`/${NIGHT_ONE}`);
-  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], [], ['Ana Brightwell'], ['Dev Hollowmere']], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
+  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], [], [], ['Ana Brightwell'], ['Dev Hollowmere']], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
 
   // 6. A report that is not in the guild's list is refused, and the list is not fetched again.
   // A player who sat the fight out is refused too. Neither spends a request.
@@ -589,7 +590,8 @@ try {
   assert.equal(k.standing.fastest.count, 12);
   assert.deepEqual(k.standing.fastest.seconds.map(Math.round), [150, 178, 205]);
   assert.deepEqual(k.reference.map((r) => r.report), [refCode(0), refCode(2), refCode(3)], 'the private report was skipped, the next three read');
-  assert.equal(wcl.count('RaidTaken', (v) => v.code === refCode(1)), 1, 'and asked about once');
+  assert.equal(wcl.count('RaidRefTaken', (v) => v.code === refCode(1)), 1, 'and asked about once');
+  assert.equal(wcl.count('RaidTaken', (v) => v.code === refCode(0)), 0, 'a reference kill is asked for its damage taken and not its deaths');
   assert.deepEqual(k.mechanics.map((m) => m.ability), ['Chain Lightning', 'Melee', 'Flame Nova'], 'boss damage, largest first, without the player’s rune');
   assert.equal(Math.round(k.mechanics[0].perMinute), 12_000);
   assert.equal(k.mechanics[0].note.kind, 'position', 'a kind comes from the notes');
@@ -604,7 +606,8 @@ try {
   assert.deepEqual(k.handled.map((h) => [h.type, h.ability, h.count]), [['dispel', 'Crushing Waters', 8]]);
   assert.equal(k.sources.length, 2);
   assert.equal(k.unavailable.length, 0);
-  assert.doesNotMatch(k.words.bundle, /Dev Hollowmere.*flask|without a flask/, 'the chat bundle carries deaths, not who lacked a flask');
+  assert.doesNotMatch(k.words.bundle, /Fen Ashgrove|Ana Brightwell/, 'the chat bundle names no one who only lacked a consumable');
+  assert.equal(k.words.bundle.match(/Dev Hollowmere/g).length, 1, 'and names the one who died, once');
   let raidWipe;
   await waitUntil(async () => (raidWipe = await raidAt(2)).body.status === 'ready', 'the raid view of the wipe to be ready');
   const w = raidWipe.body;
@@ -614,6 +617,9 @@ try {
   assert.deepEqual(w.words.standing, []);
   assert.match(w.words.headline, /^A wipe after 1:40, with the boss at 31%\.$/);
   assert.deepEqual(w.deaths.map((d) => d.name), ['Cai Stonemere']);
+  let raidWipeTwo;
+  await waitUntil(async () => (raidWipeTwo = await raidAt(5)).body.status === 'ready', 'the raid view of the second wipe to be ready');
+  assert.match(raidWipeTwo.body.words.headline, /^A wipe after 1:40, with the boss at 20%\.$/);
   const afterRaid = apart();
   assert.equal((await raidAt(1)).body.status, 'ready');
   const refused = await raidAt(99);
@@ -621,7 +627,7 @@ try {
   assert.match(refused.body.message, /isn’t in this report/);
   await waitUntil(async () => (await api(`/${BARRIERS[3]}`)).body.status === 'ready', 'the last quiet night to be read');
   assert.equal(apart(), afterRaid, 'a kept raid view, and a fight that is not in the report, fetch nothing');
-  assert.equal(wcl.count('RaidRef'), 2, 'one reference a boss, not a fight');
+  assert.equal(wcl.count('RaidRef'), 2, 'one reference a boss, not a fight: two wipes of one boss and a kill of another asked for two');
   assert.equal(wcl.count('RaidBuffs', (v) => v.fights[0] === 1), 1, 'three players’ buffs to a request');
 
   // 5. With 950 points spent, a kept comparison is still served and a new one waits with a reset time.
@@ -686,8 +692,8 @@ try {
   assert.equal(await page.locator('.logs-list a.logs-row').count(), 3, 'a wipe is listed and cannot be chosen');
   assert.deepEqual(
     await page.locator('.logs-raid-link').evaluateAll((links) => links.map((a) => a.getAttribute('href').split('/').pop())),
-    ['1', '2', '3', '4'],
-    'each kill has a raid view, and a run of wipes links to the last of them',
+    ['1', '5', '3', '4'],
+    'each kill has a raid view, and a run of two wipes links to the last of them',
   );
   await page.click('.logs-list a:has-text("Test Boss")');
   await page.waitForSelector('.logs-list a:has-text("Ana Brightwell")');
@@ -874,7 +880,7 @@ try {
   await page.goto(raidUrl);
   await page.waitForSelector('.raid-standing');
   assert.equal(await page.locator('.logs-headline').innerText(), 'Killed in 3:20, faster than 27% of 3,788 logged kills.');
-  assert.match(await page.locator('.logs-findings').innerText(), /Chain Lightning did 12,000 a minute; 4,500 on the three reference kills\./, 'a mechanic that cost much more than on the reference kills is raised');
+  assert.match(await page.locator('.logs-findings').innerText(), /Chain Lightning did 12,000 damage a minute; 4,500 on the three fastest kills\./, 'a mechanic that cost much more than on the reference kills is raised');
   assert.match(await page.locator('#deaths').innerText(), /0:50\s+Dev Hollowmere · to Chain Lightning/);
   assert.match(await page.locator('#deaths a').first().getAttribute('href'), new RegExp(`/${NIGHT_ONE}/1/${DEV}$`), 'a name links to that player’s comparison');
   assert.match(await page.locator('#mechanics').innerText(), /Chain Lightning[\s\S]*positioning/);

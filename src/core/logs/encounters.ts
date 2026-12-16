@@ -5,6 +5,7 @@
 import raw from './encounters.json' with { type: 'json' };
 import type { MechanicNote } from './raid.ts';
 
+// The keys are Warcraft Logs' own encounter ids, read from `worldData.zone(id).encounters` for zones 3001 to 3003.
 export interface EncounterNotes {
   name: string;
   /** The guides the notes were read from, linked on the page. */

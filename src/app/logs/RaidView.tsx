@@ -52,13 +52,11 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
           <ol className="raid-pulls">
             {v.pulls.map((p) => (
               <li key={p.fight}>
-                <Link to={`${base}/${report}/${p.fight}`} className="raid-pull">
+                <Link to={`${base}/${report}/${p.fight}`} title={v.fight.name} className="raid-pull" current={String(p.fight) === fight}>
                   <span className="raid-pull-bar" aria-hidden="true">
                     <i className={p.kill ? 'kill' : ''} style={{ height: p.kill || p.bossPercent === null ? '100%' : `${Math.max(4, 100 - p.bossPercent)}%` }} />
                   </span>
-                  <span aria-current={String(p.fight) === fight ? 'page' : undefined} className="raid-pull-time">
-                    {clock(p.seconds * 1000)}
-                  </span>
+                  <span className="raid-pull-time">{clock(p.seconds * 1000)}</span>
                   <span className="logs-meta">{p.kill ? RAID.pullKill : p.bossPercent === null ? '' : RAID.pullAt(p.bossPercent)}</span>
                 </Link>
               </li>
@@ -81,7 +79,7 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
               <li key={m.ability} className={m.finding ? 'finding' : undefined}>
                 <div className="raid-row-head">
                   <strong>{m.ability}</strong>
-                  <span>{RAID.aMinute(group(m.perMinute))}</span>
+                  <span>{RAID.damageAMinute(group(m.perMinute))}</span>
                 </div>
                 <p className="logs-meta">
                   {RAID.hitPlayers(m.playersHit)}
@@ -108,7 +106,7 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
                       <span>{(h.type === 'dispel' ? RAID.dispels : RAID.interrupts)(h.count)}</span>
                     </div>
                     <p className="logs-meta">
-                      {RAID.aMinute((h.count / (v.fight.seconds / 60)).toFixed(1))}
+                      {RAID.aMinute(h.perMinute.toFixed(1))}
                       {h.reference !== null && ` · ${RAID.handledOthers(h.reference.toFixed(1))}`}
                     </p>
                     {h.note && (
@@ -141,13 +139,14 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
         {v.deaths.length ? (
           <ol className="raid-deaths">
             {v.deaths.map((d, i) => (
-              <li key={`${d.actor}/${d.at}`}>
+              <li key={`${d.actor}/${d.at}`} className={d.echo ? 'echo' : undefined}>
                 <span className={i === 0 ? 'raid-time first' : 'raid-time'}>{clock(d.at)}</span>
                 <div>
                   <p>
                     {who(d.actor, d.name)}
                     {d.by && ` · ${RAID.killedBy(d.by)}`}
                     {d.kind && <span className="logs-meta"> · {KIND[d.kind]}</span>}
+                    {!d.by && d.hits.length === 0 && <span className="logs-meta"> · {RAID.causeUnrecorded}</span>}
                   </p>
                   {d.hits.length > 0 && (
                     <p className="logs-meta">
@@ -189,6 +188,7 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
           {v.debuffs.length > 0 && (
             <>
               <h3 className="logs-sub-head">{RAID.debuffs}</h3>
+              <p className="logs-meta raid-others">{RAID.debuffsNote}</p>
               <ul className="raid-rows">
                 {v.debuffs.filter((d) => !(d.others === 0 && d.reference !== null && d.uptime > 0)).map((d) => (
                   <Debuff key={d.name} d={d} />
@@ -283,6 +283,10 @@ function Standing({ v }: { v: Ready }) {
               {clock(ours * 1000)}
             </span>
           </div>
+          <p className="logs-meta raid-key">
+            <span className="key-ours" aria-hidden="true" /> {RAID.keyOurs} · <span className="key-median" aria-hidden="true" /> {RAID.keyMedian}
+          </p>
+          <p className="logs-meta raid-caption">{RAID.standingKey}</p>
           <dl className="raid-figures">
             <div>
               <dt>{RAID.fastest}</dt>
@@ -369,13 +373,17 @@ function Chart({ v }: { v: Ready }) {
     (e.currentTarget.querySelector(`[data-scale=${next}]`) as HTMLElement | null)?.focus();
   };
   const x = (ms: number) => LEFT + (ms / 1000 / seconds) * (width - LEFT - RIGHT);
-  const lanes = v.bossCasts;
-  const height = HEALTH_H + lanes.length * LANE_H + AXIS_H;
-  const y = (percent: number) => 6 + ((100 - percent) / 100) * (HEALTH_H - 12);
+  // Times past the fight's end are not drawn; without a health line (under two samples) there is no band for it.
+  const end = seconds * 1000 + 1000;
+  const lanes = v.bossCasts.map((l) => ({ ...l, times: l.times.filter((t) => t >= 0 && t <= end) }));
+  const deaths = v.deaths.filter((d) => d.at >= 0 && d.at <= end);
+  const healthH = v.health.length > 1 ? HEALTH_H : 0;
+  const height = healthH + lanes.length * LANE_H + AXIS_H;
+  const y = (percent: number) => 6 + ((100 - percent) / 100) * (healthH - 12);
   const pixelsPerSecond = (width - LEFT - RIGHT) / seconds;
   const step = pixelsPerSecond >= 2.5 ? 30 : pixelsPerSecond >= 1.2 ? 60 : 120;
   const ticks = Array.from({ length: Math.floor(seconds / step) + 1 }, (_, i) => i * step);
-  const line = v.health.map(([ms, p], i) => `${i ? 'L' : 'M'}${x(ms).toFixed(1)} ${y(p).toFixed(1)}`).join('');
+  const line = v.health.filter(([ms]) => ms >= 0 && ms <= end).map(([ms, p], i) => `${i ? 'L' : 'M'}${x(ms).toFixed(1)} ${y(p).toFixed(1)}`).join('');
   return (
     <>
       <div className="segmented raid-scale" role="radiogroup" aria-label={RAID.chart} onKeyDown={move}>
@@ -386,16 +394,23 @@ function Chart({ v }: { v: Ready }) {
         ))}
       </div>
       <div className="raid-chart">
-        <div className="raid-lanes" style={{ paddingTop: HEALTH_H }}>
+        <div className="raid-lanes" style={{ paddingTop: healthH }}>
           {lanes.map((l) => (
             <span key={l.ability} style={{ height: LANE_H }} title={l.ability}>
-              {l.ability}
+              <em>{l.ability}</em>
             </span>
           ))}
         </div>
-        <div ref={box} className={`raid-scroll${more.left ? ' more-left' : ''}${more.right ? ' more-right' : ''}`} onScroll={edges}>
+        <div
+          ref={box}
+          className={`raid-scroll${more.left ? ' more-left' : ''}${more.right ? ' more-right' : ''}`}
+          onScroll={edges}
+          tabIndex={0}
+          role="region"
+          aria-label={RAID.chartLabel(v.fight.name)}
+        >
           <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={RAID.chartLabel(v.fight.name)}>
-            {[0, 50, 100].map((p) => (
+            {(healthH ? [0, 50, 100] : []).map((p) => (
               <g key={p}>
                 <line className="raid-grid" x1={LEFT} x2={width - RIGHT} y1={y(p)} y2={y(p)} />
                 <text className="logs-axis" x={LEFT - 6} y={y(p) + 4} textAnchor="end">{`${p}%`}</text>
@@ -403,7 +418,7 @@ function Chart({ v }: { v: Ready }) {
             ))}
             {line && <path className="raid-health" d={line} />}
             {lanes.map((l, i) => {
-              const top = HEALTH_H + i * LANE_H;
+              const top = healthH + i * LANE_H;
               return (
                 <g key={l.ability}>
                   <line className="raid-grid" x1={LEFT} x2={width - RIGHT} y1={top + LANE_H} y2={top + LANE_H} />
@@ -413,13 +428,13 @@ function Chart({ v }: { v: Ready }) {
                 </g>
               );
             })}
-            {v.deaths.map((d) => (
+            {deaths.map((d) => (
               <line key={`${d.actor}/${d.at}`} className="raid-death" x1={x(d.at)} x2={x(d.at)} y1={0} y2={height - AXIS_H}>
                 <title>{RAID.deathAt(clock(d.at), d.name)}</title>
               </line>
             ))}
             {ticks.map((s) => (
-              <text key={s} className="logs-axis" x={x(s * 1000)} y={height - 8} textAnchor="middle">
+              <text key={s} className="logs-axis" x={x(s * 1000)} y={height - 8} textAnchor={x(s * 1000) > width - 24 ? 'end' : 'middle'}>
                 {clock(s * 1000)}
               </text>
             ))}
@@ -453,12 +468,19 @@ function Chart({ v }: { v: Ready }) {
   );
 }
 
-/** The first time the boss's health was at or under each tenth. */
+/** The samples that tell the story: the first and the last, each fall of 10 points from the last one told, and every rise (a heal)
+ *  with the low just before it. */
 function healthSteps(health: [number, number][]): string[] {
-  const out: string[] = [];
-  for (let level = 100; level >= 0; level -= 10) {
-    const first = health.find(([, p]) => p <= level);
-    if (first) out.push(RAID.healthAt(level, clock(first[0])));
-  }
-  return out;
+  const told: [number, number][] = [];
+  const tell = (s: [number, number]) => {
+    if (!told.some((t) => t[0] === s[0])) told.push(s);
+  };
+  health.forEach((s, i) => {
+    const before = health[i - 1];
+    if (i === 0 || i === health.length - 1 || Math.abs(s[1] - told[told.length - 1]![1]) >= 10 || (before && s[1] > before[1])) {
+      if (before && s[1] > before[1]) tell(before);
+      tell(s);
+    }
+  });
+  return told.sort((a, b) => a[0] - b[0]).map(([ms, p]) => RAID.healthAt(p, clock(ms)));
 }
