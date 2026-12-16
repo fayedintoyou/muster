@@ -7,8 +7,8 @@ import { longestGap, EVIDENCE_VERSION, describeLull, describeSample, type Detail
 import { clock, type Windfury } from '../../core/logs/windfury';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { copyText } from '../copy';
-import { whole } from '../../core/logs/words';
-import type { ComparedRow, Comparison as Result } from '../../core/logs/types';
+import { whole, prepStatus, uses } from '../../core/logs/words';
+import type { ComparedRow, Comparison as Result, ConsumableSlot, RotationItem } from '../../core/logs/types';
 import { COPY } from './copy';
 import { Cue, Heading, Link, day, go } from './shared';
 import type { ComparisonReady, Other } from './types';
@@ -80,10 +80,12 @@ function Ability({
   names,
   detail,
   onTimeline,
+  onGear,
   times,
 }: {
   times?: number[];
   onTimeline?: () => void;
+  onGear?: () => void;
   detail?: Detail;
   name: string;
   c: Result;
@@ -120,6 +122,11 @@ function Ability({
       )}
       <p>{observation}</p>
       {action && <p className="logs-next">{action}</p>}
+      {onGear && (
+        <button type="button" className="text-button logs-jump" onClick={onGear}>
+          compare ranked gear →
+        </button>
+      )}
       {onTimeline && (
         <button type="button" className="text-button logs-jump" onClick={onTimeline}>
           see {name} on the timeline →
@@ -318,12 +325,61 @@ const icons = {
 };
 const sections = [
   ['overview', 'Overview'],
-  ['abilities', 'Abilities'],
+  ['abilities', 'Rotation'],
   ['consumables', 'Consumables'],
   ['gear', 'Gear'],
   ['raid', 'Raid'],
   ['timeline', 'Timeline'],
 ] as const;
+
+const SLOT_ORDER: Record<ConsumableSlot, number> = {
+  flask: 0,
+  elixir: 1,
+  food: 2,
+  prep: 3,
+  scroll: 4,
+  imbue: 5,
+  potion: 6,
+  conjured: 7,
+  explosive: 8,
+};
+
+const SLOT_LABEL: Record<ConsumableSlot, string> = {
+  flask: 'flask',
+  elixir: 'elixir',
+  food: 'food',
+  prep: 'prep',
+  scroll: 'scroll',
+  imbue: 'weapon buff',
+  potion: 'potion',
+  conjured: 'rune / conjured',
+  explosive: 'explosive',
+};
+
+function rotationMeta(item: RotationItem, metric: 'damage' | 'healing', groupSize: number, picked: string | null): string {
+  const unit = metric === 'healing' ? 'HPS' : 'DPS';
+  const parts: string[] = [];
+  if (item.dps) parts.push(`${rate(item.dps.player)} vs ${rate(item.dps.median)} ${unit}`);
+  if (item.casts) {
+    if (item.role === 'gear' || item.role === 'cooldown' || item.role === 'off-rotation' || item.role === 'extra') {
+      parts.push(
+        picked
+          ? `${uses(item.casts.playerCount)} vs ${uses(item.casts.medianCount)}`
+          : item.role === 'off-rotation'
+            ? `${uses(item.casts.playerCount)}`
+            : `${uses(item.casts.playerCount)} (median ${uses(item.casts.medianCount)})`,
+      );
+    } else {
+      parts.push(`${rate(item.casts.player)} vs ${rate(item.casts.median)}/min`);
+    }
+  }
+  if (item.buff) parts.push(`${pct(item.buff.player)} vs ${pct(item.buff.median)} up`);
+  const had = Math.max(item.dps?.had ?? 0, item.casts?.had ?? 0, item.buff?.had ?? 0);
+  if (!picked && (item.role === 'extra' || item.role === 'gear' || item.role === 'off-rotation')) {
+    parts.push(`${had} of ${groupSize} ranked`);
+  }
+  return parts.join(' · ');
+}
 
 function Ready({ answer, report, own, pick }: { report: string; answer: ComparisonReady; own: string; pick: number | null }) {
   const { words, comparison: c, group, names } = answer;
@@ -413,36 +469,64 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
     (best, m) => (!best || Math.abs(m.seconds - c.playerSeconds) < Math.abs(best.seconds - c.playerSeconds) ? m : best),
     undefined,
   );
+  const rotation = c.rotation ?? { core: [], offRotation: [], cooldowns: [], extras: [], gear: [] };
+  const rotationNames = [
+    ...new Set([
+      ...rotation.core.map((r) => r.name),
+      ...rotation.offRotation.map((r) => r.name),
+      ...rotation.cooldowns.map((r) => r.name),
+      ...rotation.extras.map((r) => r.name),
+      ...rotation.gear.map((r) => r.name),
+    ]),
+  ];
   const priority = [
     ...new Set([...(tank ? [] : c.largestGaps), ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)]),
   ].slice(0, 3 - Number(preparation) - Number(!!pause) - Number(tank && !!c.largestGaps.length));
   const remaining = [
     ...new Set([
+      ...rotationNames,
       ...personal.map((f) => f.name),
       ...c.damage.filter((d) => d.kind === 'own' && (d.gap > 0 || d.player > 0)).map((d) => d.name),
     ]),
   ].filter((name) => !priority.includes(name));
-  const ability = (name: string) => (
-    <Ability
-      times={current ? answer.evidence.actions.find((a) => a.name === name)?.times : undefined}
-      onTimeline={
-        current && (answer.evidence.actions.some((a) => a.name === name) || answer.evidence.buffs.some((b) => b.name === name))
-          ? () => jump(name)
-          : undefined
-      }
-      key={name}
-      name={name}
-      c={c}
-      names={names}
-      detail={answer.details?.find((d) => d.name === name)}
-    />
-  );
-  const supplies = c.rows.filter((r) => r.kind === 'consumable').sort((a, b) => b.had - a.had || a.name.localeCompare(b.name));
+  const ability = (name: string) => {
+    const isGear = rotation.gear.some((g) => g.name === name);
+    return (
+      <Ability
+        times={current ? answer.evidence.actions.find((a) => a.name === name)?.times : undefined}
+        onTimeline={
+          current && (answer.evidence.actions.some((a) => a.name === name) || answer.evidence.buffs.some((b) => b.name === name))
+            ? () => jump(name)
+            : undefined
+        }
+        onGear={isGear ? () => open('gear') : undefined}
+        key={name}
+        name={name}
+        c={c}
+        names={names}
+        detail={answer.details?.find((d) => d.name === name)}
+      />
+    );
+  };
+  const isUseSupply = (r: ComparedRow) => r.mode === 'use' || (r.mode === undefined && r.type === 'cast');
+  const supplies = c.rows
+    .filter((r) => r.kind === 'consumable')
+    .sort((a, b) => (SLOT_ORDER[a.slot ?? 'prep'] ?? 9) - (SLOT_ORDER[b.slot ?? 'prep'] ?? 9) || b.had - a.had || a.name.localeCompare(b.name));
+  // Deduplicate combat potions/bombs that have both a buff and cast row: keep the cast row (whole uses) for `mode === 'use'`.
+  const useCastNames = new Set(supplies.filter((r) => r.type === 'cast' && isUseSupply(r)).map((r) => r.name));
+  const dedupedSupplies = supplies.filter((r) => !(r.type === 'buff' && isUseSupply(r) && useCastNames.has(r.name)));
+  const persistentSupplies = dedupedSupplies.filter((r) => !isUseSupply(r));
+  const useSupplies = dedupedSupplies.filter((r) => isUseSupply(r));
+  const standardThreshold = Math.ceil(c.groupSize * 0.5);
+  const standardPrep = persistentSupplies.filter((r) => r.had >= standardThreshold || r.player > 0);
+  const optionalPrep = persistentSupplies.filter((r) => r.had < standardThreshold && r.player === 0);
+
+  // Only praise active in-combat buffs here — never "100% uptime" on a 2-hour flask or Well Fed.
   const strong = c.rows
     .filter(
       (r) =>
         r.type === 'buff' &&
-        ['consumable', 'own'].includes(r.kind) &&
+        r.kind === 'own' &&
         r.player >= 0.95 &&
         r.player >= r.median &&
         r.had >= c.groupSize / 2 &&
@@ -452,11 +536,18 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
   const standout = c.damage.find(
     (d) => !c.restricted && d.kind === 'own' && d.median > 0 && d.player > d.median && d.player >= c.perSecond * 0.1,
   );
+  const fullPrep =
+    !preparation &&
+    standardPrep.length >= 2 &&
+    standardPrep.every((r) => r.player >= 0.95)
+      ? standardPrep
+      : [];
 
   const totalScale = Math.max(c.perSecond, c.medianPerSecond);
   const output = c.metric === 'healing' ? 'HPS' : 'DPS';
   const all = [...priority, ...remaining];
-  const matches = (name: string) => name.toLowerCase().includes(filter.trim().toLowerCase());
+  const query = filter.trim().toLowerCase();
+  const matches = (name: string) => name.toLowerCase().includes(query);
   const options = all.filter(matches);
   const matchedRows = c.rows.filter((r) => matches(r.name));
   const raidSections = [
@@ -467,7 +558,11 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
   ];
   const raidSection = raidSections.find(([key]) => key === item)?.[0] ?? '';
   const missingOnly = item === 'unseen';
-  const visibleSupplies = supplies.filter((f) => !missingOnly || !f.player);
+  const visibleStandard = standardPrep.filter((f) => !missingOnly || f.player < 0.95);
+  const visibleUses = useSupplies.filter((f) => !missingOnly || !f.player);
+  const visibleOptional = optionalPrep.filter((f) => !missingOnly || !f.player);
+  const visibleFood = food.filter((d) => !missingOnly || !d.player);
+  const anyVisibleSupply = visibleStandard.length + visibleUses.length + visibleOptional.length + visibleFood.length > 0;
   const selected = options.includes(item) ? item : options[0];
   const sources = c.damage
     .filter((d) => d.kind === 'own' && all.includes(d.name))
@@ -506,6 +601,76 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
       {ref}
     </p>
   );
+  const renderPrepRow = (f: ComparedRow) => {
+    const status = prepStatus(f.player);
+    const slotText = f.slot ? SLOT_LABEL[f.slot] : 'prep';
+    return (
+      <li key={f.type + f.name} className={status === 'missing' ? 'supply-missing' : status.startsWith('fell off') ? 'supply-warn' : ''}>
+        <span>
+          {f.name} <span className="logs-meta">· {slotText}</span>
+        </span>
+        <span>{status}</span>
+        <span className="logs-meta">
+          {picked
+            ? COPY.pickedHadPrep(picked, prepStatus(f.median))
+            : COPY.hadItOf(f.had, c.groupSize) + ' · ' + pct(f.had / c.groupSize)}
+          {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(f.had / c.groupSize) }} />}
+        </span>
+      </li>
+    );
+  };
+  const renderUseRow = (f: ComparedRow) => {
+    const myUses = f.playerCount !== undefined ? (f.playerCount === 0 ? COPY.notUsed : uses(f.playerCount)) : !f.player ? COPY.notUsed : COPY.aMinute(rate(f.player));
+    const theirUses =
+      f.medianCount !== undefined
+        ? f.medianCount === 0
+          ? COPY.notUsed
+          : uses(f.medianCount)
+        : COPY.aMinute(rate(f.median));
+    const tag = f.prof ?? (f.slot ? SLOT_LABEL[f.slot] : 'use');
+    return (
+      <li key={f.type + f.name}>
+        <span>
+          {f.name} <span className="logs-meta">· {tag}</span>
+        </span>
+        <span>{myUses}</span>
+        <span className="logs-meta">
+          {picked
+            ? !f.had
+              ? picked + ' · ' + COPY.notUsed
+              : COPY.pickedUsed(picked, theirUses)
+            : COPY.usedItOf(f.had, c.groupSize) +
+              ' · ' +
+              pct(f.had / c.groupSize) +
+              (f.medianCount !== undefined && f.medianCount >= 1 ? ` · median ${uses(f.medianCount)}` : '')}
+          {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(f.had / c.groupSize) }} />}
+        </span>
+      </li>
+    );
+  };
+  const rotationGroups: { key: string; title: string; subtitle?: string; items: RotationItem[]; gearLink?: boolean }[] = [
+    { key: 'core', title: 'Core rotation', items: rotation.core.filter((r) => matches(r.name)) },
+    {
+      key: 'off',
+      title: 'Off-rotation casts in this kill',
+      subtitle: 'Abilities you spent fight time on that ranked players rarely use here.',
+      items: rotation.offRotation.filter((r) => matches(r.name)),
+    },
+    { key: 'cd', title: 'Cooldowns & active buffs', items: rotation.cooldowns.filter((r) => matches(r.name)) },
+    {
+      key: 'extras',
+      title: 'Optional extras',
+      subtitle: 'Bonus techniques used by some top kills — optional once the core loop is steady.',
+      items: rotation.extras.filter((r) => matches(r.name)),
+    },
+    {
+      key: 'gear',
+      title: 'Gear & enchant procs',
+      subtitle: 'Triggered by weapons, trinkets or enchants — not class rotation casts.',
+      items: rotation.gear.filter((r) => matches(r.name)),
+      gearLink: true,
+    },
+  ].filter((g) => g.items.length > 0);
   return (
     <div className="logs-body review-page">
       <header className="review-player">
@@ -577,13 +742,19 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
                     </li>
                   ))}
                 </ol>
-                {(strong.length > 0 || standout) && (
+                {(strong.length > 0 || standout || fullPrep.length > 0) && (
                   <article className="logs-advice">
                     <span className="logs-category">Keep it up</span>
-                    <h3>{strong.length ? 'Steady buff coverage' : 'Strong ' + standout?.name + ' damage'}</h3>
+                    <h3>
+                      {strong.length
+                        ? 'Steady combat uptime'
+                        : standout
+                          ? 'Strong ' + standout.name + ' damage'
+                          : 'Full raid prep'}
+                    </h3>
                     {strong.length > 0 && (
                       <p>
-                        {names.player} matched or beat {ref} on uptime for{' '}
+                        {names.player} matched or beat {ref} on combat uptime for{' '}
                         {new Intl.ListFormat('en').format(strong.slice(0, 3).map((r) => r.name + ' (' + pct(r.player) + ')'))}.
                       </p>
                     )}
@@ -591,6 +762,11 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
                       <p>
                         {standout.name} contributed {rate(standout.player)} damage per second for {names.player}, above{' '}
                         {rate(standout.median)} for {ref}.
+                      </p>
+                    )}
+                    {!strong.length && !standout && fullPrep.length > 0 && (
+                      <p>
+                        All standard pre-pull consumables were active ({new Intl.ListFormat('en').format(fullPrep.slice(0, 4).map((r) => r.name))}).
                       </p>
                     )}
                   </article>
@@ -613,7 +789,7 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
                       ))}
                     </div>
                     <button type="button" className="text-button logs-jump" onClick={() => open('abilities')}>
-                      all abilities, casts and buffs →
+                      rotation, cooldowns and procs →
                     </button>
                   </>
                 )}
@@ -645,7 +821,7 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
         )}
         {view === 'consumables' && (
           <div className="logs-main review-detail">
-            {(preparation || supplies.length > 0) && (
+            {(preparation || dedupedSupplies.length > 0 || food.length > 0) && (
               <article className="logs-advice logs-prep">
                 <span className="logs-category">Preparation</span>
                 <h3>{preparation ? 'Check consumables' : 'Consumables'}</h3>
@@ -655,59 +831,62 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
                     <p className="logs-next">{prep.action}</p>
                   </>
                 )}
-                {supplies.length > 0 && (
+                {dedupedSupplies.length > 0 && (
                   <div className="review-choices">
                     <button className="toggle quiet" aria-pressed={!missingOnly} onClick={() => open('consumables')}>
                       all
                     </button>
                     <button className="toggle quiet" aria-pressed={missingOnly} onClick={() => open('consumables', 'unseen')}>
-                      not seen on {names.player}
+                      missing on {names.player}
                     </button>
                   </div>
                 )}
-                {missingOnly && !visibleSupplies.length ? (
-                  <p>All listed buffs and casts were recorded for {names.player}.</p>
+                {missingOnly && !anyVisibleSupply ? (
+                  <p>All standard pre-pull consumables were active for {names.player}.</p>
                 ) : (
                   <p className="logs-meta">
                     Recorded for {names.player} · compared with {picked ?? c.groupSize + ' ranked kills'}
                   </p>
                 )}
-                <ul className="logs-states">
-                  {visibleSupplies.map((f) => (
-                    <li key={f.type + f.name}>
-                      <span>
-                        {f.name} · {f.type === 'buff' ? 'buff' : 'casts'}
-                      </span>
-                      <span>{!f.player ? 'not seen' : f.type === 'buff' ? COPY.up(pct(f.player)) : COPY.aMinute(rate(f.player))}</span>
-                      <span className="logs-meta">
-                        {picked
-                          ? !f.had
-                            ? picked + ' · not seen'
-                            : f.type === 'buff'
-                              ? COPY.pickedHadUp(picked, pct(f.median))
-                              : COPY.pickedCast(picked, rate(f.median))
-                          : (f.type === 'buff' ? COPY.hadItOf(f.had, c.groupSize) : f.had + ' of ' + c.groupSize + ' used it') +
-                            ' · ' +
-                            pct(f.had / c.groupSize)}
-                        {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(f.had / c.groupSize) }} />}
-                      </span>
-                    </li>
-                  ))}
-                  {!missingOnly &&
-                    food.map((d) => (
-                      <li key={d.name}>
-                        <span>{d.name}</span>
-                        <span>{rate(d.player)}</span>
-                        <span className="logs-meta">
-                          {names.player}’s {c.metric} per second · {ref} was {rate(d.median)}
-                        </span>
-                      </li>
-                    ))}
-                </ul>
+                {(visibleStandard.length > 0 || visibleFood.length > 0) && (
+                  <section className="prep-section">
+                    <h4>Pre-pull prep</h4>
+                    <ul className="logs-states">
+                      {visibleStandard.map(renderPrepRow)}
+                      {visibleFood.map((d) => (
+                        <li key={d.name} className={!d.player ? 'supply-missing' : ''}>
+                          <span>
+                            {d.name} <span className="logs-meta">· food proc</span>
+                          </span>
+                          <span>{d.player ? `${rate(d.player)} ${output}` : 'not seen'}</span>
+                          <span className="logs-meta">
+                            {picked
+                              ? `${picked} · ${rate(d.median)} ${output}`
+                              : `${COPY.hadItOf(d.had, c.groupSize)} · ${pct(d.had / c.groupSize)} · median ${rate(d.median)} ${output}`}
+                            {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(d.had / c.groupSize) }} />}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                {visibleUses.length > 0 && (
+                  <section className="prep-section">
+                    <h4>Combat uses</h4>
+                    <ul className="logs-states">{visibleUses.map(renderUseRow)}</ul>
+                  </section>
+                )}
+                {visibleOptional.length > 0 && (
+                  <section className="prep-section">
+                    <h4>Optional prep</h4>
+                    <p className="logs-meta">Used by fewer than half of the ranked kills.</p>
+                    <ul className="logs-states">{visibleOptional.map(renderPrepRow)}</ul>
+                  </section>
+                )}
               </article>
             )}
 
-            {!preparation && !supplies.length && <p>No comparable consumables recorded.</p>}
+            {!preparation && !dedupedSupplies.length && !food.length && <p>No comparable consumables recorded.</p>}
           </div>
         )}
         {view === 'gear' && (
@@ -722,9 +901,22 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
         {view === 'abilities' && (
           <div className="logs-main">
             <label className="review-search">
-              Find an ability or buff
+              Find an ability, buff or proc
               <input type="search" value={filter} placeholder="Search by name" onChange={(e) => setFilter(e.target.value)} />
             </label>
+            {rotation.summary && !query && (
+              <div className="rot-summary">
+                <span className="logs-category">
+                  {answer.player.spec} {answer.player.class} rotation
+                </span>
+                <p>{rotation.summary}</p>
+                {rotation.source && (
+                  <a href={rotation.source.url} target="_blank" rel="noopener noreferrer" className="logs-meta">
+                    Reference: {rotation.source.label} ↗
+                  </a>
+                )}
+              </div>
+            )}
             {tank && c.largestGaps.length > 0 && (
               <article className="logs-advice">
                 <span className="logs-category">Raid assignment</span>
@@ -749,40 +941,91 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
             )}
 
             <div className="review-columns review-skills">
-              {selected && (
-                <div>
-                  <div className="logs-filters">
-                    <label>
-                      Ability
-                      <select value={selected ?? ''} onChange={(e) => open('abilities', e.target.value)}>
-                        {options.map((name) => (
-                          <option key={name}>{name}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  {ability(selected)}
-                </div>
-              )}
               <div>
-                {matchedRows.length ? <h2 className="panel-title">Casts and buffs</h2> : !selected && <p>No matching ability or buff.</p>}
-                <>
-                  <Rows
-                    rows={matchedRows.filter((r) => r.type === 'cast')}
-                    caption={COPY.castsTable}
-                    size={c.groupSize}
-                    names={names}
-                    format={rate}
-                  />
-                  <Rows
-                    rows={matchedRows.filter((r) => r.type === 'buff')}
-                    caption={COPY.buffsTable}
-                    size={c.groupSize}
-                    names={names}
-                    format={pct}
-                  />
-                  {matchedRows.length > 0 && !c.picked && <p className="logs-meta">{COPY.zeroMedianNote}</p>}
-                </>
+                {rotationGroups.map((group) => (
+                  <section key={group.key} className="rot-group">
+                    <div className="rot-group-head">
+                      <h2 className="panel-title">{group.title}</h2>
+                      {group.gearLink && (
+                        <button type="button" className="text-button" onClick={() => open('gear')}>
+                          Gear tab →
+                        </button>
+                      )}
+                    </div>
+                    {group.subtitle && <p className="logs-meta">{group.subtitle}</p>}
+                    <ul className="rot-list">
+                      {group.items.map((r) => (
+                        <li key={r.name}>
+                          <button
+                            type="button"
+                            className={`rot-row${selected === r.name ? ' active' : ''}`}
+                            aria-pressed={selected === r.name}
+                            onClick={() => open('abilities', r.name)}
+                          >
+                            <span className="rot-row-top">
+                              <strong>{r.name}</strong>
+                              {r.status !== 'ok' && (
+                                <span className={`rot-flag rot-${r.status}`}>
+                                  {r.status === 'missing'
+                                    ? 'missing'
+                                    : r.role === 'off-rotation'
+                                      ? 'off-rotation'
+                                      : r.status === 'high'
+                                        ? 'extra casts'
+                                        : 'below median'}
+                                </span>
+                              )}
+                            </span>
+                            <span className="logs-meta">{rotationMeta(r, c.metric, c.groupSize, picked)}</span>
+                            {r.note && (r.role === 'extra' || r.role === 'gear') && (
+                              <span className="logs-meta rot-note">{r.note}</span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+                {!rotationGroups.length && !matchedRows.length && <p>No matching ability or buff.</p>}
+              </div>
+              <div>
+                {selected && (
+                  <div>
+                    <div className="logs-filters">
+                      <label>
+                        Inspect ability
+                        <select value={selected ?? ''} onChange={(e) => open('abilities', e.target.value)}>
+                          {options.map((name) => (
+                            <option key={name}>{name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    {ability(selected)}
+                  </div>
+                )}
+                {matchedRows.length > 0 && (
+                  <details className="logs-review rot-raw" open={query.length > 0}>
+                    <summary>
+                      Full raw log (all casts &amp; buffs · {matchedRows.length})
+                    </summary>
+                    <Rows
+                      rows={matchedRows.filter((r) => r.type === 'cast')}
+                      caption={COPY.castsTable}
+                      size={c.groupSize}
+                      names={names}
+                      format={rate}
+                    />
+                    <Rows
+                      rows={matchedRows.filter((r) => r.type === 'buff')}
+                      caption={COPY.buffsTable}
+                      size={c.groupSize}
+                      names={names}
+                      format={pct}
+                    />
+                    {!c.picked && <p className="logs-meta">{COPY.zeroMedianNote}</p>}
+                  </details>
+                )}
 
                 {words.notCompared.length > 0 && (
                   <Disclosure label={COPY.notCompared(words.notCompared.length)}>
