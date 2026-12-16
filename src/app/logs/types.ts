@@ -31,6 +31,9 @@ export interface PlayerView {
   spec: string | null;
 }
 export interface FightView {
+  encounterID: number;
+  start: number;
+  end: number;
   id: number;
   name: string;
   kill: boolean;
