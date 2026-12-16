@@ -134,8 +134,8 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 |---|---|---|---|
 | the guild's report list | `reports` | 1 | 1 |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
-| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 12 reserved | 1 |
-| a group | `group/<encounter>/<class>/<spec>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
+| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 14 reserved | 1 plus a shared per-kill roster read on a cache miss |
+| a group | `group3/<encounter>/<class>/<spec>/<role>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.
 - A request that adds a job wakes the alarm (crafting's `wake` rule). At the end of each run the next
@@ -227,8 +227,16 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
    door to Warcraft Logs, metered by points). The preview and production share Faye's one client and its
    hour.
 7. **Who can be compared, in this version.** Kills only: rankings are of kills, so a wipe has nothing to
-   stand beside. A player needs a spec in `playerDetails`; without one the page says Warcraft Logs
-   recorded no spec. Damage dealers get every finding. Healers and tanks get buff and consumable findings
+   stand beside. The report-wide spec is context only. On the first sheet for a kill, request
+   `playerDetails` for just that fight. Use that role for the output table and keep the kill spec with
+   the sheet. Rebuild older guild sheets without this field. The roster is shared for ten minutes on
+   recent reports and a day on completed ones. For a Mage, Arcane Power plus Arcane Wrath identifies
+   Arcane even if the label differs. Conflicting Combustion casts block that inference. With no
+   confirmed spec, withhold comparisons and gear. Ignore rankings with absent or mismatched class
+   or spec. Cross-check both sides against the pinned WoWSims Forever guides. Require at least two
+   casts of one distinctive core ability and one distinctive cooldown from the same guide.
+   Shared spells and optional extras cannot establish a match. A conflicting rotation blocks
+   guidance or excludes that ranked candidate. A guide alone never assigns a spec. Never fill gaps from another spec. Damage dealers get every finding. Healers and tanks get buff and consumable findings
    only, and the page says so: their cast counts follow what the fight asked of them. A healer's sheet
    asks for the `Healing` table in place of `DamageDone` (the same 3 points).
 8. **The comparison group, by rule.** From the first page of rankings for the boss, class and spec (by

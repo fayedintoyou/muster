@@ -92,6 +92,25 @@ export function specGuide(cls?: string, spec?: string): SpecGuide | null {
   return DATA.specs[mapped] ?? null;
 }
 
+// A guide describes a rotation, not a talent restriction. Only use the parts that
+// distinguish it from other guides. A spell listed as an extra elsewhere is shared too.
+const signatures = Object.entries(DATA.specs).map(([key, guide]) => {
+  const [cls, spec] = key.split(':');
+  const distinctive = (name: string) =>
+    !Object.values(DATA.specs).some((other) => other !== guide && isSpecOwn(name, other));
+  return { cls, spec, guide, core: guide.core.filter(distinctive), cooldowns: guide.cooldowns.filter(distinctive) };
+});
+
+export function rotationMatches(cls: string, casts: readonly { name: string; casts: number }[]) {
+  const counts = new Map(casts.map((c) => [c.name, c.casts]));
+  return signatures.flatMap((s) => {
+    if (s.cls !== norm(cls)) return [];
+    const cooldown = s.cooldowns.find((name) => (counts.get(name) ?? 0) > 0);
+    const core = s.core.find((name) => (counts.get(name) ?? 0) >= 2);
+    return cooldown && core ? [{ spec: s.spec!, guide: s.guide, core, cooldown }] : [];
+  });
+}
+
 export function consumableMeta(ids: readonly number[], name: string): ConsumableMeta | null {
   for (const id of [...ids].sort((a, b) => a - b)) {
     const hit = DATA.consumables[String(id)];

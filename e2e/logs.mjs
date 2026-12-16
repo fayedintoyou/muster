@@ -155,7 +155,12 @@ async function fakeWcl() {
   };
   const rankedTables = (code) => {
     const healer = code.startsWith('HealReport');
-    return asSheet(tables(RANKED_LENGTH, 1, healer), healer);
+    const sheet = asSheet(tables(RANKED_LENGTH, 1, healer), healer);
+    // A ranking labeled Fire whose rotation instead matches the Frost guide.
+    if (code === ranked(false, 4).code) {
+      sheet.casts.data.entries.push({ name: 'Frostbolt', guid: 116, total: 15 }, { name: 'Icy Veins', guid: 124, total: 1 });
+    }
+    return sheet;
   };
 
   const answer = (op, v) => {
@@ -169,6 +174,12 @@ async function fakeWcl() {
         return { reportData: { report: players[v.code] ? { ...night(v.code, 'A night'), fights: fights(v.code), masterData: { actors: players[v.code] } } : null }, ...out };
       case 'Players':
         state.points += 1;
+        // The report leans Frost, but Ana played Fire on the selected kill.
+        if (v.code === NIGHT_ONE && v.fights.length > 1) {
+          const roster = structuredClone(details[v.code]);
+          roster.dps[0].specs = [{ spec: 'Frost', count: 2 }, { spec: 'Fire', count: 1 }];
+          return { reportData: { report: { playerDetails: { data: { playerDetails: roster } } } }, ...out };
+        }
         return { reportData: { report: { playerDetails: { data: { playerDetails: details[v.code] } } } }, ...out };
       case 'Sheet': {
         state.points += 3;
@@ -271,7 +282,7 @@ async function fakeWcl() {
         const rankings = Array.from({ length: 20 }, (_, i) => ({
           name: ranked(healer, i).name,
           class: v.class,
-          spec: v.spec,
+          spec: i === 3 ? 'Frost' : v.spec,
           amount: 1000 + i,
           duration: RANKED_LENGTH,
           startTime: REPORT_START + FIGHT_START,
@@ -426,6 +437,11 @@ try {
   assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir fell off \(20% of the fight\); all 10 had it\.$/);
   assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
   assert.equal(ready.body.player.name, 'Ana Brightwell', 'the answer carries the player’s name, for the page to show');
+  assert.equal(ready.body.player.spec, 'Fire');
+  assert.match(ready.body.specNote, /Frost.*Fire/);
+  assert.equal(wcl.count('Rankings', v => v.spec === 'Fire'), 1);
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 3).code), 'skip a wrong-spec ranking');
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 4).code), 'skip a conflicting WoWSims rotation');
   assert.equal(wcl.count('Rankings'), 1, 'the page polled many times, and the rankings were asked for once');
   assert.equal(wcl.count('Sheet', (v) => v.code === NIGHT_ONE && v.actor === ANA), 1, 'and so was our player’s sheet');
 
@@ -436,6 +452,13 @@ try {
   assert.deepEqual(again.body.comparison, ready.body.comparison);
   await barrier();
   assert.equal(apart(), before, 'a kept comparison fetches nothing');
+
+  let unknown;
+  await waitUntil(async () => (unknown = await comparison(NIGHT_ONE, FEN)).status === 422, 'no single spec found');
+  assert.match(unknown.body.message, /confirm.*spec/);
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 4).code), 'skip a conflicting WoWSims rotation');
+  assert.equal(wcl.count('Rankings'), 1, 'no rankings for an unconfirmed spec');
+  assert.equal(wcl.count('Players', v => v.code === NIGHT_ONE && v.fights.length === 1), 1, 'one roster read per kill');
 
   // 4. A failed request is tried again, and the job succeeds.
   wcl.state.failNext = 1;
@@ -512,7 +535,7 @@ try {
   };
   const firstRow = (page) => page.locator('.logs-main .logs-states li').first(); // before the pull
   const tab = (page,name) => page.locator('.review-nav').getByRole('button',{name,exact:true}).click();
-  const ranked = (page) => page.click('.review-player button');
+  const openRanked = (page) => page.click('.review-player button');
   const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await open(phone);
   await page.goto(`${shown.base}${base}`);
@@ -546,7 +569,7 @@ try {
   assert.doesNotMatch(await page.locator('.logs-prep .logs-states').innerText(), /Well Fed/);
   await page.goBack();
   await firstRow(page).waitFor();
-  await ranked(page);
+  await openRanked(page);
   await page.click('.logs-verdict summary:has-text("compare damage per second")');
   assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
   assert.equal(wcl.count('GearRankings'),0);
@@ -621,7 +644,7 @@ try {
   });
   await page.click('button:has-text("only in this fight")');
 
-  await ranked(page);
+  await openRanked(page);
   await shot(page, 'logs-03-comparison-phone');
   const link = await page.locator('.logs-ranked a').first().getAttribute('href');
   assert.match(link, /^https:\/\/forever\.warcraftlogs\.com\/reports\/RankReport\d{6}#fight=1$/, 'each ranked player links to their report');
@@ -664,6 +687,7 @@ try {
   await tab(wide,'Gear');
   await wide.waitForSelector('.gear-group');
   assert.equal(wcl.count('GearRankings'),2);
+  assert.equal(wcl.count('GearRankings', v => v.spec !== 'Fire'), 0);
   assert.equal(wcl.count('GearSummary'),1);
   await tab(wide,'Raid');
   await wide.waitForSelector('.logs-phases');

@@ -5,7 +5,7 @@ import { windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
 import { FACTS_VERSION } from '../../src/core/logs/facts';
 import { compare } from '../../src/core/logs/findings';
-import { matchActor, type PlayerInfo } from '../../src/core/logs/players';
+import { resolveSpec, matchActor, type PlayerInfo } from '../../src/core/logs/players';
 import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import {
@@ -75,6 +75,7 @@ interface Kept extends ListedReport {
 export type NightAnswer = { status: 'ready'; night: NightView } | Other;
 
 export interface ComparisonView {
+  specNote?: string;
   fight: { id: number; name: string; seconds: number };
   /** The player's full character name, and the first words the page and the words use ("Ana"; the full name when it clashes with the picked player's). */
   player: { name: string; class: string; spec: string; role: Role };
@@ -126,13 +127,13 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 12, group: 41, gear: 5, equipment: 2, targets: 12 };
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
 const GROUP_SHEET_BATCH = 3;
 /** Fetches a run's job can take at most (a group is a step a run), with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 4, gear: 4, equipment: 4, targets: 6 };
+const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 4, group: 4, gear: 4, equipment: 4, targets: 6 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -150,7 +151,7 @@ const WORDS: Record<Wanted, string> = {
   equipment: 'Reading equipment for this kill.',
   reports: 'Reading the guild’s reports.',
   report: 'Reading that night.',
-  sheet: 'Fetching ten ranked kills to compare with.',
+  sheet: 'Checking the player’s spec and casts on this kill.',
   group: 'Fetching ten ranked kills to compare with.',
 };
 const COULD_NOT: Record<Wanted, string> = {
@@ -367,7 +368,7 @@ export class LogsObject extends DurableObject<Env> {
       .toArray()[0];
     if (!r || r.version !== FACTS_VERSION || !(r.final || now - r.fetched < FRESH_MS)) return undefined;
     const sheet = JSON.parse(r.facts) as FactSheet;
-    return sheet.evidence?.version===EVIDENCE_VERSION ? sheet : undefined;
+    return sheet.fightSpec !== undefined && sheet.evidence?.version === EVIDENCE_VERSION ? sheet : undefined;
   }
 
   private keptGroup(key: string, now: number): Member[] | undefined {
@@ -444,9 +445,8 @@ export class LogsObject extends DurableObject<Env> {
     if (!fight) return { status: 'refused', code: 404, message: 'That fight isn’t in this report.' };
     if (!fight.kill || fight.encounterID <= 0) return { status: 'refused', code: 422, message: 'Only kills can be compared: the rankings are of kills.' };
     // Only a player who was in this fight: nobody who sat it out costs points.
-    const player = fight.players.includes(actor) ? report.players.find((p) => p.id === actor) : undefined;
-    if (!player) return { status: 'refused', code: 404, message: 'That player wasn’t in that fight.' };
-    if (!player.spec) return { status: 'refused', code: 422, message: 'Warcraft Logs recorded no spec for that player.' };
+    const listed = fight.players.includes(actor) ? report.players.find((p) => p.id === actor) : undefined;
+    if (!listed) return { status: 'refused', code: 404, message: 'That player wasn’t in that fight.' };
 
     if (targets) {
       const key = `targets/${code}/${fightId}/${actor}`;
@@ -457,8 +457,23 @@ export class LogsObject extends DurableObject<Env> {
       return this.finish(pending, this.ask('targets', key, { code, fight: fightId, actor }, now, pending), now);
     }
 
+    // Gear, individual picks and the full comparison must all use this kill's build.
+    const sheet = this.keptSheet(code, fightId, actor, now);
+    if (!sheet) return this.finish(pending, this.ask('sheet', `sheet/${code}/${fightId}/${actor}`, { code, fight: fightId, actor }, now, pending), now);
+    const { spec, note } = resolveSpec(listed.class, sheet.fightSpec ?? null, sheet.casts);
+    if (!spec) return { status: 'refused', code: 422, message: `${note ?? `Couldn’t confirm ${listed.name}’s spec on this kill.`} No rotation or gear advice is shown.` };
+    const player = { ...listed, role: sheet.role, spec };
+    const difference = spec !== sheet.fightSpec
+      ? `Using ${spec} for this kill based on the casts.`
+      : listed.spec && listed.spec !== spec
+        ? `The report lists ${listed.spec} most often. This kill is ${spec}.`
+        : undefined;
+    const specNote = difference
+      ? [difference, note, `Comparing only with ${spec} ${player.class} kills.`].filter(Boolean).join(' ')
+      : undefined;
+
     if (gear) {
-      const key = `gear2/${fight.encounterID}/${player.class}/${player.spec}`;
+      const key = `gear3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
       const ownKey = `equipment2/${code}/${fightId}`;
       const cache = (key: string) =>
         this.sql
@@ -478,18 +493,16 @@ export class LogsObject extends DurableObject<Env> {
       return { status: 'ready', player: players[actor] ?? null, ranked, total, fetched: sample.fetched };
     }
 
-    const sheet = this.keptSheet(code, fightId, actor, now);
-    const groupKey = `group/${fight.encounterID}/${player.class}/${player.spec}`;
+    const groupKey = `group3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
     const members = this.keptGroup(groupKey, now);
-    let failure: string | undefined;
-    if (!sheet) failure = this.ask('sheet', `sheet/${code}/${fightId}/${actor}`, { code, fight: fightId, actor }, now, pending);
     if (!members) {
-      const f = this.ask('group', groupKey, { encounter: fight.encounterID, class: player.class, spec: player.spec, role: player.role }, now, pending);
-      failure ??= f;
+      const failure = this.ask('group', groupKey, { encounter: fight.encounterID, class: player.class, spec: player.spec, role: player.role }, now, pending);
+      return this.finish(pending, failure, now);
     }
-    if (!sheet || !members) return this.finish(pending, failure, now);
-
-    if (members.length < MIN_GROUP) return { status: 'refused', code: 422, message: 'Not enough ranked kills to compare with.' };
+    if (members.length < MIN_GROUP) return {
+      status: 'refused', code: 422,
+      message: `Only ${members.length} readable ranked kills for ${spec} ${player.class} on ${fight.name}. We need ${MIN_GROUP} of the same spec to offer guidance.`,
+    };
     if (pick !== null && pick >= members.length) return { status: 'refused', code: 404, message: 'There is no such player in the comparison group.' };
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const evidence = sheet.evidence!;
@@ -499,6 +512,7 @@ export class LogsObject extends DurableObject<Env> {
     const names = shortNames(player.name, pickedMember?.name ?? null);
     return {
       status: 'ready',
+      specNote,
       fight: { id: fight.id, name: fight.name, seconds: sheet.fightSeconds },
       player: { name: player.name, class: player.class, spec: player.spec, role: player.role },
       names,
@@ -525,7 +539,7 @@ export class LogsObject extends DurableObject<Env> {
           boss: fight.name,
           ...(pickedMember ? { picked: { full: pickedMember.name, short: names.picked! } } : {}),
           rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
-        }) + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : '') + '\n\n' + evidenceText(evidence, details),
+        }) + (specNote ? '\n' + specNote : '') + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : '') + '\n\n' + evidenceText(evidence, details),
       },
     };
   }
@@ -712,12 +726,21 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   private async readSheet(wcl: Wcl, code: string, fightId: number, actor: number, job: JobRow) {
-    // The report is whatever was last read, however old: its fights' times and the player's role don't change.
+    // Report-wide roles and specs can change between bosses.
     const kept = this.keptReport(code, Date.now());
     const fight = kept?.fights.find((f) => f.id === fightId);
     const player = kept?.players.find((p) => p.id === actor);
     if (!kept || !fight || !player) throw new WclError('malformed', 'the report this sheet is for is not kept');
-    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, player.role, kept.players.filter(p => fight.players.includes(p.id)));
+    const key = `lineup/${code}/${fightId}`;
+    const ttl = Date.now() - kept.end > FINAL_AFTER_MS ? DAY_MS : FRESH_MS;
+    const cached = this.sql.exec<{ value: string }>('SELECT value FROM gear_cache WHERE key=? AND fetched>?', key, Date.now() - ttl).toArray()[0];
+    const lineup: PlayerInfo[] = cached ? JSON.parse(cached.value) : await wcl.lineup(code, fightId);
+    if (!cached) this.sql.exec('INSERT OR REPLACE INTO gear_cache VALUES (?,?,?)', key, JSON.stringify(lineup), Date.now());
+    const matches = lineup.filter((p) => p.id === actor && p.class === player.class);
+    const current = matches.length === 1 ? matches[0] : undefined;
+    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, current?.role ?? player.role,
+      kept.players.filter((p) => fight.players.includes(p.id)));
+    sheet.fightSpec = current?.spec ?? null;
     const now = Date.now();
     this.commit(job, () =>
       this.sql.exec(
@@ -771,7 +794,7 @@ export class LogsObject extends DurableObject<Env> {
       );
       batch.forEach(({ r }, n) => {
         const sheet = sheets[n];
-        if (sheet) p.members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
+        if (sheet && resolveSpec(cls, spec, sheet.casts).spec === spec) p.members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
       });
       p.queue.splice(0, batch.length);
     } else {
