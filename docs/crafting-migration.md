@@ -148,6 +148,33 @@ the secret's code are removed in a follow-up once the move is over.
   refused and changes nothing; a dump with one bad row late in its last table is refused and nothing of it
   is stored; clear empties it; 404 without the key. Add nothing else, and say the seconds it added.
 
+## The commands
+
+`scripts/crafting/migrate.mjs` (plain Node 22.18+, no dependencies). The keys are Worker secrets, read from the
+environment only: `ANVIL_MIGRATE_KEY` for anvil's routes, `MUSTER_MIGRATE_KEY` (the value of muster's
+`CRAFT_MIGRATE_KEY` secret) for muster's. anvil is `https://anvil.fayelore.com` (`ANVIL_ORIGIN` changes it) and
+muster `https://muster.fayelore.com` (`--to` changes it). A key goes only over https or to this machine. Nothing is
+written to disk and no row is printed: what shows is counts, the dump's size, and the names of tables and settings.
+
+```
+node scripts/crafting/migrate.mjs guilds                                       # 0. anvil's servers
+node scripts/crafting/migrate.mjs rehearse <server> --to <preview origin>      # 1. export, import without a board, compare; a key press (or --clear) empties the preview
+node scripts/crafting/migrate.mjs retire <server>                              # 2.
+node scripts/crafting/migrate.mjs move <server>                                # 3-5. export (refused unless anvil says retired), import with the board, compare
+node scripts/crafting/migrate.mjs board-down <server>                          # 7. after muster's board is up
+node scripts/crafting/migrate.mjs unretire <server>                            # undo, after: clear <server> --to <origin>
+node scripts/crafting/migrate.mjs clear <server> --to <origin>
+node scripts/crafting/migrate.mjs commands-clear                               # at the very end: anvil's global commands
+```
+
+The import is `POST /api/craft/admin/import/<server>[?board=1]` and the clear `POST /api/craft/admin/clear/<server>`.
+Both need `Authorization: Bearer <CRAFT_MIGRATE_KEY>`; without the secret set, or with another key, every path
+under `/api/craft/admin/` is a 404. What an import takes is `worker/crafting/dump.ts`: anvil's ten tables with every
+column, nothing else, each value of its type and within a bound, and at most 1 MB. A server that has any crafting
+data or setting already is refused (409); a dump whose rows clash with one another is rolled back whole (422).
+Settings copied: `pageKey`, `title`, `digestAt`, `lastDigest`, `boardSince`, `boardChannel`. `guildId` and `origin`
+are set to this server and muster's own; everything else in the dump is named in the answer as skipped.
+
 ## What is deliberately not done
 
 - Open requests keep their rows and ids, but the buttons on anvil's old messages belong to anvil's app and

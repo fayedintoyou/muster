@@ -2,6 +2,7 @@ import { rpc } from '../rpc';
 import * as Effect from 'effect/Effect';
 import { json } from '../http';
 import { origin } from '../bot';
+import { craftAdmin } from './admin';
 
 // The addresses crafting adds to the Worker (worker/index.ts hands them over):
 //   /craft/<server>/<key>            the guild's crafting page, made by `/craft page`; its key keeps it unlisted
@@ -25,6 +26,7 @@ const guildFor = Effect.fnUntraced(function* (env: Env, id: string | undefined, 
 /** /api/craft/…: the page's roster, and a checklist's view and saves. */
 export const craftApi = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): Effect.fn.Return<Response> {
   const [, , , kind, id, key] = url.pathname.split('/'); // '', 'api', 'craft', …
+  if (kind === 'admin') return yield* craftAdmin(request, env, url);
   if (kind === 'g' && request.method === 'GET') {
     const g = yield* guildFor(env, id, key);
     return g ? json(yield* rpc(() => g.roster())) : json({ error: 'This page doesn’t exist.' }, 404);

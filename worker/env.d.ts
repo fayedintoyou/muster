@@ -16,6 +16,8 @@ interface Env {
   CRAFT_TIME_SCALE?: string;
   /** Only the end-to-end run sets it: how long (milliseconds) crafting waits after a change before editing the board, and before trying again after Discord said no for now. */
   CRAFT_BOARD_DELAY_MS?: string;
+  /** The key for the routes that move a server's crafting data in from anvil (`/api/craft/admin/…`, docs/crafting-migration.md): sent as `Authorization: Bearer <key>`. Without it those routes answer 404. Set while the move is under way and deleted after. */
+  CRAFT_MIGRATE_KEY?: string;
   /** Warcraft Logs' API client secret, for the raid logs. Without it the logs say they aren't set up and nothing is fetched. */
   WCL_CLIENT_SECRET?: string;
   /** Which guilds' log pages exist: `id:key` pairs (the Warcraft Logs guild id and the page's 12-character key), separated by commas. */

@@ -8,7 +8,7 @@
 // Two Workers start together: the first on real time, the second where a day is 86 ms (CRAFT_TIME_SCALE), for what
 // takes time in Discord: a cooldown coming ready, a month-old entry, the digest. Needs a built UI (npm run build).
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createPortProbe } from 'node:net';
@@ -30,6 +30,8 @@ const DIST = new URL('../dist/', import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
 
 const POLL_RAID = 'raid';
+/** The first Worker's CRAFT_MIGRATE_KEY (the second has none): what opens the routes that move a server in from anvil. */
+const MIGRATE_KEY = 'a9f3c0de'.repeat(4);
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const PUBLIC_HEX = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
 
@@ -206,7 +208,7 @@ async function startWrangler(discord, vars = []) {
 }
 
 const discord = await fakeDiscord();
-const servers = await Promise.all([startWrangler(discord), startWrangler(discord, ['CRAFT_TIME_SCALE:0.000001'])]);
+const servers = await Promise.all([startWrangler(discord, [`CRAFT_MIGRATE_KEY:${MIGRATE_KEY}`]), startWrangler(discord, ['CRAFT_TIME_SCALE:0.000001'])]);
 let BASE = servers[0].base;
 process.on('SIGTERM', () => (servers.forEach((s) => s.stop()), process.exit(1)));
 
@@ -793,6 +795,213 @@ try {
   assert.match(r.text, /Forgot Brakka/);
   r = await run('faye', 'whocan', null, { recipe: MOONCLOTH });
   assert.match(r.text, /Nobody’s logged this one yet/);
+
+  // Moving a server in from anvil (docs/crafting-migration.md): the admin routes behind CRAFT_MIGRATE_KEY, and
+  // scripts/crafting/migrate.mjs run against a stand-in for anvil. Fictional names throughout.
+  {
+    const started = Date.now();
+    const MOVED = '900000000000000099';
+    const OTHER = '900000000000000098'; // a second, empty server, for the dumps that must be refused
+    const MOVED_CHANNEL = '700000000000000009';
+    const SMITH = '100000000000000031';
+    const MOSS = '100000000000000032';
+    const KEY = MIGRATE_KEY;
+    const ANVIL_KEY = '5eed1e55'.repeat(4);
+    const PAGE_KEY = 'mosshollow23';
+    const admin = (path, { key = KEY, body, method = 'POST', base = servers[0].base } = {}) =>
+      fetch(`${base}/api/craft/admin/${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+        body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+      });
+    const now = Date.now();
+    const dumpFor = (server, change = (d) => d) =>
+      JSON.stringify(
+        change({
+          version: 1,
+          server,
+          exportedAt: now,
+          retired: true,
+          tables: {
+            characters: [
+              { key: 'sylra', name: 'Sylra', owner: MOSS, owner_name: 'Moss Keeper', updated: now },
+              { key: 'orrin', name: 'Orrin', owner: SMITH, owner_name: 'Smith', updated: now },
+            ],
+            skills: [
+              { character: 'sylra', profession: 'tailoring', skill: 250 },
+              { character: 'sylra', profession: 'cooking', skill: 150 },
+              { character: 'orrin', profession: 'leatherworking', skill: 260 },
+            ],
+            recipes: [{ character: 'sylra', recipe: 18560 }],
+            last_used: [{ owner: MOSS, character: 'sylra' }],
+            requests: [7, 12, 9].map((id, n) => ({
+              id,
+              recipe: 18560,
+              asker: SMITH,
+              asker_name: 'Smith',
+              body: `<@${SMITH}> is looking for Mooncloth.`,
+              claimer: n === 1 ? MOSS : null,
+              claimer_name: n === 1 ? 'Moss Keeper' : null,
+              status: ['open', 'claimed', 'done'][n],
+              created: now - 1000 * (n + 1),
+              updated: now,
+              quantity: n + 1,
+              crafter_note: n === 1 ? 'free for the guild' : null,
+            })),
+            cooldowns: [{ character: 'sylra', cooldown: 'recipe-18560', ends: now + 2 * 86_400_000, notified: 0 }],
+            people: [{ owner: SMITH, reminders: 0, nudged: 0 }],
+            events: [
+              { id: 3, at: now, kind: 'recipe', character: 'Sylra', owner: MOSS, recipe: 18560, profession: 'tailoring', before: null, after: null },
+              { id: 5, at: now, kind: 'skill', character: 'Sylra', owner: MOSS, recipe: null, profession: 'tailoring', before: 200, after: 250 },
+            ],
+            outbox: [{ id: 2, content: 'A waiting announcement.' }],
+            bounties: [{ recipe: 17635, reward: '50g', set_by: 'Officer', created: now, finder: null, found_at: null }],
+          },
+          settings: {
+            pageKey: PAGE_KEY,
+            title: 'Moss Hollow Crafters',
+            boardChannel: MOVED_CHANNEL,
+            boardMessage: '800000000000000555',
+            boardDirty: '3',
+            nudgeCheck: String(now),
+            digestAt: String(now + 7 * 86_400_000),
+            boardSince: String(now - 86_400_000),
+            guildId: server,
+            origin: 'https://anvil.fayelore.com',
+            retired: '1',
+            mystery: 'x',
+          },
+        }),
+      );
+    const COUNTS = { characters: 2, skills: 3, recipes: 1, last_used: 1, requests: 3, cooldowns: 1, people: 1, events: 2, outbox: 1, bounties: 1 };
+    const roster = async (server, key = PAGE_KEY) => fetch(`${servers[0].base}/api/craft/g/${server}/${key}`);
+
+    // The gate: 404 with no header, a wrong key, or no key set on the Worker at all, whatever the path or method,
+    // and nothing is written by a request it turned away.
+    for (const [path, options] of [
+      ['import/' + MOVED, { body: dumpFor(MOVED), key: null }],
+      ['import/' + MOVED, { body: dumpFor(MOVED), key: 'not-the-key' }],
+      ['import/' + MOVED, { body: dumpFor(MOVED), key: KEY.slice(0, -1) }],
+      ['clear/' + MOVED, { key: null }],
+      ['clear/' + MOVED, { key: KEY + '0' }],
+      ['anything/else', { key: 'not-the-key', method: 'GET' }],
+      ['import/' + MOVED, { body: dumpFor(MOVED), base: servers[1].base }], // that Worker has no key set
+    ]) {
+      const refused = await admin(path, options);
+      assert.equal(refused.status, 404, `${path} with ${options.key === null ? 'no key' : 'another key'} is not found`);
+      assert.doesNotMatch(await refused.text(), new RegExp(`${KEY}|${PAGE_KEY}|Moss`), 'and says nothing about why');
+    }
+    assert.equal((await admin('import/' + MOVED, { method: 'GET' })).status, 405, 'with the key, a GET is the wrong method');
+
+    // Dumps that are refused, whole: an unknown column and an unknown table (before anything is written), and a
+    // duplicate row in the last table, which only the write finds and which must leave nothing of the rest.
+    let bad = await admin('import/' + OTHER, { body: dumpFor(OTHER, (d) => (d.tables.skills[1].extra = 1, d)) });
+    assert.equal(bad.status, 400);
+    assert.match((await bad.json()).error, /^skills row 2: there is no "extra" here\.$/, 'names the table and row, not what was in it');
+    bad = await admin('import/' + OTHER, { body: dumpFor(OTHER, (d) => ((d.tables.edit_links = []), d)) });
+    assert.match((await bad.json()).error, /there is no "edit_links" here/, 'edit_links is never part of a dump');
+    bad = await admin('import/' + OTHER, { body: dumpFor(OTHER, (d) => ((d.tables.recipes[0].recipe = 1.5), d)) });
+    assert.match((await bad.json()).error, /recipes row 1: recipe must be a whole number/);
+    bad = await admin('import/' + OTHER, { body: dumpFor(MOVED) });
+    assert.match((await bad.json()).error, /different server/, 'a dump for another server');
+    bad = await admin('import/' + OTHER, { body: 'x'.repeat(1_048_577) });
+    assert.equal(bad.status, 413, 'a dump over 1 MB is refused');
+    bad = await admin('import/' + OTHER, { body: dumpFor(OTHER, (d) => (d.tables.bounties.push({ ...d.tables.bounties[0] }), d)) });
+    assert.equal(bad.status, 422);
+    assert.match((await bad.json()).error, /^bounties has rows that clash with one another, so nothing was imported\.$/);
+
+    // The script, against a stand-in for anvil's export route: refuses a server that isn't retired, and moves one that is.
+    let retired = false;
+    const anvil = createServer((req, res) => {
+      const ok = req.headers.authorization === `Bearer ${ANVIL_KEY}` && req.url === `/api/admin/export/${OTHER}`;
+      res.writeHead(ok ? 200 : 404, { 'content-type': 'application/json' });
+      res.end(ok ? dumpFor(OTHER, (d) => ((d.retired = retired), d)) : '{"error":"Not found."}');
+    });
+    await new Promise((resolve) => anvil.listen(0, '127.0.0.1', resolve));
+    const migrate = (args, env = {}) =>
+      new Promise((resolve) =>
+        execFile(
+          process.execPath,
+          [new URL('../scripts/crafting/migrate.mjs', import.meta.url).pathname, ...args],
+          {
+            env: { ...process.env, ANVIL_ORIGIN: `http://127.0.0.1:${anvil.address().port}`, ANVIL_MIGRATE_KEY: ANVIL_KEY, MUSTER_MIGRATE_KEY: KEY, ...env },
+          },
+          (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr }),
+        ),
+      );
+    const SHOWN = new RegExp(`Sylra|Moss|Smith|Officer|${PAGE_KEY}|${KEY}|${ANVIL_KEY}|50g|free for the guild`);
+    let m = await migrate(['move', OTHER, '--to', servers[0].base]);
+    assert.notEqual(m.code, 0, 'move refuses a server anvil has not retired');
+    assert.match(m.stderr, /hasn’t retired/);
+    retired = true;
+    m = await migrate(['move', OTHER, '--to', servers[0].base], { MUSTER_MIGRATE_KEY: 'not-the-key' });
+    assert.notEqual(m.code, 0, 'a wrong key is a failure');
+    assert.match(m.stderr, /404/);
+    m = await migrate(['move', OTHER, '--to', servers[0].base]);
+    assert.equal(m.code, 0, `move: ${m.stderr}`);
+    for (const [table, n] of Object.entries(COUNTS)) {
+      assert.match(m.stdout, new RegExp(`^ {2}${table} +${n} +${n}$`, 'm'), `${table}: ${n} exported, ${n} imported, side by side`);
+    }
+    assert.match(m.stdout, /^ {2}open requests +2 +2$/m);
+    assert.match(m.stdout, /^settings copied: .*pageKey/m);
+    assert.match(m.stdout, /^settings skipped: boardDirty, boardMessage, guildId, mystery, nudgeCheck, origin, retired$/m, 'what was not copied is named, never shown');
+    assert.match(m.stdout, /^board: up$/m);
+    assert.match(m.stdout, /^dump: \d+ bytes/m);
+    assert.doesNotMatch(m.stdout + m.stderr, SHOWN, 'no row, id or key is printed');
+
+    // What arrived: the page at the dump's key, the board from muster's bot, and an id above the imported ones.
+    const page = await (await roster(OTHER)).json();
+    assert.equal(page.guildName, 'Moss Hollow Crafters');
+    assert.deepEqual(page.characters.map((c) => [c.name, c.recipes.length]), [['Orrin', 0], ['Sylra', 1]]);
+    assert.equal((await roster(OTHER, 'wrongkey1234')).status, 404);
+    const shell = await fetch(`${servers[0].base}/craft/${OTHER}/${PAGE_KEY}`);
+    assert.match(await shell.text(), /<title>Moss Hollow Crafters · muster<\/title>/, 'the page opens at the key anvil had');
+    const posted = await discord.waitFor((c) => c.method === 'POST' && c.path === `/channels/${MOVED_CHANNEL}/messages` && c.body?.embeds, 'the board posted from muster’s bot');
+    assert.deepEqual(posted.body.allowed_mentions, { parse: [] }, 'with allowed_mentions, as setBoard sends it');
+    assert.match(JSON.stringify(posted.body.embeds), /Moss Hollow Crafters/);
+    r = await run('faye', 'want', null, { recipe: MOONCLOTH }, { guild: OTHER });
+    const [claim] = r.data.components[0].components.map((c) => c.custom_id);
+    assert.ok(Number(claim.split(':')[2]) > 12, `a new request takes an id above the imported ones (${claim})`);
+
+    // A second import is refused and changes nothing.
+    let again = await admin('import/' + OTHER, { body: dumpFor(OTHER, (d) => ((d.settings.title = 'Another Name'), d.tables.characters.pop(), d)) });
+    assert.equal(again.status, 409);
+    assert.match((await again.json()).error, /already has crafting data/);
+    const kept = await (await roster(OTHER)).json();
+    assert.equal(kept.guildName, 'Moss Hollow Crafters', 'the first title stands');
+    assert.equal(kept.characters.length, 2, 'and both characters');
+
+    // The refusals above left nothing behind: that server was empty when the move began, which the import's own
+    // emptiness check had to find. The same goes for the other server, taking a good dump now with every count right.
+    const fresh = await admin('import/' + MOVED, { body: dumpFor(MOVED) });
+    assert.equal(fresh.status, 200);
+    const answer = await fresh.json();
+    assert.deepEqual(answer.counts, COUNTS);
+    assert.deepEqual(answer.board, { requested: false, up: false }, 'no board unless asked for');
+    // Asked for with a channel muster can't post in, the import stands and says why.
+    const locked = await admin('clear/' + MOVED);
+    assert.deepEqual(await locked.json(), { server: MOVED, cleared: true });
+    const lockedImport = await admin('import/' + MOVED + '?board=1', { body: dumpFor(MOVED, (d) => ((d.settings.boardChannel = LOCKED), d)) });
+    const lockedAnswer = await lockedImport.json();
+    assert.equal(lockedImport.status, 200, 'the import stands');
+    assert.deepEqual(lockedAnswer.counts, COUNTS);
+    assert.equal(lockedAnswer.board.up, false);
+    assert.match(lockedAnswer.board.reason, /I can’t post here/);
+
+    // Clear: both servers are empty and the objects still work on their next request, and take another import.
+    for (const server of [MOVED, OTHER]) {
+      assert.deepEqual(await (await admin('clear/' + server)).json(), { server, cleared: true });
+      assert.equal((await roster(server)).status, 404, 'the page is gone');
+    }
+    r = await run('faye', 'mine', null, {}, { guild: OTHER });
+    assert.match(r.text, /^Nothing logged yet\./, 'a cleared server answers commands');
+    const rebuilt = await admin('import/' + OTHER, { body: dumpFor(OTHER) });
+    assert.deepEqual((await rebuilt.json()).counts, COUNTS, 'and takes an import');
+    await admin('clear/' + OTHER);
+    anvil.close();
+    assert.ok(!servers[0].log.join('\n').includes(KEY), 'the key is in no log line');
+    console.log(`the move section took ${((Date.now() - started) / 1000).toFixed(1)} seconds`);
+  }
 
   // Time passing, on a second wrangler dev where a day is 86 ms: a cooldown coming ready, a month-old
   // entry, and a board's requests and cooldowns.

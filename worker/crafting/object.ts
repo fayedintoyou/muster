@@ -14,6 +14,7 @@ import { COOLDOWNS, cooldown as cooldownByKey, hasCooldown } from '../../src/cor
 import { STALE_DAYS } from '../../src/core/crafting/stale';
 import { whoCan } from '../../src/core/crafting/whocan';
 import { coverage } from '../../src/core/crafting/coverage';
+import { COPIED_SETTINGS, TABLES, TABLE_NAMES, parseDump, splitSettings, type TableName } from './dump';
 
 // One object per Discord server, named by its id. Its SQLite storage holds the characters people have logged,
 // their profession skills, the recipes logged for them, and the page's settings. Each method's reads and writes
@@ -28,6 +29,25 @@ export type Outcome = { ok: true; message: string } | { ok: false; error: string
 export type Changes =
   | { ok: true; character: string; added: string[]; removed: string[]; tooLow: string[] }
   | { ok: false; error: string };
+
+export interface ImportBoard {
+  requested: boolean;
+  up: boolean;
+  /** Why the board didn't go up, when it was asked for and didn't. */
+  reason?: string;
+}
+
+/** What an import answers: the counts, read in the transaction that wrote them, and how the board went. */
+export type ImportAnswer =
+  | {
+      ok: true;
+      server: string;
+      counts: Record<TableName, number>;
+      openRequests: number;
+      settings: { copied: string[]; skipped: string[] };
+      board: ImportBoard;
+    }
+  | { ok: false; status: 400 | 409 | 422; error: string };
 
 export type RequestStatus = 'open' | 'claimed' | 'done' | 'cancelled';
 export type RequestAction = 'claim' | 'unclaim' | 'done' | 'cancel';
@@ -98,6 +118,11 @@ function randomKey(length = PAGE_KEY_LENGTH): string {
 export class CraftingObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.createTables();
+  }
+
+  /** Made when the object starts, and again after `clear` has emptied its storage, which takes the tables too. */
+  private createTables() {
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS characters (
         key TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, owner_name TEXT NOT NULL, updated INTEGER NOT NULL
@@ -622,6 +647,82 @@ export class CraftingObject extends DurableObject<Env> {
     this.sql.exec('DELETE FROM events WHERE at < ?', now - 60 * DAY_MS * this.scale);
   }
 
+  // ---------- Moving a server's crafting here from anvil (see docs/crafting-migration.md) ----------
+
+  /** The first thing that says this server already has crafting data here, if anything does: a table with a row,
+   *  or one of the settings an import would write. */
+  private occupied(): string | undefined {
+    for (const table of TABLE_NAMES) if (this.sql.exec(`SELECT 1 FROM ${table} LIMIT 1`).toArray().length) return table;
+    return [...COPIED_SETTINGS, 'boardMessage'].find((name) => this.setting(name) !== undefined);
+  }
+
+  /**
+   * Copies a server's crafting data from anvil's export, once, into an empty object. `text` is the export as it
+   * arrived, read here and nowhere else. All of it is checked before anything is written; the emptiness check
+   * and every write then run in one transaction with no await between, so a refusal or a failure part way
+   * leaves nothing behind. Ids go in as exported, and SQLite's sequence follows the largest, so a new request
+   * or event never takes one of theirs. The counts in the answer are read in that same transaction. With
+   * `board`, the board is then put up from the exported channel; if it can't be, the import stands and the answer says why.
+   */
+  async importFromAnvil(server: string, text: string, options: { board: boolean; origin: string }): Promise<ImportAnswer> {
+    const parsed = parseDump(text, server);
+    if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+    const { dump } = parsed;
+    const { copied, skipped } = splitSettings(dump.settings);
+    let written: { occupied: string } | { counts: Record<TableName, number>; open: number };
+    try {
+      written = this.ctx.storage.transactionSync(() => {
+        const occupied = this.occupied();
+        if (occupied) return { occupied };
+        for (const table of TABLE_NAMES) {
+          const columns = Object.keys(TABLES[table].columns);
+          const insert = `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
+          for (const row of dump.tables[table]) this.sql.exec(insert, ...columns.map((c) => row[c]));
+        }
+        for (const [name, value] of copied) this.setSetting(name, value);
+        this.setSetting('guildId', server);
+        this.setSetting('origin', options.origin);
+        const counts = Object.fromEntries(
+          TABLE_NAMES.map((table) => [table, this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n]),
+        ) as Record<TableName, number>;
+        const open = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM requests WHERE status IN ('open', 'claimed')").one().n;
+        return { counts, open };
+      });
+    } catch (e) {
+      // Two rows with one key, found by the database: rolled back, and said without the row.
+      const clash = e instanceof Error && /constraint failed: (\w+)\./.exec(e.message)?.[1];
+      if (!clash) throw e;
+      return { ok: false, status: 422, error: `${clash} has rows that clash with one another, so nothing was imported.` };
+    }
+    if ('occupied' in written) {
+      return { ok: false, status: 409, error: `This server already has crafting data here (${written.occupied}), so nothing was imported.` };
+    }
+    const channel = this.setting('boardChannel');
+    const board: ImportBoard = { requested: options.board, up: false };
+    if (options.board) {
+      if (!channel) board.reason = 'The export has no board channel, so there was no board to put up.';
+      else {
+        const outcome = await this.putUpBoard(server, channel, options.origin);
+        board.up = outcome.ok;
+        if (!outcome.ok) board.reason = outcome.error;
+      }
+    }
+    // Whatever is due (a cooldown that came ready, the digest, the daily look) is looked for from now.
+    const next = this.nextAlarm(Date.now());
+    if (next !== undefined) await this.wake(next);
+    return { ok: true, server, counts: written.counts, openRequests: written.open, settings: { copied: copied.map(([n]) => n), skipped }, board };
+  }
+
+  /** Empties the object: its alarm, and everything it stores. For undoing a move before `/craft` is switched on,
+   *  and for emptying a rehearsal. The tables go with the storage, so they are made again, and the object works
+   *  on its next request without waiting to be evicted. */
+  async clear(): Promise<{ cleared: true }> {
+    await this.ctx.storage.deleteAll();
+    this.createTables();
+    await this.ctx.storage.deleteAlarm();
+    return { cleared: true };
+  }
+
   // ---------- Private edit links ----------
 
   /** A link to tick recipes on the web, for one character, as this person, for two hours. */
@@ -754,6 +855,11 @@ export class CraftingObject extends DurableObject<Env> {
   /** Posts the board in a channel, and takes down the one it replaces. */
   async setBoard(actor: Actor, guildId: string, channelId: string, origin: string): Promise<Outcome> {
     if (!actor.manager) return { ok: false, error: 'Putting up the board needs Manage Server.' };
+    return this.putUpBoard(guildId, channelId, origin);
+  }
+
+  /** What `setBoard` does once someone is allowed to: the import (which has no person to ask) shares it. */
+  private async putUpBoard(guildId: string, channelId: string, origin: string): Promise<Outcome> {
     if (!botReady(this.env)) return { ok: false, error: 'The board isn’t switched on for this muster yet.' };
     this.ensurePageKey();
     this.setSetting('guildId', guildId);
