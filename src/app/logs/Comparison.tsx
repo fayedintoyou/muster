@@ -888,6 +888,12 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
                 )}
                 <h2 className="panel-title review-explore">Explore this kill</h2>
                 <div className="review-shortcuts">
+                  <button onClick={() => open('timeline', 'casts')}>
+                    Cast order beside a ranked kill <span>→</span>
+                  </button>
+                  <button onClick={() => go(own.slice(0, own.lastIndexOf('/')), answer.fight.name)}>
+                    The raid’s view of this kill <span>→</span>
+                  </button>
                   <button onClick={() => open('raid')}>
                     Targets and phases <span>→</span>
                   </button>
