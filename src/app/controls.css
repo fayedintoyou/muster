@@ -135,11 +135,10 @@
 /* The composer at the top of the Discord section. */
 .org-post { display: grid; gap: 0.75rem; margin: 0.9rem 0 1.1rem; min-width: 0; }
 .org-sub { margin: 0; font-size: var(--text-l); font-weight: 400; overflow-wrap: anywhere; }
-.org-nights { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.org-nights { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; max-width: 36rem; }
 /* A raid's name can be long: it wraps inside its pill instead of widening the page. */
 .org-night { white-space: normal; text-align: left; overflow-wrap: anywhere; max-width: 100%; padding-block: 0.3rem; }
 .org-post-words { width: 100%; max-width: 36rem; }
-.org-nights { max-width: 36rem; }
 .org-post-where { display: flex; flex-wrap: wrap; gap: 0.6rem 1.25rem; }
 .org-post-where label { display: grid; gap: 0.3rem; font-size: var(--text-m); min-width: 0; }
 .org-post-where select { max-width: 100%; }

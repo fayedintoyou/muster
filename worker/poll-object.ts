@@ -248,6 +248,8 @@ interface WordsRecord {
   n?: number;
   /** Failed posts so far. */
   tries?: number;
+  /** After a failed post: not tried again before this, so runs that follow each other closely can't use up its tries in seconds. */
+  retryAt?: number;
 }
 
 /** What the alarm hands the board steps. */
@@ -2743,6 +2745,8 @@ export class PollObject extends DurableObject<Env> {
     // is about to replace: come back for them.
     const pressed = Boolean(this.kv.get('bot-post-now')) || [...this.kv.list<WordsRecord>({ prefix: 'words:' })].some(([k, r]) => wordsDue.get(k) !== r.at);
     if (pressed) next = Math.min(next, this.now() + this.brief(1500));
+    // An officer's message waiting out a failed try is come back for when its wait ends.
+    for (const [, r] of this.kv.list<WordsRecord>({ prefix: 'words:' })) if (r.retryAt) next = Math.min(next, Math.max(r.retryAt, this.now() + this.brief(1500)));
     // Messages still waiting: soon if they can go now, else when the first is due or the rate limit ends.
     const waiting = [...this.kv.list<Notice>({ prefix: 'q:' })].map(([, row]) => row);
     next = Math.min(next, queueWake(waiting, this.now(), this.kv.get<number>('bot-dm-hold') ?? 0, this.brief(1_500)));
@@ -2937,6 +2941,11 @@ export class PollObject extends DurableObject<Env> {
       if (!live()) throw new Unlinked();
       const channel = k.split(':')[1];
       if (blocked.has(channel)) continue;
+      // Waiting out a failed try: it holds its channel's later ones back, and the alarm comes for it then.
+      if ((record.retryAt ?? 0) > this.now()) {
+        blocked.add(channel);
+        continue;
+      }
       if (!postsTo(link, channel)) {
         this.kv.delete(k);
         continue;
@@ -2959,19 +2968,25 @@ export class PollObject extends DurableObject<Env> {
         if (!here()) throw new Unlinked();
         // Gone since (a disconnect took it): nothing to count the try against.
         const current = this.kv.get<WordsRecord>(k);
-        if (!current) throw e;
+        if (!current) {
+          blocked.add(channel);
+          continue;
+        }
         // Discord is telling the bot to wait: nothing more goes out this run.
         if (e instanceof DiscordError && e.status === 429) throw e;
         const tries = (current.tries ?? 0) + 1;
         if (tries < MAX_SEND_TRIES) {
-          this.kv.put(k, { ...current, tries });
+          // As the alarm's own retry: soon while Discord still remembers the nonce of a post it may have taken, else later.
+          const wait = e instanceof DiscordError && e.status >= 500 ? 30_000 : 5 * 60_000;
+          this.kv.put(k, { ...current, tries, retryAt: this.now() + wait });
         } else {
           this.kv.delete(k);
           const where = channel === link.channel ? `#${link.channelName}` : `the channel with id ${channel}`;
           this.kv.put('bot-words-error', { message: `The message for ${where} wasn’t posted: ${e instanceof Error ? e.message : String(e)}`, at: this.now() });
         }
         blocked.add(channel);
-        failed ??= e;
+        // The alarm's retry follows the failure it is given: one that may have reached Discord comes first.
+        if (failed === undefined || (e instanceof DiscordError && e.status >= 500)) failed = e;
         continue;
       }
       // Discord has it: it is done. No await since the post.

@@ -99,6 +99,7 @@ export function Announce({
     setPicked([]);
     setPing('none');
     setWhere('');
+    setGone(false);
     setPosted(true);
     timer.current?.();
     timer.current = after(2500, () => setPosted(false));
