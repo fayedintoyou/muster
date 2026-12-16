@@ -658,9 +658,10 @@ async function fetchText(path) {
 
 async function main() {
   console.log(`Fetching wowsims/forever @ ${WOWSIMS_COMMIT.slice(0, 10)}...`);
-  const [dbText, buffsGo] = await Promise.all([
+  const [dbText, buffsGo, manifestGo] = await Promise.all([
     fetchText('assets/database/db.json'),
     fetchText('sim/core/buffs/buffs_auto_gen.go'),
+    fetchText('tools/database/buffmanifest/buffs.go'),
   ]);
   const db = JSON.parse(dbText);
 
@@ -780,6 +781,18 @@ async function main() {
     };
   }
 
+  // 5. The enemy debuffs a raid is expected to keep up: `var Debuffs` in the simulator's buff manifest. Names come
+  // from db.json, and for the few it lacks from the spell store (a spell's id and name only).
+  const debuffRows = [...manifestGo.slice(manifestGo.indexOf('var Debuffs')).matchAll(/^\t\tSpellID:\s*(\d+)/gm)].map((m) => Number(m[1]));
+  const lacking = debuffRows.filter((id) => !spellNameById.has(id));
+  const storeNames = new Map();
+  if (lacking.length) {
+    const store = await fetchText('sim/core/spelldata/spells_auto_gen.go');
+    for (const m of store.matchAll(/\{ID: (\d+), Name: "([^"]+)"/g)) if (lacking.includes(Number(m[1]))) storeNames.set(Number(m[1]), m[2]);
+  }
+  const raidDebuffs = { ids: [...new Set(debuffRows)].sort((a, b) => a - b), names: [...new Set(debuffRows.map((id) => spellNameById.get(id) ?? storeNames.get(id)).filter(Boolean))].sort() };
+  if (!raidDebuffs.ids.length || raidDebuffs.names.length < raidDebuffs.ids.length - 2) throw new Error('the debuff manifest is not the shape this expects');
+
   const catalog = {
     source: { repo: WOWSIMS_REPO, commit: WOWSIMS_COMMIT },
     consumables: Object.fromEntries(Object.entries(consumables).sort(([a], [b]) => Number(a) - Number(b))),
@@ -790,6 +803,7 @@ async function main() {
       ids: [...raidBuffIds].sort((a, b) => a - b),
       names: [...raidBuffNames].sort(),
     },
+    raidDebuffs,
     external: EXTERNAL_NAMES,
     specs,
   };
