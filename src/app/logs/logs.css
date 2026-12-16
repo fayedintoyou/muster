@@ -3,6 +3,9 @@
 
 .logs { --logs-measure: 40rem; padding-bottom: 5rem; }
 .logs .title { margin-bottom: 0.4rem; }
+.logs-encounter { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.2rem; }
+.logs-encounter .title { min-width: 0; overflow-wrap: anywhere; }
+.logs-encounter select { width: 12.5rem; max-width: 100%; min-height: 2.75rem; color: var(--lamp); border-radius: 2rem; }
 .logs-back { margin: 0.75rem 0 0; font-size: var(--text-m); }
 .logs-back a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 

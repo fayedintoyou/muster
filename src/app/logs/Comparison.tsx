@@ -11,7 +11,7 @@ import { whole, prepStatus, uses } from '../../core/logs/words';
 import type { ComparedRow, Comparison as Result, ConsumableSlot, RotationItem } from '../../core/logs/types';
 import { COPY } from './copy';
 import { Cue, Heading, Link, day, go } from './shared';
-import type { ComparisonReady, Other } from './types';
+import type { ComparisonReady, NightView, Other } from './types';
 import { useAnswer } from './useAnswer';
 
 const WCL_REPORTS = 'https://forever.warcraftlogs.com/reports/';
@@ -30,6 +30,25 @@ interface Props {
 export function Comparison({ base, api, report, fight, actor, pick }: Props) {
   const own = `${base}/${report}/${fight}/${actor}`;
   const { answer } = useAnswer<ComparisonReady>(`${api}/${report}/${fight}/${actor}${pick === null ? '' : `?pick=${pick}`}`);
+  // Keep the picker available even while a new comparison is loading or has no ranked sample.
+  const { answer: night } = useAnswer<{ status: 'ready'; night: NightView }>(`${api}/${report}`);
+  const kills = night?.status === 'ready' ? night.night.fights.filter((f) => f.kill && f.encounterID > 0) : [];
+  const current = kills.find((f) => f.id === Number(fight));
+  const choices = kills.map((f) => {
+    const playing = f.players.some((p) => p.id === Number(actor));
+    const repeated = kills.some((other) => other.id !== f.id && other.name === f.name);
+    const label = repeated ? `${f.name} (fight ${f.id})` : f.name;
+    return { ...f, playing, label };
+  });
+  function changeEncounter(id: string) {
+    const next = choices.find((f) => f.id === Number(id));
+    if (!next || next.id === current?.id) return;
+    // A ranked pick is an index into the old encounter's group.
+    const path = next.playing
+      ? `${base}/${report}/${next.id}/${actor}${location.hash}`
+      : `${base}?night=${report}&kill=${next.id}`;
+    go(path, next.name);
+  }
   // Picking someone else's kill reads kept sheets and answers at once: the page before it stays until then.
   const ready = answer?.status === 'ready' ? answer : null;
   return (
@@ -39,7 +58,19 @@ export function Comparison({ base, api, report, fight, actor, pick }: Props) {
           {ready ? day(ready.night.start) : COPY.backToPlayers}
         </Link>
       </p>
-      <Heading text={ready?.fight.name} />
+      <div className="logs-encounter">
+        <Heading text={ready?.fight.name ?? current?.name} />
+        {current && choices.length > 1 && (
+          <select aria-label="Change encounter" value="" onChange={(event) => changeEncounter(event.target.value)}>
+            <option disabled value="">change encounter</option>
+            {choices.map((f) => (
+              <option key={f.id} value={f.id} disabled={f.id === current.id}>
+                {f.label}{f.id === current.id ? ' · current' : f.playing ? '' : ' · choose a player'}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
       {ready ? (
         <Ready key={own} report={report} answer={ready} own={own} pick={pick} />
       ) : (

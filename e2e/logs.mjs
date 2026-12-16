@@ -121,6 +121,10 @@ async function fakeWcl() {
       : [
           { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0, friendlyPlayers: code === NIGHT_ONE ? [ANA, DEV, FEN] : [BO] },
           ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31, friendlyPlayers: [ANA, CAI] }] : []),
+          ...(code === NIGHT_ONE ? [
+            { id: 3, name: 'Next Boss', encounterID: 9003, kill: true, startTime: 600_000, endTime: 800_000, bossPercentage: 0, friendlyPlayers: [ANA] },
+            { id: 4, name: 'Last Boss', encounterID: 9004, kill: true, startTime: 900_000, endTime: 1_100_000, bossPercentage: 0, friendlyPlayers: [DEV] },
+          ] : []),
         ];
   const players = {
     [NIGHT_ONE]: [
@@ -470,7 +474,7 @@ try {
   assert.equal(reportAsks(), 2, 'the failed request was tried again, once');
   assert.deepEqual(nightTwo.body.night.fights[0].players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
   const nightOne = await api(`/${NIGHT_ONE}`);
-  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], []], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
+  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], [], ['Ana Brightwell'], ['Dev Hollowmere']], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
 
   // 6. A report that is not in the guild's list is refused, and the list is not fetched again.
   // A player who sat the fight out is refused too. Neither spends a request.
@@ -545,8 +549,8 @@ try {
   await shot(page, 'logs-01-nights-phone');
   await page.click(`a[href*="${NIGHT_ONE}"]`);
   await page.waitForSelector('.logs-list .off:has-text("wipe")');
-  assert.equal(await page.locator('.logs-list a').count(), 1, 'a wipe is listed and cannot be chosen');
-  await page.click('.logs-list a');
+  assert.equal(await page.locator('.logs-list a').count(), 3, 'a wipe is listed and cannot be chosen');
+  await page.click('.logs-list a:has-text("Test Boss")');
   await page.waitForSelector('.logs-list a:has-text("Ana Brightwell")');
   const listed = await page.locator('.logs-list li').allInnerTexts();
   assert.deepEqual(listed.map((t) => t.split('\n')[0]), ['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], 'who was in the kill, in the report’s order');
@@ -674,11 +678,26 @@ try {
   await tab(page,'Consumables');
   await page.waitForFunction(() => document.body.innerText.includes('Rival · active'));
 
+  const encounters = page.getByRole('combobox', { name: 'Change encounter' });
+  assert.deepEqual(await encounters.locator('option').allTextContents(), [
+    'change encounter', 'Test Boss · current', 'Next Boss', 'Last Boss · choose a player',
+  ]);
+  await encounters.selectOption('3');
+  await page.waitForURL(`**/${NIGHT_ONE}/3/${ANA}#consumables`);
+  await page.getByRole('heading', { name: 'Next Boss', exact: true }).waitFor();
+  await page.goBack();
+  await firstRow(page).waitFor();
+  assert.match(page.url(), /\?pick=1#consumables$/);
+  await encounters.selectOption('4');
+  await page.locator('.logs-list a:has-text("Dev Hollowmere")').waitFor();
+  assert.match(page.url(), /&kill=4$/);
+
   // A comparison's address opened cold, at desktop size.
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const wide = await open(desk);
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
   await wide.waitForSelector('.review-score');
+  await wide.getByRole('combobox', { name: 'Change encounter' }).waitFor();
   await shot(wide,'logs-summary-desk');
   await tab(wide,'Consumables');
   await firstRow(wide).waitFor();
