@@ -36,6 +36,8 @@ export interface MechanicRow {
   /** The raid's damage a minute from it and how many players it hit (never who, never one player's share). */
   perMinute: number;
   playersHit: number;
+  /** Its share of everything the raid took, 0 to 1. */
+  share: number;
   /** The reference kills' median damage a minute, and how many of them took any; null with no reference. */
   reference: { perMinute: number; had: number; of: number } | null;
   finding: boolean;
@@ -82,7 +84,7 @@ export interface RaidView {
   handled: { type: 'dispel' | 'interrupt'; ability: string; note?: MechanicNote; count: number; reference: number | null }[];
   prep: Prep[];
   /** Debuffs on the boss the simulator's raid list names: uptime here (0 to 1) and the reference kills' median. */
-  debuffs: { name: string; uptime: number; reference: number | null }[];
+  debuffs: { name: string; uptime: number; reference: number | null; /** How many of the reference kills had it up at all. */ others: number }[];
   /** The guides the notes came from, empty when this boss has none yet. */
   sources: { label: string; url: string }[];
   /** Parts that could not be read, in words; a part named here is absent above, never zero. */
@@ -481,6 +483,20 @@ export const FINDING_SHARE = 0.01;
 /** A finding needs at least this many of the reference kills to have taken any. */
 export const FINDING_MIN_HAD = 2;
 
+/** Deaths: a finding when ours are at least the fastest kills' median plus this many. */
+export const DEATHS_OVER_MEDIAN = 3;
+/** A mechanic no guide calls avoidable is raised when it cost this many times the reference kills' median a minute, with at least
+ *  `COSTLY_MIN_HAD` of them having taken any, and this share of everything the raid took. */
+export const COSTLY_RATIO = 1.5;
+export const COSTLY_MIN_HAD = 2;
+export const COSTLY_SHARE = 0.1;
+/** A boss debuff is raised when the reference kills' median is at least this much and ours is at least `DEBUFF_SHORTFALL` under it. */
+export const DEBUFF_REFERENCE_MIN = 0.9;
+export const DEBUFF_SHORTFALL = 0.2;
+/** Preparation is raised for a slot when under this share of the raid had it at the pull. */
+export const PREP_MIN_SHARE = 0.5;
+const EPS = 1e-9;
+
 const perMinuteOf = (rows: readonly TakenRow[], ability: string, seconds: number) =>
   rows.filter((r) => r.ability === ability).reduce((n, r) => n + r.total, 0) / (seconds / 60);
 
@@ -533,7 +549,7 @@ export function buildRaidView(input: RaidInput): RaidView {
         const ref = kills.length ? { perMinute: median(refs), had, of: kills.length } : null;
         const finding =
           fight.kill && note?.kind === 'avoidable' && !!ref && ref.had >= FINDING_MIN_HAD && perMinute >= FINDING_RATIO * ref.perMinute && r.total >= FINDING_SHARE * total;
-        return { ability: r.ability, ...(note ? { note } : {}), perMinute, playersHit: r.players, reference: ref, finding };
+        return { ability: r.ability, ...(note ? { note } : {}), perMinute, playersHit: r.players, share: total > 0 ? r.total / total : 0, reference: ref, finding };
       })
       .sort((a, b) => b.perMinute - a.perMinute || byName(a.ability, b.ability));
   }
@@ -577,7 +593,12 @@ export function buildRaidView(input: RaidInput): RaidView {
     const refOf = (name: string) => median(kills.map((k) => k.debuffs.find((d) => d.name === name)?.uptime ?? 0));
     const names = new Set(mine.keys());
     for (const k of kills) for (const d of k.debuffs) if (refOf(d.name) > 0) names.add(d.name);
-    debuffs = [...names].sort(byName).map((name) => ({ name, uptime: mine.get(name) ?? 0, reference: kills.length ? refOf(name) : null }));
+    const shortfall = (d: RaidView['debuffs'][number]) => (d.reference === null ? 0 : d.reference - d.uptime);
+    // The ones furthest under the reference first, then the rest by name.
+    debuffs = [...names]
+      .sort(byName)
+      .map((name) => ({ name, uptime: mine.get(name) ?? 0, reference: kills.length ? refOf(name) : null, others: kills.filter((k) => k.debuffs.some((d) => d.name === name && d.uptime > 0)).length }))
+      .sort((a, b) => Math.max(0, shortfall(b)) - Math.max(0, shortfall(a)));
   }
 
   // The chart: the boss's health, and its notable casts.
@@ -630,13 +651,15 @@ export function buildRaidView(input: RaidInput): RaidView {
 
 // ---------- the words ----------
 
-/** m:ss. */
+/** m:ss, whole seconds dropped: the rule the comparison page's clock uses, so a fight's length is the same on both. */
 export function clock(ms: number): string {
-  const s = Math.round(ms / 1000);
+  const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 const group = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const plain = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+/** A slot as a sentence has it. */
+export const SLOT_PHRASE = { flask: 'a flask', elixir: 'an elixir', food: 'food' } as const;
 const many = (n: number, one: string, other = `${one}s`) => `${n} ${n === 1 ? one : other}`;
 
 /** The sentences for a view, in the order the page and the bundle use them. Templates only: the same view gives the same words. */
@@ -656,12 +679,23 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   const f = standing.fastest;
   if (fight.kill && f) {
     lines.push(`Kill time ${length}; the ${f.count} fastest logged kills ran ${clock(f.seconds[0] * 1000)} to ${clock(f.seconds[2] * 1000)}, median ${clock(f.seconds[1] * 1000)}.`);
-    if (standing.ours.deaths !== null) lines.push(`${many(standing.ours.deaths, 'death')}; the median of those kills was ${plain(f.deaths)}.`);
+    // The deaths finding says the same with more, so it replaces this line when it is raised.
+    if (standing.ours.deaths !== null && standing.ours.deaths < f.deaths + DEATHS_OVER_MEDIAN) lines.push(`${many(standing.ours.deaths, 'death')}; the median of those kills was ${plain(f.deaths)}.`);
     lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of those kills was ${plain(f.tanks)} and ${plain(f.healers)}.`);
   }
   if (fight.kill && standing.ours.damageTaken !== null) lines.push(`Damage taken, tanks excluded: ${group(standing.ours.damageTaken)}. It is not compared: the two rankings may not count it alike.`);
 
+  // Findings, in the order a raid leader would raise them. Kills only for the first two and the last; the rest wherever the
+  // reference exists.
   const findings: string[] = [];
+  const firstDeath = deaths[0];
+  if (fight.kill && f && standing.ours.deaths !== null && standing.ours.deaths >= f.deaths + DEATHS_OVER_MEDIAN) {
+    const first = firstDeath ? ` The first was at ${clock(firstDeath.at)}${firstDeath.by ? `, to ${firstDeath.by}` : ''}.` : '';
+    findings.push(`${many(standing.ours.deaths, 'death')}; the ${f.count} fastest kills’ median was ${plain(f.deaths)}.${first}`);
+  }
+  if (fight.kill && f && firstDeath && firstDeath.at > f.seconds[2] * 1000) {
+    findings.push(`Every death came after ${clock(f.seconds[2] * 1000)}, by when the ${f.count} fastest kills had ended.`);
+  }
   for (const m of mechanics.filter((x) => x.finding)) {
     const r = m.reference!;
     findings.push(
@@ -670,8 +704,31 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   }
   const avoidable = deaths.filter((d) => d.kind === 'avoidable').length;
   if (avoidable) findings.push(`${avoidable} of the ${many(deaths.length, 'death')} came from abilities a guide calls avoidable.`);
+  for (const m of mechanics) {
+    const r = m.reference;
+    if (m.note?.kind === 'avoidable' || !r || r.had < COSTLY_MIN_HAD || m.perMinute < COSTLY_RATIO * r.perMinute - EPS || m.share < COSTLY_SHARE - EPS) continue;
+    findings.push(`${m.ability} did ${group(m.perMinute)} a minute; ${group(r.perMinute)} on the ${r.of === 3 ? 'three' : r.of} reference kills.`);
+  }
+  for (const d of debuffs) {
+    if (d.reference === null || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
+    const there = `${Math.round(d.reference * 100)}% on the reference kills`;
+    findings.push(d.uptime === 0 ? `${d.name} was not on the boss; ${there}.` : `${d.name} was on the boss ${Math.round(d.uptime * 100)}% of the fight; ${there}.`);
+  }
+  for (const p of prep) {
+    if (p.of > 0 && p.had < p.of * PREP_MIN_SHARE) findings.push(`${p.had} of ${p.of} had ${SLOT_PHRASE[p.slot]} at the pull.`);
+  }
+  if (fight.kill && f) {
+    for (const [role, ours, typical] of [['tank', standing.ours.tanks, f.tanks], ['healer', standing.ours.healers, f.healers]] as const) {
+      const diff = ours - typical;
+      if (Math.abs(diff) < EPS) continue;
+      if (Number.isInteger(diff)) {
+        const n = Math.abs(diff);
+        findings.push(`${n === 1 ? 'One' : n} ${diff > 0 ? 'more' : 'fewer'} ${n === 1 ? role : `${role}s`} than the fastest kills’ median (${ours} against ${plain(typical)}).`);
+      } else findings.push(`${many(ours, role)} against the fastest kills’ median of ${plain(typical)}.`);
+    }
+  }
 
-  const bundle: string[] = [`${fight.name}: ${headline}`, ...lines];
+  const bundle: string[] = [`${fight.name}: ${headline}`, ...findings, ...lines];
   if (deaths.length) bundle.push(`Deaths (${deaths.length}): ${deaths.map((d) => `${clock(d.at)} ${d.name}${d.by ? `, ${d.by}` : ''}`).join('; ')}.`);
   if (mechanics.length) {
     bundle.push(
@@ -686,7 +743,7 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   }
   if (prep.length) bundle.push(`At the pull: ${prep.map((p) => `${p.slot} ${p.had} of ${p.of}`).join('; ')}.`);
   if (debuffs.length) bundle.push(`Debuffs on the boss: ${debuffs.map((d) => `${d.name} ${Math.round(d.uptime * 100)}%`).join('; ')}.`);
-  bundle.push(...findings, ...unavailable);
+  bundle.push(...unavailable);
 
   return { headline, standing: lines, findings, bundle: bundle.join('\n') };
 }

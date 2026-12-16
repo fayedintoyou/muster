@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NOTED_ENCOUNTERS, encounterNotes, type EncounterNotes } from './encounters';
 import {
-  RAID_VERSION, buildRaidView, reduceBuffs, reduceDeaths, reduceHealth, reduceTaken,
+  RAID_VERSION, buildRaidView, clock, reduceBuffs, reduceDeaths, reduceHealth, reduceTaken,
   type RaidInput, type RaidSheet, type RefKill, type TakenRow,
 } from './raid';
 
@@ -162,6 +162,113 @@ describe('the readings', () => {
     expect(reduceDeaths(table, 60_000, [{ id: 1, name: 'Ana' }])).toEqual([
       { at: 10_000, actor: 1, name: 'Ana', by: 'Flame Wave', hits: [{ ability: 'Old Hit', amount: 5000 }, { ability: 'Slam', amount: 900 }, { ability: 'Flame Wave', amount: 500 }] },
     ]);
+  });
+});
+
+describe('the findings a raid leader would raise', () => {
+  // A kill beside fast kills that ran up to 150 s, with a median of 2 deaths and 2 tanks and 4 healers. Ours is 60 s.
+  const fast = Array.from({ length: 3 }, () => ({ seconds: 100, deaths: 2, tanks: 2, healers: 4 })).concat([{ seconds: 150, deaths: 2, tanks: 2, healers: 4 }]);
+  const ranking = (deaths: number | null, healers = 4) => ({ speed: null, deaths, damageTaken: null, tanks: 2, healers });
+  const prepOf = (had: number, of = 20) => Array.from({ length: of }, (_, i) => ({ actor: i, name: `P${i}`, flask: i < had, elixir: i < had, food: i < had }));
+  const seen = (over: Partial<RaidInput> & { sheet?: RaidSheet } = {}) =>
+    view({ reference: { version: RAID_VERSION, rows: fast, kills: [1, 2, 3].map((n) => refKill(n, [row('Sap Charge', 1000)])) }, ...over, sheet: over.sheet ?? sheet({ ranking: ranking(2) }) }).words.findings;
+  const refs = (debuff: number, n = 3) => ({ version: RAID_VERSION, rows: fast, kills: Array.from({ length: n }, (_, i) => ({ ...refKill(i + 1, [row('Sap Charge', 1000)]), debuffs: [{ name: 'Faerie Fire', uptime: debuff }] })) });
+  const wipeOf = (s: RaidSheet) => ({ fight: { id: 1, name: 'Test Boss', encounter: 9001, kill: false, seconds: 60, bossPercent: 31 }, sheet: { ...s, kill: false } });
+
+  it.each([
+    ['deaths just under the median plus three', 4, 0],
+    ['deaths at the median plus three', 5, 1],
+    ['deaths above it', 6, 1],
+  ])('deaths against the fastest kills: %s', (_n, deaths, count) => {
+    const found = seen({ sheet: sheet({ ranking: ranking(deaths), deaths: [{ at: 20_000, actor: 1, name: 'Ana', by: 'Flame Wave', hits: [] }] }) }).filter((f) => /^\d+ deaths;/.test(f));
+    expect(found.length).toBe(count);
+    if (count) expect(found[0]).toBe(`${deaths} deaths; the 4 fastest kills’ median was 2. The first was at 0:20, to Flame Wave.`);
+    const standingLine = view({ reference: { version: RAID_VERSION, rows: fast, kills: [] }, sheet: sheet({ ranking: ranking(deaths) }) }).words.standing.some((l) => /^\d+ deaths;/.test(l));
+    expect(standingLine).toBe(!count); // the finding replaces the plain line
+  });
+  it.each([
+    ['before the slowest kill’s end', 149_999, false],
+    ['at it', 150_000, false],
+    ['after it', 150_001, true],
+  ])('deaths after the fastest kills were over: %s', (_n, at, found) => {
+    const deaths = [{ at, actor: 1, name: 'Ana', by: null, hits: [] }];
+    const lines = seen({ sheet: sheet({ ranking: ranking(2), deaths }) });
+    expect(lines.includes('Every death came after 2:30, by when the 4 fastest kills had ended.')).toBe(found);
+  });
+  it.each([
+    ['below 1.5 times', 1499, 3000, 1000, 3, false],
+    ['at 1.5 times', 1500, 3000, 1000, 3, true],
+    ['above it', 1600, 3000, 1000, 3, true],
+    ['under a tenth of what was taken', 1500, 15_001, 1000, 3, false],
+    ['at a tenth of what was taken', 1500, 15_000, 1000, 3, true],
+    ['only one reference kill took any', 1500, 15_000, 1000, 1, false],
+    ['two of them took any', 1500, 15_000, 1000, 2, true],
+  ])('a costly mechanic no guide calls avoidable: %s', (_n, ours, taken, theirs, had, found) => {
+    const kills = [1, 2, 3].map((n) => refKill(n, n <= had ? [row('Sap Charge', theirs)] : []));
+    const v = view({ sheet: sheet({ taken: [row('Sap Charge', ours)], totalTaken: taken }), reference: { version: RAID_VERSION, rows: [], kills } });
+    const line = v.words.findings.find((f) => f.startsWith('Sap Charge did'));
+    expect(Boolean(line)).toBe(found);
+    if (found) expect(line).toMatch(/^Sap Charge did [\d,]+ a minute; [\d,]+ on the three reference kills\.$/);
+  });
+  it('leaves an avoidable mechanic to its own finding, and raises a costly one on a wipe too', () => {
+    const avoid = view({ sheet: sheet({ taken: [row('Flame Wave', 5000)], totalTaken: 5000 }) });
+    expect(avoid.words.findings.some((f) => f.startsWith('Flame Wave did'))).toBe(false);
+    const wipe = view({ ...wipeOf(sheet({ taken: [row('Sap Charge', 3000)], totalTaken: 3000 })), reference: refs(0.5) });
+    expect(wipe.words.findings.some((f) => f.startsWith('Sap Charge did 3,000 a minute; 1,000 on the three'))).toBe(true);
+  });
+  it.each([
+    ['the reference just under 90%', 0.89, 0.5, false],
+    ['the reference at 90%, ours 20 points under', 0.9, 0.7, true],
+    ['ours 19 points under', 0.9, 0.71, false],
+    ['ours well under', 0.99, 0.66, true],
+    ['ours not on the boss', 0.95, 0, true],
+  ])('a boss debuff: %s', (_n, theirs, ours, found) => {
+    const v = view({ sheet: sheet({ debuffs: ours ? [{ name: 'Faerie Fire', uptime: ours }] : [] }), reference: refs(theirs) });
+    const line = v.words.findings.find((f) => f.startsWith('Faerie Fire'));
+    expect(Boolean(line)).toBe(found);
+    if (found) expect(line).toBe(ours ? `Faerie Fire was on the boss ${Math.round(ours * 100)}% of the fight; ${Math.round(theirs * 100)}% on the reference kills.` : `Faerie Fire was not on the boss; ${Math.round(theirs * 100)}% on the reference kills.`);
+  });
+  it.each([
+    ['under half', 9, true],
+    ['half', 10, false],
+    ['over half', 11, false],
+  ])('what the group brought: %s of 20 had it', (_n, had, found) => {
+    const lines = seen({ sheet: sheet({ ranking: ranking(2), prep: prepOf(had), prepAsked: 20 }) }).filter((f) => / at the pull\.$/.test(f));
+    expect(lines.length).toBe(found ? 3 : 0);
+    if (found) expect(lines).toEqual([`${had} of 20 had a flask at the pull.`, `${had} of 20 had an elixir at the pull.`, `${had} of 20 had food at the pull.`]);
+  });
+  it.each([
+    ['the same healers', 4, 'healer', null],
+    ['one more', 5, 'healer', 'One more healer than the fastest kills’ median (5 against 4).'],
+    ['two more', 6, 'healer', '2 more healers than the fastest kills’ median (6 against 4).'],
+    ['one fewer', 3, 'healer', 'One fewer healer than the fastest kills’ median (3 against 4).'],
+  ])('composition: %s', (_n, healers, _role, line) => {
+    const lines = seen({ sheet: sheet({ ranking: ranking(2, healers) }) }).filter((f) => /healers?[ ’]/.test(f) && /fastest kills’ median/.test(f));
+    expect(lines).toEqual(line ? [line] : []);
+  });
+  it('gives a median that is not whole as it is, and no composition for a wipe', () => {
+    const rows = [5, 5, 4, 4].map((healers) => ({ seconds: 100, deaths: 2, tanks: 2, healers })); // median 4.5
+    expect(seen({ reference: { version: RAID_VERSION, rows, kills: [] }, sheet: sheet({ ranking: ranking(2, 6) }) })).toContain('6 healers against the fastest kills’ median of 4.5.');
+    expect(seen({ ...wipeOf(sheet({ ranking: ranking(2, 6) })) }).some((f) => /fastest kills’ median/.test(f))).toBe(false);
+  });
+  it('drops the fraction of a second as the comparison page does, so a fight’s length agrees', () => {
+    expect(clock(268_837)).toBe('4:28');
+    expect(view({ fight: { id: 1, name: 'Test Boss', encounter: 9001, kill: true, seconds: 268.837, bossPercent: 0 }, sheet: sheet({ seconds: 268.837 }) }).words.headline).toBe('Killed in 4:28.');
+  });
+  it('lists boss debuffs by how far under the reference they are, and counts the reference kills that had each', () => {
+    const kills = [0.99, 0.95, 0.2].map((up, i) => ({ ...refKill(i + 1, []), debuffs: [{ name: 'Faerie Fire', uptime: up }, { name: 'Sunder Armor', uptime: i ? 0.9 : 0.8 }] }));
+    const v = view({
+      sheet: sheet({ debuffs: [{ name: 'Insect Swarm', uptime: 0.6 }, { name: 'Faerie Fire', uptime: 0.66 }, { name: 'Sunder Armor', uptime: 0.2 }, { name: 'Thunder Clap', uptime: 0.9 }] }),
+      reference: { version: RAID_VERSION, rows: [], kills },
+    });
+    expect(v.debuffs.map((d) => [d.name, d.others])).toEqual([['Sunder Armor', 3], ['Faerie Fire', 3], ['Insect Swarm', 0], ['Thunder Clap', 0]]);
+  });
+  it('puts them in order after the headline in the chat bundle, and the page can show five and keep the rest', () => {
+    const v = view({
+      reference: refs(0.95), sheet: sheet({ ranking: ranking(9, 6), deaths: [{ at: 160_000, actor: 1, name: 'Ana', by: 'Flame Wave', hits: [] }], debuffs: [], prep: prepOf(3), prepAsked: 20, taken: [row('Sap Charge', 3000)], totalTaken: 3000 }),
+    });
+    expect(v.words.findings.map((f) => f.split(' ')[0])).toEqual(['9', 'Every', '1', 'Sap', 'Faerie', '3', '3', '3', '2']);
+    expect(v.words.bundle.split('\n').slice(1, 10)).toEqual(v.words.findings);
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { RaidView as View } from '../../core/logs/raid';
 import { copyText } from '../copy';
 import { Cue, Heading, Link, day } from './shared';
@@ -75,6 +75,7 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
       {(v.mechanics.length > 0 || v.handled.length > 0) && (
         <section id="mechanics" className="logs-part">
           <h2 className="panel-title">{RAID.mechanics}</h2>
+          {v.reference.length > 0 && <p className="logs-meta raid-others">{RAID.othersAre(v.reference.length)}</p>}
           <ul className="raid-rows">
             {v.mechanics.map((m) => (
               <li key={m.ability} className={m.finding ? 'finding' : undefined}>
@@ -175,7 +176,7 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
               </span>
               {p.without.length > 0 && (
                 <details className="logs-review">
-                  <summary>{RAID.without(RAID.slot[p.slot])}</summary>
+                  <summary>{RAID.without[p.slot]}</summary>
                   <ul className="raid-without">
                     {p.without.map((w) => (
                       <li key={w.actor}>{who(w.actor, w.name)}</li>
@@ -189,16 +190,20 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
             <>
               <h3 className="logs-sub-head">{RAID.debuffs}</h3>
               <ul className="raid-rows">
-                {v.debuffs.map((d) => (
-                  <li key={d.name}>
-                    <div className="raid-row-head">
-                      <strong>{d.name}</strong>
-                      <span>{RAID.debuffHere(Math.round(d.uptime * 100))}</span>
-                    </div>
-                    {d.reference !== null && <p className="logs-meta">{RAID.debuffOthers(Math.round(d.reference * 100))}</p>}
-                  </li>
+                {v.debuffs.filter((d) => !(d.others === 0 && d.reference !== null && d.uptime > 0)).map((d) => (
+                  <Debuff key={d.name} d={d} />
                 ))}
               </ul>
+              {v.debuffs.some((d) => d.others === 0 && d.reference !== null && d.uptime > 0) && (
+                <details className="logs-review raid-only">
+                  <summary>{RAID.onlyHere}</summary>
+                  <ul className="raid-rows">
+                    {v.debuffs.filter((d) => d.others === 0 && d.reference !== null && d.uptime > 0).map((d) => (
+                      <Debuff key={d.name} d={d} />
+                    ))}
+                  </ul>
+                </details>
+              )}
             </>
           )}
         </section>
@@ -242,18 +247,41 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
   );
 }
 
+function Debuff({ d }: { d: Ready['debuffs'][number] }) {
+  return (
+    <li>
+      <div className="raid-row-head">
+        <strong>{d.name}</strong>
+        <span>{RAID.debuffHere(Math.round(d.uptime * 100))}</span>
+      </div>
+      {d.reference !== null && <p className="logs-meta">{RAID.debuffOthers(Math.round(d.reference * 100))}</p>}
+    </li>
+  );
+}
+
+const SHOWN_FINDINGS = 5;
+
 function Standing({ v }: { v: Ready }) {
+  const [all, setAll] = useState(false);
   const f = v.standing.fastest;
   const [min, mid, max] = f?.seconds ?? [0, 0, 0];
-  const place = (s: number) => (max > min ? Math.min(100, Math.max(0, (100 * (s - min)) / (max - min))) : 50);
+  const ours = v.standing.ours.seconds;
+  // The scale runs from the fastest of the 50 to the larger of their slowest and our time.
+  const end = Math.max(max, ours);
+  const place = (s: number) => (end > min ? Math.min(100, Math.max(0, (100 * (s - min)) / (end - min))) : 50);
+  const findings = all ? v.words.findings : v.words.findings.slice(0, SHOWN_FINDINGS);
   return (
     <section className="raid-standing">
       <p className="logs-headline">{v.words.headline}</p>
       {v.fight.kill && f && (
         <>
-          <div className="raid-range" role="img" aria-label={RAID.rangeLabel(clock(v.standing.ours.seconds * 1000), clock(min * 1000), clock(max * 1000))}>
+          <div className="raid-range" role="img" aria-label={RAID.rangeLabel(clock(ours * 1000), clock(min * 1000), clock(max * 1000))}>
+            <i className="fast" style={{ left: 0, width: `${place(max)}%` }} />
             <i className="median" style={{ left: `${place(mid)}%` }} />
-            <i className="ours" style={{ left: `${place(v.standing.ours.seconds)}%` }} />
+            <i className="ours" style={{ left: `${place(ours)}%` }} />
+            <span className={`raid-ours${place(ours) > 85 ? ' end' : place(ours) < 15 ? ' start' : ''}`} style={{ left: `${place(ours)}%` }}>
+              {clock(ours * 1000)}
+            </span>
           </div>
           <dl className="raid-figures">
             <div>
@@ -278,12 +306,17 @@ function Standing({ v }: { v: Ready }) {
           ))}
         </ul>
       )}
-      {v.words.findings.length > 0 && (
+      {findings.length > 0 && (
         <ul className="logs-findings">
-          {v.words.findings.map((l) => (
+          {findings.map((l) => (
             <li key={l}>{l}</li>
           ))}
         </ul>
+      )}
+      {v.words.findings.length > SHOWN_FINDINGS && (
+        <button type="button" className="text-button" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? RAID.showFewer : RAID.showAll(v.words.findings.length)}
+        </button>
       )}
     </section>
   );
@@ -295,20 +328,63 @@ const RIGHT = 16;
 const HEALTH_H = 120;
 const LANE_H = 36;
 const AXIS_H = 26;
+/** Close up is this many pixels a second. The whole fight fits the box when that leaves at least MIN_FIT; below it, it scrolls. */
 const PX_PER_SECOND = 3;
+const MIN_FIT = 1.5;
+
+type Scale = 'whole' | 'close';
 
 function Chart({ v }: { v: Ready }) {
+  const [scale, setScale] = useState<Scale>('whole');
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  const [more, setMore] = useState({ left: false, right: false });
   const seconds = Math.max(1, v.fight.seconds);
-  const width = LEFT + RIGHT + Math.max(seconds * PX_PER_SECOND, 360);
+  const fits = room > 0 && (room - LEFT - RIGHT) / seconds >= MIN_FIT;
+  const whole = fits ? room : LEFT + RIGHT + Math.ceil(seconds * MIN_FIT);
+  // Close up is never narrower than the whole fight.
+  const width = scale === 'close' ? Math.max(whole, LEFT + RIGHT + Math.max(seconds * PX_PER_SECOND, 360)) : whole;
+  const edges = () => {
+    const el = box.current;
+    if (el) setMore({ left: el.scrollLeft > 1, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 });
+  };
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      setRoom(el.clientWidth);
+      edges();
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  useLayoutEffect(edges, [width]);
+  const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next: Scale = e.key === 'ArrowLeft' ? 'whole' : 'close';
+    setScale(next);
+    (e.currentTarget.querySelector(`[data-scale=${next}]`) as HTMLElement | null)?.focus();
+  };
   const x = (ms: number) => LEFT + (ms / 1000 / seconds) * (width - LEFT - RIGHT);
   const lanes = v.bossCasts;
   const height = HEALTH_H + lanes.length * LANE_H + AXIS_H;
   const y = (percent: number) => 6 + ((100 - percent) / 100) * (HEALTH_H - 12);
-  const step = seconds > 600 ? 120 : seconds > 240 ? 60 : 30;
+  const pixelsPerSecond = (width - LEFT - RIGHT) / seconds;
+  const step = pixelsPerSecond >= 2.5 ? 30 : pixelsPerSecond >= 1.2 ? 60 : 120;
   const ticks = Array.from({ length: Math.floor(seconds / step) + 1 }, (_, i) => i * step);
   const line = v.health.map(([ms, p], i) => `${i ? 'L' : 'M'}${x(ms).toFixed(1)} ${y(p).toFixed(1)}`).join('');
   return (
     <>
+      <div className="segmented raid-scale" role="radiogroup" aria-label={RAID.chart} onKeyDown={move}>
+        {(['whole', 'close'] as const).map((k) => (
+          <button key={k} type="button" role="radio" data-scale={k} aria-checked={scale === k} tabIndex={scale === k ? 0 : -1} onClick={() => setScale(k)}>
+            {k === 'whole' ? RAID.wholeFight : RAID.closeUp}
+          </button>
+        ))}
+      </div>
       <div className="raid-chart">
         <div className="raid-lanes" style={{ paddingTop: HEALTH_H }}>
           {lanes.map((l) => (
@@ -317,7 +393,7 @@ function Chart({ v }: { v: Ready }) {
             </span>
           ))}
         </div>
-        <div className="raid-scroll">
+        <div ref={box} className={`raid-scroll${more.left ? ' more-left' : ''}${more.right ? ' more-right' : ''}`} onScroll={edges}>
           <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={RAID.chartLabel(v.fight.name)}>
             {[0, 50, 100].map((p) => (
               <g key={p}>

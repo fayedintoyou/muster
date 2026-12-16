@@ -5,7 +5,7 @@ import type { MechanicKind } from '../../core/logs/raid';
 
 /** m:ss. */
 export const clock = (ms: number): string => {
-  const s = Math.round(ms / 1000);
+  const s = Math.floor(ms / 1000); // whole seconds, as the comparison page's clock drops them
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 export const group = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -38,6 +38,12 @@ export const RAID = {
   chartLabel: (name: string) => `${name}’s health over the fight, its notable casts and the deaths`,
   bossHealth: 'boss health',
   chartText: 'the chart as text',
+  wholeFight: 'whole fight',
+  closeUp: 'close up',
+  showAll: (n: number) => `show all ${n}`,
+  showFewer: 'show fewer',
+  onlyHere: 'only here',
+  othersAre: (n: number) => `Other kills are ${n === 3 ? 'three' : n} of the fastest logged kills, read in detail.`,
   healthAt: (percent: number, time: string) => `${percent}% at ${time}`,
   deathAt: (time: string, name: string) => `${time} ${name}`,
   mechanics: 'what the boss did',
@@ -57,7 +63,7 @@ export const RAID = {
   prep: 'what the group brought',
   slot: { flask: 'flask', elixir: 'elixir', food: 'food' } as const,
   hadOf: (had: number, of: number) => `${had} of ${of}`,
-  without: (slot: string) => `without a ${slot}`,
+  without: { flask: 'without a flask', elixir: 'without an elixir', food: 'without food' } as const,
   debuffs: 'debuffs on the boss',
   debuffHere: (percent: number) => `${percent}%`,
   debuffOthers: (percent: number) => `other kills ${percent}%`,

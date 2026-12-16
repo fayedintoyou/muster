@@ -136,7 +136,8 @@ const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
 // `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 16, raidref: 22 };
+// A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
