@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Wordmark } from '../App';
 import { Comparison } from './Comparison';
+import { RaidView } from './RaidView';
 import { Cue, Heading, Link, day } from './shared';
 import { COPY } from './copy';
 import type { FightView, NightAnswer, NightsAnswer, NightView, Other } from './types';
@@ -8,7 +9,8 @@ import { useAnswer } from './useAnswer';
 import './logs.css';
 
 // /logs/<guild>/<key> is the guild's nights; a night and its kill are `?night=<report>&kill=<fight>` on that address,
-// so back and forward move between them; /logs/<guild>/<key>/<report>/<fight>/<actor> is one comparison.
+// so back and forward move between them; /logs/<guild>/<key>/<report>/<fight>/<actor> is one comparison, and the
+// same address without the player is the raid's view of that fight.
 
 function useHref(): string {
   const [href, setHref] = useState(location.pathname + location.search);
@@ -29,7 +31,10 @@ export function Logs({ guild, pageKey }: { guild: string; pageKey: string }) {
   const night = url.searchParams.get('night');
   const kill = Number(url.searchParams.get('kill'));
   let view: ReactNode;
-  if (parts.length === 3) {
+  if (parts.length === 2 && /^[A-Za-z0-9]{8,24}$/.test(parts[0]!) && /^\d{1,7}$/.test(parts[1]!)) {
+    const [report, fight] = parts as [string, string];
+    view = <RaidView key={`${report}/${fight}`} base={base} api={api} report={report} fight={fight} />;
+  } else if (parts.length === 3) {
     const [report, fight, actor] = parts as [string, string, string];
     const pick = url.searchParams.get('pick');
     view = <Comparison key={`${report}/${fight}/${actor}`} base={base} api={api} report={report} fight={fight} actor={actor} pick={pick === null || !/^\d{1,2}$/.test(pick) ? null : Number(pick)} />;

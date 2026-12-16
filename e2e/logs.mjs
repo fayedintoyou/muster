@@ -31,7 +31,7 @@ const OTHER_KEY = 'a1b2c3d4e5f6';
 const NIGHT_ONE = 'NightOneReport01'; // the night with Ana's kill
 const NIGHT_TWO = 'NightTwoReport02'; // the night with Bo's kill (a healer: a group nobody has fetched)
 const UNLISTED = 'NotInTheList0001';
-const BARRIERS = ['BarrierNight0001', 'BarrierNight0002']; // listed nights with nothing in them: asking for one makes the Worker fetch once, in order
+const BARRIERS = ['BarrierNight0001', 'BarrierNight0002', 'BarrierNight0003', 'BarrierNight0004']; // listed nights with nothing in them: asking for one makes the Worker fetch once, in order
 const BOSS = 3486; // exercise the Totemic Resurgence split
 const ANA = 1;
 const CAI = 2; // on the first night, but sat out the kill
@@ -111,7 +111,7 @@ async function fakeWcl() {
   const rate = () => ({ limitPerHour: 1000, pointsSpentThisHour: state.spent ?? state.points, pointsResetIn: 3500 });
   // Each night a week before the last, so the page's list has different days to show.
   const WEEK = 7 * 86_400_000;
-  const weeksAgo = { [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3 };
+  const weeksAgo = { [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3, [BARRIERS[2]]: 4, [BARRIERS[3]]: 5 };
   const night = (code, title) => ({
     code, title, startTime: REPORT_START - (weeksAgo[code] ?? 0) * WEEK, endTime: REPORT_END - (weeksAgo[code] ?? 0) * WEEK, zone: { id: 3002, name: 'Test Summit' },
   });
