@@ -14,6 +14,7 @@ import { api } from './api';
 import { navigate } from './App';
 import { ClassName, ClassPicker } from './ClassPicker';
 import { DiscordPanel } from './DiscordPanel';
+import { GameCalendar } from './GameCalendar';
 import { PollForm } from './PollForm';
 import { useCopied } from './copy';
 import { store } from './store';
@@ -281,6 +282,7 @@ export function Organizer({
 
       </div>
       <div className="org-view" id="org-view-hub" role="tabpanel" aria-labelledby="org-tab-hub" hidden={view !== 'hub'}>
+      <GameCalendar state={state} admin={admin} />
       <section className="org-section" aria-labelledby="org-name">
         <h3 className="org-title" id="org-name">
           Guild hub name
