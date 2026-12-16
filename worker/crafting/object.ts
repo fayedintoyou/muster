@@ -14,6 +14,7 @@ import { COOLDOWNS, cooldown as cooldownByKey, hasCooldown } from '../../src/cor
 import { STALE_DAYS } from '../../src/core/crafting/stale';
 import { whoCan } from '../../src/core/crafting/whocan';
 import { coverage } from '../../src/core/crafting/coverage';
+import { COPIED_SETTINGS, TABLES, TABLE_NAMES, parseDump, splitSettings, type TableName } from './dump';
 
 // One object per Discord server, named by its id. Its SQLite storage holds the characters people have logged,
 // their profession skills, the recipes logged for them, and the page's settings. Each method's reads and writes
@@ -28,6 +29,40 @@ export type Outcome = { ok: true; message: string } | { ok: false; error: string
 export type Changes =
   | { ok: true; character: string; added: string[]; removed: string[]; tooLow: string[] }
   | { ok: false; error: string };
+
+export interface ImportBoard {
+  requested: boolean;
+  up: boolean;
+  /** Why the board didn't go up, when it was asked for and didn't. */
+  reason?: string;
+}
+
+/** What an import answers: the counts, read in the transaction that wrote them, and how the board went. */
+export type ImportAnswer =
+  | {
+      ok: true;
+      server: string;
+      counts: Counts['counts'];
+      openRequests: number;
+      settings: { copied: string[]; skipped: string[] };
+      board: ImportBoard;
+    }
+  | { ok: false; status: 400 | 409 | 422; error: string };
+
+/** What a server holds, table by table, and how many requests are open: what an import answers, and `status`. */
+export interface Counts {
+  counts: Record<TableName, number>;
+  openRequests: number;
+}
+
+/** `status`: the counts, and whether a board is up (no ids). */
+export type StatusAnswer = Counts & { board: { channel: boolean; message: boolean } };
+
+/** `clear`: whether muster's board message was up, and whether it came down (and what Discord said if not). */
+export type ClearAnswer = {
+  cleared: true;
+  board: { existed: false } | { existed: true; down: true } | { existed: true; down: false; status?: number; reason: string };
+};
 
 export type RequestStatus = 'open' | 'claimed' | 'done' | 'cancelled';
 export type RequestAction = 'claim' | 'unclaim' | 'done' | 'cancel';
@@ -89,6 +124,19 @@ function refusedForGood(e: unknown): boolean {
 /** The room a run has left, for work that can take `worst` calls. */
 const fits = (calls: Calls, worst: number) => calls.spent + worst <= SUBREQUEST_CAP;
 
+/**
+ * One run of the alarm. `clear` (the undo of a move) can land while the run waits on Discord, with the object open to
+ * other calls; the run then must write and send nothing more. So a run takes the object's generation when it begins,
+ * `clear` raises it, and `check()` throws `Unlinked` (what the alarm already treats as a connection that changed)
+ * once it has moved. Every write or send that follows an await in a run goes through `check()`, or through a `Calls`
+ * guard or `dmChannels` test built on `alive()`.
+ */
+interface Run {
+  calls: Calls;
+  alive(): boolean;
+  check(): void;
+}
+
 function randomKey(length = PAGE_KEY_LENGTH): string {
   const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(length));
@@ -96,8 +144,17 @@ function randomKey(length = PAGE_KEY_LENGTH): string {
 }
 
 export class CraftingObject extends DurableObject<Env> {
+  /** Raised by `clear`; a run of the alarm that began under an earlier number is over (see `Run`). In memory only:
+   *  an object that is evicted takes its runs with it. */
+  private generation = 0;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.createTables();
+  }
+
+  /** Made when the object starts, and again after `clear` has emptied its storage, which takes the tables too. */
+  private createTables() {
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS characters (
         key TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, owner_name TEXT NOT NULL, updated INTEGER NOT NULL
@@ -574,7 +631,7 @@ export class CraftingObject extends DurableObject<Env> {
    * Posts waiting announcements, and the digest when it's due, in the board's channel. A post is taken off the
    * list only once Discord has answered, and goes out with a nonce so one whose answer was lost isn't doubled.
    */
-  private async sendPosts(now: number, calls: Calls, left: Leftover) {
+  private async sendPosts(now: number, run: Run, left: Leftover) {
     const channel = this.setting('boardChannel');
     if (!channel) {
       this.sql.exec('DELETE FROM outbox');
@@ -591,22 +648,25 @@ export class CraftingObject extends DurableObject<Env> {
       if (text) this.sql.exec('INSERT INTO outbox (content) VALUES (?)', text);
     }
     for (const post of this.sql.exec<{ id: number; content: string }>('SELECT * FROM outbox ORDER BY id').toArray()) {
-      if (!fits(calls, 2)) {
+      run.check();
+      if (!fits(run.calls, 2)) {
         left.deferred = true;
         break;
       }
       const done = () => void this.sql.exec('DELETE FROM outbox WHERE id = ?', post.id);
       try {
         // Channels differ in their last digits, ids in their number: a nonce is at most 25 characters.
-        await calls.post(
+        await run.calls.post(
           'here',
           channel,
           { content: post.content, allowed_mentions: { parse: [] } },
-          { nonce: `o${post.id}-${channel.slice(-12)}`, stale: done },
+          // Sent to a channel the board has left: done. Sent while `clear` ran: the row is gone with the rest.
+          { nonce: `o${post.id}-${channel.slice(-12)}`, stale: () => run.alive() && done() },
         );
         left.answered = true;
         done();
       } catch (e) {
+        run.check();
         if (e instanceof Unlinked) throw e;
         if (refusedForGood(e)) {
           left.answered = true;
@@ -619,7 +679,115 @@ export class CraftingObject extends DurableObject<Env> {
         break;
       }
     }
+    run.check();
     this.sql.exec('DELETE FROM events WHERE at < ?', now - 60 * DAY_MS * this.scale);
+  }
+
+  // ---------- Moving a server's crafting here from anvil (see docs/crafting-migration.md) ----------
+
+  /** The first thing that says this server already has crafting data here, if anything does: a table with a row,
+   *  or one of the settings an import would write. */
+  private occupied(): string | undefined {
+    for (const table of TABLE_NAMES) if (this.sql.exec(`SELECT 1 FROM ${table} LIMIT 1`).toArray().length) return table;
+    return [...COPIED_SETTINGS, 'boardMessage'].find((name) => this.setting(name) !== undefined);
+  }
+
+  /**
+   * Copies a server's crafting data from anvil's export, once, into an empty object. `text` is the export as it
+   * arrived, read here and nowhere else. All of it is checked before anything is written; the emptiness check
+   * and every write then run in one transaction with no await between, so a refusal or a failure part way
+   * leaves nothing behind. Ids go in as exported, and SQLite's sequence follows the largest, so a new request
+   * or event never takes one of theirs. The counts in the answer are read in that same transaction. With
+   * `board`, the board is then put up from the exported channel; if it can't be, the import stands and the answer says why.
+   */
+  async importFromAnvil(server: string, text: string, options: { board: boolean; origin: string }): Promise<ImportAnswer> {
+    const parsed = parseDump(text, server);
+    if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+    const { dump } = parsed;
+    const { copied, skipped } = splitSettings(dump.settings);
+    const began = this.generation;
+    let written: { occupied: string } | Counts;
+    try {
+      written = this.ctx.storage.transactionSync(() => {
+        const occupied = this.occupied();
+        if (occupied) return { occupied };
+        for (const table of TABLE_NAMES) {
+          const columns = Object.keys(TABLES[table].columns);
+          const insert = `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
+          for (const row of dump.tables[table]) this.sql.exec(insert, ...columns.map((c) => row[c]));
+        }
+        for (const [name, value] of copied) this.setSetting(name, value);
+        this.setSetting('guildId', server);
+        this.setSetting('origin', options.origin);
+        return this.counts();
+      });
+    } catch (e) {
+      // Two rows with one key, found by the database: rolled back, and said without the row.
+      const clash = e instanceof Error && /constraint failed: (\w+)\./.exec(e.message)?.[1];
+      if (!clash) throw e;
+      return { ok: false, status: 422, error: `${clash} has rows that clash with one another, so nothing was imported.` };
+    }
+    if ('occupied' in written) {
+      return { ok: false, status: 409, error: `This server already has crafting data here (${written.occupied}), so nothing was imported.` };
+    }
+    const channel = this.setting('boardChannel');
+    const board: ImportBoard = { requested: options.board, up: false };
+    if (options.board) {
+      if (!channel) board.reason = 'The export has no board channel, so there was no board to put up.';
+      else {
+        const outcome = await this.putUpBoard(server, channel, options.origin);
+        board.up = outcome.ok;
+        if (!outcome.ok) board.reason = outcome.error;
+      }
+    }
+    // A `clear` that landed while the board was being posted has emptied the object (and, the board setting gone,
+    // had the post taken down again): nothing more is recorded or woken.
+    if (this.generation !== began) return { ok: false, status: 409, error: 'The server was cleared while this was importing, so nothing was kept.' };
+    // Whatever is due (a cooldown that came ready, the digest, the daily look) is looked for from now.
+    const next = this.nextAlarm(Date.now());
+    if (next !== undefined) await this.wake(next);
+    return { ok: true, server, counts: written.counts, openRequests: written.openRequests, settings: { copied: copied.map(([n]) => n), skipped }, board };
+  }
+
+  /** What the object holds, table by table, and how many requests are open: read in one turn, so the numbers agree. */
+  private counts(): Counts {
+    const counts = Object.fromEntries(
+      TABLE_NAMES.map((table) => [table, this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n]),
+    ) as Counts['counts'];
+    const openRequests = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM requests WHERE status IN ('open', 'claimed')").one().n;
+    return { counts, openRequests };
+  }
+
+  /** What `GET /api/craft/admin/status/<server>` answers: the counts, and whether a board is up. Reads only. For
+   *  telling, when the answer to an import was lost, whether it landed. */
+  async status(): Promise<StatusAnswer> {
+    return { ...this.counts(), board: { channel: this.setting('boardChannel') !== undefined, message: this.setting('boardMessage') !== undefined } };
+  }
+
+  /**
+   * Empties the object: its alarm, and everything it stores. For undoing a move before `/craft` is switched on,
+   * and for emptying a rehearsal. A run of the alarm that is waiting on Discord stops at its next check (the
+   * generation is raised first, before anything awaits), so it sends and records nothing after this. The tables go
+   * with the storage, so they are made again, and the object works on its next request without waiting to be
+   * evicted. Muster's board message, if one was up, is taken down once the storage is empty; the answer says whether it came down.
+   */
+  async clear(): Promise<ClearAnswer> {
+    this.generation++;
+    const [channel, message] = BOARD_SETTINGS.map((name) => this.setting(name));
+    await this.ctx.storage.deleteAll();
+    this.createTables();
+    await this.ctx.storage.deleteAlarm();
+    if (!channel || !message) return { cleared: true, board: { existed: false } };
+    if (!botReady(this.env)) return { cleared: true, board: { existed: true, down: false, reason: 'This muster has no bot token, so the message is still up.' } };
+    try {
+      await this.requestCalls().calls.remove('regardless', channel, message);
+    } catch (e) {
+      // Already gone is as good as down.
+      if (e instanceof DiscordError && e.status === 404) return { cleared: true, board: { existed: true, down: true } };
+      const status = e instanceof DiscordError ? e.status : undefined;
+      return { cleared: true, board: { existed: true, down: false, ...(status === undefined ? {} : { status }), reason: status === undefined ? 'Discord gave no answer, so the message may still be up.' : `Discord answered ${status}, so the message is still up.` } };
+    }
+    return { cleared: true, board: { existed: true, down: true } };
   }
 
   // ---------- Private edit links ----------
@@ -741,12 +909,12 @@ export class CraftingObject extends DurableObject<Env> {
    * answered: `live` holds while the board is still the one this began under (its channel and message), `here`
    * while its channel is.
    */
-  private requestCalls(): { calls: Calls } {
+  private requestCalls(alive: () => boolean = () => true): { calls: Calls } {
     const board = () => BOARD_SETTINGS.map((name) => this.setting(name));
     const began = board();
     const guards: Guards = {
-      live: () => board().every((v, n) => v === began[n]),
-      here: () => this.setting('boardChannel') === began[0],
+      live: () => alive() && board().every((v, n) => v === began[n]),
+      here: () => alive() && this.setting('boardChannel') === began[0],
     };
     return { calls: new Wire(this.env, { n: 0, run: crypto.randomUUID().slice(0, 8) }).under(guards) };
   }
@@ -754,6 +922,11 @@ export class CraftingObject extends DurableObject<Env> {
   /** Posts the board in a channel, and takes down the one it replaces. */
   async setBoard(actor: Actor, guildId: string, channelId: string, origin: string): Promise<Outcome> {
     if (!actor.manager) return { ok: false, error: 'Putting up the board needs Manage Server.' };
+    return this.putUpBoard(guildId, channelId, origin);
+  }
+
+  /** What `setBoard` does once someone is allowed to: the import (which has no person to ask) shares it. */
+  private async putUpBoard(guildId: string, channelId: string, origin: string): Promise<Outcome> {
     if (!botReady(this.env)) return { ok: false, error: 'The board isn’t switched on for this muster yet.' };
     this.ensurePageKey();
     this.setSetting('guildId', guildId);
@@ -809,7 +982,7 @@ export class CraftingObject extends DurableObject<Env> {
 
   /** Edits the board to match. A board someone deleted, or muster can't see any more, is forgotten. It stays due
    *  until Discord has answered, and what changed meanwhile stays due after. */
-  private async editBoard(calls: Calls, left: Leftover) {
+  private async editBoard(run: Run, left: Leftover) {
     const [channel, message] = BOARD_SETTINGS.map((name) => this.setting(name));
     const url = this.pageUrl();
     const seen = this.setting('boardDirty');
@@ -817,15 +990,16 @@ export class CraftingObject extends DurableObject<Env> {
       this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty'");
       return;
     }
-    if (!fits(calls, 2)) {
+    if (!fits(run.calls, 2)) {
       left.deferred = true;
       return;
     }
     try {
-      await calls.edit('live', channel, message, boardMessage(this.snapshot(), url, this.boardExtras()));
+      await run.calls.edit('live', channel, message, boardMessage(this.snapshot(), url, this.boardExtras()));
       left.answered = true;
       this.sql.exec("DELETE FROM settings WHERE name = 'boardDirty' AND value = ?", seen);
     } catch (e) {
+      run.check();
       if (e instanceof Unlinked) throw e;
       if (e instanceof DiscordError && (e.status === 403 || e.status === 404)) {
         left.answered = true;
@@ -851,6 +1025,11 @@ export class CraftingObject extends DurableObject<Env> {
   }
 
   alarm(): Promise<void> {
+    const began = this.generation;
+    const alive = () => this.generation === began;
+    const check = () => {
+      if (!alive()) throw new Unlinked();
+    };
     return Effect.runPromise(craftingAlarm({
       boardDelay: this.boardDelay,
       failedRuns: () => Number(this.setting('failedRuns') ?? 0),
@@ -861,14 +1040,20 @@ export class CraftingObject extends DurableObject<Env> {
         }
         // Every call this run makes is counted on this one meter (the free plan stops an invocation at 50 fetches),
         // and each asks the board's guard once Discord has answered: the board is the one this run began under.
-        const { calls } = this.requestCalls();
+        const run: Run = { calls: this.requestCalls(alive).calls, alive, check };
         this.showReady(now);
-        await this.sendPosts(now, calls, left);
-        if (this.setting('boardDirty')) await this.editBoard(calls, left);
-        await this.cooldownsReady(now, calls, left);
-        await this.nudgeStale(now, calls, left);
+        // Each step waits on Discord, and `clear` may land while it does: nothing more is read, written or sent then.
+        await this.sendPosts(now, run, left);
+        run.check();
+        if (this.setting('boardDirty')) await this.editBoard(run, left);
+        run.check();
+        await this.cooldownsReady(now, run, left);
+        run.check();
+        await this.nudgeStale(now, run, left);
       },
       reschedule: async (now, tries, wake) => {
+        // The run's last word: after a `clear` it records nothing and sets no next run (`clear` deleted the alarm).
+        if (!alive()) return;
         if (tries) this.setSetting('failedRuns', String(tries));
         else this.sql.exec("DELETE FROM settings WHERE name = 'failedRuns'");
         const next = this.nextAlarm(now, wake);
@@ -1018,12 +1203,19 @@ export class CraftingObject extends DurableObject<Env> {
   /** A message to one person. People can turn DMs from server members off, so it may not arrive, and that's
    *  fine: nothing depends on it. Returns whether it is done with (sent, or refused for good), or may be
    *  tried again; a refused token or a rate limit also ends the run's messages (`stop`). */
-  private async dm(calls: Calls, user: string, content: string, left: Leftover): Promise<{ done: boolean; stop: boolean }> {
+  private async dm(run: Run, user: string, content: string, left: Leftover): Promise<{ done: boolean; stop: boolean }> {
+    // The one place the run's messages to people pass: it begins and returns only while the run is still current,
+    // so what its callers write once it has answered (`notified`, `nudged`) can't land after a `clear`. The guard
+    // is `regardless` (a message is sent whatever the board did), so the run's own test goes in as `also`, which
+    // keeps the channel it opened from being saved too.
+    run.check();
     try {
-      await calls.dm('regardless', user, { content, allowed_mentions: { parse: [] } }, this.dmChannels);
+      await run.calls.dm('regardless', user, { content, allowed_mentions: { parse: [] } }, this.dmChannels, run.alive);
+      run.check();
       left.answered = true;
       return { done: true, stop: false };
     } catch (e) {
+      run.check();
       if (refusedForGood(e)) {
         left.answered = true;
         return { done: true, stop: false };
@@ -1037,7 +1229,7 @@ export class CraftingObject extends DurableObject<Env> {
 
   /** Cooldowns that have come ready: a message to each owner, once. Each is marked once Discord has answered,
    *  and only if it is still the one that was due (using it again sets a new time and starts over). */
-  private async cooldownsReady(now: number, calls: Calls, left: Leftover) {
+  private async cooldownsReady(now: number, run: Run, left: Leftover) {
     const due = this.timers().filter((t) => t.ends <= now);
     const unsent = new Set(
       this.sql.exec<{ character: string; cooldown: string }>('SELECT character, cooldown FROM cooldowns WHERE notified = 0').toArray().map((c) => `${c.character}/${c.cooldown}`),
@@ -1046,12 +1238,12 @@ export class CraftingObject extends DurableObject<Env> {
     const byOwner = new Map<string, CooldownTimer[]>();
     for (const t of fresh) byOwner.set(t.owner, [...(byOwner.get(t.owner) ?? []), t]);
     for (const [owner, list] of byOwner) {
-      if (!fits(calls, dmWorstCost(Boolean(this.dmChannels.get(owner))))) {
+      if (!fits(run.calls, dmWorstCost(Boolean(this.dmChannels.get(owner))))) {
         left.deferred = true;
         return;
       }
       const what = list.map((t) => `${t.character}’s ${t.name}`).join(', ');
-      const sent = await this.dm(calls, owner, `${what} ${list.length === 1 ? 'is' : 'are'} ready again (${this.guildLabel()}).`, left);
+      const sent = await this.dm(run, owner, `${what} ${list.length === 1 ? 'is' : 'are'} ready again (${this.guildLabel()}).`, left);
       if (sent.done) {
         for (const t of list) this.sql.exec('UPDATE cooldowns SET notified = 1 WHERE character = ? AND cooldown = ? AND ends = ?', t.key, t.cooldown, t.ends);
       }
@@ -1078,7 +1270,7 @@ export class CraftingObject extends DurableObject<Env> {
   /** Anyone whose characters haven't changed in a month gets one message about it, and not another for a month.
    *  They are looked for each run (the alarm comes at least daily): one that couldn't be sent, or had no room,
    *  is still found next time, since the note that they were told is made only once Discord has answered. */
-  private async nudgeStale(now: number, calls: Calls, left: Leftover) {
+  private async nudgeStale(now: number, run: Run, left: Leftover) {
     const staleBefore = now - STALE_DAYS * DAY_MS * this.scale;
     const stale = this.characters().filter((c) => c.updated < staleBefore);
     const byOwner = new Map<string, Character[]>();
@@ -1086,7 +1278,7 @@ export class CraftingObject extends DurableObject<Env> {
     for (const [owner, list] of byOwner) {
       const person = this.sql.exec<{ reminders: number; nudged: number }>('SELECT * FROM people WHERE owner = ?', owner).toArray()[0];
       if (person && (!person.reminders || person.nudged > staleBefore)) continue;
-      if (!fits(calls, dmWorstCost(Boolean(this.dmChannels.get(owner))))) {
+      if (!fits(run.calls, dmWorstCost(Boolean(this.dmChannels.get(owner))))) {
         left.deferred = true;
         return;
       }
@@ -1097,7 +1289,7 @@ export class CraftingObject extends DurableObject<Env> {
         return `- **${c.name}**: ${skills || 'no professions'}`;
       });
       const sent = await this.dm(
-        calls,
+        run,
         owner,
         [
           `Your crafters in ${this.guildLabel()} haven’t changed in ${STALE_DAYS}+ days. Still right?`,
