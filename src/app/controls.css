@@ -152,8 +152,8 @@
 .org-preview-pill { padding: 0.15rem 0.7rem; border: 1px solid var(--line-strong); border-radius: 999px; font-size: var(--text-s); }
 .org-post .org-actions { margin: 0; }
 /* Nothing to do yet: the lamp fill waits for something to post. Dimmed ink, not faded, so the word stays readable. */
-.button[aria-disabled='true'],
-.button.primary[aria-disabled='true']:hover { background: transparent; border-color: var(--line-strong); color: var(--muted); cursor: default; }
+.org-post .button[aria-disabled='true'],
+.org-post .button.primary[aria-disabled='true']:hover { background: transparent; border-color: var(--line-strong); color: var(--muted); cursor: default; }
 .org-settings { margin-top: 0.4rem; border-top: 1px solid var(--line); }
 .org-settings summary { cursor: pointer; font-size: var(--text-m); color: var(--ink); padding: 0.85rem 0; }
 .org-settings summary:hover { color: var(--lamp); }
