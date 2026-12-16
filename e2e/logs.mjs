@@ -508,7 +508,8 @@ try {
     await typeCheck(page, name);
   };
   const firstRow = (page) => page.locator('.logs-main .logs-states li').first(); // before the pull
-  const ranked = (page) => page.click('button:has-text("compared with 10 top-ranked kills")');
+  const tab = (page,name) => page.locator('.review-nav').getByRole('button',{name,exact:true}).click();
+  const ranked = (page) => page.click('.review-player button');
   const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await open(phone);
   await page.goto(`${shown.base}${base}`);
@@ -527,28 +528,37 @@ try {
   await shot(page, 'logs-02-kill-phone');
   await page.click('.logs-list a:has-text("Ana Brightwell")');
   await page.waitForSelector('.logs-wait'); // fetching ten ranked kills to compare with
-  await page.waitForSelector('.logs-prep summary');
+  await page.waitForSelector('.review-score');
   assert.equal(await page.locator('.logs-advice details[open]').count(),0);
   await shot(page,'logs-summary-phone');
-  await page.click('.logs-prep summary');
+  assert.match(await page.locator('.logs-main').innerText(),/Well Fed/);
+  await page.locator('.review-tasks button').first().click();
+  assert.match(page.url(),/#consumables$/);
   await firstRow(page).waitFor();
   const elixir = await firstRow(page).innerText();
   assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('up 20%') && elixir.includes('10 of 10 had it'), 'the first row before the pull is the elixir');
+  await page.getByRole('button', { name: 'not seen on Ana' }).click();
+  assert.doesNotMatch(await page.locator('.logs-prep .logs-states').innerText(), /Greater Arcane Elixir/);
+  await page.goBack();
+  await firstRow(page).waitFor();
+  await ranked(page);
   await page.click('.logs-verdict summary:has-text("compare damage per second")');
   assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
-  assert.match(await page.locator('.logs-main').innerText(),/Well Fed/);
   assert.equal(wcl.count('GearRankings'),0);
-  await page.click('.logs-gear button');
+  await tab(page,'Gear');
   await page.waitForSelector('.gear-group');
   assert.match(await page.locator('.logs-gear').innerText(), /100\/200 · 50%/);
   assert.match(await page.locator('.logs-gear').innerText(), /Critical \+2%/);
+  await page.getByRole('button',{name:'Trinket combinations',exact:true}).click();
+  assert.match(page.url(),/#gear\/pairs$/);
+  await page.reload();
   const pairs = page.locator('.gear-group').filter({ hasText: 'Trinket combinations' });
   assert.match(await pairs.innerText(), /Amber \+ Ruby\s+200\/200 · 100%/);
   assert.match(await pairs.innerText(), /Amber \+ Pearl · Ana\s+0\/200 · 0%/);
   await shot(page, 'logs-gear-phone');
-  await page.locator('.logs-gear button').first().click();
+
   assert.equal(wcl.count('Targets'), 0);
-  await page.locator('.logs-targets button').click();
+  await tab(page,'Raid');
   await page.getByRole('button', { name: /From Totemic Resurgence/ }).click();
   assert.equal(
     wcl.count('Targets', (v) => v.start2 === FIGHT_START + 120000 && v.end1 === v.start2),
@@ -556,9 +566,18 @@ try {
   );
   assert.match(await page.locator('.logs-targets').innerText(), /Ana 50% · raid 25%/);
   await shot(page, 'logs-phases-phone');
-  await page.locator('.logs-targets button').first().click();
+  await tab(page,'Overview');
+  await page.locator('.review-chart button').filter({hasText:'Pyroblast'}).click();
   const source = page.locator('.logs-main .logs-advice').filter({hasText:'Pyroblast'}).first();
   assert.match(await source.innerText(), /Pyroblast/);
+  await source.locator('summary').click();
+  assert.match(await source.locator('table').innerText(), /damage\/sec/);
+  assert.match(await source.locator('table').innerText(), /damage per hit/);
+  await page.getByRole('searchbox').fill('Well Fed');
+  await page.locator('.review-skills table').getByText('Well Fed').waitFor();
+  assert.equal(await page.locator('.review-skills select').count(), 0);
+  await page.getByRole('searchbox').fill('fireb');
+  assert.equal(await page.locator('.review-skills select').inputValue(),'Fireball');
   await page.click('button:has-text("see Fireball on the timeline")');
   assert.equal(await page.locator('.logs-filters select').first().inputValue(),'Fireball');
   await page.locator('.logs-filters select').last().selectOption('Greater Arcane Elixir');
@@ -566,11 +585,14 @@ try {
   assert.match(timeline, /2 Fireball · 100% buff uptime/);
   assert.match(timeline, /6 yd moved · lowest sampled mana 45%/);
   assert.match(timeline, /Cast at 0:01, 0:07/);
+  await tab(page,'Raid');
+  await page.getByRole('button',{name:'Deaths',exact:true}).click();
   await page.click('button:has-text("see the first death on the timeline")');
   assert.equal(await page.locator('.logs-chart button').nth(1).getAttribute('aria-pressed'),'true');
   assert.match(await page.locator('.logs-events').innerText(), /Dev Hollowmere died/);
   await shot(page, 'logs-evidence-phone');
-  await page.click('button:has-text("fight timeline")');
+  await page.goBack();
+  await page.getByRole('button',{name:'Windfury',exact:true}).click();
   await page.click('.logs-proof summary');
   assert.match(await page.locator('.logs-wind').innerText(), /0:30–1:00 had 3 melee events/);
   assert.match(await page.locator('.logs-wind').innerText(), /1:30/);
@@ -580,13 +602,11 @@ try {
   assert.match(await page.locator('.logs-wind table').last().innerText(), /0 \/ 1/);
   await shot(page, 'logs-review-phone');
   await page.click('.logs-wind button:has-text("show all other raiders")');
-  await source.locator('summary').click();
-  assert.match(await source.locator('table').innerText(), /damage\/sec/);
-  assert.match(await source.locator('table').innerText(), /damage per hit/);
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
   assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
+  await tab(page,'Abilities');
   await page.click('button:has-text("only in this fight")');
-  await page.click('button:has-text("all casts and buffs")');
+
   await ranked(page);
   await shot(page, 'logs-03-comparison-phone');
   const link = await page.locator('.logs-ranked a').first().getAttribute('href');
@@ -594,15 +614,16 @@ try {
   assert.equal(await page.locator('.logs-ranked').count(), 10);
 
   await page.click('button:has-text("compare the closest kill by duration")');
-  await page.waitForURL(/\?pick=0$/);
+  await page.waitForURL(/\?pick=0#compare$/);
   await page.click('button:has-text("compare all 10")');
   await page.waitForSelector('button:has-text("compare the closest kill by duration")');
   await page.click('.logs-ranked:nth-child(2) button');
-  await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
-  assert.match(page.url(), /\?pick=1$/);
+  await page.waitForSelector('.logs-ranked button[aria-pressed=true]');
+  assert.match(page.url(), /\?pick=1#compare$/);
   assert.equal(await page.locator('.logs-ranked button[aria-pressed="true"]').count(), 1);
   await page.click('button:has-text("compare all 10")');
-  await page.waitForFunction(() => !document.body.innerText.includes('Rival had it up'));
+  await page.waitForSelector('button:has-text("compare the closest kill by duration")');
+  await tab(page,'Consumables');
   assert.ok((await firstRow(page).innerText()).includes('10 of 10 had it'), 'all ten again');
   await page.click('button:has-text("copy for chat")');
   await page.waitForSelector('[role=status]:has-text("copied")');
@@ -610,28 +631,33 @@ try {
   assert.match(copied, /First death at 0:50/);
   assert.equal(copied.split('\n')[0], 'Ana Brightwell, Fire Mage (dps) on Test Boss, compared with 10 top-ranked players by damage per second.');
   await page.goBack();
+  await page.waitForSelector('.logs-ranked');
+  await page.goBack();
+  await page.waitForSelector('.logs-ranked button[aria-pressed=true]');
+  await tab(page,'Consumables');
   await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
 
   // A comparison's address opened cold, at desktop size.
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const wide = await open(desk);
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
-  await wide.waitForSelector('.logs-prep summary');
+  await wide.waitForSelector('.review-score');
   await shot(wide,'logs-summary-desk');
-  await wide.click('.logs-prep summary');
+  await tab(wide,'Consumables');
   await firstRow(wide).waitFor();
   assert.ok((await firstRow(wide).innerText()).includes('Greater Arcane Elixir'), 'a comparison opened cold');
-  await wide.click('.logs-gear button');
+  await tab(wide,'Gear');
   await wide.waitForSelector('.gear-group');
   assert.equal(wcl.count('GearRankings'),2);
   assert.equal(wcl.count('GearSummary'),1);
-  await wide.locator('.logs-targets button').click();
+  await tab(wide,'Raid');
   await wide.waitForSelector('.logs-phases');
   assert.equal(wcl.count('Targets'), 1);
   await shot(wide, 'logs-03-comparison-desk');
+  await tab(wide,'Abilities');
   await wide.click('button:has-text("only in this fight")');
-  await wide.click('button:has-text("all casts and buffs")');
-  await wide.click('button:has-text("compared with 10 top-ranked kills")');
+
+
   await shot(wide, 'logs-04-comparison-open-desk');
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();

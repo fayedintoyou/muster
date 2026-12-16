@@ -102,11 +102,27 @@ function Ability({
     <article className="logs-advice">
       <span className="logs-category">{category}</span>
       <h3>{name}</h3>
+      {stats.length > 0 && (
+        <div className="ability-bars">
+          <p className="logs-legend">
+            <span className="logs-swatch you" />
+            {names.player}
+            <span className="logs-swatch them" />
+            {names.picked ?? COPY.groupMedian}
+          </p>
+          {stats.map((r) => (
+            <div key={r.unit}>
+              {r.unit}
+              <Bars you={r.player} them={r.median} scale={r.unit === 'buff uptime' ? 1 : Math.max(r.player, r.median)} format={r.format} />
+            </div>
+          ))}
+        </div>
+      )}
       <p>{observation}</p>
       {action && <p className="logs-next">{action}</p>}
       {onTimeline && (
         <button type="button" className="text-button logs-jump" onClick={onTimeline}>
-          see {name} on the timeline ↓
+          see {name} on the timeline →
         </button>
       )}
       <details className="logs-review">
@@ -292,6 +308,23 @@ function WindReview({ data, evidence, comparison }: { data: Windfury; evidence: 
   );
 }
 
+const icons = {
+  overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  abilities: 'M14 2 4 14h7l-1 8 10-13h-7z',
+  consumables: 'M8 3h8M10 3v6a7 7 0 1 0 4 0V3M6 14h12',
+  gear: 'M4 7 8 3h8l4 4v5l-8 9-8-9zM4 8h16M8 8l4 13 4-13-4-5-4 5',
+  raid: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21v-2a7 6 0 0 1 14 0v2M16 4a4 4 0 0 1 0 7M18 14q4 1 4 7',
+  timeline: 'M2 12h5l3-9 4 18 3-9h5',
+};
+const sections = [
+  ['overview', 'Overview'],
+  ['abilities', 'Abilities'],
+  ['consumables', 'Consumables'],
+  ['gear', 'Gear'],
+  ['raid', 'Raid'],
+  ['timeline', 'Timeline'],
+] as const;
+
 function Ready({ answer, report, own, pick }: { report: string; answer: ComparisonReady; own: string; pick: number | null }) {
   const { words, comparison: c, group, names } = answer;
   // Assets and the guild object can roll out at different times. Keep the base comparison usable.
@@ -305,8 +338,41 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
   }, [copied]);
 
   const [timeline, setTimeline] = useState<{ skill: string; buff: string; index: number; key: number } | null>(null);
-  const timelineHead = useRef<HTMLButtonElement>(null);
-  const timelineId = useId();
+  const [route, setRoute] = useState(() => location.hash.slice(1));
+  const [filter, setFilter] = useState('');
+  const anchor = useRef<HTMLElement>(null);
+  const [path, raw = ''] = route.split('/');
+  const view = sections.some(([key]) => key === path) || path === 'compare' ? path : 'overview';
+  let item = '';
+  try {
+    item = decodeURIComponent(raw);
+  } catch {
+    /* Use the default item on a malformed link. */
+  }
+  useEffect(() => {
+    const back = () => {
+      setRoute(location.hash.slice(1));
+      setFilter('');
+    };
+    window.addEventListener('popstate', back);
+    window.addEventListener('hashchange', back);
+    return () => {
+      window.removeEventListener('popstate', back);
+      window.removeEventListener('hashchange', back);
+    };
+  }, []);
+  function open(section: string, value = '') {
+    const hash = section + (value ? '/' + encodeURIComponent(value) : '');
+    if (hash !== route) history.pushState(history.state, '', location.pathname + location.search + '#' + hash);
+    setRoute(hash);
+    setFilter('');
+    requestAnimationFrame(() => {
+      anchor.current?.focus({ preventScroll: true });
+      const content = anchor.current;
+      if (content && content.getBoundingClientRect().top < (content.previousElementSibling?.getBoundingClientRect().bottom ?? 0) - 1)
+        content.scrollIntoView({ block: 'start' });
+    });
+  }
   function jump(name: string, moment?: number) {
     const times = answer.evidence.actions.find((a) => a.name === name)?.times ?? [];
     const { left, gap } = longestGap(times);
@@ -323,10 +389,7 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
       index: Math.max(0, index),
       key: (prev?.key ?? 0) + 1,
     }));
-    requestAnimationFrame(() => {
-      timelineHead.current?.focus({ preventScroll: true });
-      timelineHead.current?.scrollIntoView({ block: 'start' });
-    });
+    open('timeline');
   }
   const consumables = c.findings.filter((f) => f.kind === 'consumable');
   const food = c.damage.filter((d) => d.kind === 'consumable' && d.gap > 0);
@@ -389,330 +452,563 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
   const standout = c.damage.find(
     (d) => !c.restricted && d.kind === 'own' && d.median > 0 && d.player > d.median && d.player >= c.perSecond * 0.1,
   );
+
   const totalScale = Math.max(c.perSecond, c.medianPerSecond);
-
+  const output = c.metric === 'healing' ? 'HPS' : 'DPS';
+  const all = [...priority, ...remaining];
+  const matches = (name: string) => name.toLowerCase().includes(filter.trim().toLowerCase());
+  const options = all.filter(matches);
+  const matchedRows = c.rows.filter((r) => matches(r.name));
+  const raidSections = [
+    ['', 'Targets & phases'],
+    ...(showWind ? [['windfury', 'Windfury']] : []),
+    ...(death ? [['survival', 'Deaths']] : []),
+    ...(otherEffects.length ? [['effects', 'Raid buffs']] : []),
+  ];
+  const raidSection = raidSections.find(([key]) => key === item)?.[0] ?? '';
+  const missingOnly = item === 'unseen';
+  const visibleSupplies = supplies.filter((f) => !missingOnly || !f.player);
+  const selected = options.includes(item) ? item : options[0];
+  const sources = c.damage
+    .filter((d) => d.kind === 'own' && all.includes(d.name))
+    .sort((a, b) => Math.max(b.player, b.median) - Math.max(a.player, a.median))
+    .slice(0, 5);
+  const sourceScale = Math.max(1, ...sources.map((d) => Math.max(d.player, d.median)));
+  const tasks = [
+    ...(preparation ? [{ name: 'Check consumables', text: prep.observation, run: () => open('consumables') }] : []),
+    ...(tank && c.largestGaps.length
+      ? [{ name: 'Compare time on the boss', text: 'Review tank swaps before comparing damage.', run: () => open('abilities') }]
+      : []),
+    ...priority.map((name) => {
+      const gap = c.findings.find((f) => f.name === name);
+      const why =
+        gap?.type === 'buff'
+          ? pct(gap.player) + ' uptime vs ' + pct(gap.median) + ' for ' + ref + '.'
+          : gap?.type === 'cast-less'
+            ? rate(gap.player) + ' casts/min vs ' + rate(gap.median) + ' for ' + ref + '.'
+            : readAbility(
+                name,
+                c,
+                names.player,
+                picked,
+                answer.details?.find((d) => d.name === name),
+                current ? answer.evidence.actions.find((a) => a.name === name)?.times : undefined,
+              ).observation;
+      return { name, text: why, run: () => open('abilities', name) };
+    }),
+    ...(pause ? [{ name: pause.title, text: pause.observation, run: () => jump('', pause.at) }] : []),
+  ];
+  const legend = (
+    <p className="logs-legend">
+      <span className="logs-swatch you" />
+      {names.player}
+      <span className="logs-swatch them" />
+      {ref}
+    </p>
+  );
   return (
-    <div className="logs-body logs-layout">
-      <p className="logs-who">{`${answer.player.name}, ${answer.player.spec} ${answer.player.class}`}</p>
-
-      <div className="logs-main logs-part">
-        <h2 className="panel-title">For the next pull</h2>
-        <p className="logs-meta">
-          {picked
-            ? `Comparing ${names.player} with ${picked} on this boss.`
-            : `Comparing ${names.player} with ${c.groupSize} top-ranked ${answer.player.spec} ${answer.player.class} kills.`}
+    <div className="logs-body review-page">
+      <header className="review-player">
+        <p className="logs-who">
+          {answer.player.name}, {answer.player.spec} {answer.player.class}
         </p>
-        {!strong.length && !standout && !pause && !preparation && !priority.length && !(tank && c.largestGaps.length) && (
-          <p>No major personal gaps stood out in this comparison.</p>
-        )}
-        {(strong.length > 0 || standout) && (
-          <article className="logs-advice">
-            <span className="logs-category">Keep it up</span>
-            <h3>{strong.length ? 'Steady buff coverage' : 'Strong ' + standout?.name + ' damage'}</h3>
-            {strong.length > 0 && (
-              <p>
-                {names.player} matched or beat {ref} on uptime for{' '}
-                {new Intl.ListFormat('en').format(strong.slice(0, 3).map((r) => r.name + ' (' + pct(r.player) + ')'))}.
+        <button className="text-button" onClick={() => open('compare')} aria-pressed={view === 'compare'}>
+          compare with · {picked ?? group.length + ' ranked kills'} ⇄
+        </button>
+      </header>
+      <nav className="review-nav" aria-label="Fight review">
+        {sections.map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={view === key} onClick={() => open(key)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round">
+              <path d={icons[key]} />
+            </svg>
+            {label}
+          </button>
+        ))}
+      </nav>
+      <section
+        ref={anchor}
+        tabIndex={-1}
+        className="review-content"
+        aria-label={sections.find(([key]) => key === view)?.[1] ?? 'Comparison'}
+      >
+        {view === 'overview' && (
+          <>
+            <div className="review-score">
+              <div>
+                <span>
+                  {names.player} · {output}
+                </span>
+                <strong>{whole(c.perSecond)}</strong>
+              </div>
+              <div>
+                <span>
+                  {picked ?? 'Median'} · {output}
+                </span>
+                <strong>{whole(c.medianPerSecond)}</strong>
+              </div>
+              <div>
+                <span>Kill time</span>
+                <strong>{clock(Math.round(c.playerSeconds * 1000))}</strong>
+              </div>
+            </div>
+            {c.restricted && (
+              <p className="logs-meta">
+                {c.metric === 'healing'
+                  ? 'Healing depends on incoming damage and assignments.'
+                  : 'Time spent actively tanking affects damage output.'}
               </p>
             )}
-            {standout && (
-              <p>
-                {standout.name} contributed {rate(standout.player)} damage per second for {names.player}, above {rate(standout.median)} for{' '}
-                {ref}.
-              </p>
-            )}
-          </article>
+            <div className="review-columns">
+              <div className="logs-main">
+                <h2 className="panel-title">For the next pull</h2>
+                {tasks.length === 0 && <p>No major personal gaps stood out in this comparison.</p>}
+                <ol className="review-tasks">
+                  {tasks.map((t, i) => (
+                    <li key={i}>
+                      <button type="button" onClick={t.run}>
+                        <span aria-hidden="true">{i + 1}</span>
+                        <span>
+                          <strong>{t.name}</strong>
+                          {t.text}
+                        </span>
+                        <span aria-hidden="true">→</span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+                {(strong.length > 0 || standout) && (
+                  <article className="logs-advice">
+                    <span className="logs-category">Keep it up</span>
+                    <h3>{strong.length ? 'Steady buff coverage' : 'Strong ' + standout?.name + ' damage'}</h3>
+                    {strong.length > 0 && (
+                      <p>
+                        {names.player} matched or beat {ref} on uptime for{' '}
+                        {new Intl.ListFormat('en').format(strong.slice(0, 3).map((r) => r.name + ' (' + pct(r.player) + ')'))}.
+                      </p>
+                    )}
+                    {standout && (
+                      <p>
+                        {standout.name} contributed {rate(standout.player)} damage per second for {names.player}, above{' '}
+                        {rate(standout.median)} for {ref}.
+                      </p>
+                    )}
+                  </article>
+                )}
+              </div>
+              <aside>
+                {sources.length > 0 && (
+                  <>
+                    <h2 className="panel-title">{output} by ability</h2>
+                    {legend}
+                    <div className="review-chart">
+                      {sources.map((d) => (
+                        <button key={d.name} type="button" onClick={() => open('abilities', d.name)}>
+                          <span>{d.name}</span>
+                          <span className="visually-hidden">
+                            {names.player} {rate(d.player)} {output}, {ref} {rate(d.median)} {output}
+                          </span>
+                          <Bars you={d.player} them={d.median} scale={sourceScale} format={rate} />
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" className="text-button logs-jump" onClick={() => open('abilities')}>
+                      all abilities, casts and buffs →
+                    </button>
+                  </>
+                )}
+                <h2 className="panel-title review-explore">Explore this kill</h2>
+                <div className="review-shortcuts">
+                  <button onClick={() => open('raid')}>
+                    Targets and phases <span>→</span>
+                  </button>
+                  {death && (
+                    <button onClick={() => open('raid', 'survival')}>
+                      {death.title} <span>→</span>
+                    </button>
+                  )}
+                  {showWind && (
+                    <button onClick={() => open('raid', 'windfury')}>
+                      Windfury hits <span>→</span>
+                    </button>
+                  )}
+                  <button onClick={() => open('gear', 'pairs')}>
+                    Trinket combinations <span>→</span>
+                  </button>
+                  <button onClick={() => open('gear', 'main')}>
+                    Weapon buffs <span>→</span>
+                  </button>
+                </div>
+              </aside>
+            </div>
+          </>
         )}
-        {(preparation || supplies.length > 0) && (
-          <article className="logs-advice logs-prep">
-            <span className="logs-category">Preparation</span>
-            <h3>{preparation ? 'Check consumables' : 'Consumables'}</h3>
-            {preparation && (
-              <>
-                <p>{prep.observation}</p>
-                <p className="logs-next">{prep.action}</p>
-              </>
+        {view === 'consumables' && (
+          <div className="logs-main review-detail">
+            {(preparation || supplies.length > 0) && (
+              <article className="logs-advice logs-prep">
+                <span className="logs-category">Preparation</span>
+                <h3>{preparation ? 'Check consumables' : 'Consumables'}</h3>
+                {preparation && (
+                  <>
+                    <p>{prep.observation}</p>
+                    <p className="logs-next">{prep.action}</p>
+                  </>
+                )}
+                {supplies.length > 0 && (
+                  <div className="review-choices">
+                    <button className="toggle quiet" aria-pressed={!missingOnly} onClick={() => open('consumables')}>
+                      all
+                    </button>
+                    <button className="toggle quiet" aria-pressed={missingOnly} onClick={() => open('consumables', 'unseen')}>
+                      not seen on {names.player}
+                    </button>
+                  </div>
+                )}
+                {missingOnly && !visibleSupplies.length ? (
+                  <p>All listed buffs and casts were recorded for {names.player}.</p>
+                ) : (
+                  <p className="logs-meta">
+                    Recorded for {names.player} · compared with {picked ?? c.groupSize + ' ranked kills'}
+                  </p>
+                )}
+                <ul className="logs-states">
+                  {visibleSupplies.map((f) => (
+                    <li key={f.type + f.name}>
+                      <span>
+                        {f.name} · {f.type === 'buff' ? 'buff' : 'casts'}
+                      </span>
+                      <span>{!f.player ? 'not seen' : f.type === 'buff' ? COPY.up(pct(f.player)) : COPY.aMinute(rate(f.player))}</span>
+                      <span className="logs-meta">
+                        {picked
+                          ? !f.had
+                            ? picked + ' · not seen'
+                            : f.type === 'buff'
+                              ? COPY.pickedHadUp(picked, pct(f.median))
+                              : COPY.pickedCast(picked, rate(f.median))
+                          : (f.type === 'buff' ? COPY.hadItOf(f.had, c.groupSize) : f.had + ' of ' + c.groupSize + ' used it') +
+                            ' · ' +
+                            pct(f.had / c.groupSize)}
+                        {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(f.had / c.groupSize) }} />}
+                      </span>
+                    </li>
+                  ))}
+                  {!missingOnly &&
+                    food.map((d) => (
+                      <li key={d.name}>
+                        <span>{d.name}</span>
+                        <span>{rate(d.player)}</span>
+                        <span className="logs-meta">
+                          {names.player}’s {c.metric} per second · {ref} was {rate(d.median)}
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              </article>
             )}
-            <details className="logs-review">
-              <summary>compare consumables · {picked ?? c.groupSize + ' ranked kills'}</summary>
-              <ul className="logs-states">
-                {supplies.map((f) => (
-                  <li key={f.type + f.name}>
-                    <span>
-                      {f.name} · {f.type === 'buff' ? 'buff' : 'casts'}
-                    </span>
-                    <span>{!f.player ? 'not seen' : f.type === 'buff' ? COPY.up(pct(f.player)) : COPY.aMinute(rate(f.player))}</span>
-                    <span className="logs-meta">
-                      {picked
-                        ? !f.had
-                          ? picked + ' · not seen'
-                          : f.type === 'buff'
-                            ? COPY.pickedHadUp(picked, pct(f.median))
-                            : COPY.pickedCast(picked, rate(f.median))
-                        : (f.type === 'buff' ? COPY.hadItOf(f.had, c.groupSize) : f.had + ' of ' + c.groupSize + ' used it') +
-                          ' · ' +
-                          pct(f.had / c.groupSize)}
-                    </span>
-                  </li>
-                ))}
-                {food.map((d) => (
-                  <li key={d.name}>
-                    <span>{d.name}</span>
-                    <span>{rate(d.player)}</span>
-                    <span className="logs-meta">
-                      {names.player}’s {c.metric} per second · {ref} was {rate(d.median)}
-                    </span>
+
+            {!preparation && !supplies.length && <p>No comparable consumables recorded.</p>}
+          </div>
+        )}
+        {view === 'gear' && (
+          <Equipment
+            url={'/api' + own + '?gear=1'}
+            player={names.player}
+            spec={answer.player.spec + ' ' + answer.player.class}
+            item={item}
+            choose={(value) => open('gear', value)}
+          />
+        )}
+        {view === 'abilities' && (
+          <div className="logs-main">
+            <label className="review-search">
+              Find an ability or buff
+              <input type="search" value={filter} placeholder="Search by name" onChange={(e) => setFilter(e.target.value)} />
+            </label>
+            {tank && c.largestGaps.length > 0 && (
+              <article className="logs-advice">
+                <span className="logs-category">Raid assignment</span>
+                <h3>Compare time on the boss</h3>
+                <p>
+                  {names.player} dealt less damage with {new Intl.ListFormat('en').format(c.largestGaps)}. A tank swap can change which
+                  abilities are available.
+                </p>
+                <p className="logs-next">Check when each tank held the boss before changing the rotation.</p>
+                <details className="logs-review">
+                  <summary>see the tank comparison</summary>
+                  {c.largestGaps.map((name) => {
+                    const row = c.damage.find((d) => d.name === name)!;
+                    return (
+                      <p key={name}>
+                        {name} · {names.player} dealt {rate(row.player)} damage per second. The comparison was {rate(row.median)}.
+                      </p>
+                    );
+                  })}
+                </details>
+              </article>
+            )}
+
+            <div className="review-columns review-skills">
+              {selected && (
+                <div>
+                  <div className="logs-filters">
+                    <label>
+                      Ability
+                      <select value={selected ?? ''} onChange={(e) => open('abilities', e.target.value)}>
+                        {options.map((name) => (
+                          <option key={name}>{name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {ability(selected)}
+                </div>
+              )}
+              <div>
+                {matchedRows.length ? <h2 className="panel-title">Casts and buffs</h2> : !selected && <p>No matching ability or buff.</p>}
+                <>
+                  <Rows
+                    rows={matchedRows.filter((r) => r.type === 'cast')}
+                    caption={COPY.castsTable}
+                    size={c.groupSize}
+                    names={names}
+                    format={rate}
+                  />
+                  <Rows
+                    rows={matchedRows.filter((r) => r.type === 'buff')}
+                    caption={COPY.buffsTable}
+                    size={c.groupSize}
+                    names={names}
+                    format={pct}
+                  />
+                  {matchedRows.length > 0 && !c.picked && <p className="logs-meta">{COPY.zeroMedianNote}</p>}
+                </>
+
+                {words.notCompared.length > 0 && (
+                  <Disclosure label={COPY.notCompared(words.notCompared.length)}>
+                    <ul className="logs-findings">
+                      {words.notCompared.map((sentence, i) => (
+                        <li key={i}>{sentence}</li>
+                      ))}
+                    </ul>
+                  </Disclosure>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        {view === 'raid' && (
+          <div className="logs-verdict review-detail">
+            <div className="review-choices">
+              {raidSections.map(([key, title]) => (
+                <button
+                  type="button"
+                  key={key}
+                  className="toggle quiet"
+                  aria-pressed={raidSection === key}
+                  onClick={() => open('raid', key)}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+            {!raidSection && (
+              <Targets
+                boss={answer.fight.name}
+                player={names.player}
+                url={'/api' + own + '?targets=1'}
+                jump={current ? (time) => jump('', time) : undefined}
+              />
+            )}
+            {item === 'windfury' && showWind && (
+              <WindReview
+                data={showWind}
+                evidence={answer.evidence}
+                comparison={
+                  wind
+                    ? `${names.player} dealt ${rate(wind.player)} Windfury damage per second. For ${ref}, that figure was ${rate(wind.median)}.`
+                    : undefined
+                }
+              />
+            )}
+            {item === 'survival' && death && (
+              <article className="logs-advice">
+                <span className="logs-category">Survival</span>
+                <h3>{death.title}</h3>
+                <p>{death.observation}</p>
+                <p className="logs-next">{death.action}</p>
+                <button type="button" className="text-button logs-jump" onClick={() => jump('', death.at)}>
+                  see the first death on the timeline →
+                </button>
+                {death.lead.length > 1 && (
+                  <details className="logs-review">
+                    <summary>{names.player}’s casts in the preceding ten seconds</summary>
+                    {death.lead.map((line, i) => (
+                      <p key={i}>{line}</p>
+                    ))}
+                  </details>
+                )}
+              </article>
+            )}
+            {item === 'effects' && otherEffects.length > 0 && (
+              <article className="logs-advice">
+                <span className="logs-category">Raid coordination</span>
+                <h3>
+                  {otherEffects[0].name}
+                  {otherEffects.length > 1 ? ' and other raid effects' : ''}
+                </h3>
+                <p>
+                  {'type' in otherEffects[0] && otherEffects[0].type === 'buff'
+                    ? `${names.player} had less coverage from ${otherEffects[0].name} than ${ref}.`
+                    : `${otherEffects[0].name} differed from the comparison. The group’s setup may explain the difference.`}
+                </p>
+                <p className="logs-next">Check who provided the effect and whether everyone who needed it could reach it.</p>
+                <details className="logs-review">
+                  <summary>review raid effects</summary>
+                  {otherEffects.map((d) => {
+                    const buff = 'type' in d && d.type === 'buff';
+                    const format = buff ? pct : rate;
+                    return (
+                      <p key={d.name + ('type' in d ? d.type : 'output')}>
+                        <strong>{d.name}</strong> · {buff ? 'uptime' : 'type' in d ? 'casts per minute' : c.metric + ' per second'}
+                        <br />
+                        {names.player} {format(d.player)} · {ref} {format(d.median)}
+                      </p>
+                    );
+                  })}
+                  {!showWind && wind && <p>No usable Windfury timeline. Damage alone doesn’t establish totem uptime or range.</p>}
+                </details>
+              </article>
+            )}
+          </div>
+        )}
+        {view === 'timeline' && (
+          <div className="review-detail">
+            <h2 className="panel-title">Fight timeline</h2>
+            {current ? (
+              <FightTimeline key={timeline?.key ?? 0} initial={timeline ?? { skill: '', buff: '', index: 0 }} evidence={answer.evidence} />
+            ) : (
+              <p>Timeline unavailable for this kill.</p>
+            )}
+            {pause && (
+              <article className="logs-advice">
+                <h3>{pause.title}</h3>
+                <p>{pause.observation}</p>
+                <p className="logs-next">{pause.action}</p>
+              </article>
+            )}
+          </div>
+        )}
+        {view === 'compare' && (
+          <div className="review-columns logs-verdict">
+            <article className="logs-advice">
+              <span className="logs-category">Fight context</span>
+              <h3>
+                {c.playerSeconds > c.groupSecondsMax
+                  ? 'A longer fight'
+                  : c.playerSeconds < c.groupSecondsMin
+                    ? 'A shorter fight'
+                    : 'How the fights compare'}
+              </h3>
+              <p>
+                This kill lasted {clock(Math.round(c.playerSeconds) * 1000)}.{' '}
+                {picked
+                  ? `${picked}’s kill lasted ${clock(Math.round(c.groupSecondsMin) * 1000)}.`
+                  : c.groupSecondsMax === c.groupSecondsMin
+                    ? `The ranked kills lasted ${clock(Math.round(c.groupSecondsMin) * 1000)}.`
+                    : `The ranked kills lasted ${clock(Math.round(c.groupSecondsMin) * 1000)} to ${clock(Math.round(c.groupSecondsMax) * 1000)}.`}
+              </p>
+              {c.restricted ? (
+                <p className="logs-next">
+                  {c.metric === 'healing'
+                    ? 'Check healing assignments and incoming damage before using healing output as a target.'
+                    : 'Compare time spent actively tanking before judging damage output.'}
+                </p>
+              ) : (
+                <p className="logs-next">
+                  {c.playerSeconds > c.groupSecondsMax
+                    ? 'Short bursts of damage can account for more of a fast kill. Compare cooldown timing before treating the gap as lost damage.'
+                    : 'Compare when each player used cooldowns and how many uses fit into each kill.'}
+                </p>
+              )}
+              {!picked && closest && (
+                <button
+                  type="button"
+                  className="text-button logs-jump"
+                  onClick={() => go(own + '?pick=' + closest.index + '#compare', answer.fight.name)}
+                >
+                  compare the closest kill by duration · {closest.name} ({clock(Math.round(closest.seconds) * 1000)})
+                </button>
+              )}
+              <details className="logs-review">
+                <summary>compare {c.metric} per second</summary>
+                <p className="logs-headline">{words.headline}</p>
+                <p className="visually-hidden">
+                  {COPY.pairText(
+                    c.metric === 'healing' ? 'Healing' : 'Damage',
+                    `${whole(c.perSecond)} a second`,
+                    `${whole(c.medianPerSecond)}`,
+                    picked,
+                  )}
+                </p>
+                <Bars you={c.perSecond} them={c.medianPerSecond} scale={totalScale} format={whole} />
+                <p className="logs-legend">
+                  <span className="logs-swatch you" aria-hidden="true" />
+                  {names.player}
+                  <span className="logs-swatch them" aria-hidden="true" />
+                  {picked ?? COPY.medianOf(c.groupSize)}
+                </p>
+              </details>
+            </article>
+            <section>
+              <h2 className="panel-title">Ranked kills</h2>
+              {pick !== null && (
+                <p>
+                  <button type="button" className="text-button" onClick={() => go(own + '#compare', answer.fight.name)}>
+                    {COPY.allOfThem(group.length)}
+                  </button>
+                </p>
+              )}
+              <ul className="logs-list">
+                {group.map((m) => (
+                  <li key={m.index} className="logs-ranked">
+                    <a href={`${WCL_REPORTS}${m.report}#fight=${m.fight}`} target="_blank" rel="noopener noreferrer" className="logs-name">
+                      {m.name}
+                    </a>
+                    <span className="logs-meta">{COPY.seconds(m.seconds)}</span>
+                    <button
+                      type="button"
+                      className="toggle quiet"
+                      aria-pressed={pick === m.index}
+                      onClick={() => go((pick === m.index ? own : `${own}?pick=${m.index}`) + '#compare', answer.fight.name)}
+                    >
+                      {COPY.compareAlone}
+                    </button>
                   </li>
                 ))}
               </ul>
-            </details>
-          </article>
+            </section>
+          </div>
         )}
-        <Equipment player={names.player} url={'/api' + own + '?gear=1'} spec={answer.player.spec + ' ' + answer.player.class} />
-        {tank && c.largestGaps.length > 0 && (
-          <article className="logs-advice">
-            <span className="logs-category">Raid assignment</span>
-            <h3>Compare time on the boss</h3>
-            <p>
-              {names.player} dealt less damage with {new Intl.ListFormat('en').format(c.largestGaps)}. A tank swap can change which
-              abilities are available.
-            </p>
-            <p className="logs-next">Check when each tank held the boss before changing the rotation.</p>
-            <details className="logs-review">
-              <summary>see the tank comparison</summary>
-              {c.largestGaps.map((name) => {
-                const row = c.damage.find((d) => d.name === name)!;
-                return (
-                  <p key={name}>
-                    {name} · {names.player} dealt {rate(row.player)} damage per second. The comparison was {rate(row.median)}.
-                  </p>
-                );
-              })}
-            </details>
-          </article>
-        )}
-        {priority.map(ability)}
-        {pause && (
-          <article className="logs-advice">
-            <span className="logs-category">Personal review</span>
-            <h3>{pause.title}</h3>
-            <p>{pause.observation}</p>
-            <p className="logs-next">{pause.action}</p>
-            <button type="button" className="text-button logs-jump" onClick={() => jump('', pause.at)}>
-              see the break on the timeline ↓
-            </button>
-          </article>
-        )}
-      </div>
-      <aside className="logs-part logs-verdict">
-        <h2 className="panel-title">With the raid</h2>
-        <Targets
-          boss={answer.fight.name}
-          player={names.player}
-          url={'/api' + own + '?targets=1'}
-          jump={current ? (time) => jump('', time) : undefined}
-        />
-        {showWind && (
-          <WindReview
-            data={showWind}
-            evidence={answer.evidence}
-            comparison={
-              wind
-                ? `${names.player} dealt ${rate(wind.player)} Windfury damage per second. For ${ref}, that figure was ${rate(wind.median)}.`
-                : undefined
-            }
-          />
-        )}
-        {death && (
-          <article className="logs-advice">
-            <span className="logs-category">Survival</span>
-            <h3>{death.title}</h3>
-            <p>{death.observation}</p>
-            <p className="logs-next">{death.action}</p>
-            <button type="button" className="text-button logs-jump" onClick={() => jump('', death.at)}>
-              see the first death on the timeline ↓
-            </button>
-            {death.lead.length > 1 && (
-              <details className="logs-review">
-                <summary>{names.player}’s casts in the preceding ten seconds</summary>
-                {death.lead.map((line, i) => (
-                  <p key={i}>{line}</p>
-                ))}
-              </details>
-            )}
-          </article>
-        )}
-        {otherEffects.length > 0 && (
-          <article className="logs-advice">
-            <span className="logs-category">Raid coordination</span>
-            <h3>
-              {otherEffects[0].name}
-              {otherEffects.length > 1 ? ' and other raid effects' : ''}
-            </h3>
-            <p>
-              {'type' in otherEffects[0] && otherEffects[0].type === 'buff'
-                ? `${names.player} had less coverage from ${otherEffects[0].name} than ${ref}.`
-                : `${otherEffects[0].name} differed from the comparison. The group’s setup may explain the difference.`}
-            </p>
-            <p className="logs-next">Check who provided the effect and whether everyone who needed it could reach it.</p>
-            <details className="logs-review">
-              <summary>review raid effects</summary>
-              {otherEffects.map((d) => {
-                const buff = 'type' in d && d.type === 'buff';
-                const format = buff ? pct : rate;
-                return (
-                  <p key={d.name + ('type' in d ? d.type : 'output')}>
-                    <strong>{d.name}</strong> · {buff ? 'uptime' : 'type' in d ? 'casts per minute' : c.metric + ' per second'}
-                    <br />
-                    {names.player} {format(d.player)} · {ref} {format(d.median)}
-                  </p>
-                );
-              })}
-              {!showWind && wind && <p>No usable Windfury timeline. Damage alone doesn’t establish totem uptime or range.</p>}
-            </details>
-          </article>
-        )}
-        <article className="logs-advice">
-          <span className="logs-category">Fight context</span>
-          <h3>
-            {c.playerSeconds > c.groupSecondsMax
-              ? 'A longer fight'
-              : c.playerSeconds < c.groupSecondsMin
-                ? 'A shorter fight'
-                : 'How the fights compare'}
-          </h3>
-          <p>
-            This kill lasted {clock(Math.round(c.playerSeconds) * 1000)}.{' '}
-            {picked
-              ? `${picked}’s kill lasted ${clock(Math.round(c.groupSecondsMin) * 1000)}.`
-              : c.groupSecondsMax === c.groupSecondsMin
-                ? `The ranked kills lasted ${clock(Math.round(c.groupSecondsMin) * 1000)}.`
-                : `The ranked kills lasted ${clock(Math.round(c.groupSecondsMin) * 1000)} to ${clock(Math.round(c.groupSecondsMax) * 1000)}.`}
-          </p>
-          {c.restricted ? (
-            <p className="logs-next">
-              {c.metric === 'healing'
-                ? 'Check healing assignments and incoming damage before using healing output as a target.'
-                : 'Compare time spent actively tanking before judging damage output.'}
-            </p>
-          ) : (
-            <p className="logs-next">
-              {c.playerSeconds > c.groupSecondsMax
-                ? 'Short bursts of damage can account for more of a fast kill. Compare cooldown timing before treating the gap as lost damage.'
-                : 'Compare when each player used cooldowns and how many uses fit into each kill.'}
-            </p>
-          )}
-          {!picked && closest && (
-            <button type="button" className="text-button logs-jump" onClick={() => go(own + '?pick=' + closest.index, answer.fight.name)}>
-              compare the closest kill by duration · {closest.name} ({clock(Math.round(closest.seconds) * 1000)})
-            </button>
-          )}
-          <details className="logs-review">
-            <summary>compare {c.metric} per second</summary>
-            <p className="logs-headline">{words.headline}</p>
-            <p className="visually-hidden">
-              {COPY.pairText(
-                c.metric === 'healing' ? 'Healing' : 'Damage',
-                `${whole(c.perSecond)} a second`,
-                `${whole(c.medianPerSecond)}`,
-                picked,
-              )}
-            </p>
-            <Bars you={c.perSecond} them={c.medianPerSecond} scale={totalScale} format={whole} />
-            <p className="logs-legend">
-              <span className="logs-swatch you" aria-hidden="true" />
-              {names.player}
-              <span className="logs-swatch them" aria-hidden="true" />
-              {picked ?? COPY.medianOf(c.groupSize)}
-            </p>
-          </details>
-        </article>
+      </section>
+      <div className="logs-copy">
+        <button
+          type="button"
+          className="button"
+          onClick={() =>
+            void copyText([words.bundle, ...[pause, death].flatMap((m) => (m ? [m.title, m.observation, m.action] : []))].join('\n')).then(
+              (ok) => setCopied(ok ? 'copied' : 'failed'),
+            )
+          }
+        >
+          {COPY.copyForChat}
+        </button>
+        <span className="logs-meta" role="status">
+          {copied === 'copied' ? COPY.copied : copied === 'failed' ? COPY.copyFailed : ''}
+        </span>
         <a href={WCL_REPORTS + report + '#fight=' + answer.fight.id} target="_blank" rel="noopener noreferrer">
           open fight in Warcraft Logs ↗
         </a>
-      </aside>
-      <div className="logs-more">
-        <h2 className="panel-title">Explore the log</h2>
-        {current ? (
-          <section className="logs-part">
-            <button
-              type="button"
-              ref={timelineHead}
-              className="text-button"
-              aria-expanded={!!timeline}
-              aria-controls={timelineId}
-              onClick={() => setTimeline(timeline ? null : { skill: '', buff: '', index: 0, key: 0 })}
-            >
-              fight timeline
-            </button>
-            <div id={timelineId} hidden={!timeline}>
-              {timeline && <FightTimeline key={timeline.key} initial={timeline} evidence={answer.evidence} />}
-            </div>
-          </section>
-        ) : (
-          <p className="logs-meta">Fight details are updating. Refresh shortly for the timeline.</p>
-        )}
-        {remaining.length > 0 && <Disclosure label={`other abilities (${remaining.length})`}>{remaining.map(ability)}</Disclosure>}
-        <Disclosure label={COPY.comparedWith(group.length)} open={pick !== null}>
-          {pick !== null && (
-            <p>
-              <button type="button" className="text-button" onClick={() => go(own, answer.fight.name)}>
-                {COPY.allOfThem(group.length)}
-              </button>
-            </p>
-          )}
-          <ul className="logs-list">
-            {group.map((m) => (
-              <li key={m.index} className="logs-ranked">
-                <a href={`${WCL_REPORTS}${m.report}#fight=${m.fight}`} target="_blank" rel="noopener noreferrer" className="logs-name">
-                  {m.name}
-                </a>
-                <span className="logs-meta">{COPY.seconds(m.seconds)}</span>
-                <button
-                  type="button"
-                  className="toggle quiet"
-                  aria-pressed={pick === m.index}
-                  onClick={() => go(pick === m.index ? own : `${own}?pick=${m.index}`, answer.fight.name)}
-                >
-                  {COPY.compareAlone}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
-
-        <Disclosure label={COPY.factSheet}>
-          <Rows rows={c.rows.filter((r) => r.type === 'cast')} caption={COPY.castsTable} size={c.groupSize} names={names} format={rate} />
-          <Rows rows={c.rows.filter((r) => r.type === 'buff')} caption={COPY.buffsTable} size={c.groupSize} names={names} format={pct} />
-          {!c.picked && <p className="logs-meta">{COPY.zeroMedianNote}</p>}
-        </Disclosure>
-
-        {words.notCompared.length > 0 && (
-          <Disclosure label={COPY.notCompared(words.notCompared.length)}>
-            <ul className="logs-findings">
-              {words.notCompared.map((sentence, i) => (
-                <li key={i}>{sentence}</li>
-              ))}
-            </ul>
-          </Disclosure>
-        )}
-
-        <div className="logs-copy">
-          <button
-            type="button"
-            className="button"
-            onClick={() =>
-              void copyText(
-                [words.bundle, ...[pause, death].flatMap((m) => (m ? [m.title, m.observation, m.action] : []))].join('\n'),
-              ).then((ok) => setCopied(ok ? 'copied' : 'failed'))
-            }
-          >
-            {COPY.copyForChat}
-          </button>
-          <span className="logs-meta" role="status">
-            {copied === 'copied' ? COPY.copied : copied === 'failed' ? COPY.copyFailed : ''}
-          </span>
-        </div>
       </div>
     </div>
   );
