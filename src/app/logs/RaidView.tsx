@@ -293,7 +293,7 @@ function Standing({ v }: { v: Ready }) {
 const LEFT = 44;
 const RIGHT = 16;
 const HEALTH_H = 120;
-const LANE_H = 32;
+const LANE_H = 36;
 const AXIS_H = 26;
 const PX_PER_SECOND = 3;
 
@@ -332,7 +332,7 @@ function Chart({ v }: { v: Ready }) {
                 <g key={l.ability}>
                   <line className="raid-grid" x1={LEFT} x2={width - RIGHT} y1={top + LANE_H} y2={top + LANE_H} />
                   {l.times.map((t, n) => (
-                    <line key={n} className="raid-cast" x1={x(t)} x2={x(t)} y1={top + 7} y2={top + LANE_H - 7} />
+                    <line key={n} className="raid-cast" x1={x(t)} x2={x(t)} y1={top + 9} y2={top + LANE_H - 9} />
                   ))}
                 </g>
               );

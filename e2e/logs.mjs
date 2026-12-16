@@ -583,8 +583,6 @@ try {
   assert.ok(queuedRaid.body.waiting.includes('raid'), 'and says what is being read');
   let raidKill;
   await waitUntil(async () => (raidKill = await raidAt(1)).body.status === 'ready', 'the raid view of the kill to be ready');
-  let raidWipe;
-  await waitUntil(async () => (raidWipe = await raidAt(2)).body.status === 'ready', 'the raid view of the wipe to be ready');
   const k = raidKill.body;
   assert.equal(k.words.headline, 'Killed in 3:20, faster than 27% of 3,788 logged kills.');
   assert.deepEqual(k.standing.speed, { percent: 27, of: 3788 });
@@ -607,6 +605,8 @@ try {
   assert.equal(k.sources.length, 2);
   assert.equal(k.unavailable.length, 0);
   assert.doesNotMatch(k.words.bundle, /Dev Hollowmere.*flask|without a flask/, 'the chat bundle carries deaths, not who lacked a flask');
+  let raidWipe;
+  await waitUntil(async () => (raidWipe = await raidAt(2)).body.status === 'ready', 'the raid view of the wipe to be ready');
   const w = raidWipe.body;
   assert.equal(w.fight.kill, false);
   assert.equal(w.standing.fastest, null, 'a wipe has no standing');
@@ -678,7 +678,7 @@ try {
   const page = await open(phone);
   await page.goto(`${shown.base}${base}`);
   await page.waitForSelector('.logs-list a');
-  assert.equal(await page.locator('.logs-list a').count(), 4, 'the guild’s nights');
+  assert.equal(await page.locator('.logs-list a').count(), 2 + BARRIERS.length, 'the guild’s nights');
   assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
   await shot(page, 'logs-01-nights-phone');
   await page.click(`a[href*="${NIGHT_ONE}"]`);

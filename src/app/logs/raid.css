@@ -34,9 +34,9 @@
 .raid-pull .logs-meta { min-height: 1.3em; font-variant-numeric: tabular-nums; }
 
 /* The boss over time: lane names stay put, the drawing scrolls. */
-.raid-chart { display: grid; grid-template-columns: minmax(5.5rem, 9rem) minmax(0, 1fr); align-items: start; }
+.raid-chart { display: grid; grid-template-columns: minmax(6.5rem, 10rem) minmax(0, 1fr); align-items: start; }
 .raid-lanes { display: flex; flex-direction: column; min-width: 0; }
-.raid-lanes span { display: flex; align-items: center; padding-right: .5rem; font-size: var(--text-s); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.raid-lanes span { display: flex; align-items: center; padding-right: .5rem; font-size: var(--text-s); line-height: 1.15; }
 .raid-scroll { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
 .raid-scroll svg { display: block; max-width: none; }
 .raid-grid { stroke: var(--line-strong); stroke-width: 1; }
@@ -81,8 +81,7 @@
 .raid-without li { min-height: 2.75rem; display: flex; align-items: center; }
 
 @media (max-width: 560px) {
-  .raid-chart { grid-template-columns: minmax(4.5rem, 6.5rem) minmax(0, 1fr); }
-  .raid-lanes span { font-size: var(--text-s); }
+  .raid-chart { grid-template-columns: 6.5rem minmax(0, 1fr); }
   .raid-deaths li { grid-template-columns: 3rem minmax(0, 1fr); }
 }
 
