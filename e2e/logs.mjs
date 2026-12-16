@@ -32,7 +32,7 @@ const NIGHT_ONE = 'NightOneReport01'; // the night with Ana's kill
 const NIGHT_TWO = 'NightTwoReport02'; // the night with Bo's kill (a healer: a group nobody has fetched)
 const UNLISTED = 'NotInTheList0001';
 const BARRIERS = ['BarrierNight0001', 'BarrierNight0002']; // listed nights with nothing in them: asking for one makes the Worker fetch once, in order
-const BOSS = 9001;
+const BOSS = 3486; // exercise the Totemic Resurgence split
 const ANA = 1;
 const CAI = 2; // on the first night, but sat out the kill
 const BO = 3;
@@ -185,13 +185,86 @@ async function fakeWcl() {
         }
         return { reportData: { report }, ...out };
       }
+      case 'BossCasts':
+        return {
+          reportData: {
+            report: {
+              masterData: { actors: [{ id: 300, name: 'Test Boss' }] },
+              events: {
+                data: [
+                  {
+                    type: 'cast',
+                    sourceID: 300,
+                    abilityGameID: 1302496,
+                    timestamp: FIGHT_START + 120000,
+                  },
+                ],
+                nextPageTimestamp: null,
+              },
+            },
+          },
+          ...out,
+        };
+      case 'Targets': {
+        const table = (boss, add) => ({
+          data: {
+            entries: [
+              { name: 'Test Boss', total: boss },
+              { name: 'Water Totem', total: add },
+            ],
+          },
+        });
+        return {
+          reportData: {
+            report: {
+              player0: table(800, 200),
+              raid0: table(9000, 1000),
+              player1: table(600, 0),
+              raid1: table(6000, 0),
+              player2: table(200, 200),
+              raid2: table(3000, 1000),
+            },
+          },
+          ...out,
+        };
+      }
       case 'GearRankings': {
-        const gear=Array.from({length:18},(_,slot)=>slot===15?{id:42,name:'Dawn',temporaryEnchant:v.page===1?'25':'26'}:{id:0});
-        const rankings=Array.from({length:100},()=>({class:v.class,spec:v.spec,gear}));
-        return {worldData:{encounter:{characterRankings:{page:v.page,hasMorePages:true,rankings}}},...out};
+        const gear = Array.from({ length: 18 }, (_, slot) =>
+          slot === 12 || slot === 13
+            ? { id: slot, name: (slot === 12) === (v.page === 1) ? 'Amber' : 'Ruby' }
+            : slot === 15
+              ? { id: 42, name: 'Dawn', temporaryEnchant: v.page === 1 ? '25' : '26' }
+              : { id: 0 },
+        );
+        const rankings = Array.from({ length: 100 }, () => ({ class: v.class, spec: v.spec, gear }));
+        return { worldData: { encounter: { characterRankings: { page: v.page, hasMorePages: true, rankings } } }, ...out };
       }
       case 'GearSummary':
-        return {reportData:{report:{table:{data:{playerDetails:{dps:[{id:ANA,combatantInfo:{gear:[{slot:15,id:42,name:'Dawn',temporaryEnchant:2506}]}}]}}}}},...out};
+        return {
+          reportData: {
+            report: {
+              table: {
+                data: {
+                  playerDetails: {
+                    dps: [
+                      {
+                        id: ANA,
+                        combatantInfo: {
+                          gear: [
+                            { slot: 12, id: 12, name: 'Amber' },
+                            { slot: 13, id: 13, name: 'Pearl' },
+                            { slot: 15, id: 42, name: 'Dawn', temporaryEnchant: 2506 },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          ...out,
+        };
       case 'Rankings': {
         state.points += 1;
         const healer = v.class === 'Priest';
@@ -467,10 +540,23 @@ try {
   assert.equal(wcl.count('GearRankings'),0);
   await page.click('.logs-gear button');
   await page.waitForSelector('.gear-group');
-  assert.match(await page.locator('.logs-gear').innerText(),/100\/200 · 50%/);
-  assert.match(await page.locator('.logs-gear').innerText(),/Critical \+2%/);
-  await shot(page,'logs-gear-phone');
+  assert.match(await page.locator('.logs-gear').innerText(), /100\/200 · 50%/);
+  assert.match(await page.locator('.logs-gear').innerText(), /Critical \+2%/);
+  const pairs = page.locator('.gear-group').filter({ hasText: 'Trinket combinations' });
+  assert.match(await pairs.innerText(), /Amber \+ Ruby\s+200\/200 · 100%/);
+  assert.match(await pairs.innerText(), /Amber \+ Pearl · Ana\s+0\/200 · 0%/);
+  await shot(page, 'logs-gear-phone');
   await page.locator('.logs-gear button').first().click();
+  assert.equal(wcl.count('Targets'), 0);
+  await page.locator('.logs-targets button').click();
+  await page.getByRole('button', { name: /From Totemic Resurgence/ }).click();
+  assert.equal(
+    wcl.count('Targets', (v) => v.start2 === FIGHT_START + 120000 && v.end1 === v.start2),
+    1,
+  );
+  assert.match(await page.locator('.logs-targets').innerText(), /Ana 50% · raid 25%/);
+  await shot(page, 'logs-phases-phone');
+  await page.locator('.logs-targets button').first().click();
   const source = page.locator('.logs-main .logs-advice').filter({hasText:'Pyroblast'}).first();
   assert.match(await source.innerText(), /Pyroblast/);
   await page.click('button:has-text("see Fireball on the timeline")');
@@ -539,6 +625,9 @@ try {
   await wide.waitForSelector('.gear-group');
   assert.equal(wcl.count('GearRankings'),2);
   assert.equal(wcl.count('GearSummary'),1);
+  await wide.locator('.logs-targets button').click();
+  await wide.waitForSelector('.logs-phases');
+  assert.equal(wcl.count('Targets'), 1);
   await shot(wide, 'logs-03-comparison-desk');
   await wide.click('button:has-text("only in this fight")');
   await wide.click('button:has-text("all casts and buffs")');

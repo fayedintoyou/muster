@@ -196,3 +196,7 @@
 .gear-group li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.3rem .75rem; margin:.85rem 0; font-size:var(--text-s); border-bottom:2px solid var(--line); }
 .gear-group i { grid-column:1/-1; height:2px; margin-bottom:-2px; background:var(--moon); }
 .gear-group strong { color:var(--lamp); font-weight:500; }
+
+.logs-phases { display:flex; flex-wrap:wrap; gap:.45rem; margin:.85rem 0; }
+.logs-phases button { white-space:normal; min-height:2.75rem; }
+.logs-targets .logs-states { margin-top:1rem; }

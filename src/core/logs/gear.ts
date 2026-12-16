@@ -6,10 +6,11 @@ export const categories = {
   enchant: 'Main-hand enchant',
   offEnchant: 'Off-hand enchant',
   weapon: 'Main-hand weapon',
-  trinkets: 'Trinkets',
+  pairs: 'Trinket combinations',
+  trinkets: 'Individual trinkets',
 };
 export type Category = keyof typeof categories;
-export type Choices = Record<Category, string[]>;
+export type Choices = Record<Exclude<Category, 'pairs'>, string[]>;
 export interface GearAnswer {
   status: 'ready';
   player: Choices | null;
@@ -69,14 +70,16 @@ export function choices(raw: unknown, summary = false): Choices | null {
     enchant: [effect(main, 'permanentEnchant')],
     offEnchant: off && off.id > 0 ? [effect(off, 'permanentEnchant')] : [],
     weapon: [item(main)],
-    trinkets: [...new Set(trinkets)],
+    trinkets,
   };
 }
 export function usage(data: GearAnswer, key: Category) {
   const counts = new Map<string, number>();
-  const own = data.player?.[key] ?? [];
-  const sample = data.ranked.filter((p) => p[key].length);
-  for (const row of sample) for (const name of row[key]) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const select = (p: Choices) =>
+    key === 'pairs' ? (p.trinkets.length === 2 ? [[...p.trinkets].sort().join(' + ')] : []) : [...new Set(p[key])];
+  const own = data.player ? select(data.player) : [];
+  const sample = data.ranked.map(select).filter((items) => items.length);
+  for (const row of sample) for (const name of row) counts.set(name, (counts.get(name) ?? 0) + 1);
   for (const name of own) if (!counts.has(name)) counts.set(name, 0);
   return {
     size: sample.length,

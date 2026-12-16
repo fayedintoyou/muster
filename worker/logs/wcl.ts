@@ -1,9 +1,12 @@
+import { guided, phases, targets, reconcileSegments, type Marker, type TargetAnswer } from '../../src/core/logs/targets';
 import { choices, type Choices, type GearPage } from '../../src/core/logs/gear';
 import { buildEvidence } from '../../src/core/logs/evidence';
 import { investigate } from '../../src/core/logs/windfury';
 import { buildFacts, MalformedAnswerError } from '../../src/core/logs/facts';
 import { parsePlayerDetails, type Actor, type PlayerInfo } from '../../src/core/logs/players';
 import {
+  BOSS_CASTS,
+  targetTables,
   GEAR_SUMMARY,
   GEAR_RANKINGS,
   PLAYER_DETAILS,
@@ -254,6 +257,48 @@ export class Wcl {
     sheet.windfury = role === 'healer' ? null : investigate(sheet, times, actor, pick(report, 'wind'), pick(report, 'melee'), players, pick(report, 'pre'));
     sheet.evidence = buildEvidence(sheet, times, actor, players, isObject(report) ? report : {});
     return sheet;
+  }
+
+  private async bossMarkers(code: string, fight: Fight): Promise<Marker[]> {
+    if (!guided(fight.encounterID)) return [];
+    const result = await this.call(BOSS_CASTS, { code, fight: fight.id }, true);
+    const report = pick(result, 'reportData', 'report');
+    const actors = pick(report, 'masterData', 'actors');
+    const events = pick(report, 'events');
+    if (!Array.isArray(actors) || !isObject(events) || events.nextPageTimestamp !== null || !Array.isArray(events.data)) return [];
+    const boss = actors.filter((a) => a?.name === fight.name);
+    if (boss.length !== 1 || !Number.isInteger(boss[0].id)) return [];
+    return events.data
+      .filter((e) => e?.type === 'cast' && e.sourceID === boss[0].id && num(e.timestamp))
+      .map((e) => ({
+        time: e.timestamp - fight.start,
+        spell: e.abilityGameID,
+        health:
+          e.resourceActor === 1 && num(e.hitPoints) && num(e.maxHitPoints) && e.maxHitPoints > 0
+            ? (100 * e.hitPoints) / e.maxHitPoints
+            : null,
+      }));
+  }
+
+  async targetReport(code: string, fight: Fight, actor: number): Promise<TargetAnswer> {
+    const length = fight.end - fight.start;
+    const { guide, parts } = phases(fight.encounterID, length, await this.bossMarkers(code, fight));
+    const spans = [{ name: 'Whole fight', start: 0, end: length }, ...parts];
+    const variables: Record<string, unknown> = { code, fight: fight.id, actor };
+    spans.forEach((s, i) => {
+      variables['start' + i] = fight.start + s.start;
+      variables['end' + i] = fight.start + s.end;
+    });
+    const report = pick(await this.call(targetTables(spans.length), variables, true), 'reportData', 'report');
+    const entries = (key: string) => pick(asObject(pick(report, key)), 'data', 'entries');
+    const sections = spans.flatMap((s, i) => {
+      const rows = targets(entries('player' + i), entries('raid' + i));
+      if (!rows && i === 0) throw bad('damage by target');
+      return rows ? [{ ...s, rows }] : [];
+    });
+    return sections.length === spans.length && reconcileSegments(sections)
+      ? { status: 'ready', sections, guide }
+      : { status: 'ready', sections: sections.slice(0, 1), guide: null };
   }
 
   async gearPage(encounter: number, cls: string, spec: string, role: Role, page: number): Promise<GearPage> {

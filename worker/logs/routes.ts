@@ -82,6 +82,7 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
         Number(actor),
         picked === null ? null : Number(picked),
         url.searchParams.get('gear') === '1',
+        url.searchParams.get('targets') === '1',
       ),
     ),
   );

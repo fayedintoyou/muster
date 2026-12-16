@@ -1,3 +1,4 @@
+import { Targets } from './Targets';
 import { Equipment } from './Equipment';
 import { moments } from '../../core/logs/moments';
 import { preparationReading, readAbility } from './reading';
@@ -505,6 +506,12 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
       </div>
       <aside className="logs-part logs-verdict">
         <h2 className="panel-title">With the raid</h2>
+        <Targets
+          boss={answer.fight.name}
+          player={names.player}
+          url={'/api' + own + '?targets=1'}
+          jump={current ? (time) => jump('', time) : undefined}
+        />
         {showWind && (
           <WindReview
             data={showWind}
