@@ -10,6 +10,7 @@ import { MAX_DUMP_BYTES } from './dump';
 // put in an error. Once the move is over, the secret is deleted, which closes them.
 //   POST /api/craft/admin/import/<server>[?board=1]   the export from anvil as the body: copies it into an empty server
 //   POST /api/craft/admin/clear/<server>              empties the server: for undoing a move, and after a rehearsal
+//   GET  /api/craft/admin/status/<server>             what the server holds (counts, and whether a board is up): reads only
 
 const GUILD_ID = /^\d{5,25}$/;
 const NOT_FOUND = () => json({ error: 'Not found.' }, 404);
@@ -29,9 +30,10 @@ export const craftAdmin = Effect.fnUntraced(function* (request: Request, env: En
   if (!(yield* Effect.promise(() => holdsKey(request, env)))) return NOT_FOUND();
   const parts = url.pathname.split('/'); // '', 'api', 'craft', 'admin', <action>, <server>
   const [, , , , action, server] = parts;
-  if (parts.length !== 6 || (action !== 'import' && action !== 'clear') || !GUILD_ID.test(server)) return NOT_FOUND();
-  if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+  if (parts.length !== 6 || (action !== 'import' && action !== 'clear' && action !== 'status') || !GUILD_ID.test(server)) return NOT_FOUND();
+  if (request.method !== (action === 'status' ? 'GET' : 'POST')) return json({ error: 'Method not allowed.' }, 405);
   const g = env.CRAFTING.getByName(server);
+  if (action === 'status') return json({ server, ...(yield* rpc(() => g.status())) });
   if (action === 'clear') return json({ server, ...(yield* rpc(() => g.clear())) });
   const tooLarge = () => json({ error: `A dump is at most ${MAX_DUMP_BYTES} bytes.` }, 413);
   if (Number(request.headers.get('content-length') ?? 0) > MAX_DUMP_BYTES) return tooLarge();

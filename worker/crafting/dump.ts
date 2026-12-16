@@ -32,21 +32,22 @@ const key = text(MAX_NAME * 2);
 const name = text(MAX_NAME);
 const profession = text(32, { oneOf: PROFESSIONS.map((p) => p.id) });
 
-/** Tables in the order they are written, each with its columns and the most rows it may carry. */
+/** Tables in the order they are written, each with its columns. How many rows a table may carry isn't limited here:
+ *  the dump's size is (`MAX_DUMP_BYTES`), and each row is checked. */
 export const TABLES = {
-  characters: { max: 2_000, columns: { key, name, owner: id, owner_name: person, updated: int() } },
-  skills: { max: 8_000, columns: { character: key, profession, skill: int(1, MAX_SKILL) } },
-  recipes: { max: 30_000, columns: { character: key, recipe: int(1, SPELL) } },
-  last_used: { max: 2_000, columns: { owner: id, character: key } },
+  characters: { columns: { key, name, owner: id, owner_name: person, updated: int() } },
+  skills: { columns: { character: key, profession, skill: int(1, MAX_SKILL) } },
+  recipes: { columns: { character: key, recipe: int(1, SPELL) } },
+  last_used: { columns: { owner: id, character: key } },
   requests: {
-    max: 5_000,
     columns: {
       id: int(1),
       recipe: int(1, SPELL),
       asker: id,
       asker_name: person,
-      // A message's worth: the note is at most 200 characters, and the rest is the recipe's link and what it takes.
-      body: text(2_000),
+      // anvil's `wantText`: the note, the recipe's link, what it takes, and every crafter's name and mention, with no
+      // cap on how many crafters. The size of the dump is what bounds it.
+      body: text(20_000),
       claimer: maybe(id),
       claimer_name: maybe(person),
       status: text(9, { oneOf: ['open', 'claimed', 'done', 'cancelled'] }),
@@ -56,10 +57,9 @@ export const TABLES = {
       crafter_note: maybe(text(200)),
     },
   },
-  cooldowns: { max: 5_000, columns: { character: key, cooldown: text(64, { pattern: /^[a-z0-9-]+$/ }), ends: int(), notified: int(0, 1) } },
-  people: { max: 5_000, columns: { owner: id, reminders: int(0, 1), nudged: int() } },
+  cooldowns: { columns: { character: key, cooldown: text(64, { pattern: /^[a-z0-9-]+$/ }), ends: int(), notified: int(0, 1) } },
+  people: { columns: { owner: id, reminders: int(0, 1), nudged: int() } },
   events: {
-    max: 10_000,
     columns: {
       id: int(1),
       at: int(),
@@ -72,14 +72,13 @@ export const TABLES = {
       after: maybe(int()),
     },
   },
-  // Waiting announcements: a post is a channel message, at most 2,000 characters, and the digest may run longer
-  // than that before it is cut, so this takes twice.
-  outbox: { max: 500, columns: { id: int(1), content: text(4_000) } },
+  // Waiting announcements: anvil queues `announceFirsts` and the digest with no cap, and cuts a message to Discord's
+  // 2,000 characters only when it sends it.
+  outbox: { columns: { id: int(1), content: text(20_000) } },
   bounties: {
-    max: 3_000,
-    columns: { recipe: int(1, SPELL), reward: text(80, { min: 0 }), set_by: person, created: int(), finder: maybe(name), found_at: maybe(int()) },
+    columns: { recipe: int(1, SPELL), reward: text(400, { min: 0 }), set_by: person, created: int(), finder: maybe(name), found_at: maybe(int()) },
   },
-} as const satisfies Record<string, { max: number; columns: Record<string, Column> }>;
+} as const satisfies Record<string, { columns: Record<string, Column> }>;
 
 export type TableName = keyof typeof TABLES;
 export const TABLE_NAMES = Object.keys(TABLES) as TableName[];
@@ -166,7 +165,6 @@ export function parseDump(raw: string, server: string): { ok: true; dump: Dump }
       const spec = TABLES[table];
       const rows = parsed.tables[table];
       if (!Array.isArray(rows)) throw new Refusal(`${table} must be a list of rows.`);
-      if (rows.length > spec.max) throw new Refusal(`${table} has more than the ${spec.max} rows this takes.`);
       const columns = Object.keys(spec.columns);
       tables[table] = rows.map((row: unknown, n) => {
         const where = `${table} row ${n + 1}`;

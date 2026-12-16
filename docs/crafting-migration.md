@@ -13,8 +13,9 @@ with all of it on 2026-12-16.
 - anvil (`~/anvil`, commit `d916665`, the commit the port was taken from) is live at anvil.fayelore.com with
   its own Discord app (`1575223128731418746`). Its bot token exists only as that repository's secret and the
   Worker's secret, so nothing on the Mac can ask Discord which servers anvil is in.
-- Worker secrets: muster has the bot's token; `muster-preview` has no secrets at all, so nothing imported
-  there can send a message.
+- Worker secrets: muster has the bot's token; `muster-preview` has no bot token, so nothing imported there can
+  send a message. It has no secrets at all except while a rehearsal runs: the rehearsal needs
+  `CRAFT_MIGRATE_KEY` there (step 1).
 - Neither repository can read or write a server's crafting data from outside Discord.
 
 ## What must hold
@@ -32,16 +33,20 @@ with all of it on 2026-12-16.
 
 0. **Which servers.** anvil's list of servers (its admin route) against muster's (its bot token is in the
    Mac's Keychain). A server is moved only if muster's bot is in it.
-1. **Rehearse.** Export from live anvil (reading only), import into `muster-preview`, compare counts, open
-   the page there, note the dump's size and the import's CPU time from the Worker's logs, then clear the
-   preview's copy. anvil is untouched.
+1. **Rehearse.** Set `CRAFT_MIGRATE_KEY` on `muster-preview` first, and delete it after the rehearsal (it is
+   the preview's only secret, and without it the routes are closed). Export from live anvil (reading only),
+   import into `muster-preview`, compare counts, open the page there, note the dump's size and the import's
+   CPU time from the Worker's logs, then clear the preview's copy. anvil is untouched.
 2. **Retire the server in anvil.** From then on anvil answers every command, button, form and autocomplete
    from that server with a short private message (crafting is moving to muster; `/craft` will be there in a
    few minutes), no method writes, and its alarm sends nothing and sets no next run. Its board message stays
    up for now, no longer edited.
 3. **Export** from anvil again (it can no longer change).
 4. **Import** into live muster, asking for the board. Refused if that server has any crafting data there.
-   The import's own answer carries the counts, taken inside the same transaction as the write.
+   The import's own answer carries the counts, taken inside the same transaction as the write. If the answer
+   is lost (no answer, or a 5xx), the import may have landed and muster may already be sending for the server:
+   the script says so, reads `status` and prints it against the export, and says whether it landed. Until it
+   has, anvil is not un-retired and `move` is not run again.
 5. **Compare counts**, table by table, between the export and the import's answer.
 6. **Register `/craft`** in that server (`scripts/discord-setup.mjs --craft <server id>`).
 7. **Take anvil's board down**, only once muster's is up. If muster could not post (permissions are per
@@ -49,8 +54,10 @@ with all of it on 2026-12-16.
 
 Between 2 and 6 nobody can log anything in either place. For one guild that is a few minutes.
 
-Undo is clean until step 6: clear the server in muster (which also stops its alarm), then un-retire it in
-anvil, in that order, so there is never a moment with two senders. After people have used `/craft`,
+Undo is clean until step 6: clear the server in muster (which stops its alarm, even a run that is waiting on
+Discord, and takes muster's board message down; the script says whether it came down, and if not, that it
+must be taken down by hand), then un-retire it in anvil, in that order, so there is never a moment with two
+senders. After people have used `/craft`,
 un-retiring anvil would lose what they logged in muster, so from step 6 on the way out is forwards.
 
 When every server that used anvil has moved, in this order: a last small anvil pull request stops its
@@ -116,7 +123,9 @@ the secret's code are removed in a follow-up once the move is over.
   muster's `origin()` to the object, which parses it once.
   `CraftingObject.importFromAnvil(text, options)`:
   - validates the whole dump before writing anything: the version, the server id against the address, each
-    of anvil's ten tables present, every row's columns and types, text lengths bounded, ids integers. One
+    of anvil's ten tables present, every row's columns and types, text lengths bounded (to what anvil can
+    store, which for a request's text, an outbox post and a bounty's reward is more than a Discord message
+    holds), ids integers. The number of rows is limited only by the dump's size. One
     schema, in one place. A dump that fails is refused whole, naming the table and row.
   - refuses if any table it would write has a row, or `pageKey` is set.
   - writes inside `this.ctx.storage.transactionSync(…)`, so a throw partway rolls everything back. Ids go in
@@ -132,14 +141,23 @@ the secret's code are removed in a follow-up once the move is over.
     import still stands, `boardChannel` is kept, and the answer says the board did not go up and why.
   - answers with the counts, the skipped settings, and the board's outcome.
 - `POST /api/craft/admin/clear/<server>`: deletes the alarm and everything the object stores. For undoing
-  a move before step 6 and for emptying the preview after a rehearsal.
+  a move before step 6 and for emptying the preview after a rehearsal. A run of the alarm that is waiting on
+  Discord when it lands stops at its next step (an in-memory generation number the clear raises and the run
+  checks after every wait, before it writes or sends), so it sends nothing and records nothing afterwards.
+  Muster's board message, if one was up, is taken down through `Calls` once the storage is empty. The answer
+  says whether a board message existed and whether it came down (and Discord's status if not).
+- `GET /api/craft/admin/status/<server>`: reads only. The per-table counts and the open requests (the code
+  the import counts with) and whether a board is up (`boardChannel` set, `boardMessage` set; no ids). For
+  telling, when the answer to an import was lost, whether it landed.
 - `scripts/crafting/migrate.mjs`, plain Node, no dependencies. Keys from the environment
   (`ANVIL_MIGRATE_KEY`, `MUSTER_MIGRATE_KEY`), never from arguments or files. Subcommands: `guilds`;
   `rehearse <server> --to <preview origin>` (export, import without the board, compare, print the dump's
-  bytes and row counts, then wait for a keypress or `--clear` to clear); `retire`, `unretire`;
+  bytes and row counts, then wait for a keypress or `--clear` to clear; only into `muster-preview` or this
+  machine); `retire`, `unretire`;
   `move <server>` (refuses unless the export says `retired: true`; export, import with `board=1`, compare,
   print how many requests are open and whether the board went up); `board-down <server>`; `clear <server>
-  --to <origin>`. It prints counts side by side and exits non-zero on any difference. It writes no file:
+  --to <origin>`; `status <server> [--to <origin>]`. `retire`, `rehearse` and `move` first ask anvil's list
+  of servers and refuse one that isn't in it. It prints counts side by side and exits non-zero on any difference. It writes no file:
   the dump holds Discord ids and names and passes from one Worker to the other in memory.
 - `docs/crafting-migration.md` (this file) gains the commands as run; `AGENTS.md` gains one line: the
   admin routes exist only while `CRAFT_MIGRATE_KEY` is set.
@@ -158,22 +176,32 @@ written to disk and no row is printed: what shows is counts, the dump's size, an
 
 ```
 node scripts/crafting/migrate.mjs guilds                                       # 0. anvil's servers
-node scripts/crafting/migrate.mjs rehearse <server> --to <preview origin>      # 1. export, import without a board, compare; a key press (or --clear) empties the preview
+node scripts/crafting/migrate.mjs rehearse <server> --to <preview origin>      # 1. export, import without a board, compare; a key press (or --clear) empties the preview. Only muster-preview.fayelore.workers.dev or this machine.
 node scripts/crafting/migrate.mjs retire <server>                              # 2.
 node scripts/crafting/migrate.mjs move <server>                                # 3-5. export (refused unless anvil says retired), import with the board, compare
 node scripts/crafting/migrate.mjs board-down <server>                          # 7. after muster's board is up
 node scripts/crafting/migrate.mjs unretire <server>                            # undo, after: clear <server> --to <origin>
-node scripts/crafting/migrate.mjs clear <server> --to <origin>
+node scripts/crafting/migrate.mjs clear <server> --to <origin>                 # also takes muster's board message down, and says whether it did
+node scripts/crafting/migrate.mjs status <server> [--to <origin>]              # what muster holds; against anvil's export too when ANVIL_MIGRATE_KEY is set
 node scripts/crafting/migrate.mjs commands-clear                               # at the very end: anvil's global commands
 ```
 
-The import is `POST /api/craft/admin/import/<server>[?board=1]` and the clear `POST /api/craft/admin/clear/<server>`.
-Both need `Authorization: Bearer <CRAFT_MIGRATE_KEY>`; without the secret set, or with another key, every path
+The import is `POST /api/craft/admin/import/<server>[?board=1]`, the clear `POST /api/craft/admin/clear/<server>`
+and the status `GET /api/craft/admin/status/<server>`. All need `Authorization: Bearer <CRAFT_MIGRATE_KEY>`; without the secret set, or with another key, every path
 under `/api/craft/admin/` is a 404. What an import takes is `worker/crafting/dump.ts`: anvil's ten tables with every
-column, nothing else, each value of its type and within a bound, and at most 1 MB. A server that has any crafting
+column, nothing else, each value of its type and within a bound, and at most 1 MB (no table has a row limit of
+its own). A server that has any crafting
 data or setting already is refused (409); a dump whose rows clash with one another is rolled back whole (422).
 Settings copied: `pageKey`, `title`, `digestAt`, `lastDigest`, `boardSince`, `boardChannel`. `guildId` and `origin`
 are set to this server and muster's own; everything else in the dump is named in the answer as skipped.
+
+When the import's answer is lost (no answer, a 5xx, or one this doesn't know), or `move` or `rehearse` is
+refused with a 409, the script does not guess: it says the import may have landed, that muster may now be
+sending for the server, and not to un-retire anvil before checking; then it reads `status` and prints it
+against the export, side by side, with what it concludes (nothing landed, all landed, or something else is
+there, and what to do). That status is taken after the import, so `outbox` and `events` are not held to the
+export's numbers (muster's alarm posts what was waiting and drops old events), and `people` may only have
+grown (it adds a row for each person it reminds); the output says so.
 
 ## What is deliberately not done
 
@@ -195,6 +223,8 @@ are set to this server and muster's own; everything else in the dump is named in
   after it that the export does not already hold.
 - Counts match for every table, and a request made after the import does not reuse an id.
 - No bare call to Discord in muster's new code; the board post carries `allowed_mentions`.
+- `clear` while the alarm waits on Discord: nothing is sent or written after it (messages included), the next
+  import is not refused, and muster's board message comes down or the answer says it did not.
 - Existing `/craft` behaviour and anvil's un-retired behaviour are unchanged.
 
 ## Plan review

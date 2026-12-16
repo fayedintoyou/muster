@@ -913,9 +913,11 @@ try {
     // The script, against a stand-in for anvil's export route: refuses a server that isn't retired, and moves one that is.
     let retired = false;
     const anvil = createServer((req, res) => {
-      const ok = req.headers.authorization === `Bearer ${ANVIL_KEY}` && req.url === `/api/admin/export/${OTHER}`;
-      res.writeHead(ok ? 200 : 404, { 'content-type': 'application/json' });
-      res.end(ok ? dumpFor(OTHER, (d) => ((d.retired = retired), d)) : '{"error":"Not found."}');
+      const authorised = req.headers.authorization === `Bearer ${ANVIL_KEY}`;
+      const guilds = authorised && req.url === '/api/admin/guilds';
+      const ok = authorised && req.url === `/api/admin/export/${OTHER}`;
+      res.writeHead(ok || guilds ? 200 : 404, { 'content-type': 'application/json' });
+      res.end(guilds ? JSON.stringify({ guilds: [{ id: OTHER, name: 'Lava Test Hall' }] }) : ok ? dumpFor(OTHER, (d) => ((d.retired = retired), d)) : '{"error":"Not found."}');
     });
     await new Promise((resolve) => anvil.listen(0, '127.0.0.1', resolve));
     const migrate = (args, env = {}) =>
@@ -930,7 +932,10 @@ try {
         ),
       );
     const SHOWN = new RegExp(`Sylra|Moss|Smith|Officer|${PAGE_KEY}|${KEY}|${ANVIL_KEY}|50g|free for the guild`);
-    let m = await migrate(['move', OTHER, '--to', servers[0].base]);
+    let m = await migrate(['move', MOVED, '--to', servers[0].base]);
+    assert.notEqual(m.code, 0, 'move refuses a server id anvil’s bot isn’t in (a typo)');
+    assert.match(m.stderr, new RegExp(`${OTHER}\\tLava Test Hall`), 'and prints the servers it is in, with their ids');
+    m = await migrate(['move', OTHER, '--to', servers[0].base]);
     assert.notEqual(m.code, 0, 'move refuses a server anvil has not retired');
     assert.match(m.stderr, /hasn’t retired/);
     retired = true;
@@ -959,17 +964,43 @@ try {
     const posted = await discord.waitFor((c) => c.method === 'POST' && c.path === `/channels/${MOVED_CHANNEL}/messages` && c.body?.embeds, 'the board posted from muster’s bot');
     assert.deepEqual(posted.body.allowed_mentions, { parse: [] }, 'with allowed_mentions, as setBoard sends it');
     assert.match(JSON.stringify(posted.body.embeds), /Moss Hollow Crafters/);
+    // What the server holds, read without writing: the import's counts again (the alarm may since have posted `outbox`
+    // and dropped old `events`, so those two aren't compared), the board up, and a 404 without the key.
+    const held = await (await admin('status/' + OTHER, { method: 'GET' })).json();
+    for (const table of ['characters', 'skills', 'recipes', 'last_used', 'requests', 'cooldowns', 'people', 'bounties']) {
+      assert.equal(held.counts[table], COUNTS[table], `status: ${table}`);
+    }
+    assert.deepEqual(held.board, { channel: true, message: true });
+    assert.equal((await admin('status/' + OTHER, { method: 'GET', key: null })).status, 404, 'status without the key is not found');
     r = await run('faye', 'want', null, { recipe: MOONCLOTH }, { guild: OTHER });
     const [claim] = r.data.components[0].components.map((c) => c.custom_id);
     assert.ok(Number(claim.split(':')[2]) > 12, `a new request takes an id above the imported ones (${claim})`);
 
-    // A second import is refused and changes nothing.
-    let again = await admin('import/' + OTHER, { body: dumpFor(OTHER, (d) => ((d.settings.title = 'Another Name'), d.tables.characters.pop(), d)) });
+    // A second import is refused and changes nothing. Its rows share no key with the first's, so without the check
+    // for a server that holds anything they would all be written beside the first's.
+    const apart = (d) => {
+      d.settings.title = 'Another Name';
+      d.settings.pageKey = 'tarnhollow23';
+      d.tables.characters = [{ key: 'tarn', name: 'Tarn', owner: SMITH, owner_name: 'Smith', updated: now }];
+      d.tables.skills = [{ character: 'tarn', profession: 'cooking', skill: 100 }];
+      d.tables.recipes = [{ character: 'tarn', recipe: 18561 }];
+      d.tables.last_used = [];
+      d.tables.requests[0].id = 100;
+      d.tables.requests = [d.tables.requests[0]];
+      d.tables.cooldowns = [{ character: 'tarn', cooldown: 'recipe-18561', ends: now + 86_400_000, notified: 0 }];
+      d.tables.people = [];
+      d.tables.events = [{ ...d.tables.events[0], id: 100 }];
+      d.tables.outbox = [{ id: 100, content: 'Another announcement.' }];
+      d.tables.bounties = [{ ...d.tables.bounties[0], recipe: 17636 }];
+      return d;
+    };
+    let again = await admin('import/' + OTHER, { body: dumpFor(OTHER, apart) });
     assert.equal(again.status, 409);
     assert.match((await again.json()).error, /already has crafting data/);
     const kept = await (await roster(OTHER)).json();
     assert.equal(kept.guildName, 'Moss Hollow Crafters', 'the first title stands');
     assert.equal(kept.characters.length, 2, 'and both characters');
+    assert.equal((await (await admin('status/' + OTHER, { method: 'GET' })).json()).counts.skills, COUNTS.skills, 'and nothing of the second was written beside them');
 
     // The refusals above left nothing behind: that server was empty when the move began, which the import's own
     // emptiness check had to find. The same goes for the other server, taking a good dump now with every count right.
@@ -980,7 +1011,7 @@ try {
     assert.deepEqual(answer.board, { requested: false, up: false }, 'no board unless asked for');
     // Asked for with a channel muster can't post in, the import stands and says why.
     const locked = await admin('clear/' + MOVED);
-    assert.deepEqual(await locked.json(), { server: MOVED, cleared: true });
+    assert.deepEqual(await locked.json(), { server: MOVED, cleared: true, board: { existed: false } }, 'no board message was up there');
     const lockedImport = await admin('import/' + MOVED + '?board=1', { body: dumpFor(MOVED, (d) => ((d.settings.boardChannel = LOCKED), d)) });
     const lockedAnswer = await lockedImport.json();
     assert.equal(lockedImport.status, 200, 'the import stands');
@@ -990,9 +1021,12 @@ try {
 
     // Clear: both servers are empty and the objects still work on their next request, and take another import.
     for (const server of [MOVED, OTHER]) {
-      assert.deepEqual(await (await admin('clear/' + server)).json(), { server, cleared: true });
+      const cleared = await (await admin('clear/' + server)).json();
+      // The imported board's message comes down with the rest (the undo must not leave it in the channel).
+      assert.deepEqual(cleared, { server, cleared: true, board: server === OTHER ? { existed: true, down: true } : { existed: false } });
       assert.equal((await roster(server)).status, 404, 'the page is gone');
     }
+    await discord.waitFor((c) => c.method === 'DELETE' && c.path.startsWith(`/channels/${MOVED_CHANNEL}/messages/`), 'the board’s message taken down by the clear');
     r = await run('faye', 'mine', null, {}, { guild: OTHER });
     assert.match(r.text, /^Nothing logged yet\./, 'a cleared server answers commands');
     const rebuilt = await admin('import/' + OTHER, { body: dumpFor(OTHER) });

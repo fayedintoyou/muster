@@ -54,5 +54,5 @@
 - `/api/craft/admin/…` (moving a server's crafting in from anvil, `docs/crafting-migration.md`) exists only while the
   Worker secret `CRAFT_MIGRATE_KEY` is set: without it, or with another bearer, every path there is a 404. The key is
   checked before any body is read or object touched, and is never logged. Its code (`worker/crafting/admin.ts`,
-  `dump.ts`, `importFromAnvil`, `clear`) goes once the move is over.
+  `dump.ts`, `importFromAnvil`, `clear`, `status`) goes once the move is over.
 - Dependencies earn their way in; add one only when a change needs it.
