@@ -743,7 +743,7 @@ try {
   r = await run('officer', 'raid', null, { raid: 'mc', hub: `${BASE}/e/zzzz9999` });
   assert.match(r.text, /muster doesn’t have that hub/);
   // With neither, the hub connected to the channel.
-  const code = (await api('POST', `/api/polls/${hub.id}/bot/code`, undefined, { 'x-admin-token': hub.admin })).code;
+  const code = (await api('POST', `/api/polls/${hub.id}/bot/code`, { layout: 'cards' }, { 'x-admin-token': hub.admin })).code;
   const connected = await post({ ...interaction('officer', 2, 'muster', [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: code }] }], HUB_CHANNEL), guild_id: HUB_GUILD });
   assert.match((await connected.json()).data.content, /^Connected: raid posts for \*\*Thursday BWL\*\*/);
   r = await run('officer', 'raid', null, { raid: 'bwl' }, { channel: HUB_CHANNEL, guild: HUB_GUILD });

@@ -282,8 +282,9 @@ export const api = {
       invite: string;
     }>(`/api/polls/${id}/bot`, { admin });
   },
-  botCode(id: string, admin: string) {
-    return call<{ code: string }>(`/api/polls/${id}/bot/code`, { method: 'POST', admin });
+  /** A connect code; the page asks for no layout, so a first connection is the schedule. */
+  botCode(id: string, admin: string, layout?: 'board' | 'cards') {
+    return call<{ code: string }>(`/api/polls/${id}/bot/code`, { method: 'POST', admin, ...(layout ? { body: JSON.stringify({ layout }) } : {}) });
   },
   botSettings(id: string, admin: string, settings: Partial<BotSettings>) {
     return call<{ link: BotLink }>(`/api/polls/${id}/bot`, { method: 'PUT', admin, body: JSON.stringify(settings) });
@@ -291,6 +292,10 @@ export const api = {
   /** Posts the next raid nights now, with a message of the officer's own after them when `words` is given. */
   botPostNow(id: string, admin: string, words?: { words: string; channel: string; ping: string }) {
     return call<{ ok: true; note?: string }>(`/api/polls/${id}/bot/post`, { method: 'POST', admin, ...(words ? { body: JSON.stringify(words) } : {}) });
+  },
+  /** Queues raid nights, a message and one role to post in a channel; the alarm sends it. */
+  botAnnounce(id: string, admin: string, input: { words: string; nights: { owner: string; night: string }[]; channel: string; ping: string }) {
+    return call<{ ok: true }>(`/api/polls/${id}/bot/announce`, { method: 'POST', admin, body: JSON.stringify(input) });
   },
   botDisconnect(id: string, admin: string) {
     return call<{ ok: true }>(`/api/polls/${id}/bot`, { method: 'DELETE', admin });
