@@ -874,7 +874,7 @@ try {
   await page.goto(raidUrl);
   await page.waitForSelector('.raid-standing');
   assert.equal(await page.locator('.logs-headline').innerText(), 'Killed in 3:20, faster than 27% of 3,788 logged kills.');
-  assert.match(await page.locator('.logs-findings').innerText(), /Sunder Armor was on the boss 50% of the fight; 95% on the reference kills\./, 'a debuff the reference kills kept up is raised');
+  assert.match(await page.locator('.logs-findings').innerText(), /Chain Lightning did 12,000 a minute; 4,500 on the three reference kills\./, 'a mechanic that cost much more than on the reference kills is raised');
   assert.match(await page.locator('#deaths').innerText(), /0:50\s+Dev Hollowmere · to Chain Lightning/);
   assert.match(await page.locator('#deaths a').first().getAttribute('href'), new RegExp(`/${NIGHT_ONE}/1/${DEV}$`), 'a name links to that player’s comparison');
   assert.match(await page.locator('#mechanics').innerText(), /Chain Lightning[\s\S]*positioning/);
