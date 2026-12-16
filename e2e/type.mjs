@@ -17,7 +17,7 @@ const taps = {};
 let screens = 0;
 
 function inPage() {
-  const AXIS = '.col-head, .row-head, .heat-glance-day, .street-times, .door, .cal-head, .cal-date';
+  const AXIS = '.col-head, .row-head, .heat-glance-day, .street-times, .door, .cal-head, .cal-date, .logs-axis';
   const MONO = `${AXIS}, .share-link`;
   const out = [];
   const add = (kind, el, text, detail) =>

@@ -70,7 +70,7 @@ export function App() {
       </Suspense>
     );
   }
-  const logs = /^\/logs\/(\d+)\/([a-z0-9]{12})(\/[A-Za-z0-9]+\/\d+\/\d+)?\/?$/.exec(path);
+  const logs = /^\/logs\/(\d+)\/([a-z0-9]{12})(\/[A-Za-z0-9]{8,24}\/\d{1,7}(?:\/\d{1,7})?)?\/?$/.exec(path);
   if (logs) {
     return (
       <Suspense

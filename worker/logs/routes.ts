@@ -8,7 +8,9 @@ import { rpc } from '../rpc';
 //   /logs/<guild>/<key>[/<report>/<fight>/<actor>]       the page's shell, served noindex
 //   /api/logs/<guild>/<key>                              the guild's nights
 //   /api/logs/<guild>/<key>/<report>                     one night: its fights and players, no numbers
-//   /api/logs/<guild>/<key>/<report>/<fight>/<actor>     one comparison (?pick=<n>, from 0, compares with one of the ten)
+//   /api/logs/<guild>/<key>/<report>/<fight>             the raid's view of one fight, kill or wipe
+//   /api/logs/<guild>/<key>/<report>/<fight>/<actor>     one comparison (?pick=<n>, from 0, compares with one of the ten;
+//                                                        ?gear=1, ?targets=1 and ?presses=1 ask for one more reading of it)
 // <guild> is a Warcraft Logs guild id. Which guilds, and the key each one's page needs, is `LOGS_GUILDS`, a secret of
 // `id:key` pairs: a pair that doesn't match gets "this page doesn't exist", before anything else is looked at.
 // Every answer is either the data, a waiting state (what is being fetched, and when the budget is why, the reset
@@ -49,7 +51,10 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
   const bad = () => json({ status: 'refused', message: 'That address isn’t one of this page’s.' }, 404);
   if (!REPORT_CODE.test(report) || rest.length) return bad();
   if (fight === undefined && actor === undefined) return respond(yield* rpc(() => object.night(guild, report)));
-  if (fight === undefined || actor === undefined || !SMALL_INT.test(fight) || !SMALL_INT.test(actor)) return bad();
+  if (fight === undefined || !SMALL_INT.test(fight)) return bad();
+  // A fight without a player is the raid's view of it (docs/logs-deeper.md).
+  if (actor === undefined) return respond(yield* rpc(() => object.raid(guild, report, Number(fight))));
+  if (!SMALL_INT.test(actor)) return bad();
   const picked = url.searchParams.get('pick');
   if (picked !== null && !PICK.test(picked)) return bad();
   return respond(
@@ -62,6 +67,7 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
         picked === null ? null : Number(picked),
         url.searchParams.get('gear') === '1',
         url.searchParams.get('targets') === '1',
+        url.searchParams.get('presses') === '1',
       ),
     ),
   );

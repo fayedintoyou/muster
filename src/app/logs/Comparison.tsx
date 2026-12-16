@@ -3,6 +3,8 @@ import { Equipment } from './Equipment';
 import { moments } from '../../core/logs/moments';
 import { preparationReading, readAbility } from './reading';
 import { FightTimeline } from './FightTimeline';
+import { Presses } from './Presses';
+import { moveChoice } from '../moveChoice';
 import { longestGap, EVIDENCE_VERSION, describeLull, describeSample, type Detail, type Evidence } from '../../core/logs/evidence';
 import { clock, type Windfury } from '../../core/logs/windfury';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -41,7 +43,7 @@ export function Comparison({ base, api, report, fight, actor, pick }: Props) {
       </p>
       <EncounterPicker base={base} api={api} report={report} fight={fight} actor={actor} title={ready?.fight.name} />
       {ready ? (
-        <Ready key={own} report={report} answer={ready} own={own} pick={pick} />
+        <Ready key={own} report={report} answer={ready} own={own} pick={pick} source={`${api}/${report}/${fight}/${actor}`} />
       ) : (
         <div className="logs-slot">
           <Cue answer={answer as Other | null} />
@@ -469,7 +471,7 @@ function rotationMeta(item: RotationItem, metric: 'damage' | 'healing', groupSiz
   return parts.join(' · ');
 }
 
-function Ready({ answer, report, own, pick }: { report: string; answer: ComparisonReady; own: string; pick: number | null }) {
+function Ready({ answer, report, own, pick, source }: { report: string; answer: ComparisonReady; own: string; pick: number | null; source: string }) {
   const { words, comparison: c, group, names } = answer;
   // Assets and the guild object can roll out at different times. Keep the base comparison usable.
   const current = answer.evidence?.version === EVIDENCE_VERSION;
@@ -482,6 +484,8 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
   }, [copied]);
 
   const [timeline, setTimeline] = useState<{ skill: string; buff: string; index: number; key: number } | null>(null);
+  // The casts view's tables as text, once they have been fetched: "copy for chat" carries them.
+  const [pressText, setPressText] = useState<{ text: string; pick: number | null } | null>(null);
   const [route, setRoute] = useState(() => location.hash.slice(1));
   const [filter, setFilter] = useState('');
   const anchor = useRef<HTMLElement>(null);
@@ -884,6 +888,12 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
                 )}
                 <h2 className="panel-title review-explore">Explore this kill</h2>
                 <div className="review-shortcuts">
+                  <button onClick={() => open('timeline', 'casts')}>
+                    Cast order beside a ranked kill <span>→</span>
+                  </button>
+                  <button onClick={() => go(own.slice(0, own.lastIndexOf('/')), answer.fight.name)}>
+                    The raid’s view of this kill <span>→</span>
+                  </button>
                   <button onClick={() => open('raid')}>
                     Targets and phases <span>→</span>
                   </button>
@@ -1217,12 +1227,40 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
         {view === 'timeline' && (
           <div className="review-detail">
             <h2 className="panel-title">Fight timeline</h2>
-            {current ? (
+            {current && (
+              <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Timeline view">
+                {(['windows', 'casts'] as const).map((choice) => (
+                  <button
+                    key={choice}
+                    type="button"
+                    role="radio"
+                    tabIndex={(item === 'casts') === (choice === 'casts') ? 0 : -1}
+                    aria-checked={(item === 'casts') === (choice === 'casts')}
+                    onClick={() => open('timeline', choice === 'casts' ? 'casts' : '')}
+                  >
+                    {choice}
+                  </button>
+                ))}
+              </div>
+            )}
+            {current && item === 'casts' ? (
+              <Presses
+                source={source}
+                own={own}
+                title={answer.fight.name}
+                pick={pick}
+                names={names}
+                evidence={answer.evidence}
+                groupSize={group.length}
+                onAbility={(name) => open('abilities', name)}
+                onBundle={setPressText}
+              />
+            ) : current ? (
               <FightTimeline key={timeline?.key ?? 0} initial={timeline ?? { skill: '', buff: '', index: 0 }} evidence={answer.evidence} />
             ) : (
               <p>Timeline unavailable for this kill.</p>
             )}
-            {pause && (
+            {item !== 'casts' && pause && (
               <article className="logs-advice">
                 <h3>{pause.title}</h3>
                 <p>{pause.observation}</p>
@@ -1328,7 +1366,7 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
           type="button"
           className="button"
           onClick={() =>
-            void copyText([words.bundle, ...[pause, death].flatMap((m) => (m ? [m.title, m.observation, m.action] : []))].join('\n')).then(
+            void copyText([words.bundle, ...[pause, death].flatMap((m) => (m ? [m.title, m.observation, m.action] : [])), ...(pressText && pressText.pick === pick ? [pressText.text] : [])].join('\n')).then(
               (ok) => setCopied(ok ? 'copied' : 'failed'),
             )
           }

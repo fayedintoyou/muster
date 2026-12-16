@@ -8,6 +8,12 @@ import { compare } from '../../src/core/logs/findings';
 import { resolveSpec, matchActor, type PlayerInfo } from '../../src/core/logs/players';
 import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
+import { buildPresses, castNames, describePresses, type Presses, type PressesView } from '../../src/core/logs/presses';
+import { encounterNotes } from '../../src/core/logs/encounters';
+import {
+  RAID_VERSION, REFERENCE_KILLS, buildRaidView, pullsOf, sheetComplete,
+  type RaidProgress, type RaidReference, type RaidSheet, type RaidView, type RefProgress,
+} from '../../src/core/logs/raid';
 import {
   copyBundle,
   describeFinding,
@@ -30,7 +36,7 @@ import { MAX_RANKED, Wcl, WclError, type Fight, type ListedReport, type Ranked, 
 // reads and writes with no await between them, so two people asking at once make one job, and the alarm's own
 // awaits (on fetches) are followed by one synchronous commit that doesn't assume the queue is as it was.
 
-export type Wanted = 'reports' | 'report' | 'sheet' | 'group' | 'gear' | 'equipment' | 'targets';
+export type Wanted = 'reports' | 'report' | 'sheet' | 'group' | 'gear' | 'equipment' | 'targets' | 'presses' | 'raid' | 'raidref';
 
 export type Waiting = {
   status: 'waiting';
@@ -102,6 +108,8 @@ export interface ComparisonView {
   };
 }
 export type ComparisonAnswer = ({ status: 'ready' } & ComparisonView) | Other;
+export type PressesAnswer = ({ status: 'ready' } & PressesView) | Other;
+export type RaidAnswer = ({ status: 'ready' } & RaidView) | Other;
 
 type JobKind = Wanted;
 interface JobRow extends Record<string, SqlStorageValue> {
@@ -127,13 +135,15 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12 };
+// `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
+// A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
 const GROUP_SHEET_BATCH = 3;
 /** Fetches a run's job can take at most (a group is a step a run), with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 4, group: 4, gear: 4, equipment: 4, targets: 6 };
+const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 4, group: 4, gear: 4, equipment: 4, targets: 6, presses: 4, raid: 4, raidref: 4 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -147,6 +157,9 @@ const UNKNOWN_RESET_MS = 10 * MINUTE;
 
 const WORDS: Record<Wanted, string> = {
   targets: 'Reading damage by target and checking phase markers.',
+  presses: 'Reading when the ranked players cast each ability.',
+  raid: 'Reading the raid’s side of this fight.',
+  raidref: 'Reading other guilds’ kills of this boss.',
   gear: 'Reading ranked gear and weapon buffs.',
   equipment: 'Reading equipment for this kill.',
   reports: 'Reading the guild’s reports.',
@@ -156,6 +169,9 @@ const WORDS: Record<Wanted, string> = {
 };
 const COULD_NOT: Record<Wanted, string> = {
   targets: 'Target damage is unavailable for this kill.',
+  presses: 'The ranked players’ casts couldn’t be read.',
+  raid: 'That fight couldn’t be read from Warcraft Logs.',
+  raidref: 'Other guilds’ kills of this boss couldn’t be read.',
   gear: 'Ranked gear is unavailable right now.',
   equipment: 'Equipment is unavailable for this kill.',
   reports: 'The guild’s reports couldn’t be read.',
@@ -187,6 +203,7 @@ export class LogsObject extends DurableObject<Env> {
       );
       CREATE TABLE IF NOT EXISTS gear_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, fetched INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS group_progress (key TEXT PRIMARY KEY, state TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, value TEXT NOT NULL, fetched INTEGER NOT NULL, until INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, args TEXT NOT NULL,
         added INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
@@ -371,12 +388,29 @@ export class LogsObject extends DurableObject<Env> {
     return sheet.fightSpec !== undefined && sheet.evidence?.version === EVIDENCE_VERSION ? sheet : undefined;
   }
 
-  private keptGroup(key: string, now: number): Member[] | undefined {
+  private keptGroup(key: string, now: number): { members: Member[]; fetched: number } | undefined {
     const r = this.sql.exec<{ members: string; version: number; fetched: number }>('SELECT * FROM ranked_groups WHERE key = ?', key).toArray()[0];
     if (!r || r.version !== FACTS_VERSION || now - r.fetched >= GROUP_TTL_MS) return undefined;
     const members = JSON.parse(r.members) as Member[];
     // Too few to compare with: kept an hour only, so a passing fault upstream can't lock a spec out for a week.
-    return members.length < MIN_GROUP && now - r.fetched >= SHORT_GROUP_TTL_MS ? undefined : members;
+    return members.length < MIN_GROUP && now - r.fetched >= SHORT_GROUP_TTL_MS ? undefined : { members, fetched: r.fetched };
+  }
+
+  /** Derived values kept under a key until a time (`FOREVER` for a finished report's). Unlike `gear_cache`, not swept daily. */
+  protected keptValue<T>(key: string, now: number): { value: T; fetched: number } | undefined {
+    const r = this.sql.exec<{ value: string; fetched: number }>('SELECT value, fetched FROM kept WHERE key = ? AND until > ?', key, now).toArray()[0];
+    return r ? { value: JSON.parse(r.value) as T, fetched: r.fetched } : undefined;
+  }
+  protected keep(key: string, value: unknown, until: number, now: number) {
+    this.sql.exec('INSERT OR REPLACE INTO kept VALUES (?, ?, ?, ?)', key, JSON.stringify(value), now, until);
+  }
+  /** A stepped job's progress, in the table a group's is in; `commit` and `drop` clear it with the job. */
+  protected stepProgress<T>(key: string): T | undefined {
+    const r = this.sql.exec<{ state: string }>('SELECT state FROM group_progress WHERE key = ?', key).toArray()[0];
+    return r ? (JSON.parse(r.state) as T) : undefined;
+  }
+  protected saveStep(key: string, state: unknown) {
+    this.sql.exec('INSERT OR REPLACE INTO group_progress (key, state) VALUES (?, ?)', key, JSON.stringify(state));
   }
 
   // ---------- requests ----------
@@ -432,7 +466,8 @@ export class LogsObject extends DurableObject<Env> {
     pick: number | null,
     gear = false,
     targets = false,
-  ): Promise<ComparisonAnswer | GearAnswer | TargetAnswer> {
+    presses = false,
+  ): Promise<ComparisonAnswer | GearAnswer | TargetAnswer | PressesAnswer> {
     const now = Date.now();
     this.setSetting('guild', guild);
     const pending: Wanted[] = [];
@@ -494,8 +529,9 @@ export class LogsObject extends DurableObject<Env> {
     }
 
     const groupKey = `group3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
-    const members = this.keptGroup(groupKey, now);
-    if (!members) {
+    const group = this.keptGroup(groupKey, now);
+    const members = group?.members;
+    if (!group || !members) {
       const failure = this.ask('group', groupKey, { encounter: fight.encounterID, class: player.class, spec: player.spec, role: player.role }, now, pending);
       return this.finish(pending, failure, now);
     }
@@ -504,6 +540,7 @@ export class LogsObject extends DurableObject<Env> {
       message: `Only ${members.length} readable ranked kills for ${spec} ${player.class} on ${fight.name}. We need ${MIN_GROUP} of the same spec to offer guidance.`,
     };
     if (pick !== null && pick >= members.length) return { status: 'refused', code: 404, message: 'There is no such player in the comparison group.' };
+    if (presses) return this.pressesAnswer({ groupKey, fetched: group.fetched, members, sheet, player, fight, pick, now, pending });
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const evidence = sheet.evidence!;
     const details = describeSources(sheet, against);
@@ -592,6 +629,7 @@ export class LogsObject extends DurableObject<Env> {
   /** Housekeeping at the start of a run: old groups, old failures, and jobs that have waited too long. */
   private expire(now: number) {
     this.sql.exec('DELETE FROM gear_cache WHERE fetched < ?', now - DAY_MS);
+    this.sql.exec('DELETE FROM kept WHERE until <= ?', now);
     this.sql.exec('DELETE FROM ranked_groups WHERE fetched < ?', now - GROUP_TTL_MS);
     this.sql.exec('DELETE FROM failed WHERE at < ?', now - FAIL_MEMORY_MS);
     for (const job of this.sql.exec<JobRow>('SELECT * FROM jobs WHERE added < ?', now - MAX_JOB_AGE_MS).toArray()) this.drop(job, GAVE_UP, now);
@@ -627,6 +665,13 @@ export class LogsObject extends DurableObject<Env> {
           break;
         case 'group':
           await this.readGroup(wcl, Number(args.encounter), String(args.class), String(args.spec), args.role as Role, job);
+          break;
+        case 'presses':
+          await this.readPresses(wcl, job, args);
+          break;
+        case 'raid':
+        case 'raidref':
+          await this.readRaid(wcl, job, args);
           break;
       }
       this.unset('down_tries', 'down_until');
@@ -767,6 +812,8 @@ export class LogsObject extends DurableObject<Env> {
 
   /** The points of the job's next step: a whole job for the small ones; for a group, this step's. */
   private costOf(job: JobRow): number {
+    if (job.kind === 'presses') return this.pressesStepCost(job);
+    if (job.kind === 'raid' || job.kind === 'raidref') return this.raidStepCost(job);
     if (job.kind !== 'group') return COST[job.kind];
     const p = this.groupProgress(job.key);
     if (!p) return GROUP_FIRST_STEP_POINTS; // the rankings, and the first ten ranked players' actors
@@ -794,7 +841,7 @@ export class LogsObject extends DurableObject<Env> {
       );
       batch.forEach(({ r }, n) => {
         const sheet = sheets[n];
-        if (sheet && resolveSpec(cls, spec, sheet.casts).spec === spec) p.members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
+        if (sheet && resolveSpec(cls, spec, sheet.casts).spec === spec) p.members.push({ name: r.name, code: r.code, fight: r.fight, actor: batch[n]!.actor, sheet });
       });
       p.queue.splice(0, batch.length);
     } else {
@@ -818,6 +865,302 @@ export class LogsObject extends DurableObject<Env> {
       this.sql.exec('INSERT OR REPLACE INTO group_progress (key, state) VALUES (?, ?)', job.key, JSON.stringify(p));
     }
   }
+
+  // ---------- press order (slice 1 owns everything from here to the next rule) ----------
+
+  /** `?presses=1`: the player's and the ranked members' casts, read beside each other. See docs/logs-deeper.md.
+   *  Asks for the `presses` job once, under the group's key and the time the group was fetched, so a group chosen
+   *  again asks again; what is kept is the members' casts, and the view is worked out from them on each request. */
+  private async pressesAnswer(q: {
+    groupKey: string;
+    fetched: number;
+    members: Member[];
+    sheet: FactSheet;
+    player: { name: string; class: string; spec: string; role: Role };
+    fight: Fight;
+    pick: number | null;
+    now: number;
+    pending: Wanted[];
+  }): Promise<PressesAnswer> {
+    const key = pressesKey(q.groupKey, q.fetched);
+    const kept = this.keptValue<KeptPresses>(key, q.now)?.value;
+    if (!kept) {
+      const args = { group: q.groupKey, fetched: q.fetched, class: q.player.class };
+      return this.finish(q.pending, this.ask('presses', key, args, q.now, q.pending), q.now);
+    }
+    const read = kept.done.filter((d) => q.members[d.index]);
+    if (!read.length) return { status: 'unreadable', message: COULD_NOT.presses };
+    if (q.pick !== null && !read.some((d) => d.index === q.pick)) {
+      return { status: 'refused', code: 404, message: 'That player’s casts couldn’t be read.' };
+    }
+    const picked = q.pick === null ? null : q.members[q.pick]!;
+    return {
+      status: 'ready',
+      ...describePresses({
+        class: q.player.class,
+        spec: q.player.spec,
+        role: q.player.role,
+        player: q.sheet,
+        members: read.map((d) => ({ index: d.index, name: q.members[d.index]!.name, presses: d.presses, sheet: q.members[d.index]!.sheet })),
+        unread: kept.unread,
+        picked: q.pick,
+        names: shortNames(q.player.name, picked?.name ?? null),
+      }),
+    };
+  }
+
+  /** The points of the presses job's next step: the reports' player lists for members an older group kept no actor
+   *  for (a point a report), else a batch of cast events. */
+  private pressesStepCost(job: JobRow): number {
+    const p = this.stepProgress<PressProgress>(job.key);
+    const legacy = p
+      ? p.resolved ? [] : p.members.filter((m) => m.legacy)
+      : (this.keptGroup(String((JSON.parse(job.args) as { group?: unknown }).group), Date.now())?.members.filter((m) => m.actor === undefined) ?? []);
+    const codes = new Set(legacy.map((m) => m.code)).size;
+    return codes || PRESS_BATCH_POINTS;
+  }
+
+  /**
+   * The presses job, one fetch step a run (progress is kept in `group_progress` with the job):
+   *  - the first run snapshots the kept group's members and fetched time, so a group chosen again mid-job is never
+   *    mixed in;
+   *  - members an older group kept no actor id for are matched again by name and class from their reports' player
+   *    lists, one request; one matched by none or by more than one is left out;
+   *  - then PRESS_BATCH members' cast events a request. A member whose page isn't the whole fight, or whose report
+   *    can't be read, is left out and counted.
+   * Every step moves on or throws, and a thrown step is the job's try, so the job can't come round forever.
+   */
+  private async readPresses(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
+    let p = this.stepProgress<PressProgress>(job.key);
+    if (!p) {
+      const group = this.keptGroup(String(args.group), Date.now());
+      if (!group) throw new WclError('malformed', 'the group these casts are for is not kept');
+      // The group was chosen again after this job was asked for: what it asked about is gone, and the next request asks
+      // under the new group's time. Leave quietly (no failure to remember) rather than read the new group twice.
+      if (group.fetched !== Number(args.fetched)) return this.commit(job, () => {});
+      p = {
+        group: String(args.group),
+        fetched: group.fetched,
+        class: String(args.class),
+        members: group.members.map((m) => ({ name: m.name, code: m.code, fight: m.fight, actor: m.actor ?? null, legacy: m.actor === undefined, ids: [...castNames(m.sheet)] })),
+        resolved: false,
+        next: 0,
+        done: [],
+        unread: 0,
+      };
+      this.saveStep(job.key, p);
+    }
+    if (!p.resolved) {
+      const legacy = p.members.filter((m) => m.legacy);
+      if (legacy.length) {
+        const actors = await wcl.actors([...new Set(legacy.map((m) => m.code))]);
+        for (const m of legacy) {
+          const list = actors.get(m.code) ?? [];
+          const found = matchActor(list, m.name, p.class);
+          // Matched by more than one: the same name and class twice in one report. Nobody is guessed.
+          const twice = found && matchActor(list.filter((a) => a.id !== found.id), m.name, p.class);
+          m.actor = found && !twice ? found.id : null;
+        }
+        p.resolved = true;
+        this.saveStep(job.key, p);
+        return;
+      }
+      p.resolved = true;
+    }
+    const batch: { i: number; m: PressProgress['members'][number] }[] = [];
+    let i = p.next;
+    for (; i < p.members.length && batch.length < PRESS_BATCH; i++) {
+      const m = p.members[i]!;
+      if (m.actor === null) p.unread++;
+      else batch.push({ i, m });
+    }
+    if (batch.length) {
+      const pages = await wcl.castPages(batch.map(({ m }) => ({ code: m.code, fight: m.fight, actor: m.actor! })));
+      batch.forEach(({ i: index, m }, n) => {
+        const page = pages[n];
+        const presses = page && buildPresses(page.events, page.start, page.end, new Map(m.ids));
+        if (presses) p.done.push({ index, presses });
+        else p.unread++;
+      });
+    }
+    p.next = i;
+    if (p.next < p.members.length) return this.saveStep(job.key, p);
+    // Fewer readable than a group needs: kept an hour only, so a passing fault can't hide the chart for a week.
+    const now = Date.now();
+    const done = p.done;
+    const unread = p.unread;
+    const until = now + (done.length >= MIN_GROUP ? GROUP_TTL_MS : SHORT_GROUP_TTL_MS);
+    this.commit(job, () => this.keep(pressesKey(p.group, p.fetched), { done, unread } satisfies KeptPresses, until, now));
+  }
+
+  // ---------- the raid's view (slice 2 owns everything from here to the end of the class) ----------
+
+  /** A finished report's sheets are kept for good: a time no clock reaches. */
+  private static readonly RAID_FOREVER = Number.MAX_SAFE_INTEGER;
+  /** Players' buffs asked for in one request: a request a run, and three tables is as much as a run parses. */
+  private static readonly RAID_BUFF_BATCH = 3;
+
+  private keptRaid(code: string, fight: number, now: number): RaidSheet | undefined {
+    const r = this.keptValue<RaidSheet>(`raid/${code}/${fight}`, now);
+    return r && r.value.version === RAID_VERSION ? r.value : undefined;
+  }
+  private keptRef(encounter: number, now: number): RaidReference | undefined {
+    const r = this.keptValue<RaidReference>(`raidref/${encounter}`, now);
+    return r && r.value.version === RAID_VERSION ? r.value : undefined;
+  }
+
+  /** One fight read as a group, kill or wipe. Reads what is kept and queues what is missing; never waits on Warcraft Logs.
+   *  The fight is checked against the kept report before anything is queued. See docs/logs-deeper.md. */
+  async raid(guild: number, code: string, fightId: number): Promise<RaidAnswer> {
+    const now = Date.now();
+    this.setSetting('guild', guild);
+    const pending: Wanted[] = [];
+    const gate = this.inList(guild, code, now, pending);
+    if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
+    const report = this.keptReport(code, now);
+    if (!report?.fresh) return this.finish(pending, this.ask('report', `report/${code}`, { code }, now, pending), now);
+    const fight = report.fights.find((f) => f.id === fightId);
+    if (!fight) return { status: 'refused', code: 404, message: 'That fight isn’t in this report.' };
+    if (fight.encounterID <= 0) return { status: 'refused', code: 422, message: 'Only boss fights have a raid view.' };
+    if (!(fight.end > fight.start)) return { status: 'refused', code: 422, message: 'That fight has no length.' };
+
+    const sheet = this.keptRaid(code, fightId, now);
+    const reference = this.keptRef(fight.encounterID, now);
+    const failure = sheet ? undefined : this.ask('raid', `raid/${code}/${fightId}`, { code, fight: fightId }, now, pending);
+    // A fight that failed lately is answered as that, and queues nothing else.
+    if (failure) return { status: 'unreadable', message: failure };
+    // A reference that failed lately is not waited for: the view says that other guilds' kills could not be read.
+    if (!reference) this.ask('raidref', `raidref/${fight.encounterID}`, { encounter: fight.encounterID }, now, pending);
+    if (!sheet || pending.length) return this.finish(pending, undefined, now);
+    return {
+      status: 'ready',
+      ...buildRaidView({
+        night: { code, start: report.start },
+        fight: { id: fight.id, name: fight.name, encounter: fight.encounterID, kill: fight.kill, seconds: sheet.seconds, bossPercent: sheet.bossPercent },
+        sheet,
+        reference,
+        pulls: pullsOf(report.fights, fight.encounterID),
+        notes: encounterNotes(fight.encounterID),
+      }),
+    };
+  }
+
+  /** The points of a raid job's next step. A raid is four steps (the tables, the dispels and ranking, the boss, then each
+   *  player's buffs a batch at a time); a reference is the rankings, then two requests for each kill read in detail. */
+  private raidStepCost(job: JobRow): number {
+    if (job.kind === 'raidref') {
+      const p = this.stepProgress<RefProgress>(job.key);
+      return !p || p.version !== RAID_VERSION ? 2 : p.stage === 0 ? 2 : 3;
+    }
+    const p = this.stepProgress<RaidProgress>(job.key);
+    if (!p || p.sheet.version !== RAID_VERSION) return 2;
+    return p.step === 1 ? 6 : p.step === 2 ? 3 : Math.min(LogsObject.RAID_BUFF_BATCH, p.asked.length - p.done);
+  }
+
+  /** Who was in the fight, in the report's order, with the roles the fight's own lineup gave where that is still kept. */
+  private raidLineup(report: Kept, fight: Fight, now: number): { id: number; name: string; role: Role }[] {
+    const cached = this.sql
+      .exec<{ value: string }>('SELECT value FROM gear_cache WHERE key=? AND fetched>?', `lineup/${report.code}/${fight.id}`, now - DAY_MS)
+      .toArray()[0];
+    const roles = new Map((cached ? (JSON.parse(cached.value) as PlayerInfo[]) : []).map((p) => [p.id, p.role]));
+    return report.players.filter((p) => fight.players.includes(p.id)).map((p) => ({ id: p.id, name: p.name, role: roles.get(p.id) ?? p.role }));
+  }
+
+  /** One step of a `raid` or `raidref` job. Each step is one request, reduced to derived values before it is saved to the
+   *  job's progress; the last step keeps the result and clears the progress. */
+  private async readRaid(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
+    if (job.kind === 'raidref') return this.readRef(wcl, job, args);
+    const code = String(args.code);
+    const now = Date.now();
+    const report = this.keptReport(code, now);
+    const fight = report?.fights.find((f) => f.id === Number(args.fight));
+    if (!report || !fight || fight.encounterID <= 0) throw new WclError('malformed', 'the fight this reading is for is not kept');
+
+    let p = this.stepProgress<RaidProgress>(job.key);
+    if (p && p.sheet.version !== RAID_VERSION) p = undefined;
+    if (!p) {
+      const lineup = this.raidLineup(report, fight, now);
+      const got = await wcl.raidTaken(code, fight, lineup);
+      const roles = { tanks: 0, healers: 0, dps: 0 };
+      for (const m of lineup) roles[m.role === 'tank' ? 'tanks' : m.role === 'healer' ? 'healers' : 'dps']++;
+      this.saveStep(job.key, {
+        step: 1,
+        sheet: { version: RAID_VERSION, seconds: (fight.end - fight.start) / 1000, kill: fight.kill, bossPercent: fight.kill ? 0 : fight.bossPercentage, roles, ...got },
+        asked: lineup.map((m) => ({ actor: m.id, name: m.name })),
+        done: 0,
+      } satisfies RaidProgress);
+      return;
+    }
+    const next: RaidProgress = { ...p, sheet: { ...p.sheet } };
+    if (p.step === 1) {
+      Object.assign(next.sheet, await wcl.raidHandled(code, fight));
+      next.step = 2;
+    } else if (p.step === 2) {
+      Object.assign(next.sheet, await wcl.raidBoss(code, fight));
+      next.step = 3;
+    } else {
+      const batch = p.asked.slice(p.done, p.done + LogsObject.RAID_BUFF_BATCH);
+      const reads = batch.length ? await wcl.raidBuffs(code, fight, batch) : [];
+      next.sheet.prep = [...(p.sheet.prep ?? []), ...reads];
+      next.sheet.prepAsked = p.asked.length;
+      next.step = 4;
+      next.done = p.done + batch.length;
+    }
+    if (next.step >= 3 && next.done >= next.asked.length) {
+      const kept = Date.now();
+      // Kept for good once the report is old, unless a part is missing: then an hour, and it is read again.
+      const whole = kept - report.end > FINAL_AFTER_MS ? LogsObject.RAID_FOREVER : kept + FRESH_MS;
+      const until = sheetComplete(next.sheet) ? whole : Math.min(whole, kept + HOUR);
+      this.commit(job, () => this.keep(`raid/${code}/${fight.id}`, next.sheet, until, kept));
+    } else this.saveStep(job.key, next);
+  }
+
+  /** A boss's reference: the 50 fastest kills in brief, then the first few whose reports can be read, a request each for
+   *  their damage taken and for their dispels, interrupts and debuffs. A report that can't be read (private, deleted, or in
+   *  another shape) moves the cursor to the next of the first ten, so no kill can hold the job. */
+  private async readRef(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
+    const encounter = Number(args.encounter);
+    if (!(encounter > 0)) throw new WclError('malformed', 'no boss for this reference');
+    let p = this.stepProgress<RefProgress>(job.key);
+    if (p && p.version !== RAID_VERSION) p = undefined;
+    if (!p) {
+      const { rows, candidates } = await wcl.fightRankings(encounter);
+      p = { version: RAID_VERSION, rows, candidates, cursor: 0, stage: 0, kills: [] };
+    } else {
+      const c = p.candidates[p.cursor]!;
+      const skip = () => {
+        p!.cursor++;
+        p!.stage = 0;
+        delete p!.part;
+      };
+      try {
+        if (p.stage === 0) {
+          const taken = await wcl.refTaken(c);
+          if (taken) {
+            p.part = { taken: taken.rows, totalTaken: taken.total };
+            p.stage = 1;
+          } else skip();
+        } else {
+          const rest = await wcl.refHandled(c);
+          if (rest?.handled && rest.debuffs && p.part) {
+            p.kills.push({ guild: c.guild, report: c.code, fight: c.fight, seconds: c.seconds, ...p.part, handled: rest.handled, debuffs: rest.debuffs });
+            p.cursor++;
+            p.stage = 0;
+            delete p.part;
+          } else skip();
+        }
+      } catch (e) {
+        if (!(e instanceof WclError) || e.kind !== 'malformed') throw e;
+        skip();
+      }
+    }
+    if (p.kills.length >= REFERENCE_KILLS || p.cursor >= p.candidates.length) {
+      const now = Date.now();
+      const whole: RaidReference = { version: RAID_VERSION, rows: p.rows, kills: p.kills };
+      const until = now + (p.kills.length < REFERENCE_KILLS ? SHORT_GROUP_TTL_MS : GROUP_TTL_MS);
+      this.commit(job, () => this.keep(`raidref/${encounter}`, whole, until, now));
+    } else this.saveStep(job.key, p);
+  }
 }
 
 /** A group half-read: the ranked players, how far down them the actors have been asked about, the matched ones whose
@@ -829,10 +1172,39 @@ interface Progress {
   members: Member[];
 }
 
-/** One of a group's ranked players: who, where to read their report, and their fact sheet. */
+/** One of a group's ranked players: who, where to read their report, and their fact sheet. `actor` is on groups read
+ *  since press order was added; an older group's members lack it and are matched again when presses are read. */
 interface Member {
   name: string;
   code: string;
   fight: number;
+  actor?: number;
   sheet: FactSheet;
+}
+
+// ---------- press order's kept values and progress ----------
+
+/** Members' cast events read in one request. */
+const PRESS_BATCH = 2;
+/** What a batch of cast events costs (the plan's figure: two members a request). */
+const PRESS_BATCH_POINTS = 2;
+const pressesKey = (group: string, fetched: number) => `presses/${group}/${fetched}`;
+
+/** What is kept for a group: each readable member's casts by their index in the group, and how many were left out. */
+interface KeptPresses {
+  done: { index: number; presses: Presses }[];
+  unread: number;
+}
+
+/** A presses job half-read: the group as it was when the job started, and how far down it the casts have been read. */
+interface PressProgress {
+  group: string;
+  fetched: number;
+  class: string;
+  members: { name: string; code: string; fight: number; actor: number | null; legacy: boolean; ids: [number, string][] }[];
+  /** Whether the legacy members' actors have been asked for. */
+  resolved: boolean;
+  next: number;
+  done: KeptPresses['done'];
+  unread: number;
 }

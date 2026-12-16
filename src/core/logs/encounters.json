@@ -1,0 +1,227 @@
+{
+  "3337": {
+    "name": "Bandalar, Summit Guardian",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/bandalar" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/bandalar" }
+    ],
+    "mechanics": [
+      { "ability": "Heaven's Wrath", "kind": "position", "response": "Three players are marked; the raid spreads about 10 yards beforehand and the marked players run out." },
+      { "ability": "Wild Slash", "kind": "tank", "response": "A frontal on the tank; the tank faces the boss away from the raid and everyone else stands behind it." },
+      { "ability": "Thorns Aura", "kind": "unavoidable", "response": "Damages players who attack in melee; melee watch their health." },
+      { "ability": "Entangling Roots", "kind": "dispel", "response": "A magical root, dispelled fast so the Heaven's Wrath target can run." }
+    ]
+  },
+  "3344": {
+    "name": "Ancient of Decay",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/ancient-of-decay" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/ancient-of-decay" }
+    ],
+    "mechanics": [
+      { "ability": "Putrid Strike", "ids": [1258277], "kind": "tank", "response": "A tank hit that is dangerous only when it lands with Rotting Breath." },
+      { "ability": "Rotting Breath", "ids": [1258572], "kind": "swap", "response": "A frontal cone that cuts healing taken; the tanks swap so it does not reach more than two stacks." },
+      { "ability": "Mycosis", "ids": [1258971, 1258747], "kind": "dispel", "response": "Put on two random players and ticking until dispelled; walk to the assigned safe spot before dispelling, since a dispel leaves a mushroom patch." },
+      { "ability": "Spore Explosion", "ids": [1315458], "kind": "position", "response": "Leave melee range of a casting spore." }
+    ]
+  },
+  "3338": {
+    "name": "Old Gloomlurker",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/old-gloomlurker" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/old-gloomlurker" }
+    ],
+    "mechanics": [
+      { "ability": "Writhing Agony", "kind": "unavoidable", "response": "Raid-wide every 2 seconds while the Mist-Forgotten Horror lives; kill the Horror quickly." },
+      { "ability": "Gruesome Wail", "kind": "unavoidable", "response": "Raid damage within 30 yards that healing carries; armour reduces it." },
+      { "ability": "Mournful Blow", "kind": "swap", "response": "Knocks the tank back and wipes its threat; the other tank taunts at once." }
+    ]
+  },
+  "3345": {
+    "name": "Gharalis the Abyssal",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/gharalis-the-abyssal" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/gharalis-the-abyssal" }
+    ],
+    "mechanics": [
+      { "ability": "Vicious Bite", "kind": "swap", "response": "A heavy hit and a bleed on the tank; the tanks swap after every Bite." },
+      { "ability": "Boiling Scream", "kind": "unavoidable", "response": "Raid damage within 60 yards that cannot be dispelled; healers carry it." },
+      { "ability": "Reeking Miasma", "kind": "position", "response": "Put on three targets; they run into the water, which is the only way to remove it, and the raid stays spread." },
+      { "ability": "Rotting Spit", "kind": "position", "response": "Lands a slow pool; move out of it and keep the water route clear." }
+    ]
+  },
+  "3346": {
+    "name": "Kathris the Haunted",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/kathris-the-haunted" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/kathris-the-haunted" }
+    ],
+    "mechanics": [
+      { "ability": "Haunt", "kind": "unavoidable", "response": "Pulsing raid-wide shadow damage after a short cast; healers carry it." },
+      { "ability": "Tortured Mind", "kind": "dispel", "response": "A curse on seven players; one not decursed within 12 seconds is mind controlled, so decursing comes first." },
+      { "ability": "Shrouding Bolt", "kind": "swap", "response": "The target takes 100% more from the next one; the tanks swap after every cast." }
+    ]
+  },
+  "3339": {
+    "name": "Time-Lost Battalion",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/time-lost-battalion" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/time-lost-battalion" }
+    ],
+    "mechanics": [
+      { "ability": "Boulder Toss", "kind": "avoidable", "response": "A line in front of Basaltus that will likely kill anyone it hits; step out of the line." },
+      { "ability": "Chaotic Attack", "kind": "position", "response": "Hits random players with a 10-yard splash; the raid spreads about 10 yards." },
+      { "ability": "Avalanche Wave", "kind": "unavoidable", "response": "Raid-wide physical damage and a knock-up that is mostly ignored; healers heal through it." }
+    ]
+  },
+  "3340": {
+    "name": "Sylvestris Dusksong",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/sylvestris-dusksong" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/sylvestris-dusksong" }
+    ],
+    "mechanics": [
+      { "ability": "Storm Leap", "kind": "position", "response": "Lands on a random target with a 10-yard splash; the raid stays spread, since stacking just before it can be deadly." },
+      { "ability": "Ricochet", "kind": "position", "response": "Bounces between random targets; ranged spread at least 11 yards and melee split into two groups at maximum range." },
+      { "ability": "Rupture", "kind": "swap", "response": "A stacking bleed on the current target; the tanks swap every 2 to 3 stacks." },
+      { "ability": "Lightning Aura", "kind": "unavoidable", "response": "Continuous damage within 10 yards of Stormwraith; healing carries it." }
+    ]
+  },
+  "3341": {
+    "name": "Anara Chillwind",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/anara-chillwind" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/anara-chillwind" }
+    ],
+    "mechanics": [
+      { "ability": "Starfall", "kind": "avoidable", "response": "Stars land in a small radius when the cast ends and typically kill instantly; the raid moves when the cast ends." },
+      { "ability": "Singularity", "kind": "position", "response": "A 15-second channel that pulls players to the centre; the raid spreads far from the boss when it starts." },
+      { "ability": "Lunar Cascade", "kind": "unavoidable", "response": "Three raid-wide waves with a knockback near 50%; healing carries it, or the raid takes cover under the bridge." },
+      { "ability": "Lunar Mark", "kind": "dispel", "response": "Put on six players; they move behind the raid toward the bridge and dispel, not instantly, since a dispel leaves a Collapsing Star." }
+    ]
+  },
+  "3342": {
+    "name": "Elder Minderel",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/elder-minderel" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/elder-minderel" }
+    ],
+    "mechanics": [
+      { "ability": "Moonfire", "kind": "unavoidable", "response": "Put on seven targets and cannot be dispelled; healing-over-time spells on the targets and strong healing carry it." }
+    ]
+  },
+  "3343": {
+    "name": "Tracker Stillwind",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/tracker-stillwind" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/tracker-stillwind" }
+    ],
+    "mechanics": [
+      { "ability": "Serrated Barb", "kind": "unavoidable", "response": "Put on four to six players; healers heal the targets, who stay out of Multi-Shot." },
+      { "ability": "Biting Chill", "kind": "unavoidable", "response": "Raid-wide frost damage that healing carries." },
+      { "ability": "Freezing Trap", "kind": "avoidable", "response": "A trap under two random players; avoid triggering it." },
+      { "ability": "Burning Blade", "kind": "tank", "response": "A heavy hit on the tank that also cleaves players near it in front; melee stay out of the front." },
+      { "ability": "Multi-Shot", "kind": "position", "response": "A cone at a random target every 10 seconds; move out sideways." }
+    ]
+  },
+  "3347": {
+    "name": "Council of Thorns",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/council-of-thorns" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/council-of-thorns" }
+    ],
+    "mechanics": [
+      { "ability": "Hurricane", "kind": "avoidable", "response": "A damaging, slowing area on the floor; never stand in it." },
+      { "ability": "Mass Insect Swarm", "kind": "dispel", "response": "A poison on ten players; dispel it quickly." },
+      { "ability": "Starsurge", "kind": "tank", "response": "A heavy arcane hit on the tank; a dedicated healer covers it." },
+      { "ability": "Maul", "kind": "tank", "response": "Adds to the tank's next hit; the tank needs full health for each one and a dedicated tank healer." }
+    ]
+  },
+  "3348": {
+    "name": "Nythus the Dreambound",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/hyjal-summit/nythus-the-dreambound" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/hyjal-summit/nythus-the-dreambound" }
+    ],
+    "mechanics": [
+      { "ability": "Crushing Brambles", "kind": "adds", "response": "Roots five random players, and anyone still rooted when the cast ends dies; break the roots at once." },
+      { "ability": "Rootbound Agony", "kind": "unavoidable", "response": "Steady raid-wide nature damage all fight; healers heal through it." },
+      { "ability": "Emerald Lightning", "kind": "position", "response": "Arcs from the furthest player; two ranged players in the middle take turns as the bait." },
+      { "ability": "Breath of Decay", "kind": "swap", "response": "A frontal that makes the target take 60% more nature damage per stack; the tanks swap every 1 to 2 stacks." }
+    ]
+  },
+  "3491": {
+    "name": "Chillhowl",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/the-barrow-deeps/chillhowl" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/barrow-deeps/chillhowl" }
+    ],
+    "mechanics": [
+      { "ability": "Stalagmite Upheaval", "kind": "position", "response": "Travels under two random players and erupts on them and anyone within 5 yards; stay spread." },
+      { "ability": "Blizzard", "kind": "unavoidable", "response": "Damage over time around the boss; healers use area healing." },
+      { "ability": "Rime Slam", "kind": "swap", "response": "A heavy tank hit that adds a stack of Bitter Cold; the tanks alternate as the stacks grow." },
+      { "ability": "Snowlder Toss", "kind": "position", "response": "A boulder lands on one player; the target moves at least 5 yards after the cast." }
+    ]
+  },
+  "3486": {
+    "name": "Elder Tangleclaw",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/the-barrow-deeps/elder-tangleclaw" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/barrow-deeps/elder-tangleclaw" }
+    ],
+    "mechanics": [
+      { "ability": "Chain Lightning", "kind": "position", "response": "Bounces to five players; spread at least 5 yards." },
+      { "ability": "Flame Nova", "kind": "unavoidable", "response": "A pulse from the Fire Totem that each Kindling Flame stack makes 20% stronger; kill the Fire Totem early." },
+      { "ability": "Crushing Waters", "kind": "adds", "response": "Incapacitates one player until its bubble is killed; the bubble is broken, a healer's first." }
+    ]
+  },
+  "3489": {
+    "name": "Khalith the Dreadspinner",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/the-barrow-deeps/khalith-the-dreadspinner" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/barrow-deeps/khalith-the-dreadspinner" }
+    ],
+    "mechanics": [
+      { "ability": "Ruinous Blight", "kind": "dispel", "response": "Damage and a poison over time on everyone; dispel the poison and top the raid up before Dreadful Pierce." },
+      { "ability": "Dreadful Pierce", "kind": "tank", "response": "A massive hit on Arrax's tank; defensives, with the main tank holding Arrax." }
+    ]
+  },
+  "3483": {
+    "name": "Well of Sorrow",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/the-barrow-deeps/well-of-sorrow" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/barrow-deeps/well-of-sorrow" }
+    ],
+    "mechanics": [
+      { "ability": "Power Overwhelming", "kind": "position", "response": "A damage-over-time on three random players that pulses to everyone within 8 yards; spread 8 yards and clear stacks in a green puddle when they get high." },
+      { "ability": "Merciless Flood", "kind": "unavoidable", "response": "Periodic raid frost damage; top the raid up before it." },
+      { "ability": "Hydraulic Press", "kind": "tank", "response": "A heavy instant frost hit on the tank, worst with three adds attacking; a health potion and a spot heal." }
+    ]
+  },
+  "3484": {
+    "name": "Amethrax",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/the-barrow-deeps/amethrax" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/barrow-deeps/amethrax" }
+    ],
+    "mechanics": [
+      { "ability": "Geode Pulse", "kind": "unavoidable", "response": "Cast twice in a row at the raid; top the raid up before and after." },
+      { "ability": "Crystal Breaker", "kind": "swap", "response": "A frontal that resets threat and adds Jagged Wounds, three a cycle; the tanks swap after each cast." },
+      { "ability": "Unstable Amethyst", "kind": "position", "response": "Heavy ticking damage to anyone nearby; move clockwise around the room." }
+    ]
+  },
+  "251084": {
+    "name": "Onyxia",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/onyxias-lair/onyxia" },
+      { "label": "Timesaver", "url": "https://timesaver.gg/guides/wow-forever/onyxias-lair" }
+    ],
+    "mechanics": [
+      { "ability": "Fireball", "ids": [18392], "kind": "position", "response": "Hits the highest threat target with a splash and wipes its threat; the raid spreads 8 to 10 yards and the tank is not the top threat." },
+      { "ability": "Lava Eruption", "kind": "avoidable", "response": "Lava erupts from the floor cracks; stay off the cracks." },
+      { "ability": "Cleave", "kind": "tank", "response": "Hits the front and chains to those near it; the boss faces away and melee stand at the sides." },
+      { "ability": "Flame Breath", "kind": "tank", "response": "A heavy fire cone on the tank; only the tank stands in front." },
+      { "ability": "Bellowing Roar", "ids": [22686], "kind": "position", "response": "Fears everyone in the arena; priests keep Fear Ward on the main tank, a shaman drops Tremor Totem and a warrior uses Berserker Rage." }
+    ]
+  }
+}

@@ -1,0 +1,117 @@
+/* The raid's view (/logs/<guild>/<key>/<report>/<fight>), in muster's own tokens. Everything read is Fraunces at --text-s or
+   above; the axis labels of the chart are the one 12px exception (class logs-axis). A rule, not a box, separates one part
+   from the next, and nothing here scrolls the page sideways: the chart scrolls inside its own box. */
+
+.logs-slot.raid { max-width: none; }
+/* The text keeps its measure; the chart may use the page's width. */
+.logs-slot.raid > :not(#chart) { max-width: 46rem; }
+.raid .logs-part:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.raid .panel-title { font-size: var(--head-s); margin: 0 0 .85rem; line-height: 1.25; }
+.raid a { overflow-wrap: anywhere; }
+
+/* How the kill stands. */
+.raid-standing .logs-headline { margin-bottom: 1.1rem; }
+.raid-range { position: relative; height: .5rem; margin: 1.9rem .5rem 0; border-radius: 1rem; background: var(--wall-3); }
+.raid-range i { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+.raid-range .fast { top: 0; height: 100%; transform: none; border-radius: 1rem; background: var(--moon); opacity: .45; }
+.raid-range .median { width: 2px; height: 1.1rem; background: var(--moon); }
+.raid-range .ours { width: 1rem; height: 1rem; border-radius: 50%; background: var(--lamp); box-shadow: 0 0 0 3px var(--night); }
+.raid-ours { position: absolute; bottom: 1.1rem; transform: translateX(-50%); color: var(--lamp); font-size: var(--text-m); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.raid-ours.end { transform: translateX(calc(-100% + .5rem)); }
+.raid-ours.start { transform: translateX(-.5rem); }
+.raid-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: 1.1rem 0 .9rem; }
+.raid-figures div { display: flex; flex-direction: column-reverse; gap: .1rem; }
+.raid-figures dt { color: var(--muted); font-size: var(--text-s); }
+.raid-figures dd { margin: 0; font-size: var(--head-s); font-variant-numeric: tabular-nums; }
+.raid-figures div:nth-child(2) dd { color: var(--moon); }
+.raid-figures div:last-child { text-align: right; }
+.raid-lines { list-style: none; margin: 0 0 .75rem; padding: 0; color: var(--muted); font-size: var(--text-m); }
+.raid-lines li { padding: .2rem 0; }
+
+/* The night's pulls: a bar a pull, how far down the boss went. */
+.raid-pulls { list-style: none; display: flex; flex-wrap: wrap; gap: .25rem .5rem; margin: 0; padding: 0; }
+.raid-pull { display: grid; justify-items: center; gap: .15rem; min-width: 3.4rem; min-height: 2.75rem; padding: .3rem .25rem; text-decoration: none; border-radius: .4rem; }
+.raid-pull:hover { background: var(--wall-2); }
+.raid-pull-bar { display: flex; align-items: flex-end; width: .7rem; height: 2.4rem; border-radius: .35rem; background: var(--wall-3); overflow: hidden; }
+.raid-pull-bar i { display: block; width: 100%; background: var(--moon); }
+.raid-pull-bar i.kill { background: var(--lamp); }
+.raid-pull-time { font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.raid-pull[aria-current] .raid-pull-time { color: var(--lamp-hot); text-decoration: underline; text-decoration-color: var(--lamp); text-underline-offset: 3px; }
+.raid-pull .logs-meta { min-height: 1.3em; font-variant-numeric: tabular-nums; }
+
+/* The boss over time: lane names stay put, the drawing scrolls. */
+.raid-chart { display: grid; grid-template-columns: minmax(6.5rem, 10rem) minmax(0, 1fr); align-items: start; }
+.raid-lanes { display: flex; flex-direction: column; min-width: 0; }
+.raid-lanes span { display: flex; align-items: center; padding-right: .5rem; font-size: var(--text-s); line-height: 1.15; }
+/* A name takes two lines at most; the whole of it is in the title. */
+.raid-lanes em { font-style: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.raid-scale { margin-bottom: .6rem; }
+.raid-scroll { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
+.raid-scroll:focus-visible { outline-offset: 2px; }
+/* A fade at the edge that has more to see. */
+.raid-scroll.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
+.raid-scroll.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); }
+.raid-scroll.more-left.more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent); mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent); }
+.raid-scroll svg { display: block; max-width: none; }
+.raid-grid { stroke: var(--line-strong); stroke-width: 1; }
+.raid-health { fill: none; stroke: var(--moon); stroke-width: 2; stroke-linejoin: round; }
+.raid-cast { stroke: var(--lamp); stroke-width: 2; }
+.raid-death { stroke: var(--lamp-hot); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.raid-chart .logs-axis { font-family: var(--mono); font-size: 12px; fill: var(--muted); }
+
+/* What the boss did: a row each, a rule between. */
+.raid-rows { list-style: none; margin: 0; padding: 0; }
+.raid-rows > li { padding: .75rem 0 .75rem .75rem; border-top: 1px solid var(--line); border-left: 2px solid transparent; }
+.raid-rows > li:first-child { border-top: 0; }
+.raid-rows > li.finding { border-left-color: var(--lamp); }
+.raid-rows p { margin: .15rem 0 0; }
+.raid-row-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; }
+.raid-row-head strong { font-weight: 500; overflow-wrap: anywhere; }
+.raid-row-head span { color: var(--moon); font-variant-numeric: tabular-nums; }
+.raid-note { font-size: var(--text-m); color: var(--ink); }
+.raid-note span { color: var(--lamp); }
+.raid-sources { margin: .9rem 0 0; }
+.raid-others { margin: -.4rem 0 .6rem; }
+.raid-only { border: 0; padding: .25rem 0 0; }
+.raid-only summary { display: flex; align-items: center; min-height: 2.75rem; color: var(--muted); font-size: var(--text-s); text-decoration: underline; text-underline-offset: 3px; }
+.raid-only summary::after { display: none; }
+.raid-unavailable { list-style: none; margin: 1.5rem 0 0; padding: 0; }
+.raid-unavailable li { padding: .15rem 0; }
+
+/* Deaths: when, who, to what. */
+.raid-deaths { list-style: none; margin: 0; padding: 0; }
+.raid-deaths li { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: .5rem; padding: .65rem 0; border-top: 1px solid var(--line); }
+.raid-deaths li:first-child { border-top: 0; padding-top: 0; }
+.raid-deaths p { margin: 0; overflow-wrap: anywhere; }
+.raid-deaths p + p { margin-top: .15rem; }
+.raid-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.raid-time.first { color: var(--lamp); }
+
+/* What the group brought: a count and a bar, who lacked it behind a disclosure. */
+.raid-prep { padding: .75rem 0; border-top: 1px solid var(--line); }
+.raid-prep:first-of-type { border-top: 0; padding-top: 0; }
+.raid-track { display: block; height: 5px; margin-top: .5rem; border-radius: 1rem; background: var(--wall-3); }
+.raid-track i { display: block; height: 100%; border-radius: 1rem; background: var(--moon); }
+.raid-prep .logs-review { border: 0; padding: .25rem 0 0; }
+.raid-prep .logs-review summary { display: flex; align-items: center; min-height: 2.75rem; color: var(--muted); font-size: var(--text-s); text-decoration: underline; text-underline-offset: 3px; }
+.raid-prep .logs-review summary::after { display: none; }
+.raid-without { list-style: none; display: flex; flex-wrap: wrap; gap: .1rem 1rem; padding: 0; margin: 0 !important; }
+.raid-without li { min-height: 2.75rem; display: flex; align-items: center; }
+
+@media (max-width: 560px) {
+  .raid-chart { grid-template-columns: 6.5rem minmax(0, 1fr); }
+  .raid-deaths li { grid-template-columns: 3rem minmax(0, 1fr); }
+}
+
+/* The night's kills and wipes: the boss, and a link to its raid view beside it. */
+.logs-fight { display: flex; align-items: center; justify-content: space-between; gap: 0 1rem; }
+.logs-fight .logs-row { flex: 1 1 auto; min-width: 0; }
+.logs-raid-link { flex: none; display: inline-flex; align-items: center; min-height: 2.75rem; font-size: var(--text-m); }
+
+/* The standing bar's key: shapes, not only colours. */
+.raid-key { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem 1.1rem; margin: 1rem 0 0; }
+.raid-key .item { display: inline-flex; align-items: center; gap: .4rem; }
+.raid-key .key-ours { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--lamp); }
+.raid-key .key-median { display: inline-block; width: 2px; height: 1rem; background: var(--moon); }
+.raid-echo { margin: .5rem 0 0; }
+.raid-deaths li.echo .raid-time, .raid-deaths li.echo p { color: var(--muted); }

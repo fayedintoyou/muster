@@ -1,6 +1,7 @@
 import { guided, phases, targets, reconcileSegments, type Marker, type TargetAnswer } from '../../src/core/logs/targets';
 import { choices, type Choices, type GearPage } from '../../src/core/logs/gear';
 import { buildEvidence } from '../../src/core/logs/evidence';
+import { readCastPage } from '../../src/core/logs/presses';
 import { investigate } from '../../src/core/logs/windfury';
 import { buildFacts, MalformedAnswerError } from '../../src/core/logs/facts';
 import { parsePlayerDetails, type Actor, type PlayerInfo } from '../../src/core/logs/players';
@@ -16,10 +17,16 @@ import {
   SHEET_DAMAGE,
   SHEET_HEALING,
   groupSheets,
+  pressEvents,
   rankingMetric,
   reportActors,
 } from '../../src/core/logs/queries';
 import { FOREVER_RAID_ZONES } from '../../src/core/logs/zones';
+import { RAID_BOSS, RAID_REF, raidBuffs as buffsQuery, raidHandled as handledQuery, raidTaken as takenQuery } from '../../src/core/logs/queries';
+import {
+  reduceBossCasts, reduceBuffs, reduceDeaths, reduceDebuffs, reduceHandled, reduceHealth, reduceRanking, reduceRefRows, reduceTaken,
+  type Candidate, type PrepRead, type RaidSheet, type RankRow, type TakenRow,
+} from '../../src/core/logs/raid';
 import type { FactSheet, FightTimes, Metric, Role, Tables } from '../../src/core/logs/types';
 import { SUBREQUEST_CAP } from '../../src/core/outbox';
 
@@ -128,6 +135,10 @@ export class Wcl {
   fetches = 0;
   /** The newest points reading in an answer this run. */
   rate: Rate | undefined;
+  /** Whether the latest answer carried GraphQL errors beside its data (a part, or a whole report, that came back null). */
+  errored = false;
+  /** What those errors said, in one string. */
+  errorText = '';
 
   constructor(
     private readonly env: Env,
@@ -210,9 +221,11 @@ export class Wcl {
       this.rate = { limitPerHour: rate.limitPerHour, pointsSpentThisHour: rate.pointsSpentThisHour, pointsResetIn: rate.pointsResetIn };
     }
     const errors = Array.isArray(body.errors) ? (body.errors as unknown[]) : [];
+    this.errored = errors.length > 0;
     // Out of points is HTTP 429, or a GraphQL error that says so. Any other error on a call for one thing is an answer
     // in the wrong shape; in a batch, an error beside data is one report that can't be read (its part is null).
     const text = errors.map((e) => (isObject(e) && typeof e.message === 'string' ? e.message : '')).join(' ');
+    this.errorText = text;
     if (errors.length && /rate limit|too many requests/i.test(text)) throw new WclError('points', 'out of points (GraphQL)', rate && num(rate.pointsResetIn) ? rate.pointsResetIn : undefined);
     if (errors.length && !(partial && data)) throw bad('the query was refused');
     if (!data) throw bad('no data');
@@ -380,6 +393,102 @@ export class Wcl {
         return undefined; // this one can't be read: the group takes the next ranked player
       }
     });
+  }
+
+  // ---------- press order (slice 1) ----------
+
+  /** Several ranked players' cast events, one request: each with its fight's own start and end, or undefined for a
+   *  player whose page is not the whole fight, whose report can't be read, or whose answer is the wrong shape. */
+  async castPages(wanted: readonly { code: string; fight: number; actor: number }[]): Promise<(ReturnType<typeof readCastPage>)[]> {
+    const vars: Record<string, unknown> = {};
+    wanted.forEach((w, i) => Object.assign(vars, { [`c${i}`]: w.code, [`f${i}`]: w.fight, [`a${i}`]: w.actor }));
+    const data = await this.call(pressEvents(wanted.length), vars, true);
+    return wanted.map((_, i) => {
+      const part = pick(data, 'reportData', `p${i}`);
+      return readCastPage(pick(part, 'fights'), pick(part, 'events'));
+    });
+  }
+  // ---------- the raid's view: each method is one step of a job, one request, reduced before it returns ----------
+
+  /** Our own report out of an answer asked for with `partial`. A report that came back null is not an empty part: it is a fault,
+   *  a transient one when the answer carried errors (tried again), else a malformed one. */
+  private ownReport(data: Record<string, unknown>): Record<string, unknown> {
+    const report = pick(data, 'reportData', 'report');
+    if (isObject(report)) return report;
+    // A report that has become private, archived or deleted comes back null with an error that says so: that report will not
+    // come back, so the job is dropped. Any other errored null is tried again.
+    if (this.errored && !/private|archived|does not exist|doesn['’]t exist|not exist|permission/i.test(this.errorText)) throw new WclError('transient', 'the report came back empty with errors');
+    throw bad('the report');
+  }
+
+  /** Step 1: what damaged the raid, by ability, and who died. */
+  async raidTaken(code: string, fight: Fight, lineup: { id: number; name: string }[]): Promise<Pick<RaidSheet, 'taken' | 'totalTaken' | 'deaths'>> {
+    const report = this.ownReport(await this.call(takenQuery(true), { code, fights: [fight.id] }, true));
+    const taken = reduceTaken(pick(report, 'taken'));
+    if (!taken) throw bad('the damage taken table');
+    const deaths = reduceDeaths(pick(report, 'deaths'), fight.start, lineup);
+    return { taken: taken.rows, totalTaken: taken.total, ...(deaths ? { deaths } : {}) };
+  }
+
+  /** Step 2: dispels, interrupts, the debuffs on the enemies and Warcraft Logs' reading of this fight. A part that isn't the
+   *  expected shape is left out of the answer. */
+  async raidHandled(code: string, fight: Fight): Promise<Pick<RaidSheet, 'handled' | 'debuffs' | 'ranking'>> {
+    const report = this.ownReport(await this.call(handledQuery(true), { code, fights: [fight.id] }, true));
+    const dispels = reduceHandled(pick(report, 'disp'), 'dispel');
+    const interrupts = reduceHandled(pick(report, 'ints'), 'interrupt');
+    const debuffs = reduceDebuffs(pick(report, 'debuffs'), (fight.end - fight.start) / 1000);
+    const ranking = reduceRanking(pick(report, 'rankings'), fight.id);
+    return {
+      ...(dispels && interrupts ? { handled: [...dispels, ...interrupts] } : {}),
+      ...(debuffs ? { debuffs } : {}),
+      ...(ranking !== undefined ? { ranking } : {}),
+    };
+  }
+
+  /** Step 3: the boss's health and casts. One page of events: a longer fight says so and draws no lanes. */
+  async raidBoss(code: string, fight: Fight): Promise<Pick<RaidSheet, 'health' | 'extraBosses' | 'casts' | 'castsWhy'>> {
+    const report = this.ownReport(await this.call(RAID_BOSS, { code, fights: [fight.id] }, true));
+    const health = reduceHealth(pick(report, 'hp'), fight.start, (fight.end - fight.start) / 1000);
+    const casts = reduceBossCasts(pick(report, 'casts'), pick(report, 'enemies'), fight.start);
+    return {
+      ...(health ? { health: health.health, ...(health.bosses > 1 ? { extraBosses: health.bosses - 1 } : {}) } : {}),
+      ...('casts' in casts ? { casts: casts.casts } : casts.why === 'incomplete' ? { castsWhy: 'incomplete' as const } : {}),
+    };
+  }
+
+  /** Step 4: a few players' buffs at the pull (three at most to a request). A player whose table can't be read is left out. */
+  async raidBuffs(code: string, fight: Fight, who: readonly { actor: number; name: string }[]): Promise<PrepRead[]> {
+    const vars: Record<string, unknown> = { code, fights: [fight.id] };
+    who.forEach((p, i) => (vars[`a${i}`] = p.actor));
+    const report = this.ownReport(await this.call(buffsQuery(who.length), vars, true));
+    return who.flatMap((p, i) => {
+      const up = reduceBuffs(pick(report, `b${i}`), fight.start, fight.end);
+      return up ? [{ actor: p.actor, name: p.name, ...up }] : [];
+    });
+  }
+
+  /** The 50 fastest kills of a boss (first page): each in brief, and the first few whose reports could be read in detail. */
+  async fightRankings(encounter: number): Promise<{ rows: RankRow[]; candidates: Candidate[] }> {
+    const data = await this.call(RAID_REF, { encounter });
+    const read = reduceRefRows(pick(data, 'worldData', 'encounter', 'fightRankings'));
+    if (!read) throw bad('the fastest kills');
+    return read;
+  }
+
+  /** A reference kill's damage taken, asked with `partial` so a private or deleted report is `undefined`, not a failure. */
+  async refTaken(c: Candidate): Promise<{ rows: TakenRow[]; total: number } | undefined> {
+    const report = pick(await this.call(takenQuery(false), { code: c.code, fights: [c.fight] }, true), 'reportData', 'report');
+    return report === null || report === undefined ? undefined : reduceTaken(pick(report, 'taken'));
+  }
+
+  /** The rest of a reference kill: dispels, interrupts and debuffs on the enemies. */
+  async refHandled(c: Candidate): Promise<Pick<RaidSheet, 'handled' | 'debuffs'> | undefined> {
+    const report = pick(await this.call(handledQuery(false), { code: c.code, fights: [c.fight] }, true), 'reportData', 'report');
+    if (report === null || report === undefined) return undefined;
+    const dispels = reduceHandled(pick(report, 'disp'), 'dispel');
+    const interrupts = reduceHandled(pick(report, 'ints'), 'interrupt');
+    const debuffs = reduceDebuffs(pick(report, 'debuffs'), c.seconds);
+    return dispels && interrupts && debuffs ? { handled: [...dispels, ...interrupts], debuffs } : undefined;
   }
 }
 

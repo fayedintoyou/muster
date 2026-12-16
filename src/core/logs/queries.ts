@@ -126,3 +126,76 @@ export function targetTables(count: number) {
     .join('\n');
   return `query Targets($code:String!, $fight:Int!, $actor:Int!, ${variables}) {reportData{report(code:$code){${fields}}} ${RATE}}`;
 }
+
+// ---------- press order (slice 1) ----------
+
+/** Several ranked players' cast events on one fight each, for the lanes chart: report i's code, the fight and the
+ *  player's actor id are the variables c{i} (String), f{i} (Int) and a{i} (Int). The fight's own start and end come
+ *  with them, so the cast times are from its pull. About a point or two a player. The text is built for n players,
+ *  the values are variables. */
+export function pressEvents(n: number): string {
+  const vars = Array.from({ length: n }, (_, i) => `$c${i}: String!, $f${i}: Int!, $a${i}: Int!`).join(', ');
+  const fields = Array.from(
+    { length: n },
+    (_, i) => `p${i}: report(code: $c${i}) {
+      fights(fightIDs: [$f${i}]) { startTime endTime }
+      events(fightIDs: [$f${i}], dataType: Casts, sourceID: $a${i}, limit: 1500) { data nextPageTimestamp }
+    }`,
+  ).join('\n    ');
+  return `query PressEvents(${vars}) {
+  reportData {
+    ${fields}
+  }
+  ${RATE}
+}`;
+}
+// ---------- the raid's view (docs/logs-deeper.md): one request a step, a few points each ----------
+
+/** Step 1: what damaged the raid, by ability, and (for our own fight) who died. A reference kill is asked without the deaths
+ *  it would throw away. Variables: code (String), fights ([Int]). */
+export const raidTaken = (deaths: boolean) => `query ${deaths ? 'RaidTaken' : 'RaidRefTaken'}($code:String!, $fights:[Int]) {
+  reportData { report(code:$code) {
+    taken: table(fightIDs:$fights, dataType:DamageTaken, viewBy:Ability)${deaths ? '\n    deaths: table(fightIDs:$fights, dataType:Deaths)' : ''}
+  } }
+  ${RATE}
+}`;
+
+/** Step 2: dispels, interrupts and the debuffs on the enemies, and (for our own kill) Warcraft Logs' reading of the fight. */
+export const raidHandled = (rankings: boolean) => `query ${rankings ? 'RaidHandled' : 'RaidRefHandled'}($code:String!, $fights:[Int]) {
+  reportData { report(code:$code) {
+    disp: table(fightIDs:$fights, dataType:Dispels)
+    ints: table(fightIDs:$fights, dataType:Interrupts)
+    debuffs: table(fightIDs:$fights, dataType:Debuffs, hostilityType:Enemies)${rankings ? '\n    rankings(fightIDs:$fights)' : ''}
+  } }
+  ${RATE}
+}`;
+
+/** Step 3: the boss's health, the enemies' cast events (one page of 1000), and the enemies' Casts table, which names each
+ *  enemy and its abilities and tells the boss from its adds. */
+export const RAID_BOSS = `query RaidBoss($code:String!, $fights:[Int]) {
+  reportData { report(code:$code) {
+    hp: graph(fightIDs:$fights, dataType:Resources, hostilityType:Enemies, abilityID:1000)
+    casts: events(fightIDs:$fights, hostilityType:Enemies, dataType:Casts, limit:1000) { data nextPageTimestamp }
+    enemies: table(fightIDs:$fights, dataType:Casts, hostilityType:Enemies)
+  } }
+  ${RATE}
+}`;
+
+/** Step 4: up to three players' Buffs tables by actor id (for Buffs, `sourceID` is the player wearing the buff). Variables:
+ *  code, fights, a0, a1, ... (Int). The query text is built for n players; the ids are variables. */
+export function raidBuffs(n: number): string {
+  const vars = Array.from({ length: n }, (_, i) => `$a${i}:Int!`).join(', ');
+  const fields = Array.from({ length: n }, (_, i) => `b${i}: table(fightIDs:$fights, dataType:Buffs, sourceID:$a${i})`).join('\n    ');
+  return `query RaidBuffs($code:String!, $fights:[Int], ${vars}) {
+  reportData { report(code:$code) {
+    ${fields}
+  } }
+  ${RATE}
+}`;
+}
+
+/** The 50 fastest kills of a boss, first page. Variables: encounter (Int). */
+export const RAID_REF = `query RaidRef($encounter:Int!) {
+  worldData { encounter(id:$encounter) { fightRankings(metric:speed) } }
+  ${RATE}
+}`;

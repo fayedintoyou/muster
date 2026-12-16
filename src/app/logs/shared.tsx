@@ -15,14 +15,14 @@ export function go(path: string, title?: string): void {
 }
 
 /** A link that moves inside the page without loading it again. */
-export function Link({ to, title, className, children }: { to: string; title?: string | undefined; className?: string; children: ReactNode }) {
+export function Link({ to, title, className, current, children }: { to: string; title?: string | undefined; className?: string; current?: boolean; children: ReactNode }) {
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     go(to, title);
   };
   return (
-    <a href={to} className={className} onClick={onClick}>
+    <a href={to} className={className} onClick={onClick} aria-current={current ? 'page' : undefined}>
       {children}
     </a>
   );
