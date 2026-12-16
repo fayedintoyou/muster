@@ -137,6 +137,7 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
       <section id="deaths" className="logs-part">
         <h2 className="panel-title">{RAID.deaths}</h2>
         {v.deaths.length ? (
+          <>
           <ol className="raid-deaths">
             {v.deaths.map((d, i) => (
               <li key={`${d.actor}/${d.at}`} className={d.echo ? 'echo' : undefined}>
@@ -157,6 +158,8 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
               </li>
             ))}
           </ol>
+          {v.deaths.some((d) => d.echo) && <p className="logs-meta raid-echo">{RAID.echoNote(v.deaths.filter((d) => d.echo).length)}</p>}
+          </>
         ) : (
           !v.unavailable.some((u) => u.startsWith('Deaths')) && <p className="logs-sentence">{RAID.noDeaths}</p>
         )}
@@ -189,16 +192,18 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
             <>
               <h3 className="logs-sub-head">{RAID.debuffs}</h3>
               <p className="logs-meta raid-others">{RAID.debuffsNote}</p>
-              <ul className="raid-rows">
-                {v.debuffs.filter((d) => !(d.others === 0 && d.reference !== null && d.uptime > 0)).map((d) => (
-                  <Debuff key={d.name} d={d} />
-                ))}
-              </ul>
-              {v.debuffs.some((d) => d.others === 0 && d.reference !== null && d.uptime > 0) && (
+              {v.debuffs.some((d) => !onlyHere(d)) && (
+                <ul className="raid-rows">
+                  {v.debuffs.filter((d) => !onlyHere(d)).map((d) => (
+                    <Debuff key={d.name} d={d} />
+                  ))}
+                </ul>
+              )}
+              {v.debuffs.some(onlyHere) && (
                 <details className="logs-review raid-only">
                   <summary>{RAID.onlyHere}</summary>
                   <ul className="raid-rows">
-                    {v.debuffs.filter((d) => d.others === 0 && d.reference !== null && d.uptime > 0).map((d) => (
+                    {v.debuffs.filter(onlyHere).map((d) => (
                       <Debuff key={d.name} d={d} />
                     ))}
                   </ul>
@@ -247,6 +252,9 @@ function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: 
   );
 }
 
+/** A debuff we had that none of the fastest kills had. */
+const onlyHere = (d: Ready['debuffs'][number]) => d.others === 0 && d.reference !== null && d.uptime > 0;
+
 function Debuff({ d }: { d: Ready['debuffs'][number] }) {
   return (
     <li>
@@ -284,9 +292,8 @@ function Standing({ v }: { v: Ready }) {
             </span>
           </div>
           <p className="logs-meta raid-key">
-            <span className="key-ours" aria-hidden="true" /> {RAID.keyOurs} · <span className="key-median" aria-hidden="true" /> {RAID.keyMedian}
+            <span className="key-ours" aria-hidden="true" /> {RAID.keyOurs} · <span className="key-median" aria-hidden="true" /> {RAID.keyMedian(f.count)}
           </p>
-          <p className="logs-meta raid-caption">{RAID.standingKey}</p>
           <dl className="raid-figures">
             <div>
               <dt>{RAID.fastest}</dt>
@@ -303,9 +310,9 @@ function Standing({ v }: { v: Ready }) {
           </dl>
         </>
       )}
-      {v.words.standing.length > 1 && (
+      {v.words.standing.length > (v.fight.kill && f ? 1 : 0) && (
         <ul className="raid-lines">
-          {v.words.standing.slice(1).map((l) => (
+          {v.words.standing.slice(v.fight.kill && f ? 1 : 0).map((l) => (
             <li key={l}>{l}</li>
           ))}
         </ul>
@@ -372,7 +379,7 @@ function Chart({ v }: { v: Ready }) {
     setScale(next);
     (e.currentTarget.querySelector(`[data-scale=${next}]`) as HTMLElement | null)?.focus();
   };
-  const x = (ms: number) => LEFT + (ms / 1000 / seconds) * (width - LEFT - RIGHT);
+  const x = (ms: number) => LEFT + (Math.min(Math.max(ms, 0), seconds * 1000) / 1000 / seconds) * (width - LEFT - RIGHT);
   // Times past the fight's end are not drawn; without a health line (under two samples) there is no band for it.
   const end = seconds * 1000 + 1000;
   const lanes = v.bossCasts.map((l) => ({ ...l, times: l.times.filter((t) => t >= 0 && t <= end) }));

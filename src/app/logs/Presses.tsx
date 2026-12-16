@@ -11,7 +11,7 @@ import './presses.css';
 // The Timeline tab's casts view. Its words are here, not in copy.ts: this file is the view's own.
 const WORDS = {
   finished: 'Each cast is shown where it finished, so a spell with a cast time lands later than it began, and nothing cast before the pull is here.',
-  noFindings: 'Nothing is marked for healers and tanks: what they cast follows what the fight asked of them. The tables are the same.',
+  noFindings: 'Nothing is marked for healers and tanks: what they cast follows what the fight asked of them.',
   noOpener: `There is no cast in the first ${OPENER_WINDOW_MS / 1000} seconds to compare.`,
   noCooldowns: (picked: string | null) =>
     picked ? `${picked} cast none of the guide’s offensive cooldowns.` : 'No offensive cooldown in the guide was cast by enough of the ranked kills to compare.',
@@ -23,13 +23,12 @@ const WORDS = {
   previous: 'previous',
   next: 'next',
   left: (unread: number, of: number) => `${unread} of ${of} ranked kills left out: their casts couldn’t be read.`,
-  others: (n: number) => (n === 1 ? '1 other ability was cast in the fight and has no lane.' : `${n} other abilities were cast in the fight and have no lane.`),
+  single: 'Only one ranked kill could be read, so no pattern across kills is shown.',
   alone: (name: string) => `compare the tables with ${name} alone`,
   together: 'compare the tables with all of them',
   endsAt: (name: string, at: string) => `${name}’s kill ended at ${at}.`,
   whole: 'whole fight',
   close: 'close up',
-  deaths: (lines: string[]) => `${lines.length === 1 ? 'The dashed line is' : 'Dashed lines are'} ${lines.join('; ')}.`,
 };
 
 /** Seconds on the chart: wide enough that a phone scrolls the chart's own box sideways, never the page. */
@@ -115,6 +114,7 @@ export function Presses({ source, own, title, pick, names, evidence, groupSize, 
             </button>
           </div>
           {ready.unread > 0 && <p className="logs-meta">{WORDS.left(ready.unread, groupSize)}</p>}
+          {!alone && members.length === 1 && <p className="logs-meta">{WORDS.single}</p>}
           <Lanes
             you={ready.player.lanes}
             them={member.lanes}
@@ -123,7 +123,6 @@ export function Presses({ source, own, title, pick, names, evidence, groupSize, 
             themName={member.name}
             player={names.player}
             deaths={deaths}
-            others={ready.others}
           />
         </>
       )}
@@ -248,7 +247,7 @@ export function Presses({ source, own, title, pick, names, evidence, groupSize, 
       ) : (
         <p className="logs-meta">{WORDS.noCadence(names.player, names.picked)}</p>
       )}
-      <p className="logs-meta">{ready.words.caveat}</p>
+      {ready.cadence.length > 0 && <p className="logs-meta">{ready.words.caveat}</p>}
     </div>
   );
 }
@@ -287,7 +286,6 @@ function Lanes({
   themName,
   player,
   deaths,
-  others,
 }: {
   you: Lane[];
   them: Lane[];
@@ -296,7 +294,6 @@ function Lanes({
   themName: string;
   player: string;
   deaths: ReturnType<typeof deathLines>;
-  others: number;
 }) {
   const [zoom, setZoom] = useState<'whole' | 'close'>('whole');
   const scroll = useRef<HTMLDivElement>(null);
@@ -395,8 +392,6 @@ function Lanes({
         {themName}
       </p>
       {themSeconds < youSeconds && <p className="logs-meta">{WORDS.endsAt(themName, clock(Math.round(themSeconds) * 1000))}</p>}
-      {deaths.length > 0 && <p className="logs-meta">{WORDS.deaths(deaths.map((d) => `${clock(d.time)} ${d.text}`))}</p>}
-      {others > 0 && <p className="logs-meta">{WORDS.others(others)}</p>}
       <details className="logs-review">
         <summary>{WORDS.textTable}</summary>
         <table className="logs-ptable times">

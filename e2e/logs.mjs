@@ -895,7 +895,8 @@ try {
   assert.ok((await lanes.locator('.logs-tick.you').first().getAttribute('d')).startsWith('M'), 'the player’s casts are drawn');
   assert.ok(await lanes.locator('.logs-lane-scroll').evaluate((el) => el.scrollWidth > el.clientWidth), 'on a phone even the whole fight scrolls inside its own box (1.5 px a second at least)');
   assert.ok(await lanes.locator('.logs-lane-wrap.more-right').count(), 'and a fade shows that there is more to the right');
-  assert.match(await lanes.locator('.logs-casts').innerText(), /The dashed line is 0:50 the raid’s first death\./, 'only the raid’s first death is drawn, and the caption says so');
+  assert.equal(await lanes.locator('.logs-death.raid').count(), 1, 'only the raid’s first death is drawn');
+  assert.doesNotMatch(await lanes.locator('.logs-casts').innerText(), /dashed line/, 'and no line explains the drawing');
   assert.equal(await lanes.locator('.logs-found').first().innerText(), 'Fireball came round every 20.0 s; ranked kills, every 8.0 s.');
   const stepped = await lanes.locator('.logs-stepper-name strong').innerText();
   await lanes.getByRole('button', { name: 'next', exact: true }).click();
@@ -952,7 +953,7 @@ try {
   await page.goto(raidUrl);
   await page.waitForSelector('.raid-standing');
   assert.equal(await page.locator('.logs-headline').innerText(), 'Killed in 3:20, faster than 27% of 3,788 logged kills.');
-  assert.match(await page.locator('.logs-findings').innerText(), /Chain Lightning did 12,000 damage a minute; 4,500 on the three fastest kills\./, 'a mechanic that cost much more than on the reference kills is raised');
+  assert.match(await page.locator('.logs-findings').innerText(), /Chain Lightning did 12,000 damage a minute; median 4,500 on the 3 fastest kills\./, 'a mechanic that cost much more than on the reference kills is raised');
   assert.match(await page.locator('#deaths').innerText(), /0:50\s+Dev Hollowmere · to Chain Lightning/);
   assert.match(await page.locator('#deaths a').first().getAttribute('href'), new RegExp(`/${NIGHT_ONE}/1/${DEV}$`), 'a name links to that player’s comparison');
   assert.match(await page.locator('#mechanics').innerText(), /Chain Lightning[\s\S]*positioning/);

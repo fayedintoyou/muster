@@ -30,7 +30,7 @@
 .logs-lane-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
 .logs-lane-scroll:focus-visible { outline-offset: -2px; }
 .logs-lane-scroll svg { display: block; }
-.logs-axis { font-family: var(--mono); font-size: 12px; fill: var(--muted); }
+.logs-lane-scroll .logs-axis { font-family: var(--mono); font-size: 12px; fill: var(--muted); }
 .logs-axis-tick, .logs-lane-rule { stroke: var(--line-strong); stroke-width: 1; }
 .logs-tick { stroke-width: 2; fill: none; }
 .logs-tick.you { stroke: var(--lamp); }

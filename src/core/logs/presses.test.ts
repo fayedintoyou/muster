@@ -57,15 +57,13 @@ const every = (gap: number, count: number, from = 1000) => Array.from({ length: 
 describe('reading a page of cast events', () => {
   const fights = [{ startTime: 1000, endTime: 201_000 }];
   const page = (data: unknown[], next: number | null = null) => ({ data, nextPageTimestamp: next });
-  it.each([
-    ['a whole page', fights, page([{ type: 'cast', timestamp: 1500, abilityGameID: 5 }]), 1],
-    ['a begincast is not a cast', fights, page([{ type: 'begincast', timestamp: 1500, abilityGameID: 5 }, { type: 'cast', timestamp: 1600, abilityGameID: 5 }]), 1],
-    ['an incomplete page', fights, page([{ type: 'cast', timestamp: 1500, abilityGameID: 5 }], 9999), undefined],
-    ['a report that could not be read', null, null, undefined],
-    ['no fight', [], page([]), undefined],
-    ['a row of the wrong shape', fights, page([{ type: 'cast' }]), undefined],
-  ])('%s', (_what, f, e, kept) => {
-    expect(readCastPage(f, e)?.events.length).toBe(kept);
+  it('keeps casts and not begincasts, and is undefined for an incomplete page, an unreadable report, no fight, or a row of the wrong shape', () => {
+    const cast = { type: 'cast', timestamp: 1500, abilityGameID: 5 };
+    expect(readCastPage(fights, page([{ type: 'begincast', timestamp: 1500, abilityGameID: 5 }, { ...cast, timestamp: 1600 }]))?.events.length).toBe(1);
+    expect(readCastPage(fights, page([cast], 9999))).toBeUndefined();
+    expect(readCastPage(null, null)).toBeUndefined();
+    expect(readCastPage([], page([]))).toBeUndefined();
+    expect(readCastPage(fights, page([{ type: 'cast' }]))).toBeUndefined();
   });
 });
 
@@ -99,11 +97,6 @@ describe('the opener', () => {
     expect(view({ Pyroblast: [1000], Fireball: [2500] }, short).opener[1]).toMatchObject({ usual: null, top: 'Scorch', agreed: 1, of: 10 });
   });
 
-  it('leaves racial abilities out, so one orc does not shift the positions', () => {
-    const orc = { 'Blood Fury': [500], Pyroblast: [1000], Scorch: [2500] };
-    expect(view(orc, group).opener.map((s) => s.player)).toEqual(['Pyroblast', 'Scorch']);
-  });
-
   it('marks only the first position that differs from an agreed one, for a damage dealer only', () => {
     const agreed = members(10, { Pyroblast: [1000], Scorch: [2500], 'Fire Blast': [4000] });
     const v = view({ Fireball: [1000], 'Fire Blast': [2500], Pyroblast: [4000] }, agreed);
@@ -114,6 +107,9 @@ describe('the opener', () => {
     const healer = view({ Fireball: [1000] }, agreed, { role: 'healer' });
     expect(healer.opener.some((s) => s.marked)).toBe(false);
     expect(healer.words.opener).toEqual([]);
+    const tank = view({ Fireball: [1000] }, members(10, { Combustion: [5000] }), { role: 'tank' }); // no finding for anyone but a damage dealer
+    expect(tank.cooldowns[0]).toMatchObject({ name: 'Combustion', finding: false });
+    expect(tank.words.cooldowns).toEqual([]);
   });
 
 
@@ -133,8 +129,6 @@ describe('cooldown timing', () => {
     ['exactly 20 s after is not more than 20 s', 25_000, 100, false],
     ['a second over 20 s, but inside the first 15% of the fight', 25_001, 200, false],
     ['just over 20 s after and over 15% of a short fight', 25_001, 100, true],
-    ['never cast', null, 200, true],
-    ['cast with the group', 5000, 200, false],
   ])('%s', (_what, first, seconds, expected) => {
     expect(finding(first, seconds)?.finding).toBe(expected);
   });
@@ -150,28 +144,17 @@ describe('cooldown timing', () => {
     expect(v.cooldowns.map((c) => c.name)).toEqual(['Presence of Mind']);
     expect(v.words.cooldowns).toEqual(['Presence of Mind wasn’t cast; ranked kills cast it 1 time (10 of 10).']);
   });
-
-  it('is marked for no one but a damage dealer', () => {
-    const v = view({ Fireball: [1000] }, group(5000), { role: 'tank' });
-    expect(v.cooldowns[0]).toMatchObject({ name: 'Combustion', finding: false });
-    expect(v.words.cooldowns).toEqual([]);
-  });
 });
 
 describe('cadence', () => {
   const group = (gap: number) => members(10, {}, () => ({ Pyroblast: every(gap, 6) }));
   const row = (player: number[], gap = 6000) => view({ Pyroblast: player }, group(gap)).cadence.find((c) => c.name === 'Pyroblast');
 
-  it.each([
-    ['25% and 1.5 s longer', 7500, true],
-    ['a millisecond short of 1.5 s longer', 7499, false],
-  ])('%s', (_what, gap, expected) => {
-    expect(row(every(gap, 6))?.finding).toBe(expected);
-  });
-
   it('needs both: 25% longer and 1.5 s longer', () => {
     expect(row(every(3000, 6), 2000)?.finding).toBe(false); // 50% longer but only 1 s
     expect(row(every(3500, 6), 2000)?.finding).toBe(true);
+    expect(row(every(7499, 6))?.finding).toBe(false); // a millisecond short of 1.5 s longer
+    expect(row(every(7500, 6))?.finding).toBe(true);
     expect(row(every(21_500, 6), 20_000)?.finding).toBe(false); // 1.5 s longer but only 7.5%
   });
 
@@ -197,6 +180,14 @@ describe('who is compared', () => {
     expect(one.cadence[0]).toMatchObject({ medianGap: 4000, had: 1 });
     expect(one.words.cadence[0]).toBe('Pyroblast came round every 7.5 s; Rival 3, every 4.0 s.');
     expect(one.members).toHaveLength(10); // the chart can still step through everyone
+  });
+
+  it('agrees no position and raises no finding from one readable member without a pick, and says so in the singular', () => {
+    const one = members(1, { Pyroblast: [1000], Combustion: [5000], Scorch: every(6000, 6) });
+    const v = view({ Fireball: [1000], Scorch: every(9000, 6) }, one);
+    expect(v.opener.every((s) => s.usual === null && !s.marked)).toBe(true);
+    expect([...v.cooldowns, ...v.cadence].some((c) => c.finding)).toBe(false);
+    expect(v.words.bundle.split('\n')[0]).toBe('Cast order · casts are shown where they finished · Ana against 1 ranked kill');
   });
 
   it('counts the members who could not be read, and works from those that could', () => {

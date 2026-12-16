@@ -36,7 +36,7 @@
 .raid-pull-bar i { display: block; width: 100%; background: var(--moon); }
 .raid-pull-bar i.kill { background: var(--lamp); }
 .raid-pull-time { font-size: var(--text-s); font-variant-numeric: tabular-nums; }
-.raid-pull-time[aria-current] { color: var(--lamp-hot); text-decoration: underline; text-decoration-color: var(--lamp); text-underline-offset: 3px; }
+.raid-pull[aria-current] .raid-pull-time { color: var(--lamp-hot); text-decoration: underline; text-decoration-color: var(--lamp); text-underline-offset: 3px; }
 .raid-pull .logs-meta { min-height: 1.3em; font-variant-numeric: tabular-nums; }
 
 /* The boss over time: lane names stay put, the drawing scrolls. */
@@ -57,7 +57,7 @@
 .raid-health { fill: none; stroke: var(--moon); stroke-width: 2; stroke-linejoin: round; }
 .raid-cast { stroke: var(--lamp); stroke-width: 2; }
 .raid-death { stroke: var(--lamp-hot); stroke-width: 1.5; stroke-dasharray: 4 3; }
-.logs-axis { font-size: 12px; fill: var(--muted); font-family: inherit; }
+.raid-chart .logs-axis { font-family: var(--mono); font-size: 12px; fill: var(--muted); }
 
 /* What the boss did: a row each, a rule between. */
 .raid-rows { list-style: none; margin: 0; padding: 0; }
@@ -112,5 +112,5 @@
 .raid-key { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .4rem; margin: 1rem 0 0; }
 .raid-key .key-ours { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--lamp); }
 .raid-key .key-median { display: inline-block; width: 2px; height: 1rem; margin-left: .6rem; background: var(--moon); }
-.raid-caption { margin: .15rem 0 0; }
+.raid-echo { margin: .5rem 0 0; }
 .raid-deaths li.echo .raid-time, .raid-deaths li.echo p { color: var(--muted); }

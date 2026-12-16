@@ -137,6 +137,8 @@ export class Wcl {
   rate: Rate | undefined;
   /** Whether the latest answer carried GraphQL errors beside its data (a part, or a whole report, that came back null). */
   errored = false;
+  /** What those errors said, in one string. */
+  errorText = '';
 
   constructor(
     private readonly env: Env,
@@ -223,6 +225,7 @@ export class Wcl {
     // Out of points is HTTP 429, or a GraphQL error that says so. Any other error on a call for one thing is an answer
     // in the wrong shape; in a batch, an error beside data is one report that can't be read (its part is null).
     const text = errors.map((e) => (isObject(e) && typeof e.message === 'string' ? e.message : '')).join(' ');
+    this.errorText = text;
     if (errors.length && /rate limit|too many requests/i.test(text)) throw new WclError('points', 'out of points (GraphQL)', rate && num(rate.pointsResetIn) ? rate.pointsResetIn : undefined);
     if (errors.length && !(partial && data)) throw bad('the query was refused');
     if (!data) throw bad('no data');
@@ -411,8 +414,11 @@ export class Wcl {
    *  a transient one when the answer carried errors (tried again), else a malformed one. */
   private ownReport(data: Record<string, unknown>): Record<string, unknown> {
     const report = pick(data, 'reportData', 'report');
-    if (!isObject(report)) throw this.errored ? new WclError('transient', 'the report came back empty with errors') : bad('the report');
-    return report;
+    if (isObject(report)) return report;
+    // A report that has become private, archived or deleted comes back null with an error that says so: that report will not
+    // come back, so the job is dropped. Any other errored null is tried again.
+    if (this.errored && !/private|archived|does not exist|doesn['’]t exist|not exist|permission/i.test(this.errorText)) throw new WclError('transient', 'the report came back empty with errors');
+    throw bad('the report');
   }
 
   /** Step 1: what damaged the raid, by ability, and who died. */

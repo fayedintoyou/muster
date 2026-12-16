@@ -332,7 +332,7 @@ function lanesOf(names: readonly string[], side: Side, guide: SpecGuide | null):
 
 /** Position by position, what the members cast first. Racial abilities, and the defensives and mana returns of
  *  `NOT_OFFENSIVE`, are left out of every opener: they sit wherever a race, a mana bar or a pull happens to put them. */
-function openers(sides: readonly Side[], player: Side, marks: boolean): OpenerStep[] {
+function openers(sides: readonly Side[], player: Side, marks: boolean, thin: boolean): OpenerStep[] {
   const opener = (s: Side) =>
     s.order
       .filter(([ms, name]) => ms <= OPENER_WINDOW_MS && !RACIALS.includes(name) && !NOT_OFFENSIVE.includes(name))
@@ -350,7 +350,8 @@ function openers(sides: readonly Side[], player: Side, marks: boolean): OpenerSt
     const count = new Map<string, number>();
     for (const n of here) count.set(n, (count.get(n) ?? 0) + 1);
     const best = [...count].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]!;
-    const agreed = best[1] * 2 > theirs.length;
+    // One readable member and no pick is no group: nothing is agreed.
+    const agreed = !thin && best[1] * 2 > theirs.length;
     const step: OpenerStep = { usual: agreed ? best[0] : null, top: best[0], agreed: best[1], of: theirs.length, player: mine[i] ?? null, marked: false };
     if (marks && !marked && agreed && step.player !== null && step.player !== best[0]) step.marked = marked = true;
     steps.push(step);
@@ -374,7 +375,8 @@ export function describePresses(input: PressInput): PressesView {
   const of = sides.length;
 
   const { names, others } = laneNames(guide, [player, ...all.map((m) => m.side)]);
-  const opener = openers(sides, player, marks);
+  const thin = !picked && of < 2;
+  const opener = openers(sides, player, marks, thin);
 
   // Cooldown timing: guide cooldowns that most members cast, so passive procs and buffs put up before the pull fall away.
   const cooldowns: CooldownTiming[] = [];
@@ -393,7 +395,7 @@ export function describePresses(input: PressInput): PressesView {
       medianFirst,
       medianCount: median(used.map((t) => t.length)),
       had: used.length,
-      finding: marks && (playerFirst === null || late),
+      finding: marks && !thin && (playerFirst === null || late),
     });
   }
 
@@ -415,7 +417,7 @@ export function describePresses(input: PressInput): PressesView {
       medianGap,
       playerCount: mineCasts.length,
       had: rhythms.length,
-      finding: marks && playerGap >= medianGap * (1 + CADENCE_LONGER_SHARE) && playerGap >= medianGap + CADENCE_LONGER_MS,
+      finding: marks && !thin && playerGap >= medianGap * (1 + CADENCE_LONGER_SHARE) && playerGap >= medianGap + CADENCE_LONGER_MS,
     });
   }
 
@@ -478,7 +480,7 @@ function bundle(
   const at = (ms: number | null) => (ms === null ? '—' : clock(ms));
   const med = picked ? '' : 'median ';
   return [
-    `Cast order · casts are shown where they finished · ${me} against ${picked ? ref : `${of} ranked kills`}`,
+    `Cast order · casts are shown where they finished · ${me} against ${picked ? ref : `${of} ranked ${of === 1 ? 'kill' : 'kills'}`}`,
     'Opener · position | ' + ref + ' | ' + me,
     ...opener.map((s, i) => {
       const theirs = picked ? s.top : s.usual === null ? `mixed (${s.top}, ${s.agreed} of ${s.of})` : `${s.usual} (${s.agreed} of ${s.of})`;

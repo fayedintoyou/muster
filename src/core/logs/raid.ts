@@ -177,7 +177,7 @@ export interface RaidSheet {
 
 /** Whether every part a raid view reads was read. A sheet that lacks one is kept an hour and read again, not kept for good. */
 export function sheetComplete(s: RaidSheet): boolean {
-  return !!s.taken && !!s.deaths && !!s.handled && !!s.debuffs && s.ranking !== undefined && !!s.health && (!!s.casts || !!s.castsWhy) && !!s.prep?.length;
+  return !!s.taken && !!s.deaths && !!s.handled && !!s.debuffs && s.ranking !== undefined && !!s.health && (!!s.casts || !!s.castsWhy) && !!s.prep?.length && s.prep.length >= (s.prepAsked ?? 0);
 }
 
 /** One of the other guilds' kills read in detail. */
@@ -551,6 +551,10 @@ export const DEBUFF_REFERENCE_MIN = 0.9;
 export const DEBUFF_SHORTFALL = 0.2;
 /** Preparation is raised for a slot when under this share of the raid had it at the pull. */
 export const PREP_MIN_SHARE = 0.5;
+/** Findings from the reference kills on a wipe need the fight to have run this long: an opening cast over 15 s is not a rate. */
+export const MIN_WIPE_SECONDS = 60;
+/** A debuff finding needs at least this many of the reference kills to have had it up at all. */
+export const DEBUFF_MIN_KILLS = 2;
 const EPS = 1e-9;
 
 /** A second death entry for a player within this long of their last, with no killing blow and no hits: a priest's Spirit of
@@ -575,7 +579,9 @@ export function buildRaidView(input: RaidInput): RaidView {
   // Standing: kills only, beside the 50 fastest and Warcraft Logs' own percentile.
   const ranking = sheet.ranking ?? null;
   const rows = fight.kill ? (reference?.rows ?? []) : [];
-  const ourDeaths = ranking?.deaths ?? sheet.deaths?.length ?? null;
+  // One number for our deaths wherever it is stated: the entries that are not echoes when the deaths were read, else the report's
+  // own rankings figure.
+  const ourDeaths = sheet.deaths ? sheet.deaths.length - echoes(sheet.deaths).filter(Boolean).length : (ranking?.deaths ?? null);
   const standing: Standing = {
     speed: fight.kill ? (ranking?.speed ?? null) : null,
     fastest: rows.length
@@ -595,8 +601,8 @@ export function buildRaidView(input: RaidInput): RaidView {
       healers: ranking?.healers ?? sheet.roles.healers,
     },
   };
-  if (fight.kill && rows.length === 0 && reference) unavailable.push('The fastest kills of this boss couldn’t be compared with.');
   if (!reference) unavailable.push('Other guilds’ kills of this boss couldn’t be read.');
+  else if (reference.rows.length === 0 && kills.length === 0) unavailable.push('No kills of this boss are logged yet.');
   else if (kills.length < REFERENCE_KILLS) unavailable.push(kills.length ? `Only ${kills.length} of the fastest kills could be read in detail.` : 'None of the fastest kills could be read in detail.');
   if (fight.kill && sheet.ranking === undefined) unavailable.push('Warcraft Logs’ own ranking of this kill couldn’t be read.');
 
@@ -748,25 +754,43 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
 
   const lines: string[] = [];
   const f = standing.fastest;
-  const echoCount = deaths.filter((d) => d.echo).length;
-  if (fight.kill && f) {
-    lines.push(`Kill time ${length}; the ${f.count} fastest logged kills ran ${clock(f.seconds[0] * 1000)} to ${clock(f.seconds[2] * 1000)}, median ${clock(f.seconds[1] * 1000)}.`);
-    // The deaths finding says the same with more, so it replaces this line when it is raised.
-    if (standing.ours.deaths !== null && !(standing.ours.deaths - echoCount >= f.deaths + DEATHS_OVER_MEDIAN)) lines.push(`${many(standing.ours.deaths, 'death')}; the median of those kills was ${plain(f.deaths)}.`);
-    lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of those kills was ${plain(f.tanks)} and ${plain(f.healers)}.`);
-  }
-  if (fight.kill && standing.ours.damageTaken !== null) lines.push(`Damage taken, tanks excluded: ${group(standing.ours.damageTaken)}. It is not compared: the two rankings may not count it alike.`);
+  const counted = standing.ours.deaths ?? 0;
+  const they = (n: number) => (n === 1 ? 'the fastest kill' : `the ${n} fastest kills`);
+  const their = (n: number) => (n === 1 ? 'the fastest kill’s' : `the ${n} fastest kills’`);
+  const rated = fight.kill || fight.seconds >= MIN_WIPE_SECONDS;
 
-  // Findings, in the order a raid leader would raise them. Kills only for the first two and the last; the rest wherever the
-  // reference exists.
-  const findings: string[] = [];
-  const firstDeath = deaths[0];
-  if (fight.kill && f && standing.ours.deaths !== null && standing.ours.deaths - echoCount >= f.deaths + DEATHS_OVER_MEDIAN) {
-    const first = firstDeath ? ` The first was at ${clock(firstDeath.at)}${firstDeath.by ? `, to ${firstDeath.by}` : ''}.` : '';
-    findings.push(`${many(standing.ours.deaths - echoCount, 'death')}; the ${f.count} fastest kills’ median was ${plain(f.deaths)}.${first}`);
+  // Composition against the fastest kills' median, a fact when it differs by a whole tank or healer or more.
+  const composition: string[] = [];
+  if (fight.kill && f) {
+    for (const [role, ours, typical] of [['tank', standing.ours.tanks, f.tanks], ['healer', standing.ours.healers, f.healers]] as const) {
+      const diff = ours - typical;
+      if (Math.abs(diff) < 1 - EPS) continue;
+      if (Number.isInteger(diff)) {
+        const n = Math.abs(diff);
+        composition.push(`${n === 1 ? 'One' : n} ${diff > 0 ? 'more' : 'fewer'} ${n === 1 ? role : `${role}s`} than ${their(f.count)} median (${ours} against ${plain(typical)}).`);
+      } else composition.push(`${many(ours, role)} against ${their(f.count)} median of ${plain(typical)}.`);
+    }
   }
-  if (fight.kill && f && firstDeath && firstDeath.at > f.seconds[2] * 1000) {
-    findings.push(`Every death came after ${clock(f.seconds[2] * 1000)}, by when the ${f.count} fastest kills had ended.`);
+  const deathsFinding = fight.kill && !!f && standing.ours.deaths !== null && counted >= f.deaths + DEATHS_OVER_MEDIAN;
+  if (fight.kill && f) {
+    lines.push(`Kill time ${length}; ${f.count === 1 ? 'the fastest logged kill ran' : `the ${f.count} fastest logged kills ran`} ${clock(f.seconds[0] * 1000)} to ${clock(f.seconds[2] * 1000)}, median ${clock(f.seconds[1] * 1000)}.`);
+    // A finding says the same as its line with more, so it replaces the line when it is raised.
+    if (standing.ours.deaths !== null && !deathsFinding) lines.push(`${many(counted, 'death')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.deaths)}.`);
+    if (!composition.length) lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.tanks)} and ${plain(f.healers)}.`);
+  }
+  if (fight.kill && standing.ours.damageTaken !== null) lines.push(`Damage taken, tanks excluded: ${group(standing.ours.damageTaken)}.`);
+
+  // Findings, in the order a raid leader would raise them. Kills only for the deaths findings and composition; the rest wherever
+  // the reference exists.
+  const findings: string[] = [];
+  const firstDeath = deaths.find((d) => !d.echo);
+  if (deathsFinding && f) {
+    const first = firstDeath ? ` The first was at ${clock(firstDeath.at)}${firstDeath.by ? `, to ${firstDeath.by}` : ''}.` : '';
+    findings.push(`${many(counted, 'death')}; ${f.count === 1 ? `${they(f.count)} had ${plain(f.deaths)}` : `${their(f.count)} median was ${plain(f.deaths)}`}.${first}`);
+  }
+  // Compared on the clock the page shows, so a death listed at 2:30 is not "after 2:30".
+  if (fight.kill && f && firstDeath && Math.floor(firstDeath.at / 1000) > Math.floor(f.seconds[2])) {
+    findings.push(`${counted === 1 ? 'The death' : 'Every death'} came after ${clock(f.seconds[2] * 1000)}, by when ${they(f.count)} had ended.`);
   }
   for (const m of mechanics.filter((x) => x.finding)) {
     const r = m.reference!;
@@ -774,41 +798,30 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
       `${m.ability}: the raid took ${group(m.perMinute)} damage a minute from it; the fastest kills a median of ${group(r.perMinute)} (${r.had} of ${r.of} took any). A guide calls it avoidable: ${m.note!.response}`,
     );
   }
-  const avoidable = deaths.filter((d) => d.kind === 'avoidable').length;
-  const counted = deaths.length - echoCount;
-  if (avoidable) {
-    findings.push(
-      counted === 1
-        ? 'The death came from an ability a guide calls avoidable.'
-        : `${avoidable} of the ${counted} deaths came from ${avoidable === 1 ? 'an ability' : 'abilities'} a guide calls avoidable.`,
-    );
+  const avoidable = deaths.filter((d) => d.kind === 'avoidable' && !d.echo);
+  if (avoidable.length) {
+    const one = new Set(avoidable.map((d) => d.by)).size === 1;
+    findings.push(counted === 1 ? 'The death came from an ability a guide calls avoidable.' : `${avoidable.length} of the ${counted} deaths came from ${one ? 'an ability' : 'abilities'} a guide calls avoidable.`);
   }
-  for (const m of mechanics) {
+  for (const m of rated ? mechanics : []) {
     const r = m.reference;
     if (m.note?.kind === 'avoidable' || !r || r.had < COSTLY_MIN_HAD || m.perMinute < COSTLY_RATIO * r.perMinute - EPS || m.share < COSTLY_SHARE - EPS) continue;
-    findings.push(`${m.ability} did ${group(m.perMinute)} damage a minute; ${group(r.perMinute)} on the ${r.of === 3 ? 'three' : r.of} fastest kills.`);
+    findings.push(`${m.ability} did ${group(m.perMinute)} damage a minute; median ${group(r.perMinute)} on the ${r.of} fastest kills.`);
   }
-  for (const d of debuffs) {
-    if (d.reference === null || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
+  for (const d of rated ? debuffs : []) {
+    if (d.reference === null || d.others < DEBUFF_MIN_KILLS || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
     const there = `${Math.round(d.reference * 100)}% on the fastest kills`;
-    findings.push(d.uptime === 0 ? `${d.name} was not on the boss; ${there}.` : `${d.name} was on the boss ${Math.round(d.uptime * 100)}% of the fight; ${there}.`);
+    const here = d.uptime === 0 ? null : Math.round(d.uptime * 100) === 0 ? 'under 1%' : `${Math.round(d.uptime * 100)}%`;
+    findings.push(here === null ? `${d.name} was not on the boss; ${there}.` : `${d.name} was on the boss ${here} of the fight; ${there}.`);
   }
   for (const p of prep) {
     if (p.of > 0 && p.had < p.of * PREP_MIN_SHARE) findings.push(`${p.had} of ${p.of} had ${SLOT_PHRASE[p.slot]} at the pull.`);
   }
-  if (fight.kill && f) {
-    for (const [role, ours, typical] of [['tank', standing.ours.tanks, f.tanks], ['healer', standing.ours.healers, f.healers]] as const) {
-      const diff = ours - typical;
-      if (Math.abs(diff) < EPS) continue;
-      if (Number.isInteger(diff)) {
-        const n = Math.abs(diff);
-        findings.push(`${n === 1 ? 'One' : n} ${diff > 0 ? 'more' : 'fewer'} ${n === 1 ? role : `${role}s`} than the fastest kills’ median (${ours} against ${plain(typical)}).`);
-      } else findings.push(`${many(ours, role)} against the fastest kills’ median of ${plain(typical)}.`);
-    }
-  }
+  findings.push(...composition);
 
   const bundle: string[] = [`${fight.name}: ${headline}`, ...findings, ...lines];
-  if (deaths.length) bundle.push(`Deaths (${deaths.length}): ${deaths.map((d) => `${clock(d.at)} ${d.name}${d.by ? `, ${d.by}` : ''}`).join('; ')}.`);
+  const real = deaths.filter((d) => !d.echo);
+  if (real.length) bundle.push(`Deaths (${real.length}): ${real.map((d) => `${clock(d.at)} ${d.name}${d.by ? `, ${d.by}` : ''}`).join('; ')}.`);
   if (mechanics.length) {
     bundle.push(
       `Boss damage a minute: ${mechanics
