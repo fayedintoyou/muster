@@ -155,7 +155,8 @@ function Calendar.Work()
         for _, night in ipairs(MusterDB.text.nights) do
             if night.key == key then
                 made[key] = { poll = MusterDB.text.poll, id = entry.id, title = night.title, y = night.y,
-                    m = night.m, d = night.d, hour = night.hour, minute = night.minute }
+                    m = night.m, d = night.d, hour = night.hour, minute = night.minute,
+                    description = night.description }
             end
         end
         sent[key] = nil
@@ -273,6 +274,19 @@ local function StartRemove(item)
                     or Plain(Try(C_Calendar.ContextMenuEventCanRemove, entry.offset, entry.day, entry.index)) == false then
                 Try(C_Calendar.CloseEvent)
                 return EndRemoval(byHand)
+            end
+            -- The last word on whose it is: the open event must say what the addon wrote in it (the calendar
+            -- may keep less). An event made by hand at that minute can pass for the addon's until here, when
+            -- the calendar was slow to show a night just sent; it is left alone and no longer counted.
+            local words = Plain(info.description)
+            if type(record.description) ~= "string" or type(words) ~= "string" or #words < 8
+                    or record.description:sub(1, #words) ~= words then
+                Try(C_Calendar.CloseEvent)
+                if Calendar.Made()[mine.key] == record then
+                    Calendar.Made()[mine.key] = nil
+                end
+                return EndRemoval(("Left %s on %d/%d in the calendar: it isn't the one Muster made. "
+                    .. "Remove it there by hand if it should go."):format(entry.title, entry.m, entry.d))
             end
             current = {}
             local ok = pcall(function()

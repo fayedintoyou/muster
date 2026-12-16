@@ -7,7 +7,8 @@ Only the officers who post raids need it. Everyone else sees the events in the c
 
 ## Using it
 
-1. On muster's raids tab, press **copy for the game**. It copies the next three weeks of nights.
+1. At the top of muster's organizer tab, press **copy raid nights**. It copies every night of the next
+   three weeks at once.
 2. In the game, type `/muster` and paste into the box.
 3. Press **Add** beside each night. The game makes a calendar event only inside a click, so it is one
    click per night.
@@ -21,11 +22,12 @@ After that the addon looks after what it can:
 
 It learns of changes in muster only from a new paste. An older copy pasted after a newer one is refused.
 
-The button shows only when the guild's settings name the server's time zone, since the calendar shows
+The button is there only when the guild's settings name the server's time zone, since the calendar shows
 server time.
 
 It takes out only events it made itself on this character, known by the calendar's own id for each, and
-never one made by hand or by someone else.
+never one made by hand or by someone else. Before one goes, the open event must still carry the
+description the addon wrote; otherwise it is left alone and the window says so.
 
 ## Installing
 
@@ -40,6 +42,8 @@ addon's notes on WoW Forever (build 71037), not from our own play:
   them. If it doesn't, or the first one fails, it makes a guild event that is locked instead. `/muster kind`
   says which is in use; `/muster kind signup` or `/muster kind announcement` sets it.
 - **Title length.** muster cuts titles to 31 bytes, the limit of the retail game's calendar.
+- **Reading a description.** Taking an event out depends on the game giving an open event's description,
+  as the retail game does. If it doesn't, nothing is taken out and the window says to remove it by hand.
 - **The limit of events.** The game refuses new events past a number it names in its own message, which
   the window shows.
 

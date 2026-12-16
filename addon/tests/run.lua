@@ -86,7 +86,7 @@ C_Calendar = {
     OpenEvent = function(offset, day, index) open = Day(offset, day)[index] end,
     IsEventOpen = function() return open ~= nil end,
     GetEventInfo = function()
-        return { title = open.title,
+        return { title = open.title, description = open.description,
             time = { year = open.y, month = open.m, monthDay = open.d, hour = open.hour, minute = open.minute } }
     end,
     CloseEvent = function() open = nil end,
@@ -241,6 +241,7 @@ check("other guild removes nothing", #Calendar.Work().remove, 0)
 -- The calendar is slow to show a night just sent, and meanwhile the player makes the same night by hand
 -- in the game's own window. Nothing tells the two apart, so neither is taken as the addon's: taking the
 -- wrong one would have the addon take out a hand-made event later.
+local count
 local function Night(key, day)
     return { key = key, title = "Late raid", description = "", y = 2026, m = 12, d = day, hour = 21, minute = 0,
         off = false }
@@ -256,10 +257,27 @@ check("two alike: neither is ours", Calendar.Made()["late/1"], nil)
 MusterDB.text.nights[1].off = true
 check("two alike: neither is taken out", #Calendar.Work().remove, 0)
 
+-- The hand-made one shows alone first, so it passes for the addon's. It still isn't taken out: what the
+-- addon wrote in its own event is checked on the open event before anything goes.
+MusterDB.text = { poll = "first", at = text.at + 300, nights = { Night("first/1", 24) } }
+MusterDB.text.nights[1].description = "Sign up in #signups on Discord."
+Click(function() Calendar.Create(MusterDB.text.nights[1]) end)
+table.remove(world.events)
+world.events[#world.events + 1] = { id = 70, kind = "GUILD_EVENT", mine = true, title = "Late raid", y = 2026, m = 12,
+    d = 24, hour = 21, minute = 0, description = "Bring cookies" }
+Fire("CALENDAR_UPDATE_EVENT_LIST")
+Calendar.Work()
+MusterDB.text.nights[1].off = true
+count = #world.events
+Calendar.RemoveNext(Calendar.Work())
+RunTimers()
+check("a hand-made event taken for ours stays", #world.events, count)
+check("and is no longer counted", Calendar.Made()["first/1"], nil)
+
 -- Two nights sent seconds apart, and the game refuses the second: the first is still waited for, and is
 -- the addon's once it shows.
 MusterDB.text = { poll = "pair", at = text.at + 360, nights = { Night("pair/1", 22), Night("pair/2", 23) } }
-local count = #world.events
+count = #world.events
 Click(function() Calendar.Create(MusterDB.text.nights[1]) end)
 world.wall = world.wall + 3
 Click(function() Calendar.Create(MusterDB.text.nights[2]) end)
