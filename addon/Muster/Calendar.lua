@@ -156,7 +156,8 @@ function Calendar.Work()
             if night.key == key then
                 made[key] = { poll = MusterDB.text.poll, id = entry.id, title = night.title, y = night.y,
                     m = night.m, d = night.d, hour = night.hour, minute = night.minute,
-                    description = night.description }
+                    -- As written in the event at the click, which a later paste may no longer say.
+                    description = sent[key] and sent[key].description }
             end
         end
         sent[key] = nil
@@ -221,7 +222,7 @@ function Calendar.Create(night)
         return false
     end
     Calendar.error = nil
-    Sent()[night.key] = { at = time(), kind = kind, before = before }
+    Sent()[night.key] = { at = time(), kind = kind, before = before, description = night.description }
     return true
 end
 
@@ -275,12 +276,11 @@ local function StartRemove(item)
                 Try(C_Calendar.CloseEvent)
                 return EndRemoval(byHand)
             end
-            -- The last word on whose it is: the open event must say what the addon wrote in it (the calendar
-            -- may keep less). An event made by hand at that minute can pass for the addon's until here, when
-            -- the calendar was slow to show a night just sent; it is left alone and no longer counted.
+            -- The last word on whose it is: the open event must say exactly what the addon wrote in it. An
+            -- event made by hand at that minute can pass for the addon's until here, when the calendar was
+            -- slow to show a night just sent; it is left alone and no longer counted.
             local words = Plain(info.description)
-            if type(record.description) ~= "string" or type(words) ~= "string" or #words < 8
-                    or record.description:sub(1, #words) ~= words then
+            if type(record.description) ~= "string" or record.description == "" or words ~= record.description then
                 Try(C_Calendar.CloseEvent)
                 if Calendar.Made()[mine.key] == record then
                     Calendar.Made()[mine.key] = nil

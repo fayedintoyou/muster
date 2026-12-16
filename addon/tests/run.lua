@@ -260,11 +260,11 @@ check("two alike: neither is taken out", #Calendar.Work().remove, 0)
 -- The hand-made one shows alone first, so it passes for the addon's. It still isn't taken out: what the
 -- addon wrote in its own event is checked on the open event before anything goes.
 MusterDB.text = { poll = "first", at = text.at + 300, nights = { Night("first/1", 24) } }
-MusterDB.text.nights[1].description = "Sign up in #signups on Discord."
+MusterDB.text.nights[1].description = "Sign up in #signups on Discord. Bring flasks."
 Click(function() Calendar.Create(MusterDB.text.nights[1]) end)
 table.remove(world.events)
 world.events[#world.events + 1] = { id = 70, kind = "GUILD_EVENT", mine = true, title = "Late raid", y = 2026, m = 12,
-    d = 24, hour = 21, minute = 0, description = "Bring cookies" }
+    d = 24, hour = 21, minute = 0, description = "Sign up in #signups on Discord." }
 Fire("CALENDAR_UPDATE_EVENT_LIST")
 Calendar.Work()
 MusterDB.text.nights[1].off = true
