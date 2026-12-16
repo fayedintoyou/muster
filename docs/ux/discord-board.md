@@ -147,8 +147,8 @@ the poll's officers list, looked up at press time, never from the custom id.
   "ask for people", reminders and nudges still go to the channel it is routed to. The weekly heads-up in the main
   channel keeps counting only the nights routed to the main channel (its count is as it was: it does not count, or ping for, a team's nights).
   A panel opened from the main board works as anywhere: the person signs up as normal, and the answer redraws the
-  team's own card or board and the main board in the same alarm run (a board is built afresh each run and edited only
-  when it changed). A connected channel with no board (cards) is unchanged: no duplicate cards.
+  team's own card or board and the main board, in the same alarm run or the next (each message has its own gap between
+  edits; a board is built afresh each run and edited only when it changed). A connected channel with no board (cards) is unchanged: no duplicate cards.
 - **The board's title** is "<team name> · schedule" on a team's own override channel and "<poll title> ·
   schedule" on the poll's main channel (and on a channel several teams share, or a team's override that is the
   connected channel). It is `boardTitle` in `src/core/discordBoard.ts`.

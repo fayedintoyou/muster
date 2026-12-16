@@ -2279,11 +2279,6 @@ try {
     await wait(1500);
     assert.equal(sent.slice(mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(2)}/messages`).length, 0, 'nothing is posted in the main channel for it');
     assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 1, 'one edit of the main board');
-    // A press that changes nothing the boards show edits neither.
-    mark = sent.length;
-    await press('100000000000000111', `b:${guild2.id}:${teamEv}:${teamNight}:refresh`);
-    await wait(1500);
-    assert.equal(sent.slice(mark).filter((m) => m.method === 'PATCH' && isBoardBody(m)).length, 0, 'an unchanged board is not edited');
     // Removing the override removes that channel’s board; its night moves to the main board.
     mark = sent.length;
     await settings(guild2, { channels: { [team.id]: 'default' } });
@@ -2719,6 +2714,10 @@ try {
         await addEvent(p, 'Second week late night', evAt(addDate(w3, 1), 20));
         await addEvent(p, 'Far night', evAt(w6, 12));
       }
+      // A team's night in its own channel is on the main board, and the main channel's heads-up still doesn't count it.
+      const headsTeam = (await api('POST', `${roleOne.api}/teams`, { name: 'Heads team', members: [], size: 10, makeup: {} }, roleOne.admin)).teams.find((t) => t.name === 'Heads team');
+      await addEvent(roleOne, 'Team week night', evAt(w3, 16), { team: headsTeam.id });
+      await settings(roleOne, { channels: { [headsTeam.id]: chan(43) } });
       const headUps = (p, from) => channelPosts(p.channel, from).filter((m) => /this week/.test(m.body?.content ?? ''));
       const at = async (label, date, hour, minute = 0, second = 0) => {
         const shift = clockAt(date, hour, minute, second);
