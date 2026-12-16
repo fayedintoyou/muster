@@ -97,17 +97,10 @@ function NightPage({ base, api, code, kill }: { base: string; api: string; code:
           <ul className="logs-list">
             {fight.players.map((p) => (
               <li key={p.id}>
-                {p.spec ? (
-                  <Link className="logs-row" to={`${base}/${code}/${fight.id}/${p.id}`} title={fight.name}>
-                    <span className="logs-name">{p.name}</span>
-                    <span className="logs-meta">{`${p.spec} ${p.class}`}</span>
-                  </Link>
-                ) : (
-                  <span className="logs-row off">
-                    <span>{p.name}</span>
-                    <span className="logs-meta">{`${p.class}, ${COPY.noSpec}`}</span>
-                  </span>
-                )}
+                <Link className="logs-row" to={`${base}/${code}/${fight.id}/${p.id}`} title={fight.name}>
+                  <span className="logs-name">{p.name}</span>
+                  <span className="logs-meta">{p.class}</span>
+                </Link>
               </li>
             ))}
           </ul>

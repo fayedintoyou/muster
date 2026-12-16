@@ -681,6 +681,7 @@ function Ready({ answer, report, own, pick }: { report: string; answer: Comparis
           compare with · {picked ?? group.length + ' ranked kills'} ⇄
         </button>
       </header>
+      {answer.specNote && <p className="logs-meta">{answer.specNote}</p>}
       <nav className="review-nav" aria-label="Fight review">
         {sections.map(([key, label]) => (
           <button key={key} type="button" aria-pressed={view === key} onClick={() => open(key)}>

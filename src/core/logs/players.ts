@@ -23,7 +23,7 @@ const SECTIONS: readonly (readonly [string, Role])[] = [
  * Everyone on the fights `playerDetails` was asked for: actor id, name, class, spec and role. The role is the
  * section Warcraft Logs lists the player under. Takes the object under `data.playerDetails`.
  */
-export function parsePlayerDetails(details: unknown): PlayerInfo[] {
+export function parsePlayerDetails(details: unknown, singleFight = false): PlayerInfo[] {
   const out: PlayerInfo[] = [];
   const d = (details ?? {}) as Record<string, unknown>;
   for (const [section, role] of SECTIONS) {
@@ -34,10 +34,21 @@ export function parsePlayerDetails(details: unknown): PlayerInfo[] {
       const best = specs
         .filter((s) => typeof s.spec === 'string')
         .sort((a, b) => Number(b.count ?? 0) - Number(a.count ?? 0))[0];
-      out.push({ id: p.id, name: p.name, class: p.type, spec: best ? (best.spec as string) : undefined, role });
+      out.push({ id: p.id, name: p.name, class: p.type, spec: best && (!singleFight || specs.length === 1) ? (best.spec as string) : undefined, role });
     }
   }
   return out;
+}
+
+// Arcane Blast and Missiles also feature in the Fire rotation. Require both the
+// Arcane capstone and Arcane Wrath before correcting a conflicting Mage label.
+export function fightSpec(cls: string, recorded: string | null, casts: readonly { name: string; casts: number }[]) {
+  const used = (name: string) => casts.some((cast) => cast.name === name && cast.casts > 0);
+  if (cls === 'Mage' && used('Arcane Power') && used('Arcane Wrath')) {
+    if (used('Combustion')) return null;
+    return 'Arcane';
+  }
+  return recorded;
 }
 
 export interface Actor {

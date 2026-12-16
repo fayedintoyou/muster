@@ -42,6 +42,7 @@ export type NightAnswer = { status: 'ready'; night: NightView } | Other;
 export interface ComparisonReady {
   status: 'ready';
   fight: { id: number; name: string; seconds: number };
+  specNote?: string;
   player: { name: string; class: string; spec: string };
   names: { player: string; picked: string | null };
   night: { start: number };

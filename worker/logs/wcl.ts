@@ -248,6 +248,13 @@ export class Wcl {
     return { ...base, fights, players };
   }
 
+  async lineup(code: string, fight: number): Promise<PlayerInfo[]> {
+    const details = pick(await this.call(PLAYER_DETAILS, { code, fights: [fight] }), 'reportData', 'report', 'playerDetails');
+    const inner = pick(asObject(details), 'data', 'playerDetails');
+    if (!isObject(inner)) throw bad('the fight roster');
+    return parsePlayerDetails(inner, true);
+  }
+
   /** One player's fact sheet on one fight. Throws `malformed` when the tables are not the expected shape or hold nothing. */
   async sheet(code: string, fightId: number, actor: number, times: FightTimes, role: Role, players: { id: number; name: string; class: string }[]): Promise<FactSheet> {
     const data = await this.call(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code, fights: [fightId], actor, before: Math.max(0, times.start - 300000), pull: times.start }, true);
@@ -338,7 +345,7 @@ export class Wcl {
     if (!Array.isArray(rows)) throw bad('the rankings');
     const out: Ranked[] = [];
     for (const r of rows) {
-      if (!isObject(r) || !isObject(r.report) || typeof r.name !== 'string') continue;
+      if (!isObject(r) || r.class !== cls || r.spec !== spec || !isObject(r.report) || typeof r.name !== 'string') continue;
       const { code, fightID, startTime } = r.report;
       if (typeof code !== 'string' || !REPORT_CODE.test(code) || !num(fightID) || !num(startTime) || !num(r.startTime) || !num(r.duration)) continue;
       const server = isObject(r.server) && typeof r.server.name === 'string' ? r.server.name : undefined;

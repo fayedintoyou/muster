@@ -75,6 +75,8 @@ export interface BuffFact {
 
 /** One player's one fight. This is what is kept and what comparisons are computed from. */
 export interface FactSheet {
+  /** Guild sheets only. Undefined on older sheets, null when the kill has no unique spec. */
+  fightSpec?: string | null;
   evidence?: import('./evidence.ts').Evidence;
   /** Guild sheets only. Undefined on ranked sheets, null when no usable timeline was returned. */
   windfury?: import('./windfury.ts').Windfury | null;
