@@ -126,3 +126,26 @@ export function targetTables(count: number) {
     .join('\n');
   return `query Targets($code:String!, $fight:Int!, $actor:Int!, ${variables}) {reportData{report(code:$code){${fields}}} ${RATE}}`;
 }
+
+// ---------- press order (slice 1) ----------
+
+/** Several ranked players' cast events on one fight each, for the lanes chart: report i's code, the fight and the
+ *  player's actor id are the variables c{i} (String), f{i} (Int) and a{i} (Int). The fight's own start and end come
+ *  with them, so the cast times are from its pull. About a point or two a player. The text is built for n players,
+ *  the values are variables. */
+export function pressEvents(n: number): string {
+  const vars = Array.from({ length: n }, (_, i) => `$c${i}: String!, $f${i}: Int!, $a${i}: Int!`).join(', ');
+  const fields = Array.from(
+    { length: n },
+    (_, i) => `p${i}: report(code: $c${i}) {
+      fights(fightIDs: [$f${i}]) { startTime endTime }
+      events(fightIDs: [$f${i}], dataType: Casts, sourceID: $a${i}, limit: 1500) { data nextPageTimestamp }
+    }`,
+  ).join('\n    ');
+  return `query PressEvents(${vars}) {
+  reportData {
+    ${fields}
+  }
+  ${RATE}
+}`;
+}

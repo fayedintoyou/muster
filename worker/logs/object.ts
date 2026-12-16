@@ -8,7 +8,7 @@ import { compare } from '../../src/core/logs/findings';
 import { resolveSpec, matchActor, type PlayerInfo } from '../../src/core/logs/players';
 import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
-import type { PressesView } from '../../src/core/logs/presses';
+import { buildPresses, castNames, describePresses, type Presses, type PressesView } from '../../src/core/logs/presses';
 import type { RaidView } from '../../src/core/logs/raid';
 import {
   copyBundle,
@@ -383,12 +383,12 @@ export class LogsObject extends DurableObject<Env> {
     return sheet.fightSpec !== undefined && sheet.evidence?.version === EVIDENCE_VERSION ? sheet : undefined;
   }
 
-  private keptGroup(key: string, now: number): Member[] | undefined {
+  private keptGroup(key: string, now: number): { members: Member[]; fetched: number } | undefined {
     const r = this.sql.exec<{ members: string; version: number; fetched: number }>('SELECT * FROM ranked_groups WHERE key = ?', key).toArray()[0];
     if (!r || r.version !== FACTS_VERSION || now - r.fetched >= GROUP_TTL_MS) return undefined;
     const members = JSON.parse(r.members) as Member[];
     // Too few to compare with: kept an hour only, so a passing fault upstream can't lock a spec out for a week.
-    return members.length < MIN_GROUP && now - r.fetched >= SHORT_GROUP_TTL_MS ? undefined : members;
+    return members.length < MIN_GROUP && now - r.fetched >= SHORT_GROUP_TTL_MS ? undefined : { members, fetched: r.fetched };
   }
 
   /** Derived values kept under a key until a time (`FOREVER` for a finished report's). Unlike `gear_cache`, not swept daily. */
@@ -524,8 +524,9 @@ export class LogsObject extends DurableObject<Env> {
     }
 
     const groupKey = `group3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
-    const members = this.keptGroup(groupKey, now);
-    if (!members) {
+    const group = this.keptGroup(groupKey, now);
+    const members = group?.members;
+    if (!group || !members) {
       const failure = this.ask('group', groupKey, { encounter: fight.encounterID, class: player.class, spec: player.spec, role: player.role }, now, pending);
       return this.finish(pending, failure, now);
     }
@@ -534,7 +535,7 @@ export class LogsObject extends DurableObject<Env> {
       message: `Only ${members.length} readable ranked kills for ${spec} ${player.class} on ${fight.name}. We need ${MIN_GROUP} of the same spec to offer guidance.`,
     };
     if (pick !== null && pick >= members.length) return { status: 'refused', code: 404, message: 'There is no such player in the comparison group.' };
-    if (presses) return this.pressesAnswer({ groupKey, members, sheet, player, fight, pick, now, pending });
+    if (presses) return this.pressesAnswer({ groupKey, fetched: group.fetched, members, sheet, player, fight, pick, now, pending });
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const evidence = sheet.evidence!;
     const details = describeSources(sheet, against);
@@ -862,9 +863,12 @@ export class LogsObject extends DurableObject<Env> {
 
   // ---------- press order (slice 1 owns everything from here to the next rule) ----------
 
-  /** `?presses=1`: the player's and the ranked members' presses, read beside each other. See docs/logs-deeper.md. */
-  private async pressesAnswer(_q: {
+  /** `?presses=1`: the player's and the ranked members' casts, read beside each other. See docs/logs-deeper.md.
+   *  Asks for the `presses` job once, under the group's key and the time the group was fetched, so a group chosen
+   *  again asks again; what is kept is the members' casts, and the view is worked out from them on each request. */
+  private async pressesAnswer(q: {
     groupKey: string;
+    fetched: number;
     members: Member[];
     sheet: FactSheet;
     player: { name: string; class: string; spec: string; role: Role };
@@ -873,13 +877,112 @@ export class LogsObject extends DurableObject<Env> {
     now: number;
     pending: Wanted[];
   }): Promise<PressesAnswer> {
-    return { status: 'unreadable', message: COULD_NOT.presses };
+    const key = pressesKey(q.groupKey, q.fetched);
+    const kept = this.keptValue<KeptPresses>(key, q.now)?.value;
+    if (!kept) {
+      const args = { group: q.groupKey, fetched: q.fetched, class: q.player.class };
+      return this.finish(q.pending, this.ask('presses', key, args, q.now, q.pending), q.now);
+    }
+    const read = kept.done.filter((d) => q.members[d.index]);
+    if (!read.length) return { status: 'unreadable', message: COULD_NOT.presses };
+    if (q.pick !== null && !read.some((d) => d.index === q.pick)) {
+      return { status: 'refused', code: 404, message: 'That player’s casts couldn’t be read.' };
+    }
+    const picked = q.pick === null ? null : q.members[q.pick]!;
+    return {
+      status: 'ready',
+      ...describePresses({
+        class: q.player.class,
+        spec: q.player.spec,
+        role: q.player.role,
+        player: q.sheet,
+        members: read.map((d) => ({ index: d.index, name: q.members[d.index]!.name, presses: d.presses, sheet: q.members[d.index]!.sheet })),
+        unread: kept.unread,
+        picked: q.pick,
+        names: shortNames(q.player.name, picked?.name ?? null),
+      }),
+    };
   }
-  private pressesStepCost(_job: JobRow): number {
-    return COST.presses;
+
+  /** The points of the presses job's next step: the reports' player lists for members an older group kept no actor
+   *  for (a point a report), else a batch of cast events. */
+  private pressesStepCost(job: JobRow): number {
+    const p = this.stepProgress<PressProgress>(job.key);
+    const legacy = p
+      ? p.resolved ? [] : p.members.filter((m) => m.legacy)
+      : (this.keptGroup(String((JSON.parse(job.args) as { group?: unknown }).group), Date.now())?.members.filter((m) => m.actor === undefined) ?? []);
+    const codes = new Set(legacy.map((m) => m.code)).size;
+    return codes || PRESS_BATCH_POINTS;
   }
-  private async readPresses(_wcl: Wcl, _job: JobRow, _args: Record<string, unknown>): Promise<void> {
-    throw new WclError('malformed', 'press order is not built yet');
+
+  /**
+   * The presses job, one fetch step a run (progress is kept in `group_progress` with the job):
+   *  - the first run snapshots the kept group's members and fetched time, so a group chosen again mid-job is never
+   *    mixed in;
+   *  - members an older group kept no actor id for are matched again by name and class from their reports' player
+   *    lists, one request; one matched by none or by more than one is left out;
+   *  - then PRESS_BATCH members' cast events a request. A member whose page isn't the whole fight, or whose report
+   *    can't be read, is left out and counted.
+   * Every step moves on or throws, and a thrown step is the job's try, so the job can't come round forever.
+   */
+  private async readPresses(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
+    let p = this.stepProgress<PressProgress>(job.key);
+    if (!p) {
+      const group = this.keptGroup(String(args.group), Date.now());
+      if (!group) throw new WclError('malformed', 'the group these casts are for is not kept');
+      p = {
+        group: String(args.group),
+        fetched: group.fetched,
+        class: String(args.class),
+        members: group.members.map((m) => ({ name: m.name, code: m.code, fight: m.fight, actor: m.actor ?? null, legacy: m.actor === undefined, ids: [...castNames(m.sheet)] })),
+        resolved: false,
+        next: 0,
+        done: [],
+        unread: 0,
+      };
+      this.saveStep(job.key, p);
+    }
+    if (!p.resolved) {
+      const legacy = p.members.filter((m) => m.legacy);
+      if (legacy.length) {
+        const actors = await wcl.actors([...new Set(legacy.map((m) => m.code))]);
+        for (const m of legacy) {
+          const list = actors.get(m.code) ?? [];
+          const found = matchActor(list, m.name, p.class);
+          // Matched by more than one: the same name and class twice in one report. Nobody is guessed.
+          const twice = found && matchActor(list.filter((a) => a.id !== found.id), m.name, p.class);
+          m.actor = found && !twice ? found.id : null;
+        }
+        p.resolved = true;
+        this.saveStep(job.key, p);
+        return;
+      }
+      p.resolved = true;
+    }
+    const batch: { i: number; m: PressProgress['members'][number] }[] = [];
+    let i = p.next;
+    for (; i < p.members.length && batch.length < PRESS_BATCH; i++) {
+      const m = p.members[i]!;
+      if (m.actor === null) p.unread++;
+      else batch.push({ i, m });
+    }
+    if (batch.length) {
+      const pages = await wcl.castPages(batch.map(({ m }) => ({ code: m.code, fight: m.fight, actor: m.actor! })));
+      batch.forEach(({ i: index, m }, n) => {
+        const page = pages[n];
+        const presses = page && buildPresses(page.events, page.start, page.end, new Map(m.ids));
+        if (presses) p.done.push({ index, presses });
+        else p.unread++;
+      });
+    }
+    p.next = i;
+    if (p.next < p.members.length) return this.saveStep(job.key, p);
+    // Fewer readable than a group needs: kept an hour only, so a passing fault can't hide the chart for a week.
+    const now = Date.now();
+    const done = p.done;
+    const unread = p.unread;
+    const until = now + (done.length >= MIN_GROUP ? GROUP_TTL_MS : SHORT_GROUP_TTL_MS);
+    this.commit(job, () => this.keep(pressesKey(p.group, p.fetched), { done, unread } satisfies KeptPresses, until, now));
   }
 
   // ---------- the raid's view (slice 2 owns everything from here to the end of the class) ----------
@@ -914,4 +1017,31 @@ interface Member {
   fight: number;
   actor?: number;
   sheet: FactSheet;
+}
+
+// ---------- press order's kept values and progress ----------
+
+/** Members' cast events read in one request. */
+const PRESS_BATCH = 2;
+/** What a batch of cast events costs (the plan's figure: two members a request). */
+const PRESS_BATCH_POINTS = 2;
+const pressesKey = (group: string, fetched: number) => `presses/${group}/${fetched}`;
+
+/** What is kept for a group: each readable member's casts by their index in the group, and how many were left out. */
+interface KeptPresses {
+  done: { index: number; presses: Presses }[];
+  unread: number;
+}
+
+/** A presses job half-read: the group as it was when the job started, and how far down it the casts have been read. */
+interface PressProgress {
+  group: string;
+  fetched: number;
+  class: string;
+  members: { name: string; code: string; fight: number; actor: number | null; legacy: boolean; ids: [number, string][] }[];
+  /** Whether the legacy members' actors have been asked for. */
+  resolved: boolean;
+  next: number;
+  done: KeptPresses['done'];
+  unread: number;
 }

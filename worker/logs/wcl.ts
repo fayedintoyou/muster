@@ -1,6 +1,7 @@
 import { guided, phases, targets, reconcileSegments, type Marker, type TargetAnswer } from '../../src/core/logs/targets';
 import { choices, type Choices, type GearPage } from '../../src/core/logs/gear';
 import { buildEvidence } from '../../src/core/logs/evidence';
+import { readCastPage } from '../../src/core/logs/presses';
 import { investigate } from '../../src/core/logs/windfury';
 import { buildFacts, MalformedAnswerError } from '../../src/core/logs/facts';
 import { parsePlayerDetails, type Actor, type PlayerInfo } from '../../src/core/logs/players';
@@ -16,6 +17,7 @@ import {
   SHEET_DAMAGE,
   SHEET_HEALING,
   groupSheets,
+  pressEvents,
   rankingMetric,
   reportActors,
 } from '../../src/core/logs/queries';
@@ -379,6 +381,20 @@ export class Wcl {
       } catch {
         return undefined; // this one can't be read: the group takes the next ranked player
       }
+    });
+  }
+
+  // ---------- press order (slice 1) ----------
+
+  /** Several ranked players' cast events, one request: each with its fight's own start and end, or undefined for a
+   *  player whose page is not the whole fight, whose report can't be read, or whose answer is the wrong shape. */
+  async castPages(wanted: readonly { code: string; fight: number; actor: number }[]): Promise<(ReturnType<typeof readCastPage>)[]> {
+    const vars: Record<string, unknown> = {};
+    wanted.forEach((w, i) => Object.assign(vars, { [`c${i}`]: w.code, [`f${i}`]: w.fight, [`a${i}`]: w.actor }));
+    const data = await this.call(pressEvents(wanted.length), vars, true);
+    return wanted.map((_, i) => {
+      const part = pick(data, 'reportData', `p${i}`);
+      return readCastPage(pick(part, 'fights'), pick(part, 'events'));
     });
   }
 }
