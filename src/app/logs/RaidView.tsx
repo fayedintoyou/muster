@@ -1,16 +1,388 @@
-import { Cue, Heading } from './shared';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { RaidView as View } from '../../core/logs/raid';
+import { copyText } from '../copy';
+import { Cue, Heading, Link, day } from './shared';
+import { KIND, RAID, clock, group } from './raidCopy';
 import type { Other } from './types';
 import { useAnswer } from './useAnswer';
+import './raid.css';
 
-// The raid's view of one fight (docs/logs-deeper.md). Slice 2 owns this file.
-export function RaidView({ api, report, fight }: { base: string; api: string; report: string; fight: string }) {
-  const { answer } = useAnswer<{ status: 'ready' }>(`${api}/${report}/${fight}`);
+// The raid's view of one fight (docs/logs-deeper.md): how the kill stands, the night's pulls, the boss over time, what the
+// boss did, who died, and what the group brought. Names appear only where tied to an event; nothing here is a per-player
+// figure or a list ordered by one.
+
+const WCL_REPORTS = 'https://forever.warcraftlogs.com/reports/';
+type Ready = View & { status: 'ready' };
+
+export function RaidView({ base, api, report, fight }: { base: string; api: string; report: string; fight: string }) {
+  const { answer } = useAnswer<Ready>(`${api}/${report}/${fight}`);
+  const v = answer?.status === 'ready' ? answer : null;
+  const to = (actor: number) => `${base}/${report}/${fight}/${actor}`;
+  // Anchors (#mechanics, #deaths, #prep, #pulls) are there only once the answer is, so the jump waits for it.
+  useEffect(() => {
+    if (v && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [v === null]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <Heading text={undefined} />
-      <div className="logs-slot">
-        <Cue answer={answer as Other | null} />
+      <p className="logs-back">
+        <Link to={`${base}?night=${report}`}>{v ? day(v.night.start) : RAID.night}</Link>
+      </p>
+      <Heading text={v?.fight.name} />
+      <div className="logs-slot raid">
+        {v ? (
+          <Body v={v} base={base} report={report} fight={fight} to={v.fight.kill ? to : undefined} />
+        ) : (
+          <Cue answer={answer as Other | null} />
+        )}
       </div>
     </>
   );
+}
+
+function Body({ v, base, report, fight, to }: { v: Ready; base: string; report: string; fight: string; to: ((actor: number) => string) | undefined }) {
+  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
+  const who = (actor: number, name: string): ReactNode => (to ? <Link to={to(actor)}>{name}</Link> : name);
+  const noted = v.sources.length > 0;
+  return (
+    <>
+      <Standing v={v} />
+      {v.pulls.length > 1 && (
+        <section id="pulls" className="logs-part">
+          <h2 className="panel-title">{RAID.pulls}</h2>
+          <ol className="raid-pulls">
+            {v.pulls.map((p) => (
+              <li key={p.fight}>
+                <Link to={`${base}/${report}/${p.fight}`} className="raid-pull">
+                  <span className="raid-pull-bar" aria-hidden="true">
+                    <i className={p.kill ? 'kill' : ''} style={{ height: p.kill || p.bossPercent === null ? '100%' : `${Math.max(4, 100 - p.bossPercent)}%` }} />
+                  </span>
+                  <span aria-current={String(p.fight) === fight ? 'page' : undefined} className="raid-pull-time">
+                    {clock(p.seconds * 1000)}
+                  </span>
+                  <span className="logs-meta">{p.kill ? RAID.pullKill : p.bossPercent === null ? '' : RAID.pullAt(p.bossPercent)}</span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {(v.health.length > 1 || v.bossCasts.length > 0 || v.deaths.length > 0) && (
+        <section id="chart" className="logs-part">
+          <h2 className="panel-title">{RAID.chart}</h2>
+          <Chart v={v} />
+        </section>
+      )}
+      {(v.mechanics.length > 0 || v.handled.length > 0) && (
+        <section id="mechanics" className="logs-part">
+          <h2 className="panel-title">{RAID.mechanics}</h2>
+          <ul className="raid-rows">
+            {v.mechanics.map((m) => (
+              <li key={m.ability} className={m.finding ? 'finding' : undefined}>
+                <div className="raid-row-head">
+                  <strong>{m.ability}</strong>
+                  <span>{RAID.aMinute(group(m.perMinute))}</span>
+                </div>
+                <p className="logs-meta">
+                  {RAID.hitPlayers(m.playersHit)}
+                  {m.reference && ` · ${RAID.others(group(m.reference.perMinute), m.reference.had, m.reference.of)}`}
+                </p>
+                {m.note ? (
+                  <p className="raid-note">
+                    <span>{KIND[m.note.kind]}</span> · {m.note.response}
+                  </p>
+                ) : (
+                  noted && <p className="logs-meta">{RAID.noNote}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+          {v.handled.length > 0 && (
+            <>
+              <h3 className="logs-sub-head">{RAID.handled}</h3>
+              <ul className="raid-rows">
+                {v.handled.map((h) => (
+                  <li key={`${h.type}/${h.ability}`}>
+                    <div className="raid-row-head">
+                      <strong>{h.ability}</strong>
+                      <span>{(h.type === 'dispel' ? RAID.dispels : RAID.interrupts)(h.count)}</span>
+                    </div>
+                    <p className="logs-meta">
+                      {RAID.aMinute((h.count / (v.fight.seconds / 60)).toFixed(1))}
+                      {h.reference !== null && ` · ${RAID.handledOthers(h.reference.toFixed(1))}`}
+                    </p>
+                    {h.note && (
+                      <p className="raid-note">
+                        <span>{KIND[h.note.kind]}</span> · {h.note.response}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {noted && (
+            <p className="logs-meta raid-sources">
+              {RAID.notesFrom}{' '}
+              {v.sources.map((s, i) => (
+                <span key={s.url}>
+                  {i > 0 && ', '}
+                  <a href={s.url} target="_blank" rel="noopener noreferrer">
+                    {s.label}
+                  </a>
+                </span>
+              ))}
+            </p>
+          )}
+        </section>
+      )}
+      <section id="deaths" className="logs-part">
+        <h2 className="panel-title">{RAID.deaths}</h2>
+        {v.deaths.length ? (
+          <ol className="raid-deaths">
+            {v.deaths.map((d, i) => (
+              <li key={`${d.actor}/${d.at}`}>
+                <span className={i === 0 ? 'raid-time first' : 'raid-time'}>{clock(d.at)}</span>
+                <div>
+                  <p>
+                    {who(d.actor, d.name)}
+                    {d.by && ` · ${RAID.killedBy(d.by)}`}
+                    {d.kind && <span className="logs-meta"> · {KIND[d.kind]}</span>}
+                  </p>
+                  {d.hits.length > 0 && (
+                    <p className="logs-meta">
+                      {RAID.lastHits}: {d.hits.map((h) => `${h.ability} ${group(h.amount)}`).join(', ')}
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          !v.unavailable.some((u) => u.startsWith('Deaths')) && <p className="logs-sentence">{RAID.noDeaths}</p>
+        )}
+      </section>
+      {(v.prep.length > 0 || v.debuffs.length > 0) && (
+        <section id="prep" className="logs-part">
+          <h2 className="panel-title">{RAID.prep}</h2>
+          {v.prep.map((p) => (
+            <div key={p.slot} className="raid-prep">
+              <div className="raid-row-head">
+                <strong>{RAID.slot[p.slot]}</strong>
+                <span>{RAID.hadOf(p.had, p.of)}</span>
+              </div>
+              <span className="raid-track" aria-hidden="true">
+                <i style={{ width: `${(100 * p.had) / p.of}%` }} />
+              </span>
+              {p.without.length > 0 && (
+                <details className="logs-review">
+                  <summary>{RAID.without(RAID.slot[p.slot])}</summary>
+                  <ul className="raid-without">
+                    {p.without.map((w) => (
+                      <li key={w.actor}>{who(w.actor, w.name)}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          ))}
+          {v.debuffs.length > 0 && (
+            <>
+              <h3 className="logs-sub-head">{RAID.debuffs}</h3>
+              <ul className="raid-rows">
+                {v.debuffs.map((d) => (
+                  <li key={d.name}>
+                    <div className="raid-row-head">
+                      <strong>{d.name}</strong>
+                      <span>{RAID.debuffHere(Math.round(d.uptime * 100))}</span>
+                    </div>
+                    {d.reference !== null && <p className="logs-meta">{RAID.debuffOthers(Math.round(d.reference * 100))}</p>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
+      {v.unavailable.length > 0 && (
+        <ul className="logs-meta raid-unavailable">
+          {v.unavailable.map((u) => (
+            <li key={u}>{u}</li>
+          ))}
+        </ul>
+      )}
+      <div className="logs-copy">
+        <button
+          type="button"
+          className="button"
+          onClick={() => void copyText(v.words.bundle).then((ok) => setCopied(ok ? 'copied' : 'failed'))}
+        >
+          {RAID.copy}
+        </button>
+        <span className="logs-meta" role="status">
+          {copied === 'copied' ? RAID.copied : copied === 'failed' ? RAID.copyFailed : ''}
+        </span>
+        <a href={`${WCL_REPORTS}${report}#fight=${fight}`} target="_blank" rel="noopener noreferrer">
+          {RAID.fightOnLogs}
+        </a>
+      </div>
+      {v.reference.length > 0 && (
+        <p className="logs-meta raid-sources">
+          {RAID.referenceTitle}:{' '}
+          {v.reference.map((r, i) => (
+            <span key={`${r.report}/${r.fight}`}>
+              {i > 0 && ', '}
+              <a href={`${WCL_REPORTS}${r.report}#fight=${r.fight}`} target="_blank" rel="noopener noreferrer">
+                {RAID.referenceKill(r.guild, clock(r.seconds * 1000))}
+              </a>
+            </span>
+          ))}
+        </p>
+      )}
+    </>
+  );
+}
+
+function Standing({ v }: { v: Ready }) {
+  const f = v.standing.fastest;
+  const [min, mid, max] = f?.seconds ?? [0, 0, 0];
+  const place = (s: number) => (max > min ? Math.min(100, Math.max(0, (100 * (s - min)) / (max - min))) : 50);
+  return (
+    <section className="raid-standing">
+      <p className="logs-headline">{v.words.headline}</p>
+      {v.fight.kill && f && (
+        <>
+          <div className="raid-range" role="img" aria-label={RAID.rangeLabel(clock(v.standing.ours.seconds * 1000), clock(min * 1000), clock(max * 1000))}>
+            <i className="median" style={{ left: `${place(mid)}%` }} />
+            <i className="ours" style={{ left: `${place(v.standing.ours.seconds)}%` }} />
+          </div>
+          <dl className="raid-figures">
+            <div>
+              <dt>{RAID.fastest}</dt>
+              <dd>{clock(min * 1000)}</dd>
+            </div>
+            <div>
+              <dt>{RAID.median}</dt>
+              <dd>{clock(mid * 1000)}</dd>
+            </div>
+            <div>
+              <dt>{RAID.slowest}</dt>
+              <dd>{clock(max * 1000)}</dd>
+            </div>
+          </dl>
+        </>
+      )}
+      {v.words.standing.length > 1 && (
+        <ul className="raid-lines">
+          {v.words.standing.slice(1).map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      )}
+      {v.words.findings.length > 0 && (
+        <ul className="logs-findings">
+          {v.words.findings.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// The chart's measures, in pixels: it is drawn at its own size and the box around it scrolls, never the page.
+const LEFT = 44;
+const RIGHT = 16;
+const HEALTH_H = 120;
+const LANE_H = 32;
+const AXIS_H = 26;
+const PX_PER_SECOND = 3;
+
+function Chart({ v }: { v: Ready }) {
+  const seconds = Math.max(1, v.fight.seconds);
+  const width = LEFT + RIGHT + Math.max(seconds * PX_PER_SECOND, 360);
+  const x = (ms: number) => LEFT + (ms / 1000 / seconds) * (width - LEFT - RIGHT);
+  const lanes = v.bossCasts;
+  const height = HEALTH_H + lanes.length * LANE_H + AXIS_H;
+  const y = (percent: number) => 6 + ((100 - percent) / 100) * (HEALTH_H - 12);
+  const step = seconds > 600 ? 120 : seconds > 240 ? 60 : 30;
+  const ticks = Array.from({ length: Math.floor(seconds / step) + 1 }, (_, i) => i * step);
+  const line = v.health.map(([ms, p], i) => `${i ? 'L' : 'M'}${x(ms).toFixed(1)} ${y(p).toFixed(1)}`).join('');
+  return (
+    <>
+      <div className="raid-chart">
+        <div className="raid-lanes" style={{ paddingTop: HEALTH_H }}>
+          {lanes.map((l) => (
+            <span key={l.ability} style={{ height: LANE_H }} title={l.ability}>
+              {l.ability}
+            </span>
+          ))}
+        </div>
+        <div className="raid-scroll">
+          <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={RAID.chartLabel(v.fight.name)}>
+            {[0, 50, 100].map((p) => (
+              <g key={p}>
+                <line className="raid-grid" x1={LEFT} x2={width - RIGHT} y1={y(p)} y2={y(p)} />
+                <text className="logs-axis" x={LEFT - 6} y={y(p) + 4} textAnchor="end">{`${p}%`}</text>
+              </g>
+            ))}
+            {line && <path className="raid-health" d={line} />}
+            {lanes.map((l, i) => {
+              const top = HEALTH_H + i * LANE_H;
+              return (
+                <g key={l.ability}>
+                  <line className="raid-grid" x1={LEFT} x2={width - RIGHT} y1={top + LANE_H} y2={top + LANE_H} />
+                  {l.times.map((t, n) => (
+                    <line key={n} className="raid-cast" x1={x(t)} x2={x(t)} y1={top + 7} y2={top + LANE_H - 7} />
+                  ))}
+                </g>
+              );
+            })}
+            {v.deaths.map((d) => (
+              <line key={`${d.actor}/${d.at}`} className="raid-death" x1={x(d.at)} x2={x(d.at)} y1={0} y2={height - AXIS_H}>
+                <title>{RAID.deathAt(clock(d.at), d.name)}</title>
+              </line>
+            ))}
+            {ticks.map((s) => (
+              <text key={s} className="logs-axis" x={x(s * 1000)} y={height - 8} textAnchor="middle">
+                {clock(s * 1000)}
+              </text>
+            ))}
+          </svg>
+        </div>
+      </div>
+      <details className="logs-review">
+        <summary>{RAID.chartText}</summary>
+        <ul className="raid-rows">
+          {v.health.length > 1 && (
+            <li>
+              <strong>{RAID.bossHealth}</strong>
+              <p className="logs-meta">{healthSteps(v.health).join(' · ')}</p>
+            </li>
+          )}
+          {lanes.map((l) => (
+            <li key={l.ability}>
+              <strong>{l.ability}</strong>
+              <p className="logs-meta">{l.times.map((t) => clock(t)).join(' · ')}</p>
+            </li>
+          ))}
+          {v.deaths.length > 0 && (
+            <li>
+              <strong>{RAID.deaths}</strong>
+              <p className="logs-meta">{v.deaths.map((d) => RAID.deathAt(clock(d.at), d.name)).join(' · ')}</p>
+            </li>
+          )}
+        </ul>
+      </details>
+    </>
+  );
+}
+
+/** The first time the boss's health was at or under each tenth. */
+function healthSteps(health: [number, number][]): string[] {
+  const out: string[] = [];
+  for (let level = 100; level >= 0; level -= 10) {
+    const first = health.find(([, p]) => p <= level);
+    if (first) out.push(RAID.healthAt(level, clock(first[0])));
+  }
+  return out;
 }
