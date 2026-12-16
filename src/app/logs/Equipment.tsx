@@ -40,48 +40,55 @@ function Distribution({ data, category, player }: { data: GearAnswer; category: 
     </section>
   );
 }
-function Report({ url, player, spec }: { url: string; player: string; spec: string }) {
+export function Equipment({
+  url,
+  player,
+  spec,
+  item,
+  choose,
+}: {
+  url: string;
+  player: string;
+  spec: string;
+  item: string;
+  choose: (value: string) => void;
+}) {
   const { answer } = useAnswer<GearAnswer>(url);
   if (!answer || answer.status !== 'ready') return <Cue answer={answer} />;
   const { ranked, total } = answer;
   if (!ranked?.length) return <p>No readable ranked gear for this boss and spec.</p>;
   const top = usage(answer, 'main').rows.find((r) => r.name !== unrecorded && r.count);
+  const keys = (Object.keys(categories) as Category[]).filter((key) => key === 'pairs' || usage(answer, key).size > 0);
+  const category = keys.find((k) => k === item) ?? 'main';
   return (
-    <>
+    <article className="logs-advice logs-gear review-detail">
+      <h2 className="panel-title">Ranked gear</h2>
       <p>
         {ranked.length === total
           ? 'Top ' + total + ' ' + spec + ' kills on this boss.'
           : 'Gear was readable for ' + ranked.length + ' of the top ' + total + ' ' + spec + ' kills on this boss.'}
       </p>
-      {top && (
+      <div className="review-choices">
+        {keys.map((k) => (
+          <button type="button" key={k} aria-pressed={k === category} className="toggle quiet" onClick={() => choose(k)}>
+            {categories[k]}
+          </button>
+        ))}
+      </div>
+      {category === 'main' && top && (
         <p className="logs-next">
           {top.name} appeared on {top.count} of {ranked.length} main hands ({share(top.count, ranked.length)}).{' '}
           {answer.player && answer.player.main[0] !== unrecorded ? player + ' had ' + answer.player.main[0] + '.' : ''}
         </p>
       )}
       {!answer.player && <p>Warcraft Logs didn’t report readable gear for {player}.</p>}
-      <p className="logs-meta">An effect can go unrecorded. Popularity alone can’t tell you which option performs best.</p>
-      {(Object.keys(categories) as Category[]).map((key) => (
-        <Distribution key={key} data={answer} category={key} player={player} />
-      ))}
-      <p className="logs-meta">
-        Each row counts kills with that item or effect. Off-hand figures use equipped off hands only. A kill can include two trinkets. Gear
-        shows what was equipped, not when it was activated.
-      </p>
-    </>
-  );
-}
 
-export function Equipment(props: { url: string; player: string; spec: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <article className="logs-advice logs-gear">
-      <span className="logs-category">Ranked gear</span>
-      <h3>Weapon buffs, enchants and trinket combinations</h3>
-      <button type="button" className="text-button logs-jump" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'hide ranked gear' : 'compare gear across up to 200 kills'}
-      </button>
-      {open && <Report {...props} />}
+      <Distribution key={category} data={answer} category={category} player={player} />
+      <p className="logs-meta">
+        Each row counts kills with that choice.{' '}
+        {['pairs', 'trinkets'].includes(category) && 'These are equipped trinkets. Activation times aren’t shown here. '}{' '}
+        {category === 'trinkets' ? 'A kill can include two trinkets. ' : ''}Popularity alone can’t tell you which option performs best.
+      </p>
     </article>
   );
 }

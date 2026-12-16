@@ -21,6 +21,12 @@ function Breakdown({ url, player, jump, boss }: Props) {
   const current = sections[index] ?? sections[0];
   const total = current.rows.reduce((sum, r) => sum + r.player, 0);
   const raid = current.rows.reduce((sum, r) => sum + r.raid, 0);
+  if (!guide && current.rows.length === 1 && current.rows[0].name === boss && total > 0)
+    return (
+      <p>
+        {boss} was the only target. {player} dealt {whole(total)} damage.
+      </p>
+    );
   const primary = current.rows.find((r) => r.name === boss);
   return (
     <>
@@ -64,16 +70,22 @@ function Breakdown({ url, player, jump, boss }: Props) {
               {pct(raid - primary.raid, raid)}.
             </p>
           )}
-          <p className="logs-meta">
-            Each percentage shows the share of damage dealt to that target. Assignments and area damage can change the split.
+          <p className="logs-meta">Compare where {player} dealt damage with where the whole raid dealt damage.</p>
+          <p className="logs-legend">
+            <span className="logs-swatch you" />
+            {player}’s damage
+            <span className="logs-swatch them" />
+            Raid damage
           </p>
           <ul className="logs-states">
             {current.rows.map((r) => (
               <li key={r.name}>
                 <span>{r.name}</span>
                 <span>{whole(r.player)}</span>
-                <span className="logs-meta">
+                <span className="logs-meta target-share">
                   {player} {pct(r.player, total)} · raid {pct(r.raid, raid)}
+                  <i aria-hidden="true" style={{ width: total ? pct(r.player, total) : 0 }} />
+                  <i aria-hidden="true" style={{ width: pct(r.raid, raid) }} />
                 </span>
               </li>
             ))}
@@ -89,15 +101,11 @@ function Breakdown({ url, player, jump, boss }: Props) {
   );
 }
 export function Targets(props: Props) {
-  const [open, setOpen] = useState(false);
   return (
     <article className="logs-advice logs-targets">
       <span className="logs-category">This kill</span>
       <h3>{['Onyxia', 'Elder Tangleclaw'].includes(props.boss) ? 'Phases and target damage' : 'Damage by target'}</h3>
-      <button type="button" className="text-button logs-jump" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'hide damage breakdown' : 'compare targets with the raid'}
-      </button>
-      {open && <Breakdown {...props} />}
+      <Breakdown {...props} />
     </article>
   );
 }

@@ -305,18 +305,17 @@ end of slice 3.
    with 3 sheets a batch. Measured again after that change, on two more real comparisons: ten alarm runs used 0 to
    3 ms each, the comparison itself up to 5 ms, and the Worker's own handler up to 6 ms.
 3. **The page.** `/logs/<guild>/<key>`: the last 20 nights in the Forever raid zones, then kills (wipes listed, not selectable), then players,
-   then a next-pull review. Each item describes an observation and a check for next time. Evidence is closed
-   by default. Ability links select the ability and the window containing the midpoint of its longest gap.
-   Tank output differences share one assignment check. The raid section distinguishes observed Windfury
-   activity from possible explanations and keeps the player comparison separate from the supporting facts.
-   Consumables take one slot when present. The largest personal output gaps
-   come next, followed by buff and lower cast findings if space remains. Each ability expands to show the
-   figures together. Extra casts stay available for checking assignments. Fight length, overall output and
-   raid effects sit alongside on desktop and follow on phones. Further disclosures include other abilities,
-   the ranked group (links to each report on Warcraft Logs, pick-one-of-ten), all
-   casts and buffs, and what was only in this fight; then "copy for chat", and the waiting state. A section with nothing
-   to show is not drawn. The page's tables show the compared casts and buffs; the copied text carries the rest (fight
-   totals, damage by source). When the browser can't reach muster (or gets a 5xx or a non-JSON answer) the page asks again
+   then a next-pull review. Overview shows output, kill time, up to three priorities, strengths and
+   a shared-scale chart of up to five abilities. Select a priority or a chart row to see the details.
+   The comparison control opens the ranked kills and lets the reader switch between the group and one player.
+   Abilities searches personal breakdowns and the full cast and buff tables. A timeline link selects the
+   window containing the midpoint of the ability’s longest gap. Consumables can filter to buffs and casts
+   absent from the player’s log. Gear and Raid request extra data only when opened. Raid collects target
+   damage, Windfury, deaths and raid effects when available. A single boss target needs only one sentence.
+   Section and item links use URL fragments such as `#gear/pairs` and `#raid/windfury` so the browser’s
+   Back button works without changing the comparison query. Search text and timeline filters are local.
+   Every section includes the Warcraft Logs link and the option to copy the full comparison for chat.
+   When the browser can't reach muster (or gets a 5xx or a non-JSON answer) the page asks again
    every 5 s; all asking, polling included, is paused while the tab is hidden. `e2e/logs.mjs` gains one browser journey against the same stand-in: open the
    guild, pick the night, kill and player, wait through "fetching", see the expected first finding, pick
    one of the ten, copy the bundle. Screenshots at phone and desktop through `type.mjs`. This slice comes
