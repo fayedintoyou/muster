@@ -1,6 +1,6 @@
 # Posting to Discord from the organizer tab
 
-Status: **plan, reviewed**, 2026-12-16 (independent plan review by a fresh Claude Opus 5.5: ready with changes, 1 blocker and 7 majors, all folded in below). Source: Faye, 2026-12-16, by voice. Her points, close to her words:
+Status: **built**, 2026-12-16 (plan reviewed first: independent plan review by a fresh Claude Opus 5.5: ready with changes, 1 blocker and 7 majors, all folded in below). Source: Faye, 2026-12-16, by voice. Her points, close to her words:
 
 - A guild generally wants **one channel** for sign-ups, with the pinned sign-up post in it. Ship that as the
   default: "one channel in the Discord, and that gets your general interaction hub and a listing of all the
