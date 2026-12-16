@@ -107,7 +107,7 @@ export function calendarBoard({
       const mine = meId ? event?.people[meId]?.status : undefined;
       const standby =
         Boolean(meId && !n.off && (mine === 'in' || mine === 'late')) &&
-        placeOf(roster(state.people, event, r.raid, r.seats, poll, { night: n.night, of: absences }), meId!).kind === 'standby';
+        placeOf(roster(state.people, event, r.raid, r.seats, poll, { night: n.night, of: absences, elsewhere: null }), meId!).kind === 'standby';
       days.set(key, [
         ...(days.get(key) ?? []),
         { owner: r.owner, night: n.night, name: r.name, start: n.start, end: n.end, off: n.off, mine, standby },

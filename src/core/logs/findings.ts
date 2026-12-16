@@ -1,6 +1,8 @@
+import { consumableMeta, gearMeta, isExternalBuff, isRaidBuff, isSpecOwn, specGuide, type SpecGuide } from './catalog.ts';
 import { joinSpans, spanTotal } from './facts.ts';
+import { buildRotation } from './rotation.ts';
 import tagsData from './tags.json' with { type: 'json' };
-import type { Comparison, FactSheet, Finding, Kind, Span, Tags } from './types.ts';
+import type { Comparison, ConsumableMode, ConsumableSlot, DamageRow, FactSheet, Finding, Kind, Span, Tags } from './types.ts';
 
 // First-guess thresholds, from one fight. The slice-1 trial and Faye's replies set them.
 /** A buff is a finding when its uptime is at least this far under the median (as a share of the fight)... */
@@ -15,6 +17,10 @@ export const CAST_MORE_FACTOR = 2;
 export const CAST_MORE_ABS = 1;
 /** A rule needs this share of the group (rounded up) to have the row. */
 export const GATE_SHARE_PERCENT = 70;
+/** A damage source is named among the largest gaps when it is this share of the group's median total. */
+export const LEAD_GAP_SHARE = 0.05;
+/** At most this many sources are named in the lead. */
+export const LEAD_NAMES = 3;
 /** Findings shown before "show all" (the page uses it; kept here with the other numbers). */
 export const SHOWN_FINDINGS = 5;
 
@@ -39,8 +45,10 @@ interface Row {
   /** The name shown: the name group's first name, else the row's own. */
   name: string;
   ids: number[];
-  /** Uptime share for a buff, casts a minute for a cast. */
+  /** Uptime share for a buff, casts a minute for a cast, output/sec for damage. */
   value: number;
+  /** Raw cast count for casts. */
+  count?: number;
 }
 
 function keyer(tags: Tags) {
@@ -78,41 +86,133 @@ function castRows(sheet: FactSheet, keyOf: ReturnType<typeof keyer>): Map<string
   const out = new Map<string, Row>();
   for (const c of sheet.casts) {
     const k = keyOf(c.name);
-    const r = out.get(k.key) ?? { key: k.key, name: k.name, ids: [], value: 0 };
+    const r = out.get(k.key) ?? { key: k.key, name: k.name, ids: [], value: 0, count: 0 };
     r.ids.push(...c.ids);
     r.value += c.perMinute;
+    r.count = (r.count ?? 0) + c.casts;
     out.set(k.key, r);
   }
   return out;
 }
 
-/** A row's kind: the first tagged spell id wins. Casts are the player's own abilities unless tagged otherwise. */
-function kindOf(ids: readonly number[], tags: Tags, fallback: Kind): Kind {
-  for (const id of [...ids].sort((a, b) => a - b)) {
+interface Classification {
+  kind: Kind;
+  slot?: ConsumableSlot;
+  mode?: ConsumableMode;
+  prof?: string;
+  item?: string;
+}
+
+/** A row's kind: explicit tags first, then the WoWSims Forever catalog when active, then fallback. */
+function classifyRow(
+  ids: readonly number[],
+  name: string,
+  tags: Tags,
+  fallback: Kind,
+  ctx: {
+    useCatalog: boolean;
+    type: 'buff' | 'cast' | 'damage';
+    role: FactSheet['role'];
+    guide: SpecGuide | null;
+    everCast?: boolean;
+  },
+): Classification {
+  const sorted = [...ids].sort((a, b) => a - b);
+  let explicit: Kind | undefined;
+  for (const id of sorted) {
     const t = tags.spells[String(id)];
-    if (t) return t.kind;
+    if (t) {
+      explicit = t.kind;
+      break;
+    }
   }
-  return fallback;
+  if (!ctx.useCatalog) {
+    const kind = explicit ?? fallback;
+    if (kind === 'consumable') {
+      return { kind, mode: ctx.type === 'cast' ? 'use' : 'persistent' };
+    }
+    return { kind };
+  }
+
+  // `auto` (e.g. Auto Shot) always stays `auto`.
+  if (explicit === 'auto') return { kind: 'auto' };
+
+  // Consumables (both by spell ID from WoWSims db.json and observed Forever buff names).
+  const cons = consumableMeta(sorted, name);
+  if (cons || explicit === 'consumable') {
+    const slot = cons?.slot;
+    const mode = cons?.mode ?? (ctx.type === 'cast' ? 'use' : 'persistent');
+    return { kind: 'consumable', ...(slot ? { slot } : {}), mode, ...(cons?.prof ? { prof: cons.prof } : {}) };
+  }
+
+  // Raid buffs & totems (someone else's effect).
+  if (explicit === 'group' || isRaidBuff(sorted, name)) {
+    return { kind: 'group' };
+  }
+
+  // Spec's own abilities, cooldowns and maintained buffs (e.g. Echo of Command, Vengeance).
+  if (isSpecOwn(name, ctx.guide)) {
+    return { kind: 'own' };
+  }
+
+  // Gear, trinket, weapon, and enchant procs / on-use effects.
+  const gear = gearMeta(sorted, name, {
+    guide: ctx.guide,
+    isCast: ctx.type === 'cast',
+    isDamage: ctx.type === 'damage',
+    everCast: ctx.everCast,
+  });
+  if (gear) {
+    return { kind: 'gear', item: gear.item };
+  }
+
+  // Incoming healer HoTs / shields / healer procs (hidden from DPS/tank rotation and Raid buffs).
+  if (ctx.type === 'buff' && isExternalBuff(name, ctx.role)) {
+    return { kind: 'external' };
+  }
+
+  return { kind: explicit ?? fallback };
+}
+
+function outputRows(sheet: FactSheet, keyOf: ReturnType<typeof keyer>): Map<string, Row> {
+  const out = new Map<string, Row>();
+  for (const o of sheet.output) {
+    const k = keyOf(o.name);
+    const r = out.get(k.key) ?? { key: k.key, name: k.name, ids: [], value: 0 };
+    r.ids.push(...o.ids);
+    r.value += o.perSecond;
+    out.set(k.key, r);
+  }
+  return out;
 }
 
 const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /**
  * Compares one player's fact sheet with a group's (the first ten ranked players, or one picked from them) and
- * returns findings by rule. Healers and tanks get buff findings only. Same input, same output and order.
+ * returns findings by rule plus a WoW-native rotation breakdown. Healers and tanks get buff findings only.
+ * Same input, same output and order.
  */
 export function compare(
   player: FactSheet,
   group: readonly FactSheet[],
-  opts: { tags?: Tags; picked?: boolean } = {},
+  opts: { tags?: Tags; picked?: boolean; class?: string; spec?: string } = {},
 ): Comparison {
+  const useCatalog = opts.tags === undefined;
   const tags = opts.tags ?? TAGS;
+  const guide = useCatalog ? specGuide(opts.class, opts.spec) : null;
   const keyOf = keyer(tags);
   const n = group.length;
   const need = gate(n);
   const restricted = player.role !== 'dps';
 
   const result: Comparison = {
+    metric: player.metric,
+    perSecond: player.perSecond,
+    medianPerSecond: median(group.map((g) => g.perSecond)),
+    damage: [],
+    largestGaps: [],
+    consumablesShort: 0,
     picked: opts.picked ?? false,
     restricted,
     groupSize: n,
@@ -123,8 +223,15 @@ export function compare(
     notYoursAlone: [],
     notCompared: [],
     rows: [],
+    rotation: { core: [], offRotation: [], cooldowns: [], extras: [], gear: [] },
   };
   if (n === 0) return result;
+
+  const mineCasts = castRows(player, keyOf);
+  const theirCasts = group.map((g) => castRows(g, keyOf));
+  const castNames = new Set<string>();
+  mineCasts.forEach((r) => castNames.add(r.name));
+  theirCasts.forEach((m) => m.forEach((r) => castNames.add(r.name)));
 
   const sides: { type: 'buff' | 'cast'; fallback: Kind; mine: Map<string, Row>; theirs: Map<string, Row>[] }[] = [
     {
@@ -136,8 +243,8 @@ export function compare(
     {
       type: 'cast',
       fallback: 'own',
-      mine: castRows(player, keyOf),
-      theirs: group.map((g) => castRows(g, keyOf)),
+      mine: mineCasts,
+      theirs: theirCasts,
     },
   ];
 
@@ -151,17 +258,60 @@ export function compare(
       const present = others.filter((r): r is Row => r !== undefined && r.value > 0);
       const name = (mine ?? present[0] ?? others.find((r) => r)!).name;
       const ids = [...(mine?.ids ?? []), ...others.flatMap((r) => r?.ids ?? [])];
-      const kind = kindOf(ids, tags, side.fallback);
+      const cls = classifyRow(ids, name, tags, side.fallback, {
+        useCatalog,
+        type: side.type,
+        role: player.role,
+        guide,
+      });
+      const kind = cls.kind;
       const value = mine?.value ?? 0;
       const med = median(others.map((r) => r?.value ?? 0));
+      const playerCount = side.type === 'cast' ? (mine?.count ?? 0) : undefined;
+      const medianCount = side.type === 'cast' ? median(others.map((r) => r?.count ?? 0)) : undefined;
       const had = present.length;
-      result.rows.push({ type: side.type, name, kind, player: value, median: med, had });
+      const meta = {
+        ...(playerCount !== undefined ? { playerCount, medianCount } : {}),
+        ...(cls.slot ? { slot: cls.slot } : {}),
+        ...(cls.mode ? { mode: cls.mode } : {}),
+        ...(cls.prof ? { prof: cls.prof } : {}),
+        ...(cls.item ? { item: cls.item } : {}),
+      };
+      result.rows.push({ type: side.type, name, kind, player: value, median: med, had, ...meta });
 
       if (had === 0) {
-        if (mine && value > 0) result.notCompared.push({ type: side.type, name, kind, player: value });
+        if (mine && value > 0) {
+          result.notCompared.push({
+            type: side.type,
+            name,
+            kind,
+            player: value,
+            ...(playerCount !== undefined ? { playerCount } : {}),
+            ...(cls.slot ? { slot: cls.slot } : {}),
+            ...(cls.mode ? { mode: cls.mode } : {}),
+            ...(cls.prof ? { prof: cls.prof } : {}),
+            ...(cls.item ? { item: cls.item } : {}),
+          });
+        }
         continue;
       }
-      const base = { name, kind, player: value, median: med, had, of: n };
+      // Gear procs/on-uses and incoming healer HoTs/absorbs are surfaced in their own sections, never as rotation or raid-buff findings.
+      if (kind === 'gear' || kind === 'external') continue;
+      // In catalog mode, an untagged buff stays out of Raid buffs so it isn't mislabeled as someone else's buff.
+      if (useCatalog && side.type === 'buff' && kind === 'unknown') continue;
+
+      const base = {
+        name,
+        kind,
+        player: value,
+        median: med,
+        had,
+        of: n,
+        ...(playerCount !== undefined ? { playerCount, medianCount } : {}),
+        ...(cls.slot ? { slot: cls.slot } : {}),
+        ...(cls.mode ? { mode: cls.mode } : {}),
+        ...(cls.prof ? { prof: cls.prof } : {}),
+      };
       let f: Finding | undefined;
       if (side.type === 'buff') {
         if (med - value >= BUFF_GAP - EPS && had >= need) f = { ...base, type: 'buff', gap: (med - value) / med };
@@ -185,11 +335,69 @@ export function compare(
     }
   }
 
+  // Damage (or healing) by source: the player's per second against the group's median, a missing source counting as 0.
+  const mineOut = outputRows(player, keyOf);
+  const theirOut = group.map((g) => outputRows(g, keyOf));
+  const sources = new Set<string>(mineOut.keys());
+  theirOut.forEach((m) => m.forEach((_, k) => sources.add(k)));
+  const groupNames = new Set(tags.groupNames ?? []);
+  for (const key of sources) {
+    const mine = mineOut.get(key);
+    const others = theirOut.map((m) => m.get(key));
+    const present = others.filter((r): r is Row => r !== undefined && r.value > 0);
+    const name = (mine ?? present[0] ?? others.find((r) => r)!).name;
+    const ids = [...(mine?.ids ?? []), ...others.flatMap((r) => r?.ids ?? [])];
+    // A source is the player's own unless it is tagged, or named, as someone else's, a consumable, or a gear proc.
+    const cls = classifyRow(ids, name, tags, 'own', {
+      useCatalog,
+      type: 'damage',
+      role: player.role,
+      guide,
+      everCast: castNames.has(name),
+    });
+    const kind: DamageRow['kind'] =
+      groupNames.has(name) || cls.kind === 'group'
+        ? 'group'
+        : cls.kind === 'consumable' || name === 'Dragonbreath Chili'
+          ? 'consumable'
+          : cls.kind === 'gear'
+            ? 'gear'
+            : 'own';
+    const player_ = mine?.value ?? 0;
+    const med = median(others.map((r) => r?.value ?? 0));
+    result.damage.push({
+      name,
+      kind,
+      ...(cls.item ? { item: cls.item } : {}),
+      player: player_,
+      median: med,
+      had: present.length,
+      gap: med - player_,
+    });
+  }
+  result.damage.sort((a, b) => b.gap - a.gap || byName(a, b));
+  const big = result.medianPerSecond * LEAD_GAP_SHARE;
+  result.largestGaps = result.damage
+    .filter((d) => d.kind === 'own' && d.gap > 0 && d.gap >= big - EPS)
+    .slice(0, LEAD_NAMES)
+    .map((d) => d.name);
+
   const order = (a: Finding, b: Finding) => b.gap - a.gap || byName(a, b);
   found.sort((a, b) => a.bucket - b.bucket || order(a, b));
   result.findings = found.map(({ bucket: _b, ...f }) => f);
+  result.consumablesShort = result.findings.filter((f) => f.type === 'buff' && f.kind === 'consumable').length;
   result.notYoursAlone.sort(order);
   result.notCompared.sort((a, b) => byName(a, b) || (a.type < b.type ? -1 : 1));
   result.rows.sort((a, b) => (a.type === b.type ? byName(a, b) : a.type < b.type ? -1 : 1));
+  result.rotation = buildRotation({
+    rows: result.rows,
+    damage: result.damage,
+    findings: result.findings,
+    largestGaps: result.largestGaps,
+    groupSize: n,
+    gate: need,
+    picked: result.picked,
+    guide,
+  });
   return result;
 }

@@ -9,6 +9,7 @@ const OWNER = 'discord-api.ts';
 /** The few places that may, each by path under worker/ and the line's text, with the reason. */
 const ALLOWED: [file: string, line: string, why: string][] = [
   ['discord.ts', 'fetch(new URL(', "signing in with the person's own Discord account, not the bot"],
+  ['logs/wcl.ts', 'return await fetch(url,', 'the one door to Warcraft Logs: metered by fetches and by its hour’s points, and only the logs object’s alarm opens it'],
   ['index.ts', 'async fetch(', "the Worker's own entry point, not a call out"],
   ['poll-object.ts', 'discord.emojis(this.env)', 'answering a button press: one fetch of the emojis, in the press’s own invocation'],
 ];

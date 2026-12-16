@@ -524,7 +524,7 @@ export function raider(
       const event = state.signups[key];
       const signup = me && event?.people[me.id];
       const who = me && signup && playing(me, signup, poll.roles);
-      const seats = me && signup && roster(people, event, r.raid, r.seats, poll);
+      const seats = me && signup && roster(people, event, r.raid, r.seats, poll, null);
       const seat =
         me && seats?.seating.seated.some((x) => x.id === me.id)
           ? ' · seated'

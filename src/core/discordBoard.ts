@@ -129,7 +129,7 @@ export function entryFrom(input: EntryInput): BoardEntry {
     ...(input.only ? { only: input.only } : {}),
     size,
   };
-  const r = roster(input.people, input.event, input.raid, team, poll);
+  const r = roster(input.people, input.event, input.raid, team, poll, null);
   if (!input.curation) {
     return {
       ...base,
@@ -533,7 +533,7 @@ export function standing(input: Pick<PanelInput, 'entry' | 'people' | 'team' | '
     if (move === 'bench') return input.entry.published ? 'standby' : 'pending';
     return input.entry.published ? 'not picked' : 'pending';
   }
-  const r = roster(input.people, event, input.raid, input.team, input.poll);
+  const r = roster(input.people, event, input.raid, input.team, input.poll, null);
   return r.seating.seated.some((x) => x.id === viewer) ? 'seated' : 'standby';
 }
 
@@ -578,7 +578,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
   fields.push({ name: 'Your answer', text: (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
 
   if (entry.selection === 'open') {
-    const r = roster(people, event, input.raid, input.team, poll);
+    const r = roster(people, event, input.raid, input.team, poll, null);
     const roles = Object.keys(r.seating.want).length ? Object.keys(r.seating.want) : [...new Set(r.seating.seated.map((x) => x.role))];
     for (const role of roles) {
       const seated = r.seating.seated.filter((x) => x.role === role);
@@ -608,7 +608,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
     }
   }
   // Who can't come is named for everyone, on open and curated nights alike; `name` keeps their notes to officers.
-  const out = roster(people, event, input.raid, input.team, poll).out;
+  const out = roster(people, event, input.raid, input.team, poll, null).out;
   if (out.length) fields.push({ name: `❌ Out ${out.length}`, lines: out.map(name) });
 
   const id = (press: Press | 'refresh' | 'ask') => panelId(entry.poll, entry.owner, entry.night, press);
@@ -791,4 +791,15 @@ export function askMessage(input: { roles: string[]; title: string; needs: strin
   const { roles, text: mentions } = roleMentions(input.roles, LIMITS.content - text.length - 1);
   if (!roles.length) return null;
   return { content: `${mentions}\n${text}`, allowed_mentions: { roles } };
+}
+
+/**
+ * An officer's own message, posted after the raid nights: the role mentioned (if any) on the first line, then the words as
+ * typed. It mentions that one role and nothing else, so an `@everyone`, `@here` or mention in the words pings no one.
+ */
+export function wordsMessage(input: { words: string; ping: string }): DiscordMessage {
+  const role = input.ping !== 'none' && SNOWFLAKE.test(input.ping) ? input.ping : null;
+  const head = role ? `<@&${role}>\n` : '';
+  const content = `${head}${input.words}`.slice(0, LIMITS.content);
+  return { content, allowed_mentions: role ? { roles: [role] } : { parse: [] } };
 }

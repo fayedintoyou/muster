@@ -1,0 +1,746 @@
+// End-to-end run of the raid-logs comparison against `wrangler dev`, over the API only. Warcraft Logs is played by
+// this script: a small server that answers the real API's operations (matched on the GraphQL operation's name and its
+// variables) with made-up fights in the real answers' shape, and counts what it is asked. Nothing here is from a real
+// log: the names, report codes and numbers are invented.
+//
+// Three Workers start together: one with the stand-in's client secret, one without it (for "not set up"), and a third
+// that has read nothing, for the page in Chrome (needs a built UI: npm run build).
+// WCL_WAIT_SPEED makes the retry wait after a failed request 100 times shorter. Waits are for states, never for times.
+
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { createServer as createPortProbe } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { typeCheck, typeReport } from './type.mjs';
+
+const CHROME =
+  process.env.CHROME ??
+  (process.platform === 'darwin'
+    ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    : '/usr/bin/google-chrome');
+const SHOTS = new URL('./shots/', import.meta.url).pathname;
+mkdirSync(SHOTS, { recursive: true });
+
+const GUILD = '777001';
+const KEY = 'k7m2q9x4w8bz';
+const OTHER_KEY = 'a1b2c3d4e5f6';
+const NIGHT_ONE = 'NightOneReport01'; // the night with Ana's kill
+const NIGHT_TWO = 'NightTwoReport02'; // the night with Bo's kill (a healer: a group nobody has fetched)
+const UNLISTED = 'NotInTheList0001';
+const BARRIERS = ['BarrierNight0001', 'BarrierNight0002']; // listed nights with nothing in them: asking for one makes the Worker fetch once, in order
+const BOSS = 3486; // exercise the Totemic Resurgence split
+const ANA = 1;
+const CAI = 2; // on the first night, but sat out the kill
+const BO = 3;
+const DEV = 4; // on the first night's kill, with the page's list of players in mind
+const FEN = 6; // too, but Warcraft Logs recorded no spec for him
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitUntil(test, what, timeout = 30_000) {
+  for (let waited = 0; waited < timeout; waited += 50) {
+    if (await test()) return;
+    await sleep(50);
+  }
+  assert.fail(`timed out waiting: ${what}`);
+}
+
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createPortProbe();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+
+// ---------- Warcraft Logs, played by this script ----------
+
+const REPORT_START = Date.now() - 30 * 3_600_000; // both nights ended a day ago: what is read from them is kept for good
+const REPORT_END = Date.now() - 28 * 3_600_000;
+const FIGHT_START = 60_000; // on the report's clock
+const FIGHT_LENGTH = 200_000;
+const RANKED_LENGTH = 180_000;
+
+const ranked = (healer, i) => ({
+  name: `Rival ${String.fromCharCode(65 + i)}${healer ? 'healer' : 'caster'}`,
+  code: `${healer ? 'HealReport' : 'RankReport'}${String(i).padStart(6, '0')}`,
+});
+
+/**
+ * A player's three tables on a fight: the same casts for everyone, and an elixir up for `elixir` of the fight. Ours
+ * (`ours`) also has a blessing from someone else up less than the ranked players' (a finding that isn't theirs alone),
+ * and a buff none of the ranked players had (a row that isn't compared).
+ */
+function tables(length, elixir, healer, ours = false) {
+  const casts = [{ name: 'Fireball', guid: 100, total: (length / 60_000) * 18 }];
+  const aura = (name, guid, share) => ({ name, guid, bands: [{ startTime: FIGHT_START, endTime: FIGHT_START + length * share }] });
+  return {
+    casts: { data: { entries: casts } },
+    // Ours does less Pyroblast and Fireball than the ranked players, and none of the totem (someone else's source).
+    [healer ? 'healing' : 'damage']: {
+      data: {
+        entries: (ours
+          ? [['Fireball', 100, 80], ['Pyroblast', 101, 20], ['Ignite', 102, 28]]
+          : [['Fireball', 100, 90], ['Pyroblast', 101, 40], ['Ignite', 102, 30], ['Windfury Totem', 103, 10]]
+        ).map(([name, guid, perSecond]) => ({ name, guid, total: perSecond * (length / 1000), hitCount: 20, tickCount: 0, critHitCount: 4, critTickCount: 0, missCount: 1, tickMissCount: 0 })),
+      },
+    },
+    buffs: {
+      data: {
+        auras: [
+          aura('Well Fed', 1249520, 1),
+          aura('Greater Arcane Elixir', 17539, elixir),
+          aura('Arcane Brilliance', 23028, 1),
+          aura('Blessing of Kings', 20217, ours ? 0.3 : 1),
+          ...(ours ? [aura('Sample Banquet', 99001, 0.5)] : []),
+        ],
+      },
+    },
+  };
+}
+const asSheet = (t, healer) => ({ casts: t.casts, output: t[healer ? 'healing' : 'damage'], buffs: t.buffs });
+
+async function fakeWcl() {
+  const requests = []; // { op, variables }
+  const state = { failNext: 0, spent: null, tokens: 0, points: 0 };
+  const rate = () => ({ limitPerHour: 1000, pointsSpentThisHour: state.spent ?? state.points, pointsResetIn: 3500 });
+  // Each night a week before the last, so the page's list has different days to show.
+  const WEEK = 7 * 86_400_000;
+  const weeksAgo = { [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3 };
+  const night = (code, title) => ({
+    code, title, startTime: REPORT_START - (weeksAgo[code] ?? 0) * WEEK, endTime: REPORT_END - (weeksAgo[code] ?? 0) * WEEK, zone: { id: 3002, name: 'Test Summit' },
+  });
+  const fights = (code) =>
+    BARRIERS.includes(code)
+      ? []
+      : [
+          { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0, friendlyPlayers: code === NIGHT_ONE ? [ANA, DEV, FEN] : [BO] },
+          ...(code === NIGHT_ONE ? [{ id: 2, name: 'Other Boss', encounterID: 9002, kill: false, startTime: 400_000, endTime: 500_000, bossPercentage: 31, friendlyPlayers: [ANA, CAI] }] : []),
+          ...(code === NIGHT_ONE ? [
+            { id: 3, name: 'Next Boss', encounterID: 9003, kill: true, startTime: 600_000, endTime: 800_000, bossPercentage: 0, friendlyPlayers: [ANA] },
+            { id: 4, name: 'Last Boss', encounterID: 9004, kill: true, startTime: 900_000, endTime: 1_100_000, bossPercentage: 0, friendlyPlayers: [DEV] },
+          ] : []),
+        ];
+  const players = {
+    [NIGHT_ONE]: [
+      { id: ANA, name: 'Ana Brightwell', subType: 'Mage', server: 'Madeupvale' },
+      { id: CAI, name: 'Cai Stonemere', subType: 'Warrior', server: 'Madeupvale' },
+      { id: DEV, name: 'Dev Hollowmere', subType: 'Rogue', server: 'Madeupvale' },
+      { id: FEN, name: 'Fen Ashgrove', subType: 'Druid', server: 'Madeupvale' },
+    ],
+    ...Object.fromEntries(BARRIERS.map((b) => [b, []])),
+    [NIGHT_TWO]: [{ id: BO, name: 'Bo Tideford', subType: 'Priest', server: 'Madeupvale' }],
+  };
+  const details = {
+    [NIGHT_ONE]: {
+      dps: [
+        { id: ANA, name: 'Ana Brightwell', type: 'Mage', specs: [{ spec: 'Fire', count: 1 }] },
+        { id: CAI, name: 'Cai Stonemere', type: 'Warrior', specs: [{ spec: 'Arms', count: 1 }] },
+        { id: DEV, name: 'Dev Hollowmere', type: 'Rogue', specs: [{ spec: 'Combat', count: 1 }] },
+        { id: FEN, name: 'Fen Ashgrove', type: 'Druid', specs: [] },
+      ],
+      healers: [],
+      tanks: [],
+    },
+    [NIGHT_TWO]: { dps: [], healers: [{ id: BO, name: 'Bo Tideford', type: 'Priest', specs: [{ spec: 'Holy', count: 1 }] }], tanks: [] },
+  };
+  const rankedActors = (code) => {
+    const m = /^(RankReport|HealReport)(\d{6})$/.exec(code);
+    if (!m) return undefined;
+    const i = Number(m[2]);
+    const healer = m[1] === 'HealReport';
+    // Ranked player 2 is in no actor list: they can't be matched, and the next ranked player takes their place.
+    return i === 2 ? [] : [{ id: 5, name: ranked(healer, i).name, subType: healer ? 'Priest' : 'Mage', server: 'Madeupvale' }];
+  };
+  const rankedTables = (code) => {
+    const healer = code.startsWith('HealReport');
+    const sheet = asSheet(tables(RANKED_LENGTH, 1, healer), healer);
+    // A ranking labeled Fire whose rotation instead matches the Frost guide.
+    if (code === ranked(false, 4).code) {
+      sheet.casts.data.entries.push({ name: 'Frostbolt', guid: 116, total: 15 }, { name: 'Icy Veins', guid: 124, total: 1 });
+    }
+    return sheet;
+  };
+
+  const answer = (op, v) => {
+    const out = { rateLimitData: rate() };
+    switch (op) {
+      case 'Reports':
+        state.points += 1;
+        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night'), ...BARRIERS.map((b) => night(b, 'Quiet night'))] } }, ...out };
+      case 'Report':
+        state.points += 1;
+        return { reportData: { report: players[v.code] ? { ...night(v.code, 'A night'), fights: fights(v.code), masterData: { actors: players[v.code] } } : null }, ...out };
+      case 'Players':
+        state.points += 1;
+        // The report leans Frost, but Ana played Fire on the selected kill.
+        if (v.code === NIGHT_ONE && v.fights.length > 1) {
+          const roster = structuredClone(details[v.code]);
+          roster.dps[0].specs = [{ spec: 'Frost', count: 2 }, { spec: 'Fire', count: 1 }];
+          return { reportData: { report: { playerDetails: { data: { playerDetails: roster } } } }, ...out };
+        }
+        return { reportData: { report: { playerDetails: { data: { playerDetails: details[v.code] } } } }, ...out };
+      case 'Sheet': {
+        state.points += 3;
+        const healer = v.code === NIGHT_TWO;
+        const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
+        if (!healer) {
+          const hit = (offset, sourceID) => ({ type: 'damage', timestamp: FIGHT_START + offset, sourceID, amount: 100 });
+          report.actions = { data: [1000, 7000, 30000].map(t=>({type:'cast', sourceID:ANA, timestamp:FIGHT_START+t, abilityGameID:100, resourceActor:1, mapID:0,x:t/10,y:100,classResources:[{type:0,amount:45,max:100}]})), nextPageTimestamp:null };
+          report.deaths = {data:[{type:'death',targetID:DEV,timestamp:FIGHT_START+50000}],nextPageTimestamp:null};
+          report.totems = {data:[],nextPageTimestamp:null};
+          report.pre = { data: [{ type: 'cast', timestamp: FIGHT_START - 15000, sourceID: DEV }], nextPageTimestamp: null };
+          report.wind = { data: [hit(2000, DEV), hit(65000, ANA), { type: 'cast', timestamp: FIGHT_START + 90000 }], nextPageTimestamp: null };
+          report.melee = { data: [31000, 35000, 39000].map(t => hit(t, ANA)), nextPageTimestamp: null };
+        }
+        return { reportData: { report }, ...out };
+      }
+      case 'BossCasts':
+        return {
+          reportData: {
+            report: {
+              masterData: { actors: [{ id: 300, name: 'Test Boss' }] },
+              events: {
+                data: [
+                  {
+                    type: 'cast',
+                    sourceID: 300,
+                    abilityGameID: 1302496,
+                    timestamp: FIGHT_START + 120000,
+                  },
+                ],
+                nextPageTimestamp: null,
+              },
+            },
+          },
+          ...out,
+        };
+      case 'Targets': {
+        const table = (boss, add) => ({
+          data: {
+            entries: [
+              { name: 'Test Boss', total: boss },
+              { name: 'Water Totem', total: add },
+            ],
+          },
+        });
+        return {
+          reportData: {
+            report: {
+              player0: table(800, 200),
+              raid0: table(9000, 1000),
+              player1: table(600, 0),
+              raid1: table(6000, 0),
+              player2: table(200, 200),
+              raid2: table(3000, 1000),
+            },
+          },
+          ...out,
+        };
+      }
+      case 'GearRankings': {
+        const gear = Array.from({ length: 18 }, (_, slot) =>
+          slot === 12 || slot === 13
+            ? { id: slot, name: (slot === 12) === (v.page === 1) ? 'Amber' : 'Ruby' }
+            : slot === 15
+              ? { id: 42, name: 'Dawn', temporaryEnchant: v.page === 1 ? '25' : '26' }
+              : { id: 0 },
+        );
+        const rankings = Array.from({ length: 100 }, () => ({ class: v.class, spec: v.spec, gear }));
+        return { worldData: { encounter: { characterRankings: { page: v.page, hasMorePages: true, rankings } } }, ...out };
+      }
+      case 'GearSummary':
+        return {
+          reportData: {
+            report: {
+              table: {
+                data: {
+                  playerDetails: {
+                    dps: [
+                      {
+                        id: ANA,
+                        combatantInfo: {
+                          gear: [
+                            { slot: 12, id: 12, name: 'Amber' },
+                            { slot: 13, id: 13, name: 'Pearl' },
+                            { slot: 15, id: 42, name: 'Dawn', temporaryEnchant: 2506 },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          ...out,
+        };
+      case 'Rankings': {
+        state.points += 1;
+        const healer = v.class === 'Priest';
+        const rankings = Array.from({ length: 20 }, (_, i) => ({
+          name: ranked(healer, i).name,
+          class: v.class,
+          spec: i === 3 ? 'Frost' : v.spec,
+          amount: 1000 + i,
+          duration: RANKED_LENGTH,
+          startTime: REPORT_START + FIGHT_START,
+          report: { code: ranked(healer, i).code, fightID: 1, startTime: REPORT_START },
+          server: { name: 'Madeupvale' },
+        }));
+        return { worldData: { encounter: { name: 'Test Boss', characterRankings: { page: 1, hasMorePages: false, count: 20, rankings } } }, ...out };
+      }
+      case 'Actors': {
+        const codes = Object.keys(v).filter((k) => /^c\d+$/.test(k)).map((k) => v[k]);
+        state.points += codes.length;
+        const reportData = {};
+        codes.forEach((code, i) => (reportData[`r${i}`] = { masterData: { actors: rankedActors(code) } }));
+        return { reportData, ...out };
+      }
+      case 'GroupSheets': {
+        const codes = Object.keys(v).filter((k) => /^c\d+$/.test(k)).map((k) => v[k]);
+        state.points += 3 * codes.length;
+        const reportData = {};
+        codes.forEach((code, i) => (reportData[`s${i}`] = rankedTables(code)));
+        return { reportData, ...out };
+      }
+    }
+    return undefined;
+  };
+
+  const http = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const send = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    if (req.url === '/oauth/token') {
+      state.tokens++;
+      return send(200, { access_token: 'stand-in-token', expires_in: 31_104_000 });
+    }
+    if (req.url !== '/api/v2/client' || req.headers.authorization !== 'Bearer stand-in-token') return send(401, {});
+    const { query, variables } = JSON.parse(text);
+    const op = /query\s+(\w+)/.exec(query)?.[1];
+    requests.push({ op, variables });
+    if (state.failNext > 0) {
+      state.failNext--;
+      return send(503, {});
+    }
+    const data = answer(op, variables);
+    return data ? send(200, { data }) : send(400, { errors: [{ message: 'unknown operation' }] });
+  });
+  http.keepAliveTimeout = 120_000;
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  return {
+    state,
+    requests,
+    url: `http://127.0.0.1:${http.address().port}`,
+    close: () => http.close(),
+    count: (op, match = () => true) => requests.filter((r) => (op === undefined || r.op === op) && match(r.variables)).length,
+  };
+}
+
+// ---------- wrangler dev ----------
+
+async function startWrangler(wcl, vars) {
+  const store = mkdtempSync(join(tmpdir(), 'muster-logs-e2e-'));
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort();
+    const all = [`WCL_ORIGIN:${wcl.url}`, `LOGS_GUILDS:${GUILD}:${KEY}`, 'WCL_WAIT_SPEED:100', `SITE_ORIGIN:http://127.0.0.1:${port}`, ...vars];
+    const proc = spawn(
+      'npx',
+      ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...all.flatMap((v) => ['--var', v])],
+      { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
+    );
+    const log = [];
+    const keep = (d) => log.push(...String(d).split('\n').filter(Boolean)) && log.splice(0, Math.max(0, log.length - 80));
+    proc.stdout.on('data', keep);
+    proc.stderr.on('data', keep);
+    const stop = () => {
+      try {
+        process.kill(-proc.pid, 'SIGTERM');
+      } catch {
+        proc.kill('SIGTERM');
+      }
+    };
+    const started = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('did not start in 60 seconds'), 60_000);
+      const onData = (d) => {
+        if (String(d).includes('Ready on')) resolve('');
+        else if (/Address already in use/.test(log.join('\n'))) resolve('address already in use');
+        else return;
+        clearTimeout(timer);
+      };
+      proc.stdout.on('data', onData);
+      proc.stderr.on('data', onData);
+    });
+    if (!started) {
+      return {
+        base: `http://127.0.0.1:${port}`,
+        log,
+        stop() {
+          stop();
+          proc.stdout.destroy();
+          proc.stderr.destroy();
+          proc.unref();
+          rmSync(store, { recursive: true, force: true });
+        },
+      };
+    }
+    stop();
+    if (attempt === 4 || started !== 'address already in use') throw new Error(`wrangler dev ${started}\n${log.slice(-40).join('\n')}`);
+  }
+}
+
+const wcl = await fakeWcl();
+// The same page keys as `--var` secrets: the real ones are Worker secrets and never in a file.
+const servers = await Promise.all([startWrangler(wcl, ['WCL_CLIENT_SECRET:stand-in-secret']), startWrangler(wcl, []), startWrangler(wcl, ['WCL_CLIENT_SECRET:stand-in-secret'])]);
+const [main, bare, shown] = servers;
+process.on('SIGTERM', () => (servers.forEach((s) => s.stop()), process.exit(1)));
+
+const get = async (base, path) => {
+  const r = await fetch(`${base}${path}`);
+  return { status: r.status, body: await r.json() };
+};
+const api = (path) => get(main.base, `/api/logs/${GUILD}/${KEY}${path}`);
+const comparison = (report, actor, query = '') => api(`/${report}/1/${actor}${query}`);
+// Jobs run in the order they were asked for, one an alarm. So once a night nobody has read is ready, whatever was asked
+// before it that should have fetched has been fetched, and what was counted before it is all there will be.
+const isBarrier = (r) => BARRIERS.includes(r.variables?.code);
+const apart = () => wcl.requests.filter((r) => !isBarrier(r)).length;
+let barriers = 0;
+async function barrier() {
+  const code = BARRIERS[barriers++];
+  await waitUntil(async () => (await api(`/${code}`)).body.status === 'ready', `the quiet night ${code} to be read`);
+}
+
+try {
+  // 1. A guild id or key that isn't in LOGS_GUILDS is refused, whatever else is asked.
+  for (const path of [`/api/logs/${GUILD}/${OTHER_KEY}`, `/api/logs/999999/${KEY}`, `/api/logs/${GUILD}/${OTHER_KEY}/${NIGHT_ONE}/1/${ANA}`, `/api/logs/${GUILD}/short`]) {
+    const refused = await get(main.base, path);
+    assert.equal(refused.status, 404, `${path} is refused`);
+    assert.match(refused.body.error, /doesn’t exist/);
+  }
+  assert.equal(wcl.requests.length, 0, 'a refused address fetches nothing');
+
+  // 2. A comparison is waiting, then ready, with the expected first finding.
+  const first = await comparison(NIGHT_ONE, ANA);
+  assert.equal(first.status, 202, 'the first ask waits');
+  assert.equal(first.body.status, 'waiting');
+  assert.ok(first.body.waiting.length > 0 && first.body.message, 'it says what is being fetched');
+  let ready;
+  await waitUntil(async () => ((ready = await comparison(NIGHT_ONE, ANA)).body.status === 'ready'), 'the comparison to be ready');
+  assert.equal(ready.status, 200);
+  assert.equal(ready.body.comparison.findings[0].name, 'Greater Arcane Elixir');
+  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir fell off \(20% of the fight\); all 10 had it\.$/);
+  assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
+  assert.equal(ready.body.player.name, 'Ana Brightwell', 'the answer carries the player’s name, for the page to show');
+  assert.equal(ready.body.player.spec, 'Fire');
+  assert.match(ready.body.specNote, /Frost.*Fire/);
+  assert.equal(wcl.count('Rankings', v => v.spec === 'Fire'), 1);
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 3).code), 'skip a wrong-spec ranking');
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 4).code), 'skip a conflicting WoWSims rotation');
+  assert.equal(wcl.count('Rankings'), 1, 'the page polled many times, and the rankings were asked for once');
+  assert.equal(wcl.count('Sheet', (v) => v.code === NIGHT_ONE && v.actor === ANA), 1, 'and so was our player’s sheet');
+
+  // 3. Asking again makes no upstream request.
+  const before = apart();
+  const again = await comparison(NIGHT_ONE, ANA);
+  assert.equal(again.body.status, 'ready');
+  assert.deepEqual(again.body.comparison, ready.body.comparison);
+  await barrier();
+  assert.equal(apart(), before, 'a kept comparison fetches nothing');
+
+  let unknown;
+  await waitUntil(async () => (unknown = await comparison(NIGHT_ONE, FEN)).status === 422, 'no single spec found');
+  assert.match(unknown.body.message, /confirm.*spec/);
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 4).code), 'skip a conflicting WoWSims rotation');
+  assert.equal(wcl.count('Rankings'), 1, 'no rankings for an unconfirmed spec');
+  assert.equal(wcl.count('Players', v => v.code === NIGHT_ONE && v.fights.length === 1), 1, 'one roster read per kill');
+
+  // 4. A failed request is tried again, and the job succeeds.
+  wcl.state.failNext = 1;
+  const reportAsks = () => wcl.count('Report', (v) => v.code === NIGHT_TWO);
+  const night = await api(`/${NIGHT_TWO}`);
+  assert.equal(night.body.status, 'waiting');
+  let nightTwo;
+  await waitUntil(async () => ((nightTwo = await api(`/${NIGHT_TWO}`)).body.status === 'ready'), 'the second night to be read after one failure');
+  assert.equal(reportAsks(), 2, 'the failed request was tried again, once');
+  assert.deepEqual(nightTwo.body.night.fights[0].players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
+  const nightOne = await api(`/${NIGHT_ONE}`);
+  assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], [], ['Ana Brightwell'], ['Dev Hollowmere']], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
+
+  // 6. A report that is not in the guild's list is refused, and the list is not fetched again.
+  // A player who sat the fight out is refused too. Neither spends a request.
+  const lists = wcl.count('Reports');
+  const beforeRefusals = apart();
+  const unlisted = await api(`/${UNLISTED}`);
+  assert.equal(unlisted.status, 404);
+  assert.equal((await comparison(UNLISTED, ANA)).status, 404);
+  const satOut = await comparison(NIGHT_ONE, CAI);
+  assert.equal(satOut.status, 404);
+  assert.match(satOut.body.message, /wasn’t in that fight/);
+  await barrier();
+  assert.equal(wcl.count('Reports'), lists, 'an unknown report does not refresh the list');
+  assert.equal(apart(), beforeRefusals, 'a refusal fetches nothing');
+
+  // 5. With 950 points spent, a kept comparison is still served and a new one waits with a reset time.
+  wcl.state.spent = 950;
+  assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'a kept comparison is served');
+  let blocked;
+  await waitUntil(async () => ((blocked = await comparison(NIGHT_TWO, BO)).body.why === 'budget'), 'the new comparison to wait on the budget');
+  assert.equal(blocked.status, 202);
+  assert.ok(blocked.body.resetAt > Date.now(), 'it says when the points reset');
+  // No barrier here: the spent budget holds the queue, so a night asked for now would wait behind the group. The state
+  // above is the proof: the sheet has been read, and the group's turn is held until the reset.
+  assert.equal(wcl.count('Rankings', (v) => v.class === 'Priest'), 0, 'the group was not fetched while the budget was spent');
+  assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'and the kept one is still served');
+  assert.equal(wcl.count('Rankings', (v) => v.class === 'Priest'), 0, 'still not fetched');
+
+  // 7. A Worker with no client secret says logs are not set up.
+  const bareAsk = await get(bare.base, `/api/logs/${GUILD}/${KEY}`);
+  assert.equal(bareAsk.status, 503);
+  assert.equal(bareAsk.body.status, 'not-set-up');
+  const bareWrong = await get(bare.base, `/api/logs/${GUILD}/${OTHER_KEY}`);
+  assert.equal(bareWrong.status, 404, 'a wrong key is "doesn’t exist" even where nothing is set up');
+  assert.match(bareWrong.body.error, /doesn’t exist/);
+
+  // 8. The page, in Chrome, on a Worker that has read nothing: the guild's nights, a night, a kill, a player, the wait
+  // for ten ranked kills, the first finding, one of the ten alone, all ten again, and the bundle on the clipboard.
+  wcl.state.spent = null;
+  const base = `/logs/${GUILD}/${KEY}`;
+  const askShown = (path) => get(shown.base, `/api/logs/${GUILD}/${KEY}${path}`);
+  // The nights and the night are read first (over the API), so the page only waits for the comparison.
+  await waitUntil(async () => (await askShown('')).body.status === 'ready', 'the shown Worker to read the guild’s nights');
+  await waitUntil(async () => (await askShown(`/${NIGHT_ONE}`)).body.status === 'ready', 'the shown Worker to read the night');
+
+  const browser = await chromium.launch({ executablePath: CHROME });
+  const errors = [];
+  const open = async (context) => {
+    const page = await context.newPage();
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    page.on('pageerror', (e) => errors.push(e.message));
+    return page;
+  };
+  const shot = async (page, name) => {
+    // Capture the whole page at its origin. After a click the sticky menu can be
+    // pinned over scrolled-away text, which the full-page audit still measures.
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 0, `${name}: nothing runs off the screen (${overflow}px)`);
+    await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
+    await typeCheck(page, name);
+  };
+  const firstRow = (page) => page.locator('.logs-main .logs-states li').first(); // before the pull
+  const tab = (page,name) => page.locator('.review-nav').getByRole('button',{name,exact:true}).click();
+  const openRanked = (page) => page.click('.review-player button');
+  const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await open(phone);
+  await page.goto(`${shown.base}${base}`);
+  await page.waitForSelector('.logs-list a');
+  assert.equal(await page.locator('.logs-list a').count(), 4, 'the guild’s nights');
+  assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
+  await shot(page, 'logs-01-nights-phone');
+  await page.click(`a[href*="${NIGHT_ONE}"]`);
+  await page.waitForSelector('.logs-list .off:has-text("wipe")');
+  assert.equal(await page.locator('.logs-list a').count(), 3, 'a wipe is listed and cannot be chosen');
+  await page.click('.logs-list a:has-text("Test Boss")');
+  await page.waitForSelector('.logs-list a:has-text("Ana Brightwell")');
+  const listed = await page.locator('.logs-list li').allInnerTexts();
+  assert.deepEqual(listed.map((t) => t.split('\n')[0]), ['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], 'who was in the kill, in the report’s order');
+  assert.ok(!/\d/.test(listed.join(' ')), 'the list of players has no numbers');
+  await shot(page, 'logs-02-kill-phone');
+  await page.click('.logs-list a:has-text("Ana Brightwell")');
+  await page.waitForSelector('.logs-wait'); // fetching ten ranked kills to compare with
+  await page.waitForSelector('.review-score');
+  assert.equal(await page.locator('.logs-advice details[open]').count(),0);
+  await shot(page,'logs-summary-phone');
+  assert.match(await page.locator('.logs-main').innerText(),/Greater Arcane Elixir fell off/);
+  await page.locator('.review-tasks button').first().click();
+  assert.match(page.url(),/#consumables$/);
+  await firstRow(page).waitFor();
+  const elixir = await firstRow(page).innerText();
+  assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('fell off (20%)') && elixir.includes('all 10 had it'), 'the first row before the pull is the elixir');
+  assert.match(await page.locator('.logs-prep .logs-states').innerText(), /Well Fed[\s\S]*active/);
+  await page.getByRole('button', { name: 'missing on Ana' }).click();
+  assert.match(await page.locator('.logs-prep .logs-states').innerText(), /Greater Arcane Elixir/);
+  assert.doesNotMatch(await page.locator('.logs-prep .logs-states').innerText(), /Well Fed/);
+  await page.goBack();
+  await firstRow(page).waitFor();
+  await openRanked(page);
+  await page.click('.logs-verdict summary:has-text("compare damage per second")');
+  assert.equal(await page.locator('.logs-headline').innerText(), '128 damage a second; the 10 top-ranked kills’ median was 170.');
+  assert.equal(wcl.count('GearRankings'),0);
+  await tab(page,'Gear');
+  await page.waitForSelector('.gear-group');
+  assert.match(await page.locator('.logs-gear').innerText(), /100\/200 · 50%/);
+  assert.match(await page.locator('.logs-gear').innerText(), /Critical \+2%/);
+  await page.getByRole('button',{name:'Trinket combinations',exact:true}).click();
+  assert.match(page.url(),/#gear\/pairs$/);
+  await page.reload();
+  const pairs = page.locator('.gear-group').filter({ hasText: 'Trinket combinations' });
+  assert.match(await pairs.innerText(), /Amber \+ Ruby\s+200\/200 · 100%/);
+  assert.match(await pairs.innerText(), /Amber \+ Pearl · Ana\s+0\/200 · 0%/);
+  await shot(page, 'logs-gear-phone');
+
+  assert.equal(wcl.count('Targets'), 0);
+  await tab(page,'Raid');
+  await page.getByRole('button', { name: /From Totemic Resurgence/ }).click();
+  assert.equal(
+    wcl.count('Targets', (v) => v.start2 === FIGHT_START + 120000 && v.end1 === v.start2),
+    1,
+  );
+  assert.match(await page.locator('.logs-targets').innerText(), /Ana 50% · raid 25%/);
+  await shot(page, 'logs-phases-phone');
+  await tab(page,'Overview');
+  await page.locator('.review-chart button').filter({hasText:'Pyroblast'}).click();
+  const source = page.locator('.logs-main .logs-advice').filter({hasText:'Pyroblast'}).first();
+  assert.match(await source.innerText(), /Pyroblast/);
+  await source.locator('summary').click();
+  assert.match(await source.locator('table').innerText(), /damage\/sec/);
+  assert.match(await source.locator('table').innerText(), /damage per hit/);
+  await page.getByRole('searchbox').fill('Well Fed');
+  await page.locator('.review-skills table').getByText('Well Fed').waitFor();
+  assert.equal(await page.locator('.review-skills select').count(), 0);
+  await page.getByRole('searchbox').fill('fireb');
+  assert.equal(await page.locator('.review-skills select').inputValue(),'Fireball');
+  await page.click('button:has-text("see Fireball on the timeline")');
+  assert.equal(await page.locator('.logs-filters select').first().inputValue(),'Fireball');
+  await page.locator('.logs-filters select').last().selectOption('Greater Arcane Elixir');
+  const timeline = await page.locator('.logs-events').innerText();
+  assert.match(timeline, /2 Fireball · 100% buff uptime/);
+  assert.match(timeline, /6 yd moved · lowest sampled mana 45%/);
+  assert.match(timeline, /Cast at 0:01, 0:07/);
+  await tab(page,'Raid');
+  await page.getByRole('button',{name:'Deaths',exact:true}).click();
+  await page.click('button:has-text("see the first death on the timeline")');
+  assert.equal(await page.locator('.logs-chart button').nth(1).getAttribute('aria-pressed'),'true');
+  assert.match(await page.locator('.logs-events').innerText(), /Dev Hollowmere died/);
+  await shot(page, 'logs-evidence-phone');
+  await page.goBack();
+  await page.getByRole('button',{name:'Windfury',exact:true}).click();
+  await page.click('.logs-proof summary');
+  assert.match(await page.locator('.logs-wind').innerText(), /0:30–1:00 had 3 melee events/);
+  assert.match(await page.locator('.logs-wind').innerText(), /1:30/);
+  assert.match(await page.locator('.logs-wind').innerText(), /−0:15/);
+  await page.click('.logs-peers summary');
+  await page.click('.logs-wind button:has-text("Dev Hollowmere")');
+  assert.match(await page.locator('.logs-wind table').last().innerText(), /0 \/ 1/);
+  await shot(page, 'logs-review-phone');
+  await page.click('.logs-wind button:has-text("show all other raiders")');
+  assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
+  assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+  const menu = page.locator('.review-nav');
+  assert.equal((await menu.boundingBox()).y, 0, 'the review menu stays in reach while scrolling');
+  await tab(page, 'Rotation');
+  await page.locator('.review-search').waitFor();
+  assert.match(await page.locator('.rot-summary').innerText(), /WoWSims Forever/);
+  await page.waitForFunction(() => {
+    const search = document.querySelector('.review-search').getBoundingClientRect();
+    return search.top >= document.querySelector('.review-nav').getBoundingClientRect().bottom && search.bottom <= innerHeight;
+  });
+  await page.click('button:has-text("only in this fight")');
+
+  await openRanked(page);
+  await shot(page, 'logs-03-comparison-phone');
+  const link = await page.locator('.logs-ranked a').first().getAttribute('href');
+  assert.match(link, /^https:\/\/forever\.warcraftlogs\.com\/reports\/RankReport\d{6}#fight=1$/, 'each ranked player links to their report');
+  assert.equal(await page.locator('.logs-ranked').count(), 10);
+
+  await page.click('button:has-text("compare the closest kill by duration")');
+  await page.waitForURL(/\?pick=0#compare$/);
+  await page.click('button:has-text("compare all 10")');
+  await page.waitForSelector('button:has-text("compare the closest kill by duration")');
+  await page.click('.logs-ranked:nth-child(2) button');
+  await page.waitForSelector('.logs-ranked button[aria-pressed=true]');
+  assert.match(page.url(), /\?pick=1#compare$/);
+  assert.equal(await page.locator('.logs-ranked button[aria-pressed="true"]').count(), 1);
+  await page.click('button:has-text("compare all 10")');
+  await page.waitForSelector('button:has-text("compare the closest kill by duration")');
+  await tab(page,'Consumables');
+  assert.ok((await firstRow(page).innerText()).includes('all 10 had it'), 'all ten again');
+  await page.click('button:has-text("copy for chat")');
+  await page.waitForSelector('[role=status]:has-text("copied")');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /First death at 0:50/);
+  assert.equal(copied.split('\n')[0], 'Ana Brightwell, Fire Mage (dps) on Test Boss, compared with 10 top-ranked players by damage per second.');
+  await page.goBack();
+  await page.waitForSelector('.logs-ranked');
+  await page.goBack();
+  await page.waitForSelector('.logs-ranked button[aria-pressed=true]');
+  await tab(page,'Consumables');
+  await page.waitForFunction(() => document.body.innerText.includes('Rival · active'));
+
+  const encounters = page.getByRole('button', { name: 'Test Boss, change encounter' });
+  const encounterMenu = page.getByRole('group', { name: 'Encounters', exact: true });
+  await encounters.click();
+  assert.equal(await encounterMenu.getByRole('button').count(), 3);
+  assert.match(await encounterMenu.locator('[aria-current]').innerText(), /Test Boss/);
+  assert.match(await encounterMenu.innerText(), /choose a player/);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  assert.match(await page.locator(':focus').innerText(), /Next Boss/);
+  await page.keyboard.press('Escape');
+  assert.equal(await encounterMenu.isVisible(), false);
+  assert.ok(await encounters.evaluate(el => el === document.activeElement));
+  await encounters.click();
+  await encounterMenu.getByRole('button', { name: /Next Boss/ }).click();
+  await page.waitForURL(`**/${NIGHT_ONE}/3/${ANA}#consumables`);
+  await page.getByRole('heading', { name: /Next Boss/ }).waitFor();
+  await page.goBack();
+  await firstRow(page).waitFor();
+  assert.match(page.url(), /\?pick=1#consumables$/);
+  await encounters.click();
+  await encounterMenu.getByRole('button', { name: /Last Boss/ }).click();
+  await page.locator('.logs-list a:has-text("Dev Hollowmere")').waitFor();
+  assert.match(page.url(), /&kill=4$/);
+
+  // A comparison's address opened cold, at desktop size.
+  const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const wide = await open(desk);
+  await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
+  await wide.waitForSelector('.review-score');
+  await wide.getByRole('button', { name: 'Test Boss, change encounter' }).click();
+  await wide.locator('.encounter-list').waitFor();
+  await wide.locator('.logs-back').click();
+  assert.equal(await wide.locator('.encounter-list').isVisible(), false);
+  await shot(wide,'logs-summary-desk');
+  await tab(wide,'Consumables');
+  await firstRow(wide).waitFor();
+  assert.ok((await firstRow(wide).innerText()).includes('Greater Arcane Elixir'), 'a comparison opened cold');
+  await shot(wide, 'logs-consumables-desk');
+  await tab(wide,'Gear');
+  await wide.waitForSelector('.gear-group');
+  assert.equal(wcl.count('GearRankings'),2);
+  assert.equal(wcl.count('GearRankings', v => v.spec !== 'Fire'), 0);
+  assert.equal(wcl.count('GearSummary'),1);
+  await tab(wide,'Raid');
+  await wide.waitForSelector('.logs-phases');
+  assert.equal(wcl.count('Targets'), 1);
+  await shot(wide, 'logs-03-comparison-desk');
+  await tab(wide,'Rotation');
+  await wide.click('button:has-text("only in this fight")');
+
+
+  await shot(wide, 'logs-04-comparison-open-desk');
+  assert.deepEqual(errors, [], 'no errors in the browser');
+  await browser.close();
+  typeReport('logs');
+
+  console.log(`ok: ${wcl.requests.length} stand-in requests`);
+} catch (e) {
+  for (const [n, s] of servers.entries()) console.error(`\n--- wrangler dev ${n + 1}, last lines ---\n${s.log.join('\n')}`);
+  console.error('stand-in saw:', wcl.requests.map((r) => r.op).join(' '));
+  throw e;
+} finally {
+  wcl.close();
+  for (const s of servers) s.stop();
+}
+process.exit(0);

@@ -17,9 +17,6 @@ import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } f
 import { seatsFor } from '../core/seating';
 import { discordTimestamps, nextOccurrence } from '../core/occurrence';
 import { api } from './api';
-import { type BotLink, channelOf } from '../core/bot';
-import { gameCalendarText, gameNights } from '../core/gameCalendar';
-import { read } from './runtime';
 import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
 import { EventPanel, SignupButtons, StandbyNote, needs, rosterOf, shortWords, useRoster } from './Signups';
@@ -193,18 +190,6 @@ export function EventsPanel({
     })),
   );
   const next = me ? nextFor(nights, now) : null;
-
-  // Where each raid's sign-ups are, for the game's calendar: its Discord channel once the bot is connected,
-  // else this page. Read ahead of the click, since a copy that waits on a request loses the tap in Safari.
-  const [bot, setBot] = useState<{ link: BotLink | null; channels: { id: string; name: string }[] } | null>(null);
-  useEffect(() => (admin ? read(api.bot(poll.id, admin), setBot) : undefined), [poll.id, admin]);
-  const [gameCopied, copyGame] = useCopied();
-  const signUpsAt = (owner: string) => {
-    const link = bot?.link;
-    const id = link && channelOf(link, owner);
-    const name = id && (id === link.channel ? link.channelName : bot.channels.find((ch) => ch.id === id)?.name);
-    return name ? `#${name} on Discord` : `${location.host}/e/${poll.id}`;
-  };
   const [preferList, setPreferList] = useState(() => {
     try {
       const view = localStorage.getItem('muster:raid-view');
@@ -234,22 +219,11 @@ export function EventsPanel({
     <div className="events">
       <div className="teams-bar">
         <h2 className="panel-heading">Raids</h2>
-        <div className="teams-bar-actions">
-          {admin && !making && coming.length > 0 && poll.realm && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => copyGame('game', gameCalendarText(poll.id, gameNights(poll, all, signUpsAt, now), now))}
-            >
-              {gameCopied ? 'copied: paste it in /muster' : 'copy for the game'}
-            </button>
-          )}
-          {admin && !making && (
-            <button type="button" className="button small" onClick={() => setMaking(true)}>
-              new event
-            </button>
-          )}
-        </div>
+        {admin && !making && (
+          <button type="button" className="button small" onClick={() => setMaking(true)}>
+            new event
+          </button>
+        )}
       </div>
 
       {admin && making && (
@@ -452,7 +426,7 @@ function RaidCard({
   const nights = nightsOf(poll, of, Date.now(), of.mode === 'weekly' ? 4 : 1);
   const night = (picked ? nights.find((n) => n.night === picked) : null) ?? nights.find((n) => !n.off) ?? nights[0] ?? first;
   const key = eventKey(owner, night.night);
-  const { seating } = useRoster(poll, state, of, night.night);
+  const { seating } = useRoster(state, of, night);
   const seated = seating.seated.length;
   const size = team ? team.size : poll.size;
   const need = size ? needs(seating) : '';
@@ -915,7 +889,7 @@ function NextRaid({
   const sending = useState(false);
   const headingId = useId();
   const { of, night, title } = next;
-  const r = rosterOf(poll, state, of, night.night, absences);
+  const r = rosterOf(state, of, night, absences);
   const mine = state.signups[eventKey(of.owner, night.night)]?.people[me.id];
   const place = placeOf(r, me.id);
   const { answer, seat } = standing(mine, place, Boolean(!mine && awayOn(absences[me.id], night.night)));
@@ -1010,7 +984,7 @@ function Agenda({
       </h2>
       <ul className="agenda-list">
         {nights.map((n) => {
-          const r = rosterOf(poll, state, n.of, n.night.night, absences);
+          const r = rosterOf(state, n.of, n.night, absences);
           const size = n.of.seats ? n.of.seats.size : poll.size;
           const ready = readiness(r.seating);
           const gap = shortWords(ready.short);

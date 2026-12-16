@@ -112,7 +112,7 @@ out or none. The panel and any future direct message use the same words.
 | Ping on each new card (role or `members`) | **One weekly heads-up** (`weeklyDigest`), roles only, on Monday from 09:00 in the guild's zone: "3 nights this week, 2 still looking for people: <board link>". `members` and `none` post nothing in the channel |
 | A short night | An officer's **ask for people** (a button on their panel), at most once in six hours for a night |
 | Post now | Brings the board up to date at once; a raid whose next night is more than two weeks off is not on it yet, and the answer says so |
-| Per-team channel override | Each channel gets its own board, listing the nights routed to it by `channelOf` |
+| Per-team channel override | A team's channel keeps its own board (or its cards), listing the nights routed to it by `channelOf`. The poll's connected channel, when it has a board, is the full register: it lists **every** night of the poll, including those routed to a team's channel, once each. Everything else about a routed night (its card, pings, weekly heads-up, ask for people, reminders and nudges) stays with the team's channel; nothing is posted in the connected channel for it |
 | Calendar feed, page sign-up | Unchanged |
 
 ## Permissions
@@ -140,6 +140,15 @@ the poll's officers list, looked up at press time, never from the custom id.
 
 ## Decisions the owner has made
 
+- **The connected channel's board lists every night.** A raid routed to a team's channel (a per-team override) is still
+  on the poll's main board, so the guild's main channel stays the full register. A night is listed once on a board; a
+  raid routed to the main channel is unchanged. This is how the main board behaves, not a setting, and it is
+  `boardsOf` and `boardEntries` in `worker/poll-object.ts`. Only the listing moves: a night's card, pings, heads-up,
+  "ask for people", reminders and nudges still go to the channel it is routed to. The weekly heads-up in the main
+  channel keeps counting only the nights routed to the main channel (its count is as it was: it does not count, or ping for, a team's nights).
+  A panel opened from the main board works as anywhere: the person signs up as normal, and the answer redraws the
+  team's own card or board and the main board, in the same alarm run or the next (each message has its own gap between
+  edits; a board is built afresh each run and edited only when it changed). A connected channel with no board (cards) is unchanged: no duplicate cards.
 - **The board's title** is "<team name> · schedule" on a team's own override channel and "<poll title> ·
   schedule" on the poll's main channel (and on a channel several teams share, or a team's override that is the
   connected channel). It is `boardTitle` in `src/core/discordBoard.ts`.
@@ -258,6 +267,32 @@ no role to ask, and no button.
   then, nothing is posted. A post that keeps failing is given up on after five tries and the officer may ask again.
 - The id is `b:<poll>:<owner>:<night>:ask` (33 characters).
 
+## Words to go with a post
+
+Under the organizer tab's Discord section, above "post next raid nights now", a quiet "add a message" opens a box, in
+place, for a few words of the officer's own (up to 1000 characters, line breaks kept), a choice of channel ("in", only
+when the poll posts to more than one: the connected channel and each team's own) and a role to ping ("ping": no one, or
+any role the per-raid ping offers). "no message" closes it and clears it. With words in the box the button reads "post
+with message"; with none it is the plain post. Once it is posted the box clears and closes.
+
+- **Authorized and checked in the Durable Object**, as post now is: officers only, the words trimmed to 1 to 1000 characters
+  with control characters removed, the channel one this poll posts to, the ping `none` or a role's id and never the
+  server's own id (the role that reaches everyone). A request that fails any of it is refused in a plain sentence and
+  posts nothing, nights included.
+- **One waiting for each channel** (`words:<channel>`): a newer one replaces one not yet posted. It is written in the same
+  step as the post-now request, and the alarm posts it.
+- **After the nights.** In a run, the message goes out only once that run has brought the cards and boards up to date, so
+  "sign up above" is true. A run with no room left on its meter leaves it for the next run, which comes soon. A run
+  posts only the messages that were waiting when it began: one sent while it waits on Discord belongs to the run its own
+  press asks for, which the first run comes back for when it ends.
+- **What it says**: the role mention on the first line when there is one, then the words as typed, markdown untouched. The
+  message mentions that one role, or no one (`allowed_mentions: { parse: [] }`), so an `@everyone`, `@here`, role or
+  person typed into the words pings nobody. It carries a nonce made from its channel and the time it was asked for, so a
+  run cut off after Discord took it can't post it twice.
+- **Dropped unsent** when its channel stops being one the poll posts to or Discord is disconnected (disconnecting clears
+  it). One that keeps failing is given up on after five tries and the organizer is told in a note that stays for a day.
+- It doesn't say who sent it.
+
 ## Not in this pull request
 
 No `curation` is passed to any builder, and there is no organizer control for any of it.
@@ -323,7 +358,8 @@ The pull requests, in order:
      whoever pressed, from current state. It records nothing: an account muster doesn't know sees the night
      with no answer, and is asked to claim a name only when it presses a button. It is refused, with a short
      private note, unless the interaction's server is the one the bot is linked to and the channel in a menu
-     or button id is the poll's connected channel or a team's override (`postsTo`). Panel presses and the
+     or button id is the night's own channel (its raid's channel), or the poll's connected channel when that has a board (it
+     lists every night). A night is not opened from any other channel. Panel presses and the
      note form check the server too.
    - Officer detail comes only from the poll's officers list, looked up by the pressing Discord account at
      every press, as the page does (`officers` and a linked Discord account). Whoever connected the bot, or

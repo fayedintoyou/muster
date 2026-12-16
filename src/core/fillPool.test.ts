@@ -26,7 +26,7 @@ function suggestions(closed: boolean, otherStart: number) {
   };
   const of = raidsOf(state, people.map((p) => p.id))[0];
   const night = nightsOf(poll, of, Date.parse(date), 1)[0];
-  const original = roster(people, answers, raid, of.seats, poll);
+  const original = roster(people, answers, raid, of.seats, poll, null);
   const result = fillPool(state, of, night, original, absences);
   expect(original.unanswered.map((p) => p.id)).toEqual(['regular']);
   return result.unanswered.map((p) => p.id);

@@ -20,6 +20,7 @@
   border-bottom: 1px solid var(--line);
 }
 .poll-head > :not(svg) { max-width: min(65%, 44rem); }
+.hub-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
 .poll-head .title { margin-top: 0; }
 .poll-head .poll-when { font-size: var(--text-m); margin-bottom: .9rem; }
 .guild-lights {

@@ -344,7 +344,9 @@ export const botApi = Effect.fnUntraced(function* (request: Request, env: Env, i
     return result.ok ? json({ code: result.code }) : fromFailure(result);
   }
   if (rest.length === 1 && rest[0] === 'post' && method === 'POST') {
-    const result = yield* rpc(() => poll.botPostNow(admin));
+    // A message to go with the posts is optional: a request with no body is the plain post.
+    const input = yield* body();
+    const result = yield* rpc(() => poll.botPostNow(admin, Object.keys(input).length ? input : undefined));
     return result.ok ? json({ ok: true, ...(result.note ? { note: result.note } : {}) }) : fromFailure(result);
   }
   return error(404, 'Not found.');
