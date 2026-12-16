@@ -557,9 +557,11 @@ export const MIN_WIPE_SECONDS = 60;
 export const DEBUFF_MIN_KILLS = 2;
 const EPS = 1e-9;
 
+/** A share of the fight as the page prints it: never "0%" for something that was up. */
+export const uptimeText = (share: number) => (share > 0 && Math.round(share * 100) === 0 ? 'under 1%' : `${Math.round(share * 100)}%`);
+
 /** A second death entry for a player within this long of their last, with no killing blow and no hits: a priest's Spirit of
- *  Redemption ending, not a second death. It is shown, muted, and left out of the deaths finding's count (the standing line keeps
- *  Warcraft Logs' own count). */
+ *  Redemption ending, not a second death. It is shown, muted, and left out of every count of our deaths on the page. */
 const ECHO_WITHIN_MS = 20_000;
 function echoes(deaths: readonly Death[]): boolean[] {
   return deaths.map((d, i) => d.by === null && d.hits.length === 0 && deaths.slice(0, i).some((p) => p.actor === d.actor && d.at - p.at >= 0 && d.at - p.at <= ECHO_WITHIN_MS));
@@ -776,7 +778,8 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
     lines.push(`Kill time ${length}; ${f.count === 1 ? 'the fastest logged kill ran' : `the ${f.count} fastest logged kills ran`} ${clock(f.seconds[0] * 1000)} to ${clock(f.seconds[2] * 1000)}, median ${clock(f.seconds[1] * 1000)}.`);
     // A finding says the same as its line with more, so it replaces the line when it is raised.
     if (standing.ours.deaths !== null && !deathsFinding) lines.push(`${many(counted, 'death')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.deaths)}.`);
-    if (!composition.length) lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.tanks)} and ${plain(f.healers)}.`);
+    // Dropped only when both roles have a finding, so neither count goes unsaid.
+    if (composition.length < 2) lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.tanks)} and ${plain(f.healers)}.`);
   }
   if (fight.kill && standing.ours.damageTaken !== null) lines.push(`Damage taken, tanks excluded: ${group(standing.ours.damageTaken)}.`);
 
@@ -806,12 +809,12 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   for (const m of rated ? mechanics : []) {
     const r = m.reference;
     if (m.note?.kind === 'avoidable' || !r || r.had < COSTLY_MIN_HAD || m.perMinute < COSTLY_RATIO * r.perMinute - EPS || m.share < COSTLY_SHARE - EPS) continue;
-    findings.push(`${m.ability} did ${group(m.perMinute)} damage a minute; median ${group(r.perMinute)} on the ${r.of} fastest kills.`);
+    findings.push(`${m.ability} did ${group(m.perMinute)} damage a minute; median ${group(r.perMinute)} on ${r.of} of the fastest kills.`);
   }
   for (const d of rated ? debuffs : []) {
     if (d.reference === null || d.others < DEBUFF_MIN_KILLS || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
     const there = `${Math.round(d.reference * 100)}% on the fastest kills`;
-    const here = d.uptime === 0 ? null : Math.round(d.uptime * 100) === 0 ? 'under 1%' : `${Math.round(d.uptime * 100)}%`;
+    const here = d.uptime === 0 ? null : uptimeText(d.uptime);
     findings.push(here === null ? `${d.name} was not on the boss; ${there}.` : `${d.name} was on the boss ${here} of the fight; ${there}.`);
   }
   for (const p of prep) {
@@ -834,7 +837,7 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
     if (rows.length) bundle.push(`${type === 'dispel' ? 'Dispels' : 'Interrupts'}: ${rows.map((h) => `${h.ability} ${h.count}`).join('; ')}.`);
   }
   if (prep.length) bundle.push(`At the pull: ${prep.map((p) => `${p.slot} ${p.had} of ${p.of}`).join('; ')}.`);
-  if (debuffs.length) bundle.push(`Debuffs on the boss: ${debuffs.map((d) => `${d.name} ${Math.round(d.uptime * 100)}%`).join('; ')}.`);
+  if (debuffs.length) bundle.push(`Debuffs on the boss: ${debuffs.map((d) => `${d.name} ${uptimeText(d.uptime)}`).join('; ')}.`);
   bundle.push(...unavailable);
 
   return { headline, standing: lines, findings, bundle: bundle.join('\n') };

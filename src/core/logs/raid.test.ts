@@ -212,7 +212,7 @@ describe('the findings a raid leader would raise', () => {
     const made = (ours: number, taken: number, had: number, over: Partial<RaidInput> = {}) =>
       view({ sheet: sheet({ taken: [row('Sap Charge', ours)], totalTaken: taken }), reference: reference([1, 2, 3].map((n) => refKill(n, n <= had ? [row('Sap Charge', 1000)] : []))), ...over }).words.findings.find((f) => f.startsWith('Sap Charge did'));
     expect(made(1499, 3000, 3)).toBeUndefined();
-    expect(made(1500, 3000, 3)).toBe('Sap Charge did 1,500 damage a minute; median 1,000 on the 3 fastest kills.');
+    expect(made(1500, 3000, 3)).toBe('Sap Charge did 1,500 damage a minute; median 1,000 on 3 of the fastest kills.');
     expect(made(1500, 15_001, 3)).toBeUndefined(); // under a tenth of what was taken
     expect(made(1500, 15_000, 3)).toBeDefined();
     expect(made(1500, 15_000, 1)).toBeUndefined(); // one reference kill took any
@@ -245,7 +245,7 @@ describe('the findings a raid leader would raise', () => {
     expect(made(10)).toEqual([]);
     expect(made(9)).toEqual(['9 of 20 had a flask at the pull.', '9 of 20 had an elixir at the pull.', '9 of 20 had food at the pull.']);
   });
-  it('raises composition when we differ from the median by a whole tank or healer, and then drops the plain line', () => {
+  it('raises composition when we differ from the median by a whole tank or healer, and keeps the plain line while one role is unsaid', () => {
     const at = (healers: number, rows = fast) => view({ reference: reference(sap(), rows), sheet: sheet({ ranking: ranking(2, healers) }) });
     const note = (v: ReturnType<typeof at>) => v.words.findings.filter((f) => /median/.test(f) && /healer/.test(f));
     expect(note(at(4))).toEqual([]);
@@ -253,7 +253,7 @@ describe('the findings a raid leader would raise', () => {
     expect(note(at(5))).toEqual(['One more healer than the 4 fastest kills’ median (5 against 4).']);
     expect(note(at(3))).toEqual(['One fewer healer than the 4 fastest kills’ median (3 against 4).']);
     expect(note(at(5, [fast[0]!]))).toEqual(['One more healer than the fastest kill’s median (5 against 4).']);
-    expect(at(5).words.standing.some((l) => /tanks? and/.test(l))).toBe(false);
+    expect(at(5).words.standing.some((l) => /tanks? and/.test(l))).toBe(true);
     const half = [5, 5, 4, 4].map((healers) => ({ seconds: 100, deaths: 2, tanks: 2, healers })); // median 4.5
     expect(note(at(5, half))).toEqual([]); // under a whole healer from a median that no count can equal
     expect(note(at(6, half))).toEqual(['6 healers against the 4 fastest kills’ median of 4.5.']);

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { RaidView as View } from '../../core/logs/raid';
+import { uptimeText, type RaidView as View } from '../../core/logs/raid';
 import { copyText } from '../copy';
 import { Cue, Heading, Link, day } from './shared';
 import { KIND, RAID, clock, group } from './raidCopy';
@@ -260,7 +260,7 @@ function Debuff({ d }: { d: Ready['debuffs'][number] }) {
     <li>
       <div className="raid-row-head">
         <strong>{d.name}</strong>
-        <span>{RAID.debuffHere(Math.round(d.uptime * 100))}</span>
+        <span>{uptimeText(d.uptime)}</span>
       </div>
       {d.reference !== null && <p className="logs-meta">{RAID.debuffOthers(Math.round(d.reference * 100))}</p>}
     </li>

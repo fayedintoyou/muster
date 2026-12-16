@@ -70,7 +70,6 @@ export const RAID = {
   hadOf: (had: number, of: number) => `${had} of ${of}`,
   without: { flask: 'without a flask', elixir: 'without an elixir', food: 'without food' } as const,
   debuffs: 'debuffs on the boss',
-  debuffHere: (percent: number) => `${percent}%`,
   debuffOthers: (percent: number) => `the fastest kills ${percent}%`,
   fightOnLogs: 'open the fight in Warcraft Logs ↗',
   referenceKill: (guild: string, time: string) => (guild ? `${guild}, ${time}` : time),
