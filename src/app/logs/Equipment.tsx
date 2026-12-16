@@ -7,12 +7,17 @@ const share = (n: number, size: number) => Number(((100 * n) / size).toFixed(1))
 function Distribution({ data, category, player }: { data: GearAnswer; category: Category; player: string }) {
   const { rows, size, own } = usage(data, category);
   const [all, setAll] = useState(false);
-  if (!size) return null;
+  if (!size) return category === 'pairs' ? <p>No complete ranked trinket pairs recorded.</p> : null;
   const visible = rows.filter((r, i) => all || i < 4 || r.mine || category === 'main' || category === 'off');
   return (
     <section className="gear-group">
       <h4>{categories[category]}</h4>
-      {data.player && !own.length && <p className="logs-meta">{player} · No item recorded</p>}
+      {category === 'pairs' && <p className="logs-meta">{size} kills with both slots recorded. Slot order doesn’t matter.</p>}
+      {data.player && !own.length && (
+        <p className="logs-meta">
+          {player} · {category === 'pairs' ? 'No complete pair recorded' : 'No item recorded'}
+        </p>
+      )}
       <ul>
         {visible.map(({ name, count, mine }) => (
           <li key={name}>
@@ -72,7 +77,7 @@ export function Equipment(props: { url: string; player: string; spec: string }) 
   return (
     <article className="logs-advice logs-gear">
       <span className="logs-category">Ranked gear</span>
-      <h3>Weapon buffs, enchants and trinkets</h3>
+      <h3>Weapon buffs, enchants and trinket combinations</h3>
       <button type="button" className="text-button logs-jump" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'hide ranked gear' : 'compare gear across up to 200 kills'}
       </button>

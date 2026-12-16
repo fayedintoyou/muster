@@ -105,3 +105,24 @@ export const GEAR_SUMMARY = `query GearSummary($code:String!, $fight:Int!) {
   reportData { report(code:$code) { table(fightIDs:[$fight],dataType:Summary) } }
   ${RATE}
 }`;
+
+export const BOSS_CASTS = `query BossCasts($code:String!, $fight:Int!){
+ reportData {report(code:$code){
+ masterData{actors(type:"NPC"){id name}}
+ events(fightIDs:[$fight],hostilityType:Enemies,dataType:Casts,includeResources:true,limit:1000){data nextPageTimestamp}
+ }}
+ ${RATE}
+}`;
+
+// One full-fight pair plus a pair per supported phase. The API uses report-relative milliseconds.
+export function targetTables(count: number) {
+  const indices = Array.from({ length: count }, (_, i) => i);
+  const variables = indices.map((i) => `$start${i}:Float!, $end${i}:Float!`).join(', ');
+  const fields = indices
+    .map((i) => {
+      const args = `fightIDs:[$fight],startTime:$start${i},endTime:$end${i},dataType:DamageDone,viewBy:Target`;
+      return `player${i}:table(${args},sourceID:$actor) raid${i}:table(${args})`;
+    })
+    .join('\n');
+  return `query Targets($code:String!, $fight:Int!, $actor:Int!, ${variables}) {reportData{report(code:$code){${fields}}} ${RATE}}`;
+}

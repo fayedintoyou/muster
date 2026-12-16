@@ -1,3 +1,4 @@
+import type { TargetAnswer } from '../../src/core/logs/targets';
 import type { GearAnswer, GearPage, Choices } from '../../src/core/logs/gear';
 import { EVIDENCE_VERSION, describeSources, evidenceText, type Evidence, type Detail } from '../../src/core/logs/evidence';
 import { windText } from '../../src/core/logs/windfury';
@@ -29,7 +30,7 @@ import { MAX_RANKED, Wcl, WclError, type Fight, type ListedReport, type Ranked, 
 // reads and writes with no await between them, so two people asking at once make one job, and the alarm's own
 // awaits (on fetches) are followed by one synchronous commit that doesn't assume the queue is as it was.
 
-export type Wanted = 'reports' | 'report' | 'sheet' | 'group' | 'gear' | 'equipment';
+export type Wanted = 'reports' | 'report' | 'sheet' | 'group' | 'gear' | 'equipment' | 'targets';
 
 export type Waiting = {
   status: 'waiting';
@@ -125,13 +126,13 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 12, group: 41, gear: 5, equipment: 2 };
+const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 12, group: 41, gear: 5, equipment: 2, targets: 12 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
 const GROUP_SHEET_BATCH = 3;
 /** Fetches a run's job can take at most (a group is a step a run), with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 4, gear: 4, equipment: 4 };
+const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 3, group: 4, gear: 4, equipment: 4, targets: 6 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -144,6 +145,7 @@ const FAIL_MEMORY_MS = 5 * MINUTE;
 const UNKNOWN_RESET_MS = 10 * MINUTE;
 
 const WORDS: Record<Wanted, string> = {
+  targets: 'Reading damage by target and checking phase markers.',
   gear: 'Reading ranked gear and weapon buffs.',
   equipment: 'Reading equipment for this kill.',
   reports: 'Reading the guild’s reports.',
@@ -152,6 +154,7 @@ const WORDS: Record<Wanted, string> = {
   group: 'Fetching ten ranked kills to compare with.',
 };
 const COULD_NOT: Record<Wanted, string> = {
+  targets: 'Target damage is unavailable for this kill.',
   gear: 'Ranked gear is unavailable right now.',
   equipment: 'Equipment is unavailable for this kill.',
   reports: 'The guild’s reports couldn’t be read.',
@@ -427,7 +430,8 @@ export class LogsObject extends DurableObject<Env> {
     actor: number,
     pick: number | null,
     gear = false,
-  ): Promise<ComparisonAnswer | GearAnswer> {
+    targets = false,
+  ): Promise<ComparisonAnswer | GearAnswer | TargetAnswer> {
     const now = Date.now();
     this.setSetting('guild', guild);
     const pending: Wanted[] = [];
@@ -444,9 +448,18 @@ export class LogsObject extends DurableObject<Env> {
     if (!player) return { status: 'refused', code: 404, message: 'That player wasn’t in that fight.' };
     if (!player.spec) return { status: 'refused', code: 422, message: 'Warcraft Logs recorded no spec for that player.' };
 
+    if (targets) {
+      const key = `targets/${code}/${fightId}/${actor}`;
+      const cached = this.sql
+        .exec<{ value: string }>('SELECT value FROM gear_cache WHERE key=? AND fetched>?', key, now - DAY_MS)
+        .toArray()[0];
+      if (cached) return JSON.parse(cached.value) as TargetAnswer;
+      return this.finish(pending, this.ask('targets', key, { code, fight: fightId, actor }, now, pending), now);
+    }
+
     if (gear) {
-      const key = `gear/${fight.encounterID}/${player.class}/${player.spec}`;
-      const ownKey = `equipment/${code}/${fightId}`;
+      const key = `gear2/${fight.encounterID}/${player.class}/${player.spec}`;
+      const ownKey = `equipment2/${code}/${fightId}`;
       const cache = (key: string) =>
         this.sql
           .exec<{ value: string; fetched: number }>('SELECT value,fetched FROM gear_cache WHERE key=? AND fetched>?', key, now - DAY_MS)
@@ -575,6 +588,16 @@ export class LogsObject extends DurableObject<Env> {
     try {
       const args = JSON.parse(job.args) as Record<string, unknown>;
       switch (job.kind) {
+        case 'targets': {
+          const code = String(args.code);
+          const fight = this.keptReport(code, Date.now())?.fights.find((f) => f.id === args.fight);
+          if (!fight) throw new WclError('malformed', 'missing target fight');
+          const result = await wcl.targetReport(code, fight, Number(args.actor));
+          this.commit(job, () =>
+            this.sql.exec('INSERT OR REPLACE INTO gear_cache VALUES (?,?,?)', job.key, JSON.stringify(result), Date.now()),
+          );
+          break;
+        }
         case 'equipment':
         case 'gear':
           await this.readGear(job, wcl, args);

@@ -386,3 +386,31 @@ comparison. Missing gear is excluded. Missing temporary effects on equipped weap
 remain in the denominator. Two identical trinkets count once. Effect labels come from
 Forever summary tables, with numeric IDs for unknown effects. These are equipment
 snapshots and cannot establish activation times, uptime or which choice is optimal.
+
+## Trinket combinations and target damage
+
+Ranked gear now retains both trinket slots. A pair counts once per kill in either order.
+Only kills with two recorded slots enter the pair denominator. Two identical items form
+a pair but count once in individual-item usage. A player's complete combination stays
+visible even with zero matches. The gear cache keys changed because older rows collapsed duplicates.
+
+The comparison's `?targets=1` request uses the same guild, kill and actor checks. Opening it
+queues a metered read and caches derived target totals for a day. Warcraft Logs DamageDone
+tables grouped by target give separate player and raid totals. Each percentage uses that
+column's total within the selected window. The raid includes the selected player. Equal
+target names are combined. These are damage shares, not measures of assignment quality.
+
+Forever reports sampled in December 2026 returned no phase transitions. Use these cues:
+
+- [Onyxia, Method](https://www.method.gg/wow-forever/raids/onyxias-lair/onyxia) and
+  [Wowhead](https://www.wowhead.com/forever/guide/raids/onyxias-lair-overview)
+  describe takeoff near 65% and landing near 40%. Estimate those crossings between
+  consecutive boss health samples on casts, at most 45 seconds and 12 percentage points
+  apart. Require a Fireball during the air window (allow three seconds at landing)
+  and a Bellowing Roar after it. Never call these exact flight times.
+- [Elder Tangleclaw, Method](https://www.method.gg/wow-forever/raids/the-barrow-deeps/elder-tangleclaw)
+  describes the totem reset near 30%. Split at the boss's first recorded Totemic Resurgence cast.
+
+Without reliable markers or complete phase tables, keep only the full fight. Before showing
+any split, reconcile every named enemy's player and raid totals against the full fight.
+Other encounters get whole-fight target comparisons until a guide and report support a rule.
