@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
-import { fightSpec, parsePlayerDetails } from './players';
+import { resolveSpec, parsePlayerDetails } from './players';
 
+const fightSpec = (...args: Parameters<typeof resolveSpec>) => resolveSpec(...args).spec;
 const casts = (...names: string[]) => names.map((name) => ({ name, casts: 1 }));
 
 it('recognizes Arcane Power with Arcane Wrath without mistaking shared spells for a spec', () => {
@@ -18,4 +19,17 @@ it('does not turn ambiguous kill details into a majority vote', () => {
   expect(parsePlayerDetails({ dps: [player] })[0]?.spec).toBe('Shadow');
   expect(parsePlayerDetails({ dps: [player] }, true)[0]?.spec).toBeUndefined();
   expect(parsePlayerDetails({ healers: [{ ...player, specs: [player.specs[1]] }] }, true)[0]).toMatchObject({ spec: 'Holy', role: 'healer' });
+});
+
+it('uses distinctive WoWSims core casts and cooldowns on both sides of a comparison', () => {
+  const frost = [{ name: 'Frostbolt', casts: 12 }, ...casts('Icy Veins')];
+  expect(resolveSpec('Mage', 'Frost', frost).note).toMatch(/Frostbolt and Icy Veins.*WoWSims/);
+  expect(fightSpec('Mage', 'Fire', frost)).toBeNull();
+  expect(fightSpec('Mage', null, frost)).toBeNull();
+  expect(fightSpec('Mage', 'Fire', casts('Frostbolt', 'Icy Veins'))).toBe('Fire');
+  expect(fightSpec('Mage', 'Fire', [{ name: 'Frostbolt', casts: 12 }, ...casts('Evocation')])).toBe('Fire');
+  const bear = [{ name: 'Maul', casts: 8 }, ...casts('Frenzied Regeneration')];
+  expect(fightSpec('Druid', 'Bear', bear)).toBe('Bear');
+  expect(fightSpec('Druid', 'Balance', bear)).toBeNull();
+  expect(fightSpec('Mage', 'Arcane', [...frost, { name: 'Arcane Wrath', casts: 4 }, ...casts('Arcane Power')])).toBeNull();
 });

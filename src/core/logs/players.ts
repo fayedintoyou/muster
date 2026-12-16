@@ -1,3 +1,4 @@
+import { rotationMatches, specGuide } from './catalog.ts';
 import type { Role } from './types.ts';
 
 // Reading players out of Warcraft Logs' answers. Pure, so the trial script and the Worker use the same rules.
@@ -40,15 +41,24 @@ export function parsePlayerDetails(details: unknown, singleFight = false): Playe
   return out;
 }
 
-// Arcane Blast and Missiles also feature in the Fire rotation. Require both the
-// Arcane capstone and Arcane Wrath before correcting a conflicting Mage label.
-export function fightSpec(cls: string, recorded: string | null, casts: readonly { name: string; casts: number }[]) {
+// Run the same check for the guild player and every ranked candidate. A guide
+// mismatch can veto a comparison, but is not itself proof of a different build.
+export function resolveSpec(cls: string, recorded: string | null, casts: readonly { name: string; casts: number }[]) {
+  const matches = rotationMatches(cls, casts);
   const used = (name: string) => casts.some((cast) => cast.name === name && cast.casts > 0);
-  if (cls === 'Mage' && used('Arcane Power') && used('Arcane Wrath')) {
-    if (used('Combustion')) return null;
-    return 'Arcane';
+  const arcane = cls === 'Mage' && used('Arcane Power') && used('Arcane Wrath');
+  if (matches.length > 1 || (arcane && used('Combustion'))) {
+    return { spec: null, note: 'The casts point to conflicting builds on this kill.' };
   }
-  return recorded;
+  const match = matches[0];
+  const spec = arcane ? 'Arcane' : recorded;
+  if (match && match.guide !== specGuide(cls, spec ?? undefined)) {
+    return { spec: null, note: `${match.core} and ${match.cooldown} fit the WoWSims Forever ${match.spec} rotation, but the kill doesn’t confirm that spec.` };
+  }
+  const note = match
+    ? `${match.core} and ${match.cooldown} match the WoWSims Forever ${match.spec} rotation.`
+    : arcane ? 'Arcane Power and Arcane Wrath identify an Arcane build on this kill.' : undefined;
+  return { spec, note };
 }
 
 export interface Actor {

@@ -5,7 +5,7 @@ import { windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
 import { FACTS_VERSION } from '../../src/core/logs/facts';
 import { compare } from '../../src/core/logs/findings';
-import { fightSpec, matchActor, type PlayerInfo } from '../../src/core/logs/players';
+import { resolveSpec, matchActor, type PlayerInfo } from '../../src/core/logs/players';
 import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import {
@@ -460,14 +460,17 @@ export class LogsObject extends DurableObject<Env> {
     // Gear, individual picks and the full comparison must all use this kill's build.
     const sheet = this.keptSheet(code, fightId, actor, now);
     if (!sheet) return this.finish(pending, this.ask('sheet', `sheet/${code}/${fightId}/${actor}`, { code, fight: fightId, actor }, now, pending), now);
-    const spec = fightSpec(listed.class, sheet.fightSpec ?? null, sheet.casts);
-    if (!spec) return { status: 'refused', code: 422, message: `Couldn’t confirm ${listed.name}’s spec on this kill. No rotation or gear advice is shown.` };
+    const { spec, note } = resolveSpec(listed.class, sheet.fightSpec ?? null, sheet.casts);
+    if (!spec) return { status: 'refused', code: 422, message: `${note ?? `Couldn’t confirm ${listed.name}’s spec on this kill.`} No rotation or gear advice is shown.` };
     const player = { ...listed, role: sheet.role, spec };
-    const specNote = spec !== sheet.fightSpec
-      ? 'Arcane Power and Arcane Wrath identify an Arcane build on this kill. Comparing only with Arcane Mages.'
+    const difference = spec !== sheet.fightSpec
+      ? `Using ${spec} for this kill based on the casts.`
       : listed.spec && listed.spec !== spec
-        ? `The report lists ${listed.spec} most often. This kill is ${spec}, so only ${spec} ${player.class} kills are included.`
+        ? `The report lists ${listed.spec} most often. This kill is ${spec}.`
         : undefined;
+    const specNote = difference
+      ? [difference, note, `Comparing only with ${spec} ${player.class} kills.`].filter(Boolean).join(' ')
+      : undefined;
 
     if (gear) {
       const key = `gear3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
@@ -490,7 +493,7 @@ export class LogsObject extends DurableObject<Env> {
       return { status: 'ready', player: players[actor] ?? null, ranked, total, fetched: sample.fetched };
     }
 
-    const groupKey = `group2/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
+    const groupKey = `group3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
     const members = this.keptGroup(groupKey, now);
     if (!members) {
       const failure = this.ask('group', groupKey, { encounter: fight.encounterID, class: player.class, spec: player.spec, role: player.role }, now, pending);
@@ -791,7 +794,7 @@ export class LogsObject extends DurableObject<Env> {
       );
       batch.forEach(({ r }, n) => {
         const sheet = sheets[n];
-        if (sheet && fightSpec(cls, spec, sheet.casts) === spec) p.members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
+        if (sheet && resolveSpec(cls, spec, sheet.casts).spec === spec) p.members.push({ name: r.name, code: r.code, fight: r.fight, sheet });
       });
       p.queue.splice(0, batch.length);
     } else {

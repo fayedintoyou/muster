@@ -155,7 +155,12 @@ async function fakeWcl() {
   };
   const rankedTables = (code) => {
     const healer = code.startsWith('HealReport');
-    return asSheet(tables(RANKED_LENGTH, 1, healer), healer);
+    const sheet = asSheet(tables(RANKED_LENGTH, 1, healer), healer);
+    // A ranking labeled Fire whose rotation instead matches the Frost guide.
+    if (code === ranked(false, 4).code) {
+      sheet.casts.data.entries.push({ name: 'Frostbolt', guid: 116, total: 15 }, { name: 'Icy Veins', guid: 124, total: 1 });
+    }
+    return sheet;
   };
 
   const answer = (op, v) => {
@@ -436,6 +441,7 @@ try {
   assert.match(ready.body.specNote, /Frost.*Fire/);
   assert.equal(wcl.count('Rankings', v => v.spec === 'Fire'), 1);
   assert.ok(!ready.body.group.some(m => m.report === ranked(false, 3).code), 'skip a wrong-spec ranking');
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 4).code), 'skip a conflicting WoWSims rotation');
   assert.equal(wcl.count('Rankings'), 1, 'the page polled many times, and the rankings were asked for once');
   assert.equal(wcl.count('Sheet', (v) => v.code === NIGHT_ONE && v.actor === ANA), 1, 'and so was our player’s sheet');
 
@@ -450,6 +456,7 @@ try {
   let unknown;
   await waitUntil(async () => (unknown = await comparison(NIGHT_ONE, FEN)).status === 422, 'no single spec found');
   assert.match(unknown.body.message, /confirm.*spec/);
+  assert.ok(!ready.body.group.some(m => m.report === ranked(false, 4).code), 'skip a conflicting WoWSims rotation');
   assert.equal(wcl.count('Rankings'), 1, 'no rankings for an unconfirmed spec');
   assert.equal(wcl.count('Players', v => v.code === NIGHT_ONE && v.fights.length === 1), 1, 'one roster read per kill');
 
