@@ -81,6 +81,7 @@ export interface Alt {
 }
 
 export interface PollState {
+  logsPath?: string;
   poll: Poll;
   people: Person[];
   /** The raid locked in from best times, or null while the poll is still finding one. */

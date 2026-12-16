@@ -723,9 +723,16 @@ export function PollPage({ id }: { id: string }) {
               </p>
             </div>
           ) : (
-            <button type="button" className="button small" onClick={share}>
-              {copied === 'link' ? 'link copied' : canShare ? 'share link' : 'copy link'}
-            </button>
+            <div className="hub-actions">
+              {state.logsPath && (
+                <a className="button small" href={state.logsPath} referrerPolicy="no-referrer">
+                  raid logs
+                </a>
+              )}
+              <button type="button" className="button small" onClick={share}>
+                {copied === 'link' ? 'link copied' : canShare ? 'share link' : 'copy link'}
+              </button>
+            </div>
           )}
         </section>
 

@@ -20,6 +20,8 @@ interface Env {
   WCL_CLIENT_SECRET?: string;
   /** Which guilds' log pages exist: `id:key` pairs (the Warcraft Logs guild id and the page's 12-character key), separated by commas. */
   LOGS_GUILDS?: string;
+  /** Optional hub id:Warcraft Logs guild id pairs. Everyone with that hub link can open its logs. */
+  LOGS_HUBS?: string;
   /** Only the end-to-end run sets it: how many times faster the logs' retry and hold waits run. Not in wrangler.jsonc. */
   WCL_WAIT_SPEED?: string;
 }
