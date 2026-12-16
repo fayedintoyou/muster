@@ -2261,18 +2261,29 @@ try {
     assert.match(boardText(teamBoard), /Ember pug/);
     assert.doesNotMatch(boardText(teamBoard), /Guild night/);
     assert.match(boardText(mainBoard), /Guild night/);
-    assert.doesNotMatch(boardText(mainBoard), /Ember pug/, 'the main board doesn’t list the team’s nights');
-    // A panel press on the team's night re-renders the team's board, not the main one.
+    // The connected channel's board is the full register: it lists the team's night too, and each board lists a night once.
+    assert.match(boardText(mainBoard), /Ember pug/, 'the main board lists the team’s night');
+    assert.equal(boardText(mainBoard).match(/Ember pug/g).length, 1, 'once');
+    // Opening that night from the main board gives its private panel, not the "not here" reply; from a channel with no board it still doesn't.
+    const fromMain = await press('100000000000000111', `bs:${chan(2)}:0`, { values: [`${guild2.id}:${teamEv}:${teamNight}`] });
+    assert.equal(fromMain.body.data.flags, 64);
+    assert.match(JSON.stringify(fromMain.body.data.embeds ?? []), /Ember pug/, 'the team’s night opens from the main board');
+    const fromNowhere = await press('100000000000000111', `bs:${chan(4)}:0`, { values: [`${guild2.id}:${teamEv}:${teamNight}`] });
+    assert.equal(fromNowhere.body.data.embeds, undefined, 'and not from a channel the poll doesn’t post to');
+    // Signing up on that panel redraws both boards, and posts nothing in the main channel.
     mark = sent.length;
     assert.equal((await press('100000000000000111', `b:${guild2.id}:${teamEv}:${teamNight}:in`)).body.type, 7);
     await waitFor('the team’s board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(3)}/messages/${teamBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
+    await waitFor('the main board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(2)}/messages/${mainBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
     await wait(1500);
-    assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 0, 'the main board isn’t touched');
+    assert.equal(sent.slice(mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(2)}/messages`).length, 0, 'nothing is posted in the main channel for it');
+    assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 1, 'one edit of the main board');
     // Removing the override removes that channel’s board; its night moves to the main board.
     mark = sent.length;
     await settings(guild2, { channels: { [team.id]: 'default' } });
     await waitFor('the team’s board taken down', (m) => m.method === 'DELETE' && m.path === `channels/${chan(3)}/messages/${teamBoard.id}`, mark);
-    await waitFor('the main board with the team’s night', (m) => m.method === 'PATCH' && m.path === `channels/${chan(2)}/messages/${mainBoard.id}` && /Ember pug/.test(boardText(m)), mark);
+    await wait(1500);
+    assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 0, 'the main board already listed the night, so it is not edited');
     assert.equal((await api('GET', `${guild2.api}/bot`, undefined, guild2.admin)).link.settings.boards.join(), chan(2), 'and only the main channel is a board now');
     // Back it goes, and then the team is deleted: its channel leaves the settings, and its board comes down.
     mark = sent.length;
@@ -2702,6 +2713,10 @@ try {
         await addEvent(p, 'Second week late night', evAt(addDate(w3, 1), 20));
         await addEvent(p, 'Far night', evAt(w6, 12));
       }
+      // A team's night in its own channel is on the main board, and the main channel's heads-up still doesn't count it.
+      const headsTeam = (await api('POST', `${roleOne.api}/teams`, { name: 'Heads team', members: [], size: 10, makeup: {} }, roleOne.admin)).teams.find((t) => t.name === 'Heads team');
+      await addEvent(roleOne, 'Team week night', evAt(w3, 16), { team: headsTeam.id });
+      await settings(roleOne, { channels: { [headsTeam.id]: chan(43) } });
       const headUps = (p, from) => channelPosts(p.channel, from).filter((m) => /this week/.test(m.body?.content ?? ''));
       const at = async (label, date, hour, minute = 0, second = 0) => {
         const shift = clockAt(date, hour, minute, second);

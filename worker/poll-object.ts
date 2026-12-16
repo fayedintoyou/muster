@@ -1859,7 +1859,8 @@ export class PollObject extends DurableObject<Env> {
   /**
    * Someone chose a night on a board's menu or its one-night button. Whoever it is gets that night's private
    * panel as it stands, and nothing is recorded: looking doesn't sign anyone up or link an account. Only
-   * from the server the bot is linked to, and from the channel this raid's nights are posted in.
+   * from the server the bot is linked to, and from the channel this raid's nights are posted in, or the poll's
+   * connected channel when it has a board (which lists every night).
    */
   async openNight(actor: { id: string }, where: { guild: string | undefined; channel: string }, owner: string, night: string): Promise<PressReply> {
     // No await.
@@ -1868,10 +1869,18 @@ export class PollObject extends DurableObject<Env> {
     // The channel a night is posted in is its raid's (an event goes to its first team's channel); a night whose raid
     // has gone has none, and is answered as the main channel's (with the "isn't coming up any more" panel).
     const r = this.raids().find((x) => x.owner === owner);
-    if (!poll || !link || !this.linkedTo(where.guild) || (r ? this.channelFor(link, r) : channelOf(link, owner)) !== where.channel) {
+    if (!poll || !link || !this.linkedTo(where.guild) || !this.opensFrom(link, owner, r, where.channel)) {
       return { reply: { flags: EPHEMERAL, content: NOT_HERE, allowed_mentions: { parse: [] } } };
     }
     return { reply: this.panel(poll, owner, night, actor.id) };
+  }
+
+  /**
+   * Whether a night's panel may be opened from a board in `channel`: its raid's own channel, or the poll's connected channel
+   * when that has a board (it lists every night). Without its raid (gone), a night is answered as its owner's channel's.
+   */
+  private opensFrom(link: BotLink, owner: string, r: RaidOf | undefined, channel: string): boolean {
+    return channel === (r ? this.channelFor(link, r) : channelOf(link, owner)) || (channel === link.channel && this.boardChannels(link).has(channel));
   }
 
   /** One night's card as it stands, or null when that night isn't one of a raid's. */
@@ -2028,8 +2037,10 @@ export class PollObject extends DurableObject<Env> {
       // An old card in a channel that now has a board: the board's count follows the answer too. A card already
       // turned into a pointer to the board stays one: pressing a stale button must not bring the buttons back.
       const link = this.bot();
-      if (link && this.boardChannels(link).has(this.channelFor(link, raid))) {
-        this.touch([key]);
+      const boards = link && this.boardChannels(link);
+      // A night routed elsewhere is on the main board too, so its count is redrawn there whatever the card's channel shows.
+      if (link && boards && this.boardsOf(link, raid, boards).length) this.touch([key]);
+      if (link && boards?.has(this.channelFor(link, raid))) {
         const record = this.kv.get<CardRecord>(`c:${key}`);
         const up = record?.onBoard ? this.kv.get<StoredBoard>(`b:${record.channel}`) : undefined;
         if (record && up && !up.lost) return { card: movedCard({ title: record.title ?? cardTitle({ poll, team: raid.seats, night: nightsOf(poll, raid, this.now(), 8).find((x) => x.night === night)! }), board: jumpUrl(link.guild, record.channel, up.message), url: raidLink }) };
@@ -2687,6 +2698,15 @@ export class PollObject extends DurableObject<Env> {
     return new Set((link.settings.boards ?? []).filter((ch) => postsTo(link, ch)));
   }
 
+  /**
+   * The boards a raid's nights are listed on: the board of the channel it is routed to, and the poll's connected channel's
+   * (the full register of every night), each once. Only where a night is listed: its card, pings, heads-up, ask, reminders
+   * and nudges stay with `channelFor`.
+   */
+  private boardsOf(link: Pick<BotLink, 'channel' | 'settings'>, r: RaidOf, boards: ReadonlySet<string>): string[] {
+    return [...new Set([this.channelFor(link, r), link.channel])].filter((ch) => boards.has(ch));
+  }
+
 
   // ---- The weekly heads-up, the officers' asks and the far-off nights ----
 
@@ -2752,7 +2772,8 @@ export class PollObject extends DurableObject<Env> {
     const now = this.digestNow();
     let wake = Infinity;
     if (boards.size === 0) return wake;
-    const entriesOf = this.boardEntries(link, poll, boards, this.now());
+    // Only the nights routed to the channel: the main board's register doesn't make a second ping or a bigger count.
+    const entriesOf = this.boardEntries(link, poll, boards, this.now(), false);
     const raids = this.raids();
     for (const channel of boards) {
       wake = Math.min(wake, nextDigest(poll.tz, now) - this.digestShift());
@@ -2959,32 +2980,34 @@ export class PollObject extends DurableObject<Env> {
     this.kv.delete('bot-board-hold');
   }
 
-  /** The nights each board channel lists: every raid routed to it, as the board shows them (counts only). */
-  private boardEntries(link: BotLink, poll: Poll, channels: ReadonlySet<string>, now: number): Map<string, BoardEntry[]> {
+  /**
+   * The nights each board channel lists, as the board shows them (counts only): every raid routed to it and, on the poll's
+   * connected channel, every raid of the poll (`register`). The weekly heads-up counts only the nights routed to the channel.
+   */
+  private boardEntries(link: BotLink, poll: Poll, channels: ReadonlySet<string>, now: number, register = true): Map<string, BoardEntry[]> {
     const out = new Map<string, BoardEntry[]>([...channels].map((ch) => [ch, []]));
     const state = this.state();
     if (!state) return out;
     for (const r of this.raids()) {
-      const list = out.get(this.channelFor(link, r));
-      if (!list) continue;
+      const lists = (register ? this.boardsOf(link, r, channels) : [this.channelFor(link, r)]).map((ch) => out.get(ch)).filter((list): list is BoardEntry[] => Boolean(list));
+      if (!lists.length) continue;
       for (const n of nightsOf(poll, r, now, 4)) {
         const key = eventKey(r.owner, n.night);
         const record = this.kv.get<CardRecord>(`c:${key}`);
-        list.push(
-          entryFrom({
-            poll: state.poll,
-            owner: r.owner,
-            name: r.name,
-            people: state.people,
-            team: r.seats,
-            // Whose night it is: an event's seats carry the event's own name, so its teams are named instead.
-            only: r.seats?.closed ? ((r.teams?.length ? r.teams : r.team ? [r.team] : []).map((t) => t.name).join(' & ') || r.seats.name) : undefined,
-            raid: r.raid,
-            night: n,
-            event: state.signups[key],
-            moved: Boolean(record && !n.off && (record.shifted || record.start !== n.start)),
-          }),
-        );
+        const entry = entryFrom({
+          poll: state.poll,
+          owner: r.owner,
+          name: r.name,
+          people: state.people,
+          team: r.seats,
+          // Whose night it is: an event's seats carry the event's own name, so its teams are named instead.
+          only: r.seats?.closed ? ((r.teams?.length ? r.teams : r.team ? [r.team] : []).map((t) => t.name).join(' & ') || r.seats.name) : undefined,
+          raid: r.raid,
+          night: n,
+          event: state.signups[key],
+          moved: Boolean(record && !n.off && (record.shifted || record.start !== n.start)),
+        });
+        for (const list of lists) list.push(entry);
       }
     }
     return out;

@@ -112,7 +112,7 @@ out or none. The panel and any future direct message use the same words.
 | Ping on each new card (role or `members`) | **One weekly heads-up** (`weeklyDigest`), roles only, on Monday from 09:00 in the guild's zone: "3 nights this week, 2 still looking for people: <board link>". `members` and `none` post nothing in the channel |
 | A short night | An officer's **ask for people** (a button on their panel), at most once in six hours for a night |
 | Post now | Brings the board up to date at once; a raid whose next night is more than two weeks off is not on it yet, and the answer says so |
-| Per-team channel override | Each channel gets its own board, listing the nights routed to it by `channelOf` |
+| Per-team channel override | A team's channel keeps its own board (or its cards), listing the nights routed to it by `channelOf`. The poll's connected channel, when it has a board, is the full register: it lists **every** night of the poll, including those routed to a team's channel, once each. Everything else about a routed night (its card, pings, weekly heads-up, ask for people, reminders and nudges) stays with the team's channel; nothing is posted in the connected channel for it |
 | Calendar feed, page sign-up | Unchanged |
 
 ## Permissions
@@ -140,6 +140,15 @@ the poll's officers list, looked up at press time, never from the custom id.
 
 ## Decisions the owner has made
 
+- **The connected channel's board lists every night.** A raid routed to a team's channel (a per-team override) is still
+  on the poll's main board, so the guild's main channel stays the full register. A night is listed once on a board; a
+  raid routed to the main channel is unchanged. This is how the main board behaves, not a setting, and it is
+  `boardsOf` and `boardEntries` in `worker/poll-object.ts`. Only the listing moves: a night's card, pings, heads-up,
+  "ask for people", reminders and nudges still go to the channel it is routed to. The weekly heads-up in the main
+  channel keeps counting only the nights routed to the main channel (its count is as it was: it does not count, or ping for, a team's nights).
+  A panel opened from the main board works as anywhere: the person signs up as normal, and the answer redraws the
+  team's own card or board and the main board, in the same alarm run or the next (each message has its own gap between
+  edits; a board is built afresh each run and edited only when it changed). A connected channel with no board (cards) is unchanged: no duplicate cards.
 - **The board's title** is "<team name> · schedule" on a team's own override channel and "<poll title> ·
   schedule" on the poll's main channel (and on a channel several teams share, or a team's override that is the
   connected channel). It is `boardTitle` in `src/core/discordBoard.ts`.
@@ -349,7 +358,8 @@ The pull requests, in order:
      whoever pressed, from current state. It records nothing: an account muster doesn't know sees the night
      with no answer, and is asked to claim a name only when it presses a button. It is refused, with a short
      private note, unless the interaction's server is the one the bot is linked to and the channel in a menu
-     or button id is the poll's connected channel or a team's override (`postsTo`). Panel presses and the
+     or button id is the night's own channel (its raid's channel), or the poll's connected channel when that has a board (it
+     lists every night). A night is not opened from any other channel. Panel presses and the
      note form check the server too.
    - Officer detail comes only from the poll's officers list, looked up by the pressing Discord account at
      every press, as the page does (`officers` and a linked Discord account). Whoever connected the bot, or
