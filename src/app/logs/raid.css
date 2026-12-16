@@ -109,8 +109,9 @@
 .logs-raid-link { flex: none; display: inline-flex; align-items: center; min-height: 2.75rem; font-size: var(--text-m); }
 
 /* The standing bar's key: shapes, not only colours. */
-.raid-key { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .4rem; margin: 1rem 0 0; }
+.raid-key { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem 1.1rem; margin: 1rem 0 0; }
+.raid-key .item { display: inline-flex; align-items: center; gap: .4rem; }
 .raid-key .key-ours { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--lamp); }
-.raid-key .key-median { display: inline-block; width: 2px; height: 1rem; margin-left: .6rem; background: var(--moon); }
+.raid-key .key-median { display: inline-block; width: 2px; height: 1rem; background: var(--moon); }
 .raid-echo { margin: .5rem 0 0; }
 .raid-deaths li.echo .raid-time, .raid-deaths li.echo p { color: var(--muted); }

@@ -292,7 +292,12 @@ function Standing({ v }: { v: Ready }) {
             </span>
           </div>
           <p className="logs-meta raid-key">
-            <span className="key-ours" aria-hidden="true" /> {RAID.keyOurs} · <span className="key-median" aria-hidden="true" /> {RAID.keyMedian(f.count)}
+            <span className="item">
+              <span className="key-ours" aria-hidden="true" /> {RAID.keyOurs}
+            </span>
+            <span className="item">
+              <span className="key-median" aria-hidden="true" /> {RAID.keyMedian(f.count)}
+            </span>
           </p>
           <dl className="raid-figures">
             <div>
