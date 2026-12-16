@@ -30,6 +30,51 @@ interface Props {
 export function Comparison({ base, api, report, fight, actor, pick }: Props) {
   const own = `${base}/${report}/${fight}/${actor}`;
   const { answer } = useAnswer<ComparisonReady>(`${api}/${report}/${fight}/${actor}${pick === null ? '' : `?pick=${pick}`}`);
+  // Picking someone else's kill reads kept sheets and answers at once: the page before it stays until then.
+  const ready = answer?.status === 'ready' ? answer : null;
+  return (
+    <>
+      <p className="logs-back">
+        <Link to={`${base}?night=${report}&kill=${fight}`} title={ready?.fight.name}>
+          {ready ? day(ready.night.start) : COPY.backToPlayers}
+        </Link>
+      </p>
+      <EncounterPicker base={base} api={api} report={report} fight={fight} actor={actor} title={ready?.fight.name} />
+      {ready ? (
+        <Ready key={own} report={report} answer={ready} own={own} pick={pick} />
+      ) : (
+        <div className="logs-slot">
+          <Cue answer={answer as Other | null} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function EncounterPicker({ base, api, report, fight, actor, title }: Omit<Props, 'pick'> & { title: string | undefined }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!expanded) return;
+    const outside = (event: Event) => {
+      if (!root.current?.contains(event.target as Node)) setExpanded(false);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+    };
+  }, [expanded]);
+
+  function close() {
+    setExpanded(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
   // Keep the picker available even while a new comparison is loading or has no ranked sample.
   const { answer: night } = useAnswer<{ status: 'ready'; night: NightView }>(`${api}/${report}`);
   const kills = night?.status === 'ready' ? night.night.fights.filter((f) => f.kill && f.encounterID > 0) : [];
@@ -40,45 +85,57 @@ export function Comparison({ base, api, report, fight, actor, pick }: Props) {
     const label = repeated ? `${f.name} (fight ${f.id})` : f.name;
     return { ...f, playing, label };
   });
-  function changeEncounter(id: string) {
-    const next = choices.find((f) => f.id === Number(id));
-    if (!next || next.id === current?.id) return;
+  function changeEncounter(next: (typeof choices)[number]) {
+    close();
+    if (next.id === current?.id) return;
     // A ranked pick is an index into the old encounter's group.
     const path = next.playing
       ? `${base}/${report}/${next.id}/${actor}${location.hash}`
       : `${base}?night=${report}&kill=${next.id}`;
     go(path, next.name);
   }
-  // Picking someone else's kill reads kept sheets and answers at once: the page before it stays until then.
-  const ready = answer?.status === 'ready' ? answer : null;
+
+  if (!current || choices.length < 2) return <Heading text={title ?? current?.name} />;
   return (
-    <>
-      <p className="logs-back">
-        <Link to={`${base}?night=${report}&kill=${fight}`} title={ready?.fight.name}>
-          {ready ? day(ready.night.start) : COPY.backToPlayers}
-        </Link>
-      </p>
-      <div className="logs-encounter">
-        <Heading text={ready?.fight.name ?? current?.name} />
-        {current && choices.length > 1 && (
-          <select aria-label="Change encounter" value="" onChange={(event) => changeEncounter(event.target.value)}>
-            <option disabled value="">change encounter</option>
-            {choices.map((f) => (
-              <option key={f.id} value={f.id} disabled={f.id === current.id}>
-                {f.label}{f.id === current.id ? ' · current' : f.playing ? '' : ' · choose a player'}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      {ready ? (
-        <Ready key={own} report={report} answer={ready} own={own} pick={pick} />
-      ) : (
-        <div className="logs-slot">
-          <Cue answer={answer as Other | null} />
+    <div className="logs-encounter" ref={root} onKeyDown={(e) => {
+      if (e.key === 'Escape' && expanded) {
+        e.preventDefault();
+        close();
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      setExpanded(true);
+      const buttons = Array.from(list.current?.querySelectorAll('button') ?? []);
+      const index = buttons.indexOf(e.target as HTMLButtonElement);
+      const last = buttons.length - 1;
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? last
+        : e.key === 'ArrowDown' ? (index + 1) % buttons.length : index <= 0 ? last : index - 1;
+      if (expanded) buttons[next]?.focus();
+      else requestAnimationFrame(() => buttons[next]?.focus());
+    }}>
+      <Heading text={current.name}>
+        <button type="button" ref={trigger} className="encounter-trigger" aria-expanded={expanded} aria-controls={id}
+          aria-label={current.name + ', change encounter'} onClick={() => setExpanded(!expanded)}>
+          <span>{current.name}</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+      </Heading>
+      <div className="encounter-list" id={id} ref={list} hidden={!expanded} role="group" aria-label="Encounters">
+        <div className="encounter-caption">
+          <span>{night?.status === 'ready' && night.night.zoneName}</span>
+          <span>kill time</span>
         </div>
-      )}
-    </>
+        {choices.map((f) => (
+          <button type="button" key={f.id} aria-current={f.id === current.id ? 'true' : undefined} onClick={() => changeEncounter(f)}>
+            <span aria-hidden="true">{f.id === current.id ? '✓' : ''}</span>
+            <span>{f.label}{!f.playing && <small>choose a player</small>}</span>
+            <span>{clock(f.end - f.start)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 

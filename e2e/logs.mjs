@@ -678,17 +678,27 @@ try {
   await tab(page,'Consumables');
   await page.waitForFunction(() => document.body.innerText.includes('Rival · active'));
 
-  const encounters = page.getByRole('combobox', { name: 'Change encounter' });
-  assert.deepEqual(await encounters.locator('option').allTextContents(), [
-    'change encounter', 'Test Boss · current', 'Next Boss', 'Last Boss · choose a player',
-  ]);
-  await encounters.selectOption('3');
+  const encounters = page.getByRole('button', { name: 'Test Boss, change encounter' });
+  const encounterMenu = page.getByRole('group', { name: 'Encounters', exact: true });
+  await encounters.click();
+  assert.equal(await encounterMenu.getByRole('button').count(), 3);
+  assert.match(await encounterMenu.locator('[aria-current]').innerText(), /Test Boss/);
+  assert.match(await encounterMenu.innerText(), /choose a player/);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  assert.match(await page.locator(':focus').innerText(), /Next Boss/);
+  await page.keyboard.press('Escape');
+  assert.equal(await encounterMenu.isVisible(), false);
+  assert.ok(await encounters.evaluate(el => el === document.activeElement));
+  await encounters.click();
+  await encounterMenu.getByRole('button', { name: /Next Boss/ }).click();
   await page.waitForURL(`**/${NIGHT_ONE}/3/${ANA}#consumables`);
-  await page.getByRole('heading', { name: 'Next Boss', exact: true }).waitFor();
+  await page.getByRole('heading', { name: /Next Boss/ }).waitFor();
   await page.goBack();
   await firstRow(page).waitFor();
   assert.match(page.url(), /\?pick=1#consumables$/);
-  await encounters.selectOption('4');
+  await encounters.click();
+  await encounterMenu.getByRole('button', { name: /Last Boss/ }).click();
   await page.locator('.logs-list a:has-text("Dev Hollowmere")').waitFor();
   assert.match(page.url(), /&kill=4$/);
 
@@ -697,7 +707,10 @@ try {
   const wide = await open(desk);
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
   await wide.waitForSelector('.review-score');
-  await wide.getByRole('combobox', { name: 'Change encounter' }).waitFor();
+  await wide.getByRole('button', { name: 'Test Boss, change encounter' }).click();
+  await wide.locator('.encounter-list').waitFor();
+  await wide.locator('.logs-back').click();
+  assert.equal(await wide.locator('.encounter-list').isVisible(), false);
   await shot(wide,'logs-summary-desk');
   await tab(wide,'Consumables');
   await firstRow(wide).waitFor();

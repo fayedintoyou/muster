@@ -38,7 +38,7 @@ const carried = (): string | undefined => {
  * The page's heading. Until the view knows its words it shows the ones carried in the history entry, else a hidden
  * stand-in that keeps the line's height. Whatever it shows is remembered in the entry, so back and forward have it.
  */
-export function Heading({ text }: { text?: string | undefined }) {
+export function Heading({ text, children }: { text?: string | undefined; children?: ReactNode }) {
   const ref = useRef<HTMLHeadingElement>(null);
   const shown = text ?? carried();
   useEffect(() => {
@@ -50,7 +50,7 @@ export function Heading({ text }: { text?: string | undefined }) {
   });
   return (
     <h1 ref={ref} tabIndex={-1} className="title" aria-hidden={shown ? undefined : true} style={shown ? undefined : { visibility: 'hidden' }}>
-      {shown ?? COPY.title}
+      {children ?? shown ?? COPY.title}
     </h1>
   );
 }
