@@ -2261,18 +2261,35 @@ try {
     assert.match(boardText(teamBoard), /Ember pug/);
     assert.doesNotMatch(boardText(teamBoard), /Guild night/);
     assert.match(boardText(mainBoard), /Guild night/);
-    assert.doesNotMatch(boardText(mainBoard), /Ember pug/, 'the main board doesn’t list the team’s nights');
-    // A panel press on the team's night re-renders the team's board, not the main one.
+    // The connected channel's board is the full register: it lists the team's night too, and each board lists a night once.
+    assert.match(boardText(mainBoard), /Ember pug/, 'the main board lists the team’s night');
+    assert.equal(boardText(mainBoard).match(/Ember pug/g).length, 1, 'once');
+    // Opening that night from the main board gives its private panel, not the "not here" reply; from a channel with no board it still doesn't.
+    const fromMain = await press('100000000000000111', `bs:${chan(2)}:0`, { values: [`${guild2.id}:${teamEv}:${teamNight}`] });
+    assert.equal(fromMain.body.data.flags, 64);
+    assert.match(JSON.stringify(fromMain.body.data.embeds ?? []), /Ember pug/, 'the team’s night opens from the main board');
+    const fromNowhere = await press('100000000000000111', `bs:${chan(4)}:0`, { values: [`${guild2.id}:${teamEv}:${teamNight}`] });
+    assert.equal(fromNowhere.body.data.embeds, undefined, 'and not from a channel the poll doesn’t post to');
+    // Signing up on that panel redraws both boards in one alarm run, and posts nothing in the main channel.
     mark = sent.length;
     assert.equal((await press('100000000000000111', `b:${guild2.id}:${teamEv}:${teamNight}:in`)).body.type, 7);
-    await waitFor('the team’s board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(3)}/messages/${teamBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
+    const teamEdit = await waitFor('the team’s board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(3)}/messages/${teamBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
+    const mainEdit = await waitFor('the main board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(2)}/messages/${mainBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
+    assert.equal(mainEdit.run, teamEdit.run, 'in the same alarm run');
     await wait(1500);
-    assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 0, 'the main board isn’t touched');
+    assert.equal(sent.slice(mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(2)}/messages`).length, 0, 'nothing is posted in the main channel for it');
+    assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 1, 'one edit of the main board');
+    // A press that changes nothing the boards show edits neither.
+    mark = sent.length;
+    await press('100000000000000111', `b:${guild2.id}:${teamEv}:${teamNight}:refresh`);
+    await wait(1500);
+    assert.equal(sent.slice(mark).filter((m) => m.method === 'PATCH' && isBoardBody(m)).length, 0, 'an unchanged board is not edited');
     // Removing the override removes that channel’s board; its night moves to the main board.
     mark = sent.length;
     await settings(guild2, { channels: { [team.id]: 'default' } });
     await waitFor('the team’s board taken down', (m) => m.method === 'DELETE' && m.path === `channels/${chan(3)}/messages/${teamBoard.id}`, mark);
-    await waitFor('the main board with the team’s night', (m) => m.method === 'PATCH' && m.path === `channels/${chan(2)}/messages/${mainBoard.id}` && /Ember pug/.test(boardText(m)), mark);
+    await wait(1500);
+    assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 0, 'the main board already listed the night, so it is not edited');
     assert.equal((await api('GET', `${guild2.api}/bot`, undefined, guild2.admin)).link.settings.boards.join(), chan(2), 'and only the main channel is a board now');
     // Back it goes, and then the team is deleted: its channel leaves the settings, and its board comes down.
     mark = sent.length;
