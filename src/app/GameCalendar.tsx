@@ -24,8 +24,8 @@ export function GameCalendar({ state, admin }: { state: PollState; admin: string
     const name = id && (id === link.channel ? link.channelName : bot.channels.find((ch) => ch.id === id)?.name);
     return name ? `#${name} on Discord` : `${location.host}/e/${poll.id}`;
   };
-  const now = Date.now();
-  const nights = gameNights(poll, raidsOf(state, state.people.map((p) => p.id)), signUpsAt, now);
+  const raids = raidsOf(state, state.people.map((p) => p.id));
+  const nights = gameNights(poll, raids, signUpsAt);
   const on = nights.filter((n) => !n.off).length;
 
   return (
@@ -40,7 +40,11 @@ export function GameCalendar({ state, admin }: { state: PollState; admin: string
       ) : (
         <>
           <p className="org-actions">
-            <button type="button" className="button small" onClick={() => copy('game', gameCalendarText(poll.id, nights, now))}>
+            <button type="button" className="button small" onClick={() => {
+                // As of the click: the addon refuses a copy older than the one it holds.
+                const at = Date.now();
+                copy('game', gameCalendarText(poll.id, gameNights(poll, raids, signUpsAt, at), at));
+              }}>
               {copied ? 'copied' : 'copy raid nights'}
             </button>
           </p>

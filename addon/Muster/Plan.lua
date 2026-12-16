@@ -32,16 +32,23 @@ local function Exact(calendar, night)
 end
 
 -- The event a night just sent became: this character's, at that minute, not one already counted and not
--- one that was there before the click (`before`, the ids then), so never one made by hand. The calendar may
--- keep less of a title than it was given, so its title may be the start of the night's.
+-- one that was there before the click (`before`, the ids then). The calendar may keep less of a title than
+-- it was given, so its title may be the start of the night's. Only when exactly one fits: with two, one
+-- may have been made by hand while the calendar was slow, and nothing tells them apart, so neither is taken
+-- as the addon's and neither is ever taken out.
 local function Landing(calendar, night, taken, before)
+    local found
     for _, entry in ipairs(calendar) do
         if entry.mine and entry.id ~= nil and not taken[entry.id] and not before[entry.id]
                 and Plan.Stamp(entry) == Plan.Stamp(night)
                 and #entry.title > 0 and night.title:sub(1, #entry.title) == entry.title then
-            return entry
+            if found then
+                return nil
+            end
+            found = entry
         end
     end
+    return found
 end
 
 -- Whether a pasted text is an older copy than the one already held for the same guild: taking it would

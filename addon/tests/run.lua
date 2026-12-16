@@ -79,7 +79,9 @@ C_Calendar = {
         world.nextId = world.nextId + 1
         draft.id = world.nextId
         world.events[#world.events + 1] = draft
-        Fire("CALENDAR_UPDATE_EVENT_LIST")
+        if not world.slow then
+            Fire("CALENDAR_UPDATE_EVENT_LIST")
+        end
     end,
     OpenEvent = function(offset, day, index) open = Day(offset, day)[index] end,
     IsEventOpen = function() return open ~= nil end,
@@ -145,6 +147,8 @@ file:close()
 local text = assert(Codec.Read(fixture))
 check("poll", text.poll, "hub1")
 check("nights", #text.nights, 5)
+check("older copy", ns.Plan.Stale({ poll = "hub1", at = text.at - 60 }, text), true)
+check("newer copy", ns.Plan.Stale({ poll = "hub1", at = text.at + 60 }, text), false)
 check("first title", text.nights[1].title, "Barrow Deeps cffff0000Murky r a")
 check("first description", text.nights[1].description, "Sign up in #murky on Discord. Bring flasks.")
 check("first hour", text.nights[1].hour, 20)
@@ -233,6 +237,38 @@ check("said so", world.said[#world.said]:find("took Barrow Deeps", 1, true) ~= n
 -- A text from another guild says nothing about this guild's nights.
 MusterDB.text = { poll = "other", at = text.at + 120, nights = {} }
 check("other guild removes nothing", #Calendar.Work().remove, 0)
+
+-- The calendar is slow to show a night just sent, and meanwhile the player makes the same night by hand
+-- in the game's own window. Nothing tells the two apart, so neither is taken as the addon's: taking the
+-- wrong one would have the addon take out a hand-made event later.
+local function Night(key, day)
+    return { key = key, title = "Late raid", description = "", y = 2026, m = 12, d = day, hour = 21, minute = 0,
+        off = false }
+end
+MusterDB.text = { poll = "late", at = text.at + 240, nights = { Night("late/1", 20), Night("late/2", 21) } }
+world.slow = true
+Click(function() Calendar.Create(MusterDB.text.nights[1]) end)
+world.events[#world.events + 1] = { id = 60, kind = "GUILD_EVENT", mine = true, title = "Late raid", y = 2026, m = 12,
+    d = 20, hour = 21, minute = 0 }
+Fire("CALENDAR_UPDATE_EVENT_LIST")
+Calendar.Work()
+check("two alike: neither is ours", Calendar.Made()["late/1"], nil)
+MusterDB.text.nights[1].off = true
+check("two alike: neither is taken out", #Calendar.Work().remove, 0)
+
+-- Two nights sent seconds apart, and the game refuses the second: the first is still waited for, and is
+-- the addon's once it shows.
+MusterDB.text = { poll = "pair", at = text.at + 360, nights = { Night("pair/1", 22), Night("pair/2", 23) } }
+local count = #world.events
+Click(function() Calendar.Create(MusterDB.text.nights[1]) end)
+world.wall = world.wall + 3
+Click(function() Calendar.Create(MusterDB.text.nights[2]) end)
+table.remove(world.events)
+Fire("CALENDAR_UPDATE_ERROR", "CALENDAR_ERROR_EVENTS_EXCEEDED")
+Fire("CALENDAR_UPDATE_EVENT_LIST")
+check("the refused one is offered again", Calendar.Work().create[1].key, "pair/2")
+check("the other is ours", (Calendar.Made()["pair/1"] or {}).id, world.events[count + 1].id)
+world.slow = false
 
 say(failed == 0 and "addon tests passed" or (failed .. " failed"))
 os.exit(failed == 0 and 0 or 1)

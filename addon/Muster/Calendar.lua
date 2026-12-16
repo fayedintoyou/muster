@@ -375,16 +375,23 @@ function Calendar.Init()
                 local ok, formatted = pcall(string.format, text, b)
                 text = ok and formatted or text
             end
-            -- One sent a moment ago is offered again; nothing else is touched. An error long after a send
-            -- is about something else, such as the player's own change in the calendar's window.
-            local sent, any = Sent(), false
+            -- The last one sent, if that was a moment ago, is offered again; nothing else is touched, so a
+            -- night sent just before it and accepted is still known as the addon's when it shows. An error
+            -- long after a send is about something else, such as the player's own change in the calendar's
+            -- window.
+            local sent, last = Sent(), nil
             for key, item in pairs(sent) do
-                if time() - item.at <= ERROR_WITHIN then
-                    sent[key], any = nil, true
-                    if item.kind == "announcement" then
-                        text = text .. " If it keeps happening, type \"/muster kind signup\"."
-                    end
+                if time() - item.at <= ERROR_WITHIN and (not last or item.at > sent[last].at
+                        or (item.at == sent[last].at and key > last)) then
+                    last = key
                 end
+            end
+            local any = last ~= nil
+            if last then
+                if sent[last].kind == "announcement" then
+                    text = text .. " If it keeps happening, type \"/muster kind signup\"."
+                end
+                sent[last] = nil
             end
             if any then
                 Calendar.error = text
