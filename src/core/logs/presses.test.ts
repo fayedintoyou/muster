@@ -120,7 +120,7 @@ describe('cooldown timing', () => {
 
   it.each([
     ['more than 20 s after the median and later than 15% of the fight', 40_000, 200, true],
-    ['exactly 20 s after is not more than 20 s', 25_000, 200, false],
+    ['exactly 20 s after is not more than 20 s', 25_000, 100, false],
     ['a second over 20 s, but inside the first 15% of the fight', 25_001, 200, false],
     ['just over 20 s after and over 15% of a short fight', 25_001, 100, true],
     ['never cast', null, 200, true],
@@ -160,9 +160,10 @@ describe('cadence', () => {
     expect(row(every(gap, 6))?.finding).toBe(expected);
   });
 
-  it('is 25% longer in a long gap too, not only 1.5 s', () => {
+  it('needs both: 25% longer and 1.5 s longer', () => {
     expect(row(every(3000, 6), 2000)?.finding).toBe(false); // 50% longer but only 1 s
     expect(row(every(3500, 6), 2000)?.finding).toBe(true);
+    expect(row(every(21_500, 6), 20_000)?.finding).toBe(false); // 1.5 s longer but only 7.5%
   });
 
   it('skips a player with fewer than five casts, and an ability fewer than seven of ten cast five times', () => {
@@ -197,11 +198,11 @@ describe('who is compared', () => {
 });
 
 describe('the lanes and the words', () => {
-  const group = members(4, { Pyroblast: every(6000, 6), Fireball: every(3000, 6), Combustion: [5000] });
+  const group = members(4, { Pyroblast: every(6000, 6), Fireball: every(3000, 6), Combustion: [5000], Melee: every(2000, 8) });
   const player = { Pyroblast: every(6000, 6), Fireball: every(3000, 6), 'Frost Nova': [9000, 40_000], 'Ice Block': [100] };
   const v = view(player, group);
 
-  it('give every side the same lanes in the same order: the guide’s core, then cooldowns, then what was cast twice', () => {
+  it('give every side the same lanes in the same order: the guide’s core, then cooldowns, then what was cast twice (never melee)', () => {
     const names = v.player.lanes.map((l) => l.name);
     expect(names).toEqual(['Pyroblast', 'Fireball', 'Combustion', 'Frost Nova']);
     for (const m of v.members) expect(m.lanes.map((l) => l.name)).toEqual(names);

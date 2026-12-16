@@ -191,7 +191,7 @@ async function fakeWcl() {
         const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
         if (!healer) {
           const hit = (offset, sourceID) => ({ type: 'damage', timestamp: FIGHT_START + offset, sourceID, amount: 100 });
-          report.actions = { data: [1000, 7000, 30000].map(t=>({type:'cast', sourceID:ANA, timestamp:FIGHT_START+t, abilityGameID:100, resourceActor:1, mapID:0,x:t/10,y:100,classResources:[{type:0,amount:45,max:100}]})), nextPageTimestamp:null };
+          report.actions = { data: [1000, 7000, 30000, 51000, 71000, 91000, 111000].map(t=>({type:'cast', sourceID:ANA, timestamp:FIGHT_START+t, abilityGameID:100, resourceActor:1, mapID:0,x:t/10,y:100,classResources:[{type:0,amount:45,max:100}]})), nextPageTimestamp:null };
           report.deaths = {data:[{type:'death',targetID:DEV,timestamp:FIGHT_START+50000}],nextPageTimestamp:null};
           report.totems = {data:[],nextPageTimestamp:null};
           report.pre = { data: [{ type: 'cast', timestamp: FIGHT_START - 15000, sourceID: DEV }], nextPageTimestamp: null };
@@ -307,6 +307,25 @@ async function fakeWcl() {
         state.points += 3 * codes.length;
         const reportData = {};
         codes.forEach((code, i) => (reportData[`s${i}`] = rankedTables(code)));
+        return { reportData, ...out };
+      }
+      case 'PressEvents': {
+        // Press order: each ranked player's casts, a Fireball every eight seconds. One of them (a page that isn't the
+        // whole fight) can't be read.
+        const asked = Object.keys(v).filter((k) => /^c\d+$/.test(k)).map((k) => [k.slice(1), v[k]]);
+        state.points += asked.length;
+        const reportData = {};
+        for (const [i, code] of asked)
+          reportData[`p${i}`] = {
+            fights: [{ startTime: FIGHT_START, endTime: FIGHT_START + RANKED_LENGTH }],
+            events: {
+              data: [
+                { type: 'begincast', sourceID: 5, timestamp: FIGHT_START + 500, abilityGameID: 100 },
+                ...Array.from({ length: 22 }, (_, n) => ({ type: 'cast', sourceID: 5, timestamp: FIGHT_START + 1000 + n * 8000, abilityGameID: 100 })),
+              ],
+              nextPageTimestamp: code === ranked(false, 7).code ? FIGHT_START + 100_000 : null,
+            },
+          };
         return { reportData, ...out };
       }
     }
@@ -489,6 +508,24 @@ try {
   await barrier();
   assert.equal(wcl.count('Reports'), lists, 'an unknown report does not refresh the list');
   assert.equal(apart(), beforeRefusals, 'a refusal fetches nothing');
+
+  // 6b. Press order: the ranked kills' casts are fetched only when asked for, once, and kept. One whose page isn't the
+  // whole fight is left out and counted.
+  const castReads = () => wcl.count('PressEvents');
+  assert.equal(castReads(), 0, 'nothing reads casts until they are asked for');
+  const castsAsked = await comparison(NIGHT_ONE, ANA, '?presses=1');
+  assert.equal(castsAsked.status, 202, 'the first ask waits');
+  assert.deepEqual(castsAsked.body.waiting, ['presses']);
+  let casts;
+  await waitUntil(async () => ((casts = await comparison(NIGHT_ONE, ANA, '?presses=1')).body.status === 'ready'), 'the ranked casts to be read');
+  assert.deepEqual([casts.body.members.length, casts.body.unread], [9, 1], 'the unreadable page is left out and counted');
+  assert.equal(castReads(), 5, 'two members a request, ten members');
+  assert.equal(casts.body.findings, true);
+  assert.deepEqual(casts.body.words.cadence, ['Fireball came round every 20.0 s; ranked kills, every 8.0 s.']);
+  const castsAfter = castReads();
+  assert.equal((await comparison(NIGHT_ONE, ANA, '?presses=1&pick=0')).body.status, 'ready', 'one picked member is answered from what is kept');
+  await barrier();
+  assert.equal(castReads(), castsAfter, 'asking again, or for one member, reads nothing more');
 
   // 5. With 950 points spent, a kept comparison is still served and a new one waits with a reset time.
   wcl.state.spent = 950;
@@ -702,6 +739,29 @@ try {
   await page.locator('.logs-list a:has-text("Dev Hollowmere")').waitFor();
   assert.match(page.url(), /&kill=4$/);
 
+  // Press order, on a phone: the casts view opened cold from its own address. Until now (the windows view and every
+  // jump to it) nothing asked for the ranked kills' casts.
+  assert.equal(castReads(), castsAfter, 'the windows view reads no casts');
+  const lanes = await open(phone);
+  await lanes.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}#timeline/casts`);
+  await lanes.waitForSelector('.logs-lane-scroll svg');
+  assert.ok(castReads() > castsAfter, 'the casts view asks for them');
+  assert.match(await lanes.locator('.logs-casts').innerText(), /shown where it finished/);
+  assert.match(await lanes.locator('.logs-lane-names').innerText(), /Fireball/);
+  assert.ok((await lanes.locator('.logs-tick.you').first().getAttribute('d')).startsWith('M'), 'the player’s casts are drawn');
+  assert.ok(await lanes.locator('.logs-lane-scroll').evaluate((el) => el.scrollWidth > el.clientWidth), 'on a phone the chart scrolls inside its own box');
+  assert.equal(await lanes.locator('.logs-found').first().innerText(), 'Fireball came round every 20.0 s; ranked kills, every 8.0 s.');
+  const stepped = await lanes.locator('.logs-stepper-name strong').innerText();
+  await lanes.getByRole('button', { name: 'next', exact: true }).click();
+  assert.notEqual(await lanes.locator('.logs-stepper-name strong').innerText(), stepped, 'the stepper moves to the next member');
+  await shot(lanes, 'logs-05-casts-phone');
+  await lanes.click('button:has-text("copy for chat")');
+  await lanes.waitForSelector('[role=status]:has-text("copied")');
+  assert.match(await lanes.evaluate(() => navigator.clipboard.readText()), /Press order · casts are shown where they finished[\s\S]*Cadence · ability[\s\S]*Fireball came round every 20\.0 s/, 'copy for chat carries the casts tables once fetched');
+  await lanes.getByRole('radio', { name: 'windows', exact: true }).click();
+  await lanes.waitForSelector('.logs-chart');
+  await lanes.close();
+
   // A comparison's address opened cold, at desktop size.
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const wide = await open(desk);
@@ -730,6 +790,12 @@ try {
 
 
   await shot(wide, 'logs-04-comparison-open-desk');
+  await tab(wide, 'Timeline');
+  await wide.getByRole('radio', { name: 'casts', exact: true }).click();
+  await wide.waitForSelector('.logs-lane-scroll svg');
+  assert.match(wide.url(), /#timeline\/casts$/);
+  assert.equal(await wide.locator('.logs-found').count(), 1, 'one finding: the rhythm');
+  await shot(wide, 'logs-05-casts-desk');
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();
   typeReport('logs');

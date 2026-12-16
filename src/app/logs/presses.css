@@ -1,0 +1,47 @@
+/* The Timeline tab's casts view: lanes over the fight, then the opener, cooldown timing and cadence. Loaded with
+   Presses.tsx. Everything read is Fraunces at --text-s or above; the axis labels alone are 12px mono (.logs-axis). */
+
+.logs-casts { display: grid; gap: 1.25rem; }
+.logs-casts > * { margin: 0; min-width: 0; }
+.logs-casts h3 { margin: 1.1rem 0 .1rem; font-size: var(--head-s); font-weight: 500; color: var(--moon); }
+.logs-casts .logs-meta { max-width: 58ch; }
+
+/* The member stepper. */
+.logs-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .9rem; }
+.logs-stepper .text-button { min-height: 2.75rem; }
+.logs-stepper-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; min-width: 0; overflow-wrap: anywhere; }
+
+/* The lanes: names stay put, the chart scrolls inside its own box, and nothing scrolls the page. */
+.logs-lanes { display: grid; grid-template-columns: minmax(5.5rem, 9rem) minmax(0, 1fr); border-block: 1px solid var(--line); }
+.logs-lane-names { list-style: none; margin: 0; padding: 0 0 26px; }
+.logs-lane-names li { display: flex; align-items: center; height: var(--lane); padding-right: .5rem; border-top: 1px solid var(--line); font-size: var(--text-s); line-height: 1.15; overflow-wrap: anywhere; }
+.logs-lane-names li:first-child { border-top: 0; }
+.logs-lane-scroll { overflow-x: auto; overscroll-behavior-x: contain; border-left: 1px solid var(--line); }
+.logs-lane-scroll:focus-visible { outline-offset: -2px; }
+.logs-lane-scroll svg { display: block; }
+.logs-axis { font-family: var(--mono); font-size: 12px; fill: var(--muted); }
+.logs-axis-tick, .logs-lane-rule { stroke: var(--line-strong); stroke-width: 1; }
+.logs-tick { stroke-width: 2; fill: none; }
+.logs-tick.you { stroke: var(--lamp); }
+.logs-tick.them { stroke: var(--moon); }
+.logs-span { opacity: .6; }
+.logs-span.you { fill: var(--lamp); }
+.logs-span.them { fill: var(--moon); }
+.logs-death { stroke-width: 1; stroke-dasharray: 3 3; }
+.logs-death.you { stroke: var(--lamp-hot); }
+.logs-death.raid { stroke: var(--muted); }
+.logs-death.end { stroke: var(--moon); stroke-dasharray: 1 4; }
+
+/* The tables under the chart. */
+.logs-ptable { width: 100%; border-collapse: collapse; font-size: var(--text-m); }
+.logs-ptable caption { text-align: left; color: var(--muted); font-size: var(--text-s); padding-bottom: .35rem; }
+.logs-ptable th, .logs-ptable td { padding: .45rem .6rem .45rem 0; border-top: 1px solid var(--line); text-align: left; font-weight: 400; vertical-align: baseline; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.logs-ptable thead th { color: var(--muted); font-size: var(--text-s); }
+.logs-ptable tr > :last-child { padding-right: 0; }
+.logs-ptable small { display: block; color: var(--muted); font-size: var(--text-s); }
+.logs-ptable .differs { color: var(--lamp-hot); }
+.logs-ptable .text-button { text-align: left; font-size: inherit; min-height: 0; padding: 0; text-decoration-color: var(--brass); }
+.logs-ptable.times td { overflow-wrap: anywhere; font-size: var(--text-s); }
+.logs-found { margin: 0; padding: .1rem 0 .1rem .85rem; border-left: 2px solid var(--lamp); max-width: 58ch; }
+.logs-casts .logs-review { margin-top: -.25rem; }
+@media (max-width: 560px) { .logs-ptable { font-size: var(--text-s); } .logs-lanes { grid-template-columns: 6rem minmax(0, 1fr); } }
