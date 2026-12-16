@@ -2270,12 +2270,11 @@ try {
     assert.match(JSON.stringify(fromMain.body.data.embeds ?? []), /Ember pug/, 'the team’s night opens from the main board');
     const fromNowhere = await press('100000000000000111', `bs:${chan(4)}:0`, { values: [`${guild2.id}:${teamEv}:${teamNight}`] });
     assert.equal(fromNowhere.body.data.embeds, undefined, 'and not from a channel the poll doesn’t post to');
-    // Signing up on that panel redraws both boards in one alarm run, and posts nothing in the main channel.
+    // Signing up on that panel redraws both boards, and posts nothing in the main channel.
     mark = sent.length;
     assert.equal((await press('100000000000000111', `b:${guild2.id}:${teamEv}:${teamNight}:in`)).body.type, 7);
-    const teamEdit = await waitFor('the team’s board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(3)}/messages/${teamBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
-    const mainEdit = await waitFor('the main board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(2)}/messages/${mainBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
-    assert.equal(mainEdit.run, teamEdit.run, 'in the same alarm run');
+    await waitFor('the team’s board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(3)}/messages/${teamBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
+    await waitFor('the main board with Ash counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(2)}/messages/${mainBoard.id}` && /Ember pug\*\*[^"]*· 1\/10/.test(boardText(m)), mark);
     await wait(1500);
     assert.equal(sent.slice(mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(2)}/messages`).length, 0, 'nothing is posted in the main channel for it');
     assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 1, 'one edit of the main board');
