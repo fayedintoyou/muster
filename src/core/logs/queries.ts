@@ -151,11 +151,11 @@ export function pressEvents(n: number): string {
 }
 // ---------- the raid's view (docs/logs-deeper.md): one request a step, a few points each ----------
 
-/** Step 1: what damaged the raid, by ability, and who died. Variables: code (String), fights ([Int]). */
-export const RAID_TAKEN = `query RaidTaken($code:String!, $fights:[Int]) {
+/** Step 1: what damaged the raid, by ability, and (for our own fight) who died. A reference kill is asked without the deaths
+ *  it would throw away. Variables: code (String), fights ([Int]). */
+export const raidTaken = (deaths: boolean) => `query ${deaths ? 'RaidTaken' : 'RaidRefTaken'}($code:String!, $fights:[Int]) {
   reportData { report(code:$code) {
-    taken: table(fightIDs:$fights, dataType:DamageTaken, viewBy:Ability)
-    deaths: table(fightIDs:$fights, dataType:Deaths)
+    taken: table(fightIDs:$fights, dataType:DamageTaken, viewBy:Ability)${deaths ? '\n    deaths: table(fightIDs:$fights, dataType:Deaths)' : ''}
   } }
   ${RATE}
 }`;

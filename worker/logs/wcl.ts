@@ -22,7 +22,7 @@ import {
   reportActors,
 } from '../../src/core/logs/queries';
 import { FOREVER_RAID_ZONES } from '../../src/core/logs/zones';
-import { RAID_BOSS, RAID_REF, RAID_TAKEN, raidBuffs as buffsQuery, raidHandled as handledQuery } from '../../src/core/logs/queries';
+import { RAID_BOSS, RAID_REF, raidBuffs as buffsQuery, raidHandled as handledQuery, raidTaken as takenQuery } from '../../src/core/logs/queries';
 import {
   reduceBossCasts, reduceBuffs, reduceDeaths, reduceDebuffs, reduceHandled, reduceHealth, reduceRanking, reduceRefRows, reduceTaken,
   type Candidate, type PrepRead, type RaidSheet, type RankRow, type TakenRow,
@@ -135,6 +135,8 @@ export class Wcl {
   fetches = 0;
   /** The newest points reading in an answer this run. */
   rate: Rate | undefined;
+  /** Whether the latest answer carried GraphQL errors beside its data (a part, or a whole report, that came back null). */
+  errored = false;
 
   constructor(
     private readonly env: Env,
@@ -217,6 +219,7 @@ export class Wcl {
       this.rate = { limitPerHour: rate.limitPerHour, pointsSpentThisHour: rate.pointsSpentThisHour, pointsResetIn: rate.pointsResetIn };
     }
     const errors = Array.isArray(body.errors) ? (body.errors as unknown[]) : [];
+    this.errored = errors.length > 0;
     // Out of points is HTTP 429, or a GraphQL error that says so. Any other error on a call for one thing is an answer
     // in the wrong shape; in a batch, an error beside data is one report that can't be read (its part is null).
     const text = errors.map((e) => (isObject(e) && typeof e.message === 'string' ? e.message : '')).join(' ');
@@ -404,9 +407,17 @@ export class Wcl {
   }
   // ---------- the raid's view: each method is one step of a job, one request, reduced before it returns ----------
 
+  /** Our own report out of an answer asked for with `partial`. A report that came back null is not an empty part: it is a fault,
+   *  a transient one when the answer carried errors (tried again), else a malformed one. */
+  private ownReport(data: Record<string, unknown>): Record<string, unknown> {
+    const report = pick(data, 'reportData', 'report');
+    if (!isObject(report)) throw this.errored ? new WclError('transient', 'the report came back empty with errors') : bad('the report');
+    return report;
+  }
+
   /** Step 1: what damaged the raid, by ability, and who died. */
   async raidTaken(code: string, fight: Fight, lineup: { id: number; name: string }[]): Promise<Pick<RaidSheet, 'taken' | 'totalTaken' | 'deaths'>> {
-    const report = pick(await this.call(RAID_TAKEN, { code, fights: [fight.id] }, true), 'reportData', 'report');
+    const report = this.ownReport(await this.call(takenQuery(true), { code, fights: [fight.id] }, true));
     const taken = reduceTaken(pick(report, 'taken'));
     if (!taken) throw bad('the damage taken table');
     const deaths = reduceDeaths(pick(report, 'deaths'), fight.start, lineup);
@@ -416,7 +427,7 @@ export class Wcl {
   /** Step 2: dispels, interrupts, the debuffs on the enemies and Warcraft Logs' reading of this fight. A part that isn't the
    *  expected shape is left out of the answer. */
   async raidHandled(code: string, fight: Fight): Promise<Pick<RaidSheet, 'handled' | 'debuffs' | 'ranking'>> {
-    const report = pick(await this.call(handledQuery(true), { code, fights: [fight.id] }, true), 'reportData', 'report');
+    const report = this.ownReport(await this.call(handledQuery(true), { code, fights: [fight.id] }, true));
     const dispels = reduceHandled(pick(report, 'disp'), 'dispel');
     const interrupts = reduceHandled(pick(report, 'ints'), 'interrupt');
     const debuffs = reduceDebuffs(pick(report, 'debuffs'), (fight.end - fight.start) / 1000);
@@ -429,12 +440,12 @@ export class Wcl {
   }
 
   /** Step 3: the boss's health and casts. One page of events: a longer fight says so and draws no lanes. */
-  async raidBoss(code: string, fight: Fight): Promise<Pick<RaidSheet, 'health' | 'casts' | 'castsWhy'>> {
-    const report = pick(await this.call(RAID_BOSS, { code, fights: [fight.id] }, true), 'reportData', 'report');
+  async raidBoss(code: string, fight: Fight): Promise<Pick<RaidSheet, 'health' | 'extraBosses' | 'casts' | 'castsWhy'>> {
+    const report = this.ownReport(await this.call(RAID_BOSS, { code, fights: [fight.id] }, true));
     const health = reduceHealth(pick(report, 'hp'), fight.start, (fight.end - fight.start) / 1000);
     const casts = reduceBossCasts(pick(report, 'casts'), pick(report, 'enemies'), fight.start);
     return {
-      ...(health ? { health } : {}),
+      ...(health ? { health: health.health, ...(health.bosses > 1 ? { extraBosses: health.bosses - 1 } : {}) } : {}),
       ...('casts' in casts ? { casts: casts.casts } : casts.why === 'incomplete' ? { castsWhy: 'incomplete' as const } : {}),
     };
   }
@@ -443,9 +454,9 @@ export class Wcl {
   async raidBuffs(code: string, fight: Fight, who: readonly { actor: number; name: string }[]): Promise<PrepRead[]> {
     const vars: Record<string, unknown> = { code, fights: [fight.id] };
     who.forEach((p, i) => (vars[`a${i}`] = p.actor));
-    const report = pick(await this.call(buffsQuery(who.length), vars, true), 'reportData', 'report');
+    const report = this.ownReport(await this.call(buffsQuery(who.length), vars, true));
     return who.flatMap((p, i) => {
-      const up = reduceBuffs(pick(report, `b${i}`), fight.start);
+      const up = reduceBuffs(pick(report, `b${i}`), fight.start, fight.end);
       return up ? [{ actor: p.actor, name: p.name, ...up }] : [];
     });
   }
@@ -460,7 +471,7 @@ export class Wcl {
 
   /** A reference kill's damage taken, asked with `partial` so a private or deleted report is `undefined`, not a failure. */
   async refTaken(c: Candidate): Promise<{ rows: TakenRow[]; total: number } | undefined> {
-    const report = pick(await this.call(RAID_TAKEN, { code: c.code, fights: [c.fight] }, true), 'reportData', 'report');
+    const report = pick(await this.call(takenQuery(false), { code: c.code, fights: [c.fight] }, true), 'reportData', 'report');
     return report === null || report === undefined ? undefined : reduceTaken(pick(report, 'taken'));
   }
 

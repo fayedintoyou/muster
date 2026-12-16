@@ -11,7 +11,7 @@ import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import { buildPresses, castNames, describePresses, type Presses, type PressesView } from '../../src/core/logs/presses';
 import { encounterNotes } from '../../src/core/logs/encounters';
 import {
-  RAID_VERSION, REFERENCE_KILLS, buildRaidView, pullsOf,
+  RAID_VERSION, REFERENCE_KILLS, buildRaidView, pullsOf, sheetComplete,
   type RaidProgress, type RaidReference, type RaidSheet, type RaidView, type RefProgress,
 } from '../../src/core/logs/raid';
 import {
@@ -1022,13 +1022,15 @@ export class LogsObject extends DurableObject<Env> {
     const fight = report.fights.find((f) => f.id === fightId);
     if (!fight) return { status: 'refused', code: 404, message: 'That fight isn’t in this report.' };
     if (fight.encounterID <= 0) return { status: 'refused', code: 422, message: 'Only boss fights have a raid view.' };
+    if (!(fight.end > fight.start)) return { status: 'refused', code: 422, message: 'That fight has no length.' };
 
     const sheet = this.keptRaid(code, fightId, now);
     const reference = this.keptRef(fight.encounterID, now);
     const failure = sheet ? undefined : this.ask('raid', `raid/${code}/${fightId}`, { code, fight: fightId }, now, pending);
+    // A fight that failed lately is answered as that, and queues nothing else.
+    if (failure) return { status: 'unreadable', message: failure };
     // A reference that failed lately is not waited for: the view says that other guilds' kills could not be read.
     if (!reference) this.ask('raidref', `raidref/${fight.encounterID}`, { encounter: fight.encounterID }, now, pending);
-    if (failure) return { status: 'unreadable', message: failure };
     if (!sheet || pending.length) return this.finish(pending, undefined, now);
     return {
       status: 'ready',
@@ -1106,7 +1108,9 @@ export class LogsObject extends DurableObject<Env> {
     }
     if (next.step >= 3 && next.done >= next.asked.length) {
       const kept = Date.now();
-      const until = kept - report.end > FINAL_AFTER_MS ? LogsObject.RAID_FOREVER : kept + FRESH_MS;
+      // Kept for good once the report is old, unless a part is missing: then an hour, and it is read again.
+      const whole = kept - report.end > FINAL_AFTER_MS ? LogsObject.RAID_FOREVER : kept + FRESH_MS;
+      const until = sheetComplete(next.sheet) ? whole : Math.min(whole, kept + HOUR);
       this.commit(job, () => this.keep(`raid/${code}/${fight.id}`, next.sheet, until, kept));
     } else this.saveStep(job.key, next);
   }

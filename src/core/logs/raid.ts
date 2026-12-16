@@ -28,6 +28,8 @@ export interface Death {
   kind?: MechanicKind;
   /** The largest hits in the five seconds before, largest first, at most three. */
   hits: { ability: string; amount: number }[];
+  /** Set on a view: a second entry for a player who had just died, with no cause (a priest's Spirit of Redemption ending). */
+  echo?: true;
 }
 
 export interface MechanicRow {
@@ -81,7 +83,7 @@ export interface RaidView {
   mechanics: MechanicRow[];
   deaths: Death[];
   /** Dispels and interrupts by ability: how many here, and the reference kills' median a minute. */
-  handled: { type: 'dispel' | 'interrupt'; ability: string; note?: MechanicNote; count: number; reference: number | null }[];
+  handled: { type: 'dispel' | 'interrupt'; ability: string; note?: MechanicNote; count: number; /** A minute, here. */ perMinute: number; reference: number | null }[];
   prep: Prep[];
   /** Debuffs on the boss the simulator's raid list names: uptime here (0 to 1) and the reference kills' median. */
   debuffs: { name: string; uptime: number; reference: number | null; /** How many of the reference kills had it up at all. */ others: number }[];
@@ -163,12 +165,19 @@ export interface RaidSheet {
   debuffs?: DebuffUptime[];
   ranking?: Ranking | null;
   health?: [number, number][];
+  /** Boss health lines beyond the first, when the fight has more than one `Boss` series. */
+  extraBosses?: number;
   casts?: BossCast[];
   /** Why the casts are absent when the answer was read but not complete. */
   castsWhy?: 'incomplete';
   prep?: PrepRead[];
   /** How many players' buffs were asked for. */
   prepAsked?: number;
+}
+
+/** Whether every part a raid view reads was read. A sheet that lacks one is kept an hour and read again, not kept for good. */
+export function sheetComplete(s: RaidSheet): boolean {
+  return !!s.taken && !!s.deaths && !!s.handled && !!s.debuffs && s.ranking !== undefined && !!s.health && (!!s.casts || !!s.castsWhy) && !!s.prep?.length;
 }
 
 /** One of the other guilds' kills read in detail. */
@@ -259,20 +268,21 @@ export function median(values: readonly number[]): number {
 const ENEMY = new Set(['Boss', 'NPC']);
 const NOT_A_PLAYER = new Set(['Boss', 'NPC', 'Pet']);
 
-/** Who the log gives as the cause of a damage row: its actor's type, else the types of its sources. */
+/** Who the log gives as the cause of a damage row: its actor's type, else its sources' types, where an enemy among them makes it
+ *  an enemy's (a debuff an enemy put on players is split among the players it hit). */
 function sourceOf(e: Obj): TakenRow['source'] | undefined {
   if (str(e.actorType) && e.actorType) return ENEMY.has(e.actorType) ? 'enemy' : 'player';
-  const types = Array.isArray(e.sources) ? e.sources.map((s) => (isObj(s) ? s.type : undefined)) : [];
-  if (types.length && types.every((t) => str(t) && ENEMY.has(t))) return 'enemy';
-  if (types.length && types.every((t) => str(t) && !ENEMY.has(t))) return 'player';
-  return undefined;
+  const types = Array.isArray(e.sources) ? e.sources.map((s) => (isObj(s) ? s.type : undefined)).filter(str) : [];
+  if (types.some((t) => ENEMY.has(t))) return 'enemy';
+  return types.length ? 'player' : undefined;
 }
 
-/** `table(dataType: DamageTaken, viewBy: Ability)`: one row a damaging ability, merged by name, largest first. Undefined when it is not that shape. */
+/** `table(dataType: DamageTaken, viewBy: Ability)`: one row a damaging ability, rows of one name merged (players hit are the
+ *  union of their targets), largest first. Undefined when it is not that shape. */
 export function reduceTaken(table: unknown): { rows: TakenRow[]; total: number } | undefined {
   const entries = at(table, 'data', 'entries');
   if (!Array.isArray(entries)) return undefined;
-  const merged = new Map<string, TakenRow>();
+  const merged = new Map<string, TakenRow & { hit: Set<string> }>();
   let total = 0;
   for (const e of entries) {
     if (!isObj(e) || !str(e.name) || !num(e.total) || e.total < 0) return undefined;
@@ -280,18 +290,38 @@ export function reduceTaken(table: unknown): { rows: TakenRow[]; total: number }
     const source = sourceOf(e);
     if (e.total === 0 || !source) continue;
     const hits = (num(e.hitCount) ? e.hitCount : 0) + (num(e.tickCount) ? e.tickCount : 0);
-    const players = Array.isArray(e.targets) ? e.targets.filter((t) => isObj(t) && !(str(t.type) && NOT_A_PLAYER.has(t.type))).length : 0;
-    const key = `${source}/${e.name}`;
-    const row = merged.get(key);
+    const names = (Array.isArray(e.targets) ? e.targets : []).filter((t): t is Obj => isObj(t) && str(t.name) && !(str(t.type) && NOT_A_PLAYER.has(t.type))).map((t) => t.name as string);
+    const row = merged.get(e.name);
     if (row) {
       if (e.total > row.total) row.id = num(e.guid) ? e.guid : row.id;
       row.total += e.total;
       row.hits += hits;
-      row.players = Math.max(row.players, players);
-    } else merged.set(key, { ability: e.name, id: num(e.guid) ? e.guid : 0, total: e.total, hits, players, source });
+      names.forEach((n) => row.hit.add(n));
+      if (source === 'enemy') row.source = 'enemy';
+    } else merged.set(e.name, { ability: e.name, id: num(e.guid) ? e.guid : 0, total: e.total, hits, players: 0, source, hit: new Set(names) });
   }
-  const rows = [...merged.values()].sort((a, b) => b.total - a.total || byName(a.ability, b.ability)).slice(0, 30);
+  const rows = [...merged.values()]
+    .map(({ hit, ...r }) => ({ ...r, players: hit.size }))
+    .sort((a, b) => b.total - a.total || byName(a.ability, b.ability))
+    .slice(0, 30);
   return { rows, total };
+}
+
+/** Rows of one ability name added together (a sheet kept before names were merged may have two). */
+function mergeTaken(rows: readonly TakenRow[]): TakenRow[] {
+  const by = new Map<string, TakenRow>();
+  for (const r of rows) {
+    const row = by.get(r.ability);
+    if (!row) by.set(r.ability, { ...r });
+    else {
+      if (r.total > row.total) row.id = r.id;
+      row.total += r.total;
+      row.hits += r.hits;
+      row.players = Math.max(row.players, r.players);
+      if (r.source === 'enemy') row.source = 'enemy';
+    }
+  }
+  return [...by.values()];
 }
 
 /** `table(dataType: Deaths)`: each death of someone in the lineup, by time. Times are on the report's clock; `start` is the fight's. */
@@ -338,17 +368,35 @@ export function reduceHandled(table: unknown, type: HandledRow['type']): Handled
   return [...counts].map(([ability, count]) => ({ type, ability, count })).sort((a, b) => b.count - a.count || byName(a.ability, b.ability));
 }
 
-/** `table(dataType: Debuffs, hostilityType: Enemies)`: uptime of each debuff on the simulator's raid list. */
+/** `table(dataType: Debuffs, hostilityType: Enemies)`: uptime of each debuff on the simulator's raid list, on the boss and its adds
+ *  together, over the whole fight. Bands of one name (two ranks, two enemies) are joined so a moment counts once. */
 export function reduceDebuffs(table: unknown, seconds: number): DebuffUptime[] | undefined {
   const auras = at(table, 'data', 'auras');
   if (!Array.isArray(auras) || !(seconds > 0)) return undefined;
-  const best = new Map<string, number>();
+  const spans = new Map<string, [number, number][]>();
+  const fallback = new Map<string, number>();
   for (const a of auras) {
     if (!isObj(a) || !str(a.name) || !num(a.totalUptime)) return undefined;
     if (!isRaidDebuff(num(a.guid) ? a.guid : 0, a.name)) continue;
-    best.set(a.name, Math.max(best.get(a.name) ?? 0, Math.min(1, a.totalUptime / (seconds * 1000))));
+    fallback.set(a.name, Math.max(fallback.get(a.name) ?? 0, a.totalUptime));
+    const list = spans.get(a.name) ?? [];
+    if (Array.isArray(a.bands)) for (const b of a.bands) if (isObj(b) && num(b.startTime) && num(b.endTime) && b.endTime > b.startTime) list.push([b.startTime, b.endTime]);
+    spans.set(a.name, list);
   }
-  return [...best].map(([name, uptime]) => ({ name, uptime })).sort((a, b) => byName(a.name, b.name));
+  const out: DebuffUptime[] = [];
+  for (const [name, list] of spans) {
+    let up = 0;
+    let end = -Infinity;
+    for (const [from, to] of list.sort((x, y) => x[0] - y[0])) {
+      const start = Math.max(from, end);
+      if (to > start) up += to - start;
+      end = Math.max(end, to);
+    }
+    const ms = list.length ? up : (fallback.get(name) ?? 0);
+    const uptime = Math.min(1, ms / (seconds * 1000));
+    if (uptime > 0) out.push({ name, uptime });
+  }
+  return out.sort((a, b) => byName(a.name, b.name));
 }
 
 /** `rankings(fightIDs)` on a report: Warcraft Logs' own reading of the fight. Null for no rows, undefined for another shape. */
@@ -374,22 +422,26 @@ export function reduceRanking(rankings: unknown, fight: number): Ranking | null 
 }
 
 /** The boss's health graph (`graph(dataType: Resources, hostilityType: Enemies, abilityID: 1000)`): [timestamp, percent] pairs on
- *  the report's clock, thinned to the first sample at each whole percent and the last. */
-export function reduceHealth(graph: unknown, start: number, seconds: number): [number, number][] | undefined {
+ *  the report's clock, thinned to the first sample at each whole percent, and always the first and the last. `bosses` is how many
+ *  `Boss` series the fight has; the first is read. */
+export function reduceHealth(graph: unknown, start: number, seconds: number): { health: [number, number][]; bosses: number } | undefined {
   const series = at(graph, 'data', 'series');
   if (!Array.isArray(series)) return undefined;
-  const boss = series.find((s): s is Obj => isObj(s) && s.type === 'Boss' && Array.isArray(s.data));
+  const bosses = series.filter((s): s is Obj => isObj(s) && s.type === 'Boss' && Array.isArray(s.data));
+  const boss = bosses[0];
   if (!boss) return undefined;
   const out: [number, number][] = [];
-  let last = NaN;
+  let last: [number, number] | undefined;
+  let kept = true;
   for (const p of boss.data as unknown[]) {
     if (!Array.isArray(p) || !num(p[0]) || !num(p[1])) return undefined;
-    const ms = Math.min(Math.max(0, p[0] - start), seconds * 1000 + 1000);
-    const percent = Math.round(Math.min(100, Math.max(0, p[1])));
-    if (percent !== last) out.push([ms, percent]);
-    last = percent;
+    const sample: [number, number] = [Math.min(Math.max(0, p[0] - start), seconds * 1000 + 1000), Math.round(Math.min(100, Math.max(0, p[1])))];
+    kept = !last || sample[1] !== last[1];
+    if (kept) out.push(sample);
+    last = sample;
   }
-  return out.length >= 2 ? out : undefined;
+  if (last && !kept) out.push(last);
+  return out.length ? { health: out, bosses: bosses.length } : undefined;
 }
 
 /** The boss's casts by ability: the enemies' cast events, named through the enemies' Casts table (which tells the boss from its
@@ -420,14 +472,17 @@ export function reduceBossCasts(events: unknown, enemies: unknown, start: number
   return { casts: casts.sort((a, b) => b.times.length - a.times.length || byName(a.ability, b.ability)).slice(0, 20) };
 }
 
-/** One player's `Buffs` table: whether a flask, an elixir and food had a band covering the first second of the fight. */
-export function reduceBuffs(table: unknown, pull: number): Pick<PrepRead, 'flask' | 'elixir' | 'food'> | undefined {
+/** One player's `Buffs` table: whether a flask, an elixir and food were up at the end of the fight's first second. A buff already up
+ *  at the pull can have a band that starts a millisecond after it, so the test is a band that spans that second's end, or the
+ *  fight's if it is shorter. `pull` and `end` are the fight's start and end on the report's clock. */
+export function reduceBuffs(table: unknown, pull: number, end: number = Infinity): Pick<PrepRead, 'flask' | 'elixir' | 'food'> | undefined {
   const auras = at(table, 'data', 'auras');
   if (!Array.isArray(auras)) return undefined;
+  const second = pull + 1000;
   const up = { flask: false, elixir: false, food: false };
   for (const a of auras) {
     if (!isObj(a) || !str(a.name) || !Array.isArray(a.bands)) return undefined;
-    const covers = a.bands.some((b) => isObj(b) && num(b.startTime) && num(b.endTime) && b.startTime <= pull && b.endTime >= pull + 1000);
+    const covers = a.bands.some((b) => isObj(b) && num(b.startTime) && num(b.endTime) && b.startTime <= second && b.endTime >= Math.min(second, end));
     if (!covers) continue;
     const slot = consumableMeta(num(a.guid) ? [a.guid] : [], a.name)?.slot;
     if (slot === 'flask' || slot === 'elixir' || slot === 'food') up[slot] = true;
@@ -450,7 +505,8 @@ export function reduceRefRows(rankings: unknown): { rows: RankRow[]; candidates:
       candidates.push({ guild: isObj(r.guild) && str(r.guild.name) ? r.guild.name : '', code: rep.code, fight: rep.fightID, start: r.startTime - rep.startTime, seconds });
     }
   }
-  return rows.length ? { rows, candidates } : undefined;
+  // A boss nobody has killed has no rankings: a valid answer, empty. A list that held entries but none readable is another shape.
+  return list.length && !rows.length ? undefined : { rows, candidates };
 }
 
 // ---------- the view ----------
@@ -472,7 +528,7 @@ export function pullsOf(
 ): Pull[] {
   return fights
     .filter((f) => f.encounterID === encounter)
-    .map((f) => ({ fight: f.id, kill: f.kill, seconds: Math.round((f.end - f.start) / 1000), bossPercent: f.kill ? 0 : f.bossPercentage }));
+    .map((f) => ({ fight: f.id, kill: f.kill, seconds: (f.end - f.start) / 1000, bossPercent: f.kill ? 0 : f.bossPercentage }));
 }
 
 const MAX_LANES = 8;
@@ -497,8 +553,18 @@ export const DEBUFF_SHORTFALL = 0.2;
 export const PREP_MIN_SHARE = 0.5;
 const EPS = 1e-9;
 
+/** A second death entry for a player within this long of their last, with no killing blow and no hits: a priest's Spirit of
+ *  Redemption ending, not a second death. It is shown, muted, and left out of the deaths finding's count (the standing line keeps
+ *  Warcraft Logs' own count). */
+const ECHO_WITHIN_MS = 20_000;
+function echoes(deaths: readonly Death[]): boolean[] {
+  return deaths.map((d, i) => d.by === null && d.hits.length === 0 && deaths.slice(0, i).some((p) => p.actor === d.actor && d.at - p.at >= 0 && d.at - p.at <= ECHO_WITHIN_MS));
+}
+
+/** A rate a minute; none for a fight with no length. */
+const rate = (n: number, seconds: number) => (seconds > 0 ? n / (seconds / 60) : 0);
 const perMinuteOf = (rows: readonly TakenRow[], ability: string, seconds: number) =>
-  rows.filter((r) => r.ability === ability).reduce((n, r) => n + r.total, 0) / (seconds / 60);
+  rate(rows.filter((r) => r.ability === ability).reduce((n, r) => n + r.total, 0), seconds);
 
 export function buildRaidView(input: RaidInput): RaidView {
   const { sheet, reference, notes, fight } = input;
@@ -539,11 +605,11 @@ export function buildRaidView(input: RaidInput): RaidView {
   if (!sheet.taken) unavailable.push('What the boss hit the raid with couldn’t be read.');
   else {
     const total = sheet.totalTaken ?? 0;
-    mechanics = sheet.taken
+    mechanics = mergeTaken(sheet.taken)
       .filter((r) => r.source === 'enemy' || noteOf(r.ability, r.id)) // a player-sourced row is a rune or a charge, unless a guide names it
       .map((r) => {
         const note = noteOf(r.ability, r.id);
-        const perMinute = r.total / (sheet.seconds / 60);
+        const perMinute = rate(r.total, sheet.seconds);
         const refs = kills.map((k) => perMinuteOf(k.taken, r.ability, k.seconds));
         const had = refs.filter((x) => x > 0).length;
         const ref = kills.length ? { perMinute: median(refs), had, of: kills.length } : null;
@@ -557,10 +623,13 @@ export function buildRaidView(input: RaidInput): RaidView {
   // Deaths, with the mechanic's kind where a guide names the killing ability.
   let deaths: Death[] = [];
   if (!sheet.deaths) unavailable.push('Deaths couldn’t be read.');
-  else deaths = sheet.deaths.map((d) => {
-    const note = d.by ? noteOf(d.by) : undefined;
-    return { ...d, ...(note ? { kind: note.kind } : {}) };
-  });
+  else {
+    const echo = echoes(sheet.deaths);
+    deaths = sheet.deaths.map((d, i) => {
+      const note = d.by ? noteOf(d.by) : undefined;
+      return { ...d, ...(note ? { kind: note.kind } : {}), ...(echo[i] ? { echo: true as const } : {}) };
+    });
+  }
 
   // Dispels and interrupts, beside the reference kills' median a minute.
   let handled: RaidView['handled'] = [];
@@ -568,14 +637,14 @@ export function buildRaidView(input: RaidInput): RaidView {
   else {
     const mine = new Map(sheet.handled.map((h) => [`${h.type}/${h.ability}`, h.count]));
     const keys = new Set([...mine.keys()]);
-    const rate = (key: string, k: RefKill) => (k.handled.find((h) => `${h.type}/${h.ability}` === key)?.count ?? 0) / (k.seconds / 60);
+    const rateOf = (key: string, k: RefKill) => rate(k.handled.find((h) => `${h.type}/${h.ability}` === key)?.count ?? 0, k.seconds);
     for (const k of kills) for (const h of k.handled) keys.add(`${h.type}/${h.ability}`);
     handled = [...keys]
       .map((key) => {
         const [type, ...rest] = key.split('/') as [HandledRow['type'], ...string[]];
         const ability = rest.join('/');
-        const refRate = kills.length ? median(kills.map((k) => rate(key, k))) : null;
-        return { type, ability, count: mine.get(key) ?? 0, reference: refRate };
+        const count = mine.get(key) ?? 0;
+        return { type, ability, count, perMinute: rate(count, sheet.seconds), reference: kills.length ? median(kills.map((k) => rateOf(key, k))) : null };
       })
       .filter((h) => h.count > 0 || (h.reference ?? 0) > 0)
       .map((h) => {
@@ -598,11 +667,13 @@ export function buildRaidView(input: RaidInput): RaidView {
     debuffs = [...names]
       .sort(byName)
       .map((name) => ({ name, uptime: mine.get(name) ?? 0, reference: kills.length ? refOf(name) : null, others: kills.filter((k) => k.debuffs.some((d) => d.name === name && d.uptime > 0)).length }))
+      .filter((d) => Math.round(d.uptime * 100) > 0 || Math.round((d.reference ?? 0) * 100) > 0) // nothing worth a row of 0%
       .sort((a, b) => Math.max(0, shortfall(b)) - Math.max(0, shortfall(a)));
   }
 
   // The chart: the boss's health, and its notable casts.
   if (!sheet.health) unavailable.push('The boss’s health couldn’t be read.');
+  else if (sheet.extraBosses) unavailable.push(`The fight has ${sheet.extraBosses === 1 ? 'another boss' : `${sheet.extraBosses} more bosses`}; only the first one’s health is drawn.`);
   let bossCasts: RaidView['bossCasts'] = [];
   if (!sheet.casts) unavailable.push(sheet.castsWhy === 'incomplete' ? 'The boss’s casts came in more than one page, so they aren’t drawn.' : 'The boss’s casts couldn’t be read.');
   else {
@@ -677,10 +748,11 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
 
   const lines: string[] = [];
   const f = standing.fastest;
+  const echoCount = deaths.filter((d) => d.echo).length;
   if (fight.kill && f) {
     lines.push(`Kill time ${length}; the ${f.count} fastest logged kills ran ${clock(f.seconds[0] * 1000)} to ${clock(f.seconds[2] * 1000)}, median ${clock(f.seconds[1] * 1000)}.`);
     // The deaths finding says the same with more, so it replaces this line when it is raised.
-    if (standing.ours.deaths !== null && standing.ours.deaths < f.deaths + DEATHS_OVER_MEDIAN) lines.push(`${many(standing.ours.deaths, 'death')}; the median of those kills was ${plain(f.deaths)}.`);
+    if (standing.ours.deaths !== null && !(standing.ours.deaths - echoCount >= f.deaths + DEATHS_OVER_MEDIAN)) lines.push(`${many(standing.ours.deaths, 'death')}; the median of those kills was ${plain(f.deaths)}.`);
     lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of those kills was ${plain(f.tanks)} and ${plain(f.healers)}.`);
   }
   if (fight.kill && standing.ours.damageTaken !== null) lines.push(`Damage taken, tanks excluded: ${group(standing.ours.damageTaken)}. It is not compared: the two rankings may not count it alike.`);
@@ -689,9 +761,9 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   // reference exists.
   const findings: string[] = [];
   const firstDeath = deaths[0];
-  if (fight.kill && f && standing.ours.deaths !== null && standing.ours.deaths >= f.deaths + DEATHS_OVER_MEDIAN) {
+  if (fight.kill && f && standing.ours.deaths !== null && standing.ours.deaths - echoCount >= f.deaths + DEATHS_OVER_MEDIAN) {
     const first = firstDeath ? ` The first was at ${clock(firstDeath.at)}${firstDeath.by ? `, to ${firstDeath.by}` : ''}.` : '';
-    findings.push(`${many(standing.ours.deaths, 'death')}; the ${f.count} fastest kills’ median was ${plain(f.deaths)}.${first}`);
+    findings.push(`${many(standing.ours.deaths - echoCount, 'death')}; the ${f.count} fastest kills’ median was ${plain(f.deaths)}.${first}`);
   }
   if (fight.kill && f && firstDeath && firstDeath.at > f.seconds[2] * 1000) {
     findings.push(`Every death came after ${clock(f.seconds[2] * 1000)}, by when the ${f.count} fastest kills had ended.`);
@@ -699,19 +771,26 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   for (const m of mechanics.filter((x) => x.finding)) {
     const r = m.reference!;
     findings.push(
-      `${m.ability}: the raid took ${group(m.perMinute)} a minute from it; the other kills a median of ${group(r.perMinute)} (${r.had} of ${r.of} took any). A guide calls it avoidable: ${m.note!.response}`,
+      `${m.ability}: the raid took ${group(m.perMinute)} damage a minute from it; the fastest kills a median of ${group(r.perMinute)} (${r.had} of ${r.of} took any). A guide calls it avoidable: ${m.note!.response}`,
     );
   }
   const avoidable = deaths.filter((d) => d.kind === 'avoidable').length;
-  if (avoidable) findings.push(`${avoidable} of the ${many(deaths.length, 'death')} came from abilities a guide calls avoidable.`);
+  const counted = deaths.length - echoCount;
+  if (avoidable) {
+    findings.push(
+      counted === 1
+        ? 'The death came from an ability a guide calls avoidable.'
+        : `${avoidable} of the ${counted} deaths came from ${avoidable === 1 ? 'an ability' : 'abilities'} a guide calls avoidable.`,
+    );
+  }
   for (const m of mechanics) {
     const r = m.reference;
     if (m.note?.kind === 'avoidable' || !r || r.had < COSTLY_MIN_HAD || m.perMinute < COSTLY_RATIO * r.perMinute - EPS || m.share < COSTLY_SHARE - EPS) continue;
-    findings.push(`${m.ability} did ${group(m.perMinute)} a minute; ${group(r.perMinute)} on the ${r.of === 3 ? 'three' : r.of} reference kills.`);
+    findings.push(`${m.ability} did ${group(m.perMinute)} damage a minute; ${group(r.perMinute)} on the ${r.of === 3 ? 'three' : r.of} fastest kills.`);
   }
   for (const d of debuffs) {
     if (d.reference === null || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
-    const there = `${Math.round(d.reference * 100)}% on the reference kills`;
+    const there = `${Math.round(d.reference * 100)}% on the fastest kills`;
     findings.push(d.uptime === 0 ? `${d.name} was not on the boss; ${there}.` : `${d.name} was on the boss ${Math.round(d.uptime * 100)}% of the fight; ${there}.`);
   }
   for (const p of prep) {
@@ -733,7 +812,7 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   if (mechanics.length) {
     bundle.push(
       `Boss damage a minute: ${mechanics
-        .map((m) => `${m.ability} ${group(m.perMinute)}, ${many(m.playersHit, 'player')} hit${m.reference ? `, others ${group(m.reference.perMinute)}` : ''}${m.note ? `, ${m.note.kind}` : ''}`)
+        .map((m) => `${m.ability} ${group(m.perMinute)}, ${many(m.playersHit, 'player')} hit${m.reference ? `, fastest kills ${group(m.reference.perMinute)}` : ''}${m.note ? `, ${m.note.kind}` : ''}`)
         .join('; ')}.`,
     );
   }
