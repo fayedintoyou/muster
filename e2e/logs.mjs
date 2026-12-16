@@ -502,6 +502,9 @@ try {
     return page;
   };
   const shot = async (page, name) => {
+    // Capture the whole page at its origin. After a click the sticky menu can be
+    // pinned over scrolled-away text, which the full-page audit still measures.
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 0, `${name}: nothing runs off the screen (${overflow}px)`);
     await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
@@ -604,7 +607,15 @@ try {
   await page.click('.logs-wind button:has-text("show all other raiders")');
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
   assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
-  await tab(page,'Abilities');
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+  const menu = page.locator('.review-nav');
+  assert.equal((await menu.boundingBox()).y, 0, 'the review menu stays in reach while scrolling');
+  await tab(page, 'Abilities');
+  await page.locator('.review-search').waitFor();
+  await page.waitForFunction(() => {
+    const search = document.querySelector('.review-search').getBoundingClientRect();
+    return search.top >= document.querySelector('.review-nav').getBoundingClientRect().bottom && search.bottom <= innerHeight;
+  });
   await page.click('button:has-text("only in this fight")');
 
   await ranked(page);
