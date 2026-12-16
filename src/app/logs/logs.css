@@ -226,7 +226,8 @@
 .ability-bars > div {display:grid; grid-template-columns:6rem minmax(0,1fr); align-items:center; gap:.75rem; border-top:1px solid var(--line); padding:.35rem 0;}
 .target-share i {display:block; height:.4rem; margin-top:.3rem; background:var(--lamp);border-radius:.5rem;}
 .review-page .logs-states li {padding:.9rem 0;}
-.review-page .logs-prep .logs-states li>span:nth-child(2) {color:var(--lamp-hot);}
+.review-page .logs-prep .logs-states li>span:nth-child(2) {color:var(--moon);}
+.review-page .logs-prep .logs-states li.supply-missing>span:nth-child(2), .review-page .logs-prep .logs-states li.supply-warn>span:nth-child(2) {color:var(--lamp-hot);}
 .review-page .logs-prep .logs-states li {grid-template-columns:minmax(0,1fr) minmax(6rem,auto);}
 .review-page .logs-prep .logs-states li>span:nth-child(2) {text-align:right;}
 .review-page .logs-gear .gear-group h4 {font-size:var(--head-s);}
@@ -265,3 +266,29 @@
  .review-page .logs-gear .gear-group li i {display:block;flex-shrink:0;align-self:flex-end;}
 }
 .supply-share { display:block; background:var(--moon); height:5px; margin-top:.5rem; border-radius:1rem; }
+
+/* WoW-native consumables sections and structured rotation groups. */
+.prep-section { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.prep-section h4 { margin: 0 0 .55rem; font-size: var(--head-s); font-weight: 500; color: var(--moon); }
+.prep-section > .logs-meta { margin: 0 0 .65rem; }
+.supply-missing > span:nth-child(2), .supply-warn > span:nth-child(2) { color: var(--lamp-hot); }
+.rot-summary { padding: 0 0 1.15rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--line-strong); }
+.rot-summary p { margin: .35rem 0 .45rem; max-width: 62ch; font-size: var(--text-m); }
+.rot-summary a { display: inline-flex; align-items: center; min-height: 2.25rem; }
+.rot-group { padding-top: 1.15rem; margin-top: 1.15rem; border-top: 1px solid var(--line); }
+.rot-group:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+.rot-group-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; }
+.rot-group-head .panel-title { font-size: var(--head-s); margin-bottom: .35rem; }
+.rot-group > .logs-meta { margin: 0 0 .6rem; }
+.rot-list { list-style: none; margin: 0; padding: 0; }
+.rot-list li { border-top: 1px solid var(--line); }
+.rot-list li:first-child { border-top: 0; }
+.rot-row { appearance: none; font: inherit; color: inherit; background: none; border: 0; width: 100%; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: .2rem; padding: .65rem .45rem; border-radius: .4rem; font-variant-numeric: tabular-nums; }
+.rot-row:hover { background: var(--wall-2); }
+.rot-row.active { background: var(--lamp-soft); box-shadow: inset 0 0 0 1px var(--brass); }
+.rot-row-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
+.rot-row strong { font-size: var(--text-m); font-weight: 500; color: var(--ink); }
+.rot-row.active strong { color: var(--lamp-hot); }
+.rot-flag { font-size: var(--text-s); color: var(--lamp); }
+.rot-note { color: var(--moon); }
+.rot-raw { margin-top: 1.25rem; }

@@ -423,7 +423,7 @@ try {
   await waitUntil(async () => ((ready = await comparison(NIGHT_ONE, ANA)).body.status === 'ready'), 'the comparison to be ready');
   assert.equal(ready.status, 200);
   assert.equal(ready.body.comparison.findings[0].name, 'Greater Arcane Elixir');
-  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was up 20%; median 100% \(all 10 had it\)\.$/);
+  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir fell off \(20% of the fight\); all 10 had it\.$/);
   assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
   assert.equal(ready.body.player.name, 'Ana Brightwell', 'the answer carries the player’s name, for the page to show');
   assert.equal(wcl.count('Rankings'), 1, 'the page polled many times, and the rankings were asked for once');
@@ -534,14 +534,16 @@ try {
   await page.waitForSelector('.review-score');
   assert.equal(await page.locator('.logs-advice details[open]').count(),0);
   await shot(page,'logs-summary-phone');
-  assert.match(await page.locator('.logs-main').innerText(),/Well Fed/);
+  assert.match(await page.locator('.logs-main').innerText(),/Greater Arcane Elixir fell off/);
   await page.locator('.review-tasks button').first().click();
   assert.match(page.url(),/#consumables$/);
   await firstRow(page).waitFor();
   const elixir = await firstRow(page).innerText();
-  assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('up 20%') && elixir.includes('10 of 10 had it'), 'the first row before the pull is the elixir');
-  await page.getByRole('button', { name: 'not seen on Ana' }).click();
-  assert.doesNotMatch(await page.locator('.logs-prep .logs-states').innerText(), /Greater Arcane Elixir/);
+  assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('fell off (20%)') && elixir.includes('all 10 had it'), 'the first row before the pull is the elixir');
+  assert.match(await page.locator('.logs-prep .logs-states').innerText(), /Well Fed[\s\S]*active/);
+  await page.getByRole('button', { name: 'missing on Ana' }).click();
+  assert.match(await page.locator('.logs-prep .logs-states').innerText(), /Greater Arcane Elixir/);
+  assert.doesNotMatch(await page.locator('.logs-prep .logs-states').innerText(), /Well Fed/);
   await page.goBack();
   await firstRow(page).waitFor();
   await ranked(page);
@@ -610,8 +612,9 @@ try {
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
   const menu = page.locator('.review-nav');
   assert.equal((await menu.boundingBox()).y, 0, 'the review menu stays in reach while scrolling');
-  await tab(page, 'Abilities');
+  await tab(page, 'Rotation');
   await page.locator('.review-search').waitFor();
+  assert.match(await page.locator('.rot-summary').innerText(), /WoWSims Forever/);
   await page.waitForFunction(() => {
     const search = document.querySelector('.review-search').getBoundingClientRect();
     return search.top >= document.querySelector('.review-nav').getBoundingClientRect().bottom && search.bottom <= innerHeight;
@@ -635,7 +638,7 @@ try {
   await page.click('button:has-text("compare all 10")');
   await page.waitForSelector('button:has-text("compare the closest kill by duration")');
   await tab(page,'Consumables');
-  assert.ok((await firstRow(page).innerText()).includes('10 of 10 had it'), 'all ten again');
+  assert.ok((await firstRow(page).innerText()).includes('all 10 had it'), 'all ten again');
   await page.click('button:has-text("copy for chat")');
   await page.waitForSelector('[role=status]:has-text("copied")');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -646,7 +649,7 @@ try {
   await page.goBack();
   await page.waitForSelector('.logs-ranked button[aria-pressed=true]');
   await tab(page,'Consumables');
-  await page.waitForFunction(() => document.body.innerText.includes('Rival had it up'));
+  await page.waitForFunction(() => document.body.innerText.includes('Rival · active'));
 
   // A comparison's address opened cold, at desktop size.
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -657,6 +660,7 @@ try {
   await tab(wide,'Consumables');
   await firstRow(wide).waitFor();
   assert.ok((await firstRow(wide).innerText()).includes('Greater Arcane Elixir'), 'a comparison opened cold');
+  await shot(wide, 'logs-consumables-desk');
   await tab(wide,'Gear');
   await wide.waitForSelector('.gear-group');
   assert.equal(wcl.count('GearRankings'),2);
@@ -665,7 +669,7 @@ try {
   await wide.waitForSelector('.logs-phases');
   assert.equal(wcl.count('Targets'), 1);
   await shot(wide, 'logs-03-comparison-desk');
-  await tab(wide,'Abilities');
+  await tab(wide,'Rotation');
   await wide.click('button:has-text("only in this fight")');
 
 

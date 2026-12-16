@@ -92,7 +92,10 @@ export interface FactSheet {
 }
 
 /** `auto`: rows that are not chosen casts (Auto Shot and the like): left out of cast findings. */
-export type Kind = 'consumable' | 'own' | 'group' | 'auto' | 'unknown';
+export type Kind = 'consumable' | 'own' | 'group' | 'auto' | 'gear' | 'external' | 'unknown';
+
+export type ConsumableSlot = 'flask' | 'elixir' | 'food' | 'scroll' | 'prep' | 'potion' | 'explosive' | 'conjured' | 'imbue';
+export type ConsumableMode = 'persistent' | 'use';
 
 export interface Tags {
   /** Keyed by spell id. */
@@ -114,6 +117,13 @@ export interface Finding {
   player: number;
   /** The group's median of the same figure. */
   median: number;
+  /** Whole cast counts in the kill (for casts), so potions/CDs read as uses rather than fractions a minute. */
+  playerCount?: number;
+  medianCount?: number;
+  /** Consumable category and whether it is a pre-pull buff (`persistent`) or an in-fight `use`. */
+  slot?: ConsumableSlot;
+  mode?: ConsumableMode;
+  prof?: string;
   /** How many of the group had the row at all. */
   had: number;
   /** Group size. */
@@ -128,29 +138,74 @@ export interface NotCompared {
   name: string;
   kind: Kind;
   player: number;
+  playerCount?: number;
+  slot?: ConsumableSlot;
+  mode?: ConsumableMode;
+  prof?: string;
+  item?: string;
 }
 
-/** Every row compared, finding or not, for the plain-text bundle. */
+/** Every row compared, finding or not, for the plain-text bundle and structured review tabs. */
 export interface ComparedRow {
   type: 'buff' | 'cast';
   name: string;
   kind: Kind;
   player: number;
   median: number;
+  playerCount?: number;
+  medianCount?: number;
+  slot?: ConsumableSlot;
+  mode?: ConsumableMode;
+  prof?: string;
+  item?: string;
   had: number;
 }
 
 /** One damage (or healing) source: per second for the player and the group's median, the group's median counting a missing source as 0. */
 export interface DamageRow {
   name: string;
-  /** `own`, or `group` for a source that depends on someone else (a totem). */
-  kind: 'own' | 'group' | 'consumable';
+  /** `own`, `group` (totem), `consumable` (Chili/bombs), or `gear` (weapon/trinket/enchant proc). */
+  kind: 'own' | 'group' | 'consumable' | 'gear';
+  /** Item or enchant source for `gear` procs when known. */
+  item?: string;
   player: number;
   median: number;
   /** How many of the group had the source. */
   had: number;
   /** The median less the player's figure: positive when the player did less. */
   gap: number;
+}
+
+export interface RotationItem {
+  name: string;
+  role: 'core' | 'off-rotation' | 'cooldown' | 'extra' | 'gear';
+  /** Optional context label (e.g. 'Heart of Wyrmthalak', 'Manual Crowd Pummeler opener', 'Engineering'). */
+  note?: string;
+  /** Profession badge for optional extras (e.g. 'Engineering'). */
+  prof?: string;
+  /** Output per second (DPS/HPS) if this ability deals damage or heals. */
+  dps?: { player: number; median: number; had: number };
+  /** Cast frequency and raw uses if this ability is cast. */
+  casts?: { player: number; median: number; playerCount: number; medianCount: number; had: number };
+  /** Active buff uptime if this ability has a tracked buff/echo. */
+  buff?: { player: number; median: number; had: number };
+  /** Quick visual signal for scanning. */
+  status: 'missing' | 'low' | 'high' | 'ok';
+}
+
+export interface RotationView {
+  source?: { label: string; url: string; apl?: string };
+  summary?: string;
+  /** Core rotation buttons and spec buffs, ordered by WoWSims APL priority and output impact. */
+  core: RotationItem[];
+  /** Class spells/seals the guildie spent GCDs on that ranked kills rarely or never use. */
+  offRotation: RotationItem[];
+  /** Active class cooldowns and maintained talent buffs. */
+  cooldowns: RotationItem[];
+  /** Optional / min-max extras only some top kills use (MCP swap, melee weaving, bombs, 20-69% abilities). */
+  extras: RotationItem[];
+  /** Gear, weapon, trinket, and enchant procs/on-uses kept separate from class abilities. */
+  gear: RotationItem[];
 }
 
 export interface Comparison {
@@ -163,7 +218,7 @@ export interface Comparison {
   damage: DamageRow[];
   /** The names of up to three largest gaps among the player's own sources, each at least 5% of the group's median total. */
   largestGaps: string[];
-  /** Consumable buff findings: missing or short. */
+  /** Consumable findings: missing or short prep/uses. */
   consumablesShort: number;
   /** Compared with one picked player, not the group's median. */
   picked: boolean;
@@ -177,4 +232,6 @@ export interface Comparison {
   notYoursAlone: Finding[];
   notCompared: NotCompared[];
   rows: ComparedRow[];
+  /** WoW-native rotation breakdown (core, off-rotation, cooldowns, optional extras, gear procs). */
+  rotation: RotationView;
 }

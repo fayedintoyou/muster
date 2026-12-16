@@ -494,7 +494,7 @@ export class LogsObject extends DurableObject<Env> {
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const evidence = sheet.evidence!;
     const details = describeSources(sheet, against);
-    const result = compare(sheet, against, { picked: pick !== null });
+    const result = compare(sheet, against, { picked: pick !== null, class: player.class, spec: player.spec });
     const pickedMember = pick === null ? null : members[pick]!;
     const names = shortNames(player.name, pickedMember?.name ?? null);
     return {

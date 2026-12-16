@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildFacts, FACTS_VERSION } from './facts.ts';
 import { compare } from './findings.ts';
 import { matchActor } from './players.ts';
-import { copyBundle, describeFinding, describeHeadline, describeLead } from './words.ts';
+import { copyBundle, describeFinding, describeHeadline, describeLead, prepStatus, uses } from './words.ts';
 import type { Role, Tags } from './types.ts';
 
 // Hand-made tables in the shape Warcraft Logs answers with, and made-up names. The fight is 60 s long, so a
@@ -180,6 +180,77 @@ describe('findings', () => {
     expect(describeFinding(c.findings[0]!, 'Rival')).toBe('Glow wasn’t up; Rival had it up 100%.');
     const bundle = copyBundle(sheet(), c, { playerFull: 'Ana Brightwell', player: 'Ana', class: 'Mage', spec: 'Fire', boss: 'Test Boss', rankedBy: 'damage per second', picked: { full: 'Rival Acaster', short: 'Rival' } });
     expect(bundle).toContain('Ana Brightwell, Fire Mage (dps) on Test Boss, compared with Rival Acaster (ranked by damage per second).');
+  });
+
+  it('classifies Forever consumables, gear procs, healer HoTs and spec rotations using the WoWSims catalog', () => {
+    const me = sheet(
+      [
+        cast('Seal of Command', 6, 20920),
+        cast('Judgement', 7, 20271),
+        cast('Holy Strike', 5, 1250000),
+        cast('Seal of Wisdom', 3, 20166),
+        cast('Superior Spellblasting Potion', 1, 1251931),
+      ],
+      [
+        up('Supreme Power', 1, 17628),
+        up('Well Fed', 1, 1249520),
+        up('Vengeance', 0.98, 20050),
+        up('Seal of Command', 0.36, 20920),
+        up('Echo of Command', 0.37, 1311703),
+        up('Seal of Wisdom', 0.22, 20166),
+        up('Renew', 0.3, 25315),
+      ],
+      'dps',
+      [cast('Seal of Command', 4200, 20920), cast('Melee', 8400, 1)],
+    );
+    const group = ten((i) =>
+      sheet(
+        [
+          cast('Seal of Command', 11, 20920),
+          cast('Judgement', 7, 20271),
+          cast('Holy Strike', 6, 1250000),
+          ...(i < 2 ? [cast('Haste', 1, 13494)] : []),
+          ...(i < 1 ? [cast('Seal of Fury', 2, 20423)] : []),
+        ],
+        [
+          up('Supreme Power', 1, 17628),
+          up('Elixir of the Mongoose', 1, 17538),
+          up('Well Fed', 1, 1249520),
+          up('Vengeance', 0.98, 20050),
+          up('Seal of Command', 0.72, 20920),
+          up('Echo of Command', 0.73, 1311703),
+          up('Renew', 0.2, 25315),
+          ...(i < 8 ? [up('Destiny', 0.5, 17152)] : []),
+        ],
+        'dps',
+        [
+          cast('Seal of Command', 11000, 20920),
+          cast('Melee', 9600, 1),
+          cast('Shadow Bolt', 1500, 999888),
+          ...(i < 6 ? [cast('Flame Lash', 700, 27655)] : []),
+        ],
+      ),
+    );
+    const c = compare(me, group, { class: 'Paladin', spec: 'Retribution' });
+    // Pre-pull consumable wording never says "100% uptime"
+    const mongoose = c.findings.find((f) => f.name === 'Elixir of the Mongoose')!;
+    expect(describeFinding(mongoose)).toBe('Elixir of the Mongoose was missing; all 10 had it.');
+    expect(prepStatus(1)).toBe('active');
+    expect(prepStatus(0.2)).toBe('fell off (20%)');
+    expect(prepStatus(0)).toBe('missing');
+    expect(uses(1)).toBe('1 use');
+    expect(uses(2)).toBe('2 uses');
+    // Echo of Command is Ret's own mechanic, never dumped into Raid buffs; Destiny & Renew stay out of Raid buffs too
+    expect(c.findings.some((f) => f.name === 'Echo of Command')).toBe(true);
+    expect(c.notYoursAlone).toEqual([]);
+    // Cross-class Shadow Bolt and Flame Lash are gear procs, not core ability gaps
+    expect(c.largestGaps).not.toContain('Shadow Bolt');
+    expect(c.rotation.source?.label).toBe('WoWSims Forever');
+    expect(c.rotation.core.map((r) => r.name)).toContain('Seal of Command');
+    expect(c.rotation.offRotation.map((r) => r.name)).toContain('Seal of Wisdom');
+    expect(c.rotation.cooldowns.map((r) => r.name)).toContain('Vengeance');
+    expect(c.rotation.extras.map((r) => r.name)).toContain('Haste');
+    expect(c.rotation.gear.map((r) => r.name)).toEqual(expect.arrayContaining(['Shadow Bolt', 'Destiny', 'Flame Lash']));
   });
 });
 
