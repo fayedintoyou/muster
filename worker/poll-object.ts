@@ -2922,16 +2922,21 @@ export class PollObject extends DurableObject<Env> {
    * the poll no longer posts to is dropped unsent. It is built when it is sent, from the poll as it is then: a night
    * called off, moved or over is left out, and with nothing left to say it is dropped. A post that keeps failing is given up
    * on after five tries, and the organizer is told in a note that stays a day ('bot-words-error'); until then it holds back
-   * the ones after it in its channel.
+   * the ones after it in its channel, and no other channel's: the run goes on to those and fails at its end, so the
+   * alarm comes back for the one that didn't go.
    */
   private async words(run: BoardRun, afford: (worst: number) => boolean, due: ReadonlyMap<string, number>): Promise<void> {
     const { calls, link, live, here } = run;
     const waiting = [...this.kv.list<WordsRecord>({ prefix: 'words:' })].sort(([, a], [, b]) => a.at - b.at || (a.n ?? 0) - (b.n ?? 0));
+    // Channels whose post failed this run, and the first failure, thrown once the other channels have had their turn.
+    const blocked = new Set<string>();
+    let failed: unknown;
     for (const [k, record] of waiting) {
       if (due.get(k) !== record.at) continue;
       // The channels are this run's copy of the settings: after a save, the next run decides.
       if (!live()) throw new Unlinked();
       const channel = k.split(':')[1];
+      if (blocked.has(channel)) continue;
       if (!postsTo(link, channel)) {
         this.kv.delete(k);
         continue;
@@ -2942,7 +2947,7 @@ export class PollObject extends DurableObject<Env> {
         this.kv.delete(k);
         continue;
       }
-      if (!afford(2)) return;
+      if (!afford(2)) break;
       // A record from before the queue has no counter, and keeps the nonce it had.
       const nonce = record.n === undefined ? `wd${channel.slice(-8)}${record.at}` : `wd${channel.slice(-8)}${record.at.toString(36)}${record.n.toString(36)}`;
       try {
@@ -2953,20 +2958,26 @@ export class PollObject extends DurableObject<Env> {
         if (e instanceof DiscordError && e.status === 401) throw e;
         if (!here()) throw new Unlinked();
         // Gone since (a disconnect took it): nothing to count the try against.
-        if (!this.kv.get<WordsRecord>(k)) throw e;
-        const tries = (record.tries ?? 0) + 1;
+        const current = this.kv.get<WordsRecord>(k);
+        if (!current) throw e;
+        // Discord is telling the bot to wait: nothing more goes out this run.
+        if (e instanceof DiscordError && e.status === 429) throw e;
+        const tries = (current.tries ?? 0) + 1;
         if (tries < MAX_SEND_TRIES) {
-          this.kv.put(k, { ...record, tries });
-          throw e;
+          this.kv.put(k, { ...current, tries });
+        } else {
+          this.kv.delete(k);
+          const where = channel === link.channel ? `#${link.channelName}` : `the channel with id ${channel}`;
+          this.kv.put('bot-words-error', { message: `The message for ${where} wasn’t posted: ${e instanceof Error ? e.message : String(e)}`, at: this.now() });
         }
-        this.kv.delete(k);
-        const where = channel === link.channel ? `#${link.channelName}` : `the channel with id ${channel}`;
-        this.kv.put('bot-words-error', { message: `The message for ${where} wasn’t posted: ${e instanceof Error ? e.message : String(e)}`, at: this.now() });
-        throw e;
+        blocked.add(channel);
+        failed ??= e;
+        continue;
       }
       // Discord has it: it is done. No await since the post.
       this.kv.delete(k);
     }
+    if (failed !== undefined) throw failed;
   }
 
   /** What a queued announcement says now: its nights as they stand, or null when neither they nor words are left. */

@@ -18,6 +18,9 @@ export interface AnnounceInput {
 
 type Offered = ReturnType<typeof announceable>[number];
 
+/** Nights shown before "more nights": enough for a week's raids without pushing the message box off a phone's screen. */
+const SHOWN = 5;
+
 const keyOf = ({ r, n }: Offered) => `${r.owner}/${n.night}`;
 
 export function Announce({
@@ -45,12 +48,26 @@ export function Announce({
   const [sending, setSending] = useState(false);
   const [posted, setPosted] = useState(false);
   const [limit, setLimit] = useState(false);
+  const [gone, setGone] = useState(false);
   const timer = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => timer.current?.(), []);
 
-  const offered = useMemo(() => announceable(state, Date.now()), [state]);
-  const shown = more ? offered : offered.slice(0, ANNOUNCE_NIGHTS);
+  // A night that starts while the page sits open leaves the list on the next minute, as it would leave the Worker's.
+  const [minute, setMinute] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setMinute((m) => m + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const offered = useMemo(() => announceable(state, Date.now()), [state, minute]);
+  const shown = more ? offered : offered.slice(0, SHOWN);
   const chosen = offered.filter((o) => picked.includes(keyOf(o)));
+  // Picked, and no longer coming up: said once, so the post doesn't go up short without a word.
+  const lost = picked.length - chosen.length;
+  useEffect(() => {
+    if (lost === 0) return;
+    setPicked((p) => p.filter((k) => offered.some((o) => keyOf(o) === k)));
+    setGone(true);
+  }, [lost, offered]);
   const channel = channelIds.includes(where) ? where : link.channel;
   const role = ping === 'none' ? null : roles.find((r) => r.id === ping);
   // A role that has gone from the server since is no one.
@@ -65,6 +82,7 @@ export function Announce({
   const toggle = (o: Offered) => {
     const key = keyOf(o);
     setLimit(false);
+    setGone(false);
     if (picked.includes(key)) return setPicked(picked.filter((k) => k !== key));
     if (chosen.length >= ANNOUNCE_NIGHTS) return setLimit(true);
     setPicked([...picked, key]);
@@ -98,7 +116,7 @@ export function Announce({
               {dayOf(o)} · {o.r.name}
             </button>
           ))}
-          {!more && offered.length > ANNOUNCE_NIGHTS && (
+          {!more && offered.length > SHOWN && (
             <button type="button" className="text-button" onClick={() => setMore(true)}>
               more nights
             </button>
@@ -106,6 +124,11 @@ export function Announce({
         </div>
       )}
       {limit && <p className="error">Pick up to {ANNOUNCE_NIGHTS} nights.</p>}
+      {gone && (
+        <p className="error" role="status">
+          A night you picked isn’t coming up any more.
+        </p>
+      )}
       {teamOnly.map(({ r }) => (
         <p className="hint" key={r.owner}>
           {r.name} is team-only: only its team can sign up from the post.
@@ -150,20 +173,20 @@ export function Announce({
                   </li>
                 ))}
               </ul>
-              <p className="org-preview-pills">
+              <p className="org-preview-buttons">
                 {chosen.map((o) => (
-                  <span key={keyOf(o)} className="org-preview-pill">
+                  <span key={keyOf(o)}>
                     {dayOf(o)} · {o.r.name}
                   </span>
                 ))}
-                <span className="org-preview-pill">open muster</span>
+                <span>open muster</span>
               </p>
             </>
           )}
         </div>
       )}
       <p className="org-actions">
-        <button type="button" className="button primary" aria-disabled={empty || sending} onClick={() => void post()}>
+        <button type="button" className="button primary" aria-disabled={(empty && !posted) || sending} onClick={() => void post()}>
           {posted && empty ? 'posted' : 'post'}
         </button>
       </p>

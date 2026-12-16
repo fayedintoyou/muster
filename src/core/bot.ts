@@ -88,7 +88,9 @@ export function postsTo(link: Pick<BotLink, 'channel' | 'settings'>, channel: st
 export function movedSettings(settings: BotSettings, before: string, mainChannel: string): BotSettings {
   const boards = settings.boards;
   if (!boards || before === mainChannel || !boards.includes(before)) return withKnownBoards(settings, mainChannel);
-  const kept = boards.filter((ch) => ch !== before);
+  // The old main channel keeps its board only while a team still posts there.
+  const stillPosted = Object.values(settings.channels ?? {}).includes(before);
+  const kept = boards.filter((ch) => ch !== before || stillPosted);
   return withKnownBoards({ ...settings, boards: kept.includes(mainChannel) ? kept : [...kept, mainChannel] }, mainChannel);
 }
 

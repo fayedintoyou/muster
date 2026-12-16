@@ -228,7 +228,8 @@ function Connected({
   const onBoard = (owner: string) => boards.includes(channelOf(link, owner));
   const someCards = channelIds.some((id) => !boards.includes(id));
   const someBoard = raids.some((r) => onBoard(r.owner));
-  const teamRaids = raids.filter((r) => r.owner !== POLL_RAID);
+  // The poll's own raid goes to the connected channel; it is listed only when it was once sent elsewhere, so that can be undone.
+  const teamRaids = raids.filter((r) => r.owner !== POLL_RAID || Boolean(s.channels?.[POLL_RAID]));
   const teamChannels = channelIds.filter((id) => id !== link.channel);
   // A team's own channel is offered behind a quiet word until one has been given.
   const [teamsOpen, setTeamsOpen] = useState(teamChannels.length > 0);

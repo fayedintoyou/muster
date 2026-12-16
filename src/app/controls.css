@@ -139,17 +139,19 @@
 /* A raid's name can be long: it wraps inside its pill instead of widening the page. */
 .org-night { white-space: normal; text-align: left; overflow-wrap: anywhere; max-width: 100%; padding-block: 0.3rem; }
 .org-post-words { width: 100%; max-width: 36rem; }
+.org-nights { max-width: 36rem; }
 .org-post-where { display: flex; flex-wrap: wrap; gap: 0.6rem 1.25rem; }
 .org-post-where label { display: grid; gap: 0.3rem; font-size: var(--text-m); min-width: 0; }
 .org-post-where select { max-width: 100%; }
-/* What goes up, in the page's own styles: a rule above and below, no frame. */
-.org-preview { display: grid; gap: 0.4rem; max-width: 36rem; padding: 0.75rem 0; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+/* What goes up, set in from the form by a rule down its side, as a quoted message is: not a second form. */
+.org-preview { display: grid; gap: 0.4rem; max-width: 34rem; padding: 0.1rem 0 0.1rem 0.9rem; border-left: 2px solid var(--line-strong); color: var(--muted); overflow-wrap: anywhere; }
 .org-preview > * { margin: 0; }
 .org-preview-ping { color: var(--moon); }
 .org-preview-words { white-space: pre-wrap; }
 .org-preview-nights { list-style: none; padding: 0; display: grid; gap: 0.15rem; font-size: var(--text-m); }
-.org-preview-pills { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.org-preview-pill { padding: 0.15rem 0.7rem; border: 1px solid var(--line-strong); border-radius: 999px; font-size: var(--text-s); }
+/* Discord's buttons are blocks; the pills above are this page's choices, and these must not look like more of them. */
+.org-preview-buttons { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.org-preview-buttons span { padding: 0.2rem 0.6rem; background: var(--line); border-radius: 3px; font-size: var(--text-s); }
 .org-post .org-actions { margin: 0; }
 /* Nothing to do yet: the lamp fill waits for something to post. Dimmed ink, not faded, so the word stays readable. */
 .org-post .button[aria-disabled='true'],
