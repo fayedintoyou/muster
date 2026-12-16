@@ -99,7 +99,7 @@ export interface RaidView {
 // ---------- what is kept ----------
 
 /** Raid sheets and references carry this, so their shape can change without touching `FACTS_VERSION`. */
-export const RAID_VERSION = 1;
+export const RAID_VERSION = 2;
 
 /** The kills a boss's reference is read from in detail, and how many it is kept as a week for. */
 export const REFERENCE_KILLS = 3;
