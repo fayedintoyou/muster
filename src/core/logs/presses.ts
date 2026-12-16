@@ -33,18 +33,27 @@ export const ALWAYS_UP_SHARE = 0.9;
 /** A cast ability beyond the guide's lists needs this many casts from one side to get a lane. */
 export const OTHER_LANE_CASTS = 2;
 
-/** Racial abilities: shifted by race, so they are left out of an opener and out of cooldown timing. */
+/** Racial abilities: shifted by race, so they are left out of an opener and out of cooldown timing. The Forever ones
+ *  (Elune's Light, Eureka, Read Leyline and Skysight, Shatter Curse) are the ones the WoWSims Forever `racials.go`
+ *  registers by hand. */
 export const RACIALS: readonly string[] = [
   'Arcane Torrent',
   'Berserking',
   'Blood Fury',
   'Cannibalize',
+  'Elune’s Light',
+  "Elune's Light",
   'Escape Artist',
+  'Eureka',
+  'Eureka!',
   'Every Man for Himself',
   'Gift of the Naaru',
   'Mana Tap',
   'Perception',
+  'Read Leyline',
   'Shadowmeld',
+  'Shatter Curse',
+  'Skysight',
   'Stoneform',
   'Will of the Forsaken',
   'War Stomp',
@@ -57,10 +66,13 @@ export const NOT_OFFENSIVE: readonly string[] = [
   'Bloodrage',
   'Berserker Rage',
   'Cold Snap',
+  'Dark Sacrifice',
   'Dash',
+  'Demonic Sacrifice',
   'Deterrence',
   'Divine Protection',
   'Divine Shield',
+  'Divine Spirit',
   'Enrage',
   'Evocation',
   'Fel Domination',
@@ -70,7 +82,6 @@ export const NOT_OFFENSIVE: readonly string[] = [
   'Last Stand',
   'Mana Tide Totem',
   'Preparation',
-  'Read Leyline',
   'Readiness',
   'Retaliation',
   'Righteous Fury',
@@ -101,7 +112,8 @@ export interface OpenerStep {
   usual: string | null;
   /** The most common cast here, agreed or not (alphabetical among equals), so a mixed position can still say what led. */
   top: string;
-  /** How many members cast `usual` here (the most common cast, when mixed), of how many had a cast at this position. */
+  /** How many members cast the most common ability here, of all the members compared (one with no cast here counts
+   *  against it: a position is agreed only when more than half of them chose the same). */
   agreed: number;
   of: number;
   /** What the player cast here, null when their opener was shorter. */
@@ -187,28 +199,39 @@ export function castNames(sheet: Pick<FactSheet, 'casts'>): Map<number, string> 
   return new Map(sheet.casts.flatMap((c) => c.ids.map((id) => [id, c.name] as const)));
 }
 
+/** Presses from (ms, ability) pairs: in time order, ties by ability name, and the names table in the order they first
+ *  appear in that order, so the same events give the same presses whatever order they were read in. */
+function pressesFrom(seconds: number, pairs: [ms: number, name: string][]): Presses | undefined {
+  if (!pairs.length) return undefined;
+  const sorted = [...pairs].sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  const names: string[] = [];
+  const at: Presses['at'] = sorted.map(([ms, name]) => {
+    let i = names.indexOf(name);
+    if (i < 0) i = names.push(name) - 1;
+    return [ms, i];
+  });
+  return { seconds, names, at };
+}
+
 /** A member's kept presses. An event whose ability is in no cast row of the sheet is dropped, and so is one outside
  *  the fight. Undefined when nothing is left: a member with no casts at all is unread, never a row of zeros. */
 export function buildPresses(events: readonly CastEvent[], start: number, end: number, names: ReadonlyMap<number, string>): Presses | undefined {
-  const table: string[] = [];
-  const at: Presses['at'] = [];
+  const pairs: [number, string][] = [];
   for (const e of events) {
     const name = names.get(e.abilityGameID);
-    if (name === undefined || e.timestamp < start || e.timestamp > end) continue;
-    let i = table.indexOf(name);
-    if (i < 0) i = table.push(name) - 1;
-    at.push([e.timestamp - start, i]);
+    if (name !== undefined && e.timestamp >= start && e.timestamp <= end) pairs.push([e.timestamp - start, name]);
   }
-  return at.length ? { seconds: (end - start) / 1000, names: table, at: at.sort((a, b) => a[0] - b[0]) } : undefined;
+  return pressesFrom((end - start) / 1000, pairs);
 }
 
 /** The guild player's presses, from the casts their sheet's evidence already keeps. */
 export function playerPresses(sheet: FactSheet): Presses | undefined {
   const actions = sheet.evidence?.actions;
   if (!actions) return undefined;
-  const names = actions.filter((a) => a.name !== 'Melee').map((a) => a.name);
-  const at = actions.flatMap((a) => (a.name === 'Melee' ? [] : a.times.map((t) => [t, names.indexOf(a.name)] as [number, number])));
-  return at.length ? { seconds: sheet.fightSeconds, names, at: at.sort((a, b) => a[0] - b[0]) } : undefined;
+  return pressesFrom(
+    sheet.fightSeconds,
+    actions.flatMap((a) => (a.name === 'Melee' ? [] : a.times.map((t) => [t, a.name] as [number, string]))),
+  );
 }
 
 // ---------- reading the casts of one side ----------
@@ -290,7 +313,7 @@ function laneNames(guide: SpecGuide | null, sides: Side[]): { names: string[]; o
   const wanted = (name: string) => total.has(name) || buffed.has(name);
   const first = [...new Set(listed)].filter(wanted);
   const rest = [...new Set([...total.keys(), ...buffed])]
-    .filter((n) => !first.includes(n) && ((most.get(n) ?? 0) >= OTHER_LANE_CASTS || (buffed.has(n) && !total.has(n))))
+    .filter((n) => !first.includes(n) && ((most.get(n) ?? 0) >= OTHER_LANE_CASTS || buffed.has(n)))
     .sort((a, b) => (total.get(b) ?? 0) - (total.get(a) ?? 0) || (a < b ? -1 : 1));
   const all = [...first, ...rest];
   return { names: all.slice(0, MAX_LANES), others: new Set([...total.keys()]).size - all.slice(0, MAX_LANES).filter((n) => total.has(n)).length };
@@ -307,11 +330,12 @@ function lanesOf(names: readonly string[], side: Side, guide: SpecGuide | null):
   });
 }
 
-/** Position by position, what the members cast first. Racial abilities are left out of every opener. */
+/** Position by position, what the members cast first. Racial abilities, and the defensives and mana returns of
+ *  `NOT_OFFENSIVE`, are left out of every opener: they sit wherever a race, a mana bar or a pull happens to put them. */
 function openers(sides: readonly Side[], player: Side, marks: boolean): OpenerStep[] {
   const opener = (s: Side) =>
     s.order
-      .filter(([ms, name]) => ms <= OPENER_WINDOW_MS && !RACIALS.includes(name))
+      .filter(([ms, name]) => ms <= OPENER_WINDOW_MS && !RACIALS.includes(name) && !NOT_OFFENSIVE.includes(name))
       .slice(0, OPENER_CASTS)
       .map(([, name]) => name);
   const theirs = sides.map(opener);
@@ -322,11 +346,12 @@ function openers(sides: readonly Side[], player: Side, marks: boolean): OpenerSt
   for (let i = 0; i < length; i++) {
     const here = theirs.flatMap((o) => (o[i] === undefined ? [] : [o[i]!]));
     if (!here.length) continue;
+    // A member with no cast here counts against agreement: nine short openers and one long one agree on nothing.
     const count = new Map<string, number>();
     for (const n of here) count.set(n, (count.get(n) ?? 0) + 1);
     const best = [...count].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]!;
-    const agreed = best[1] * 2 > here.length;
-    const step: OpenerStep = { usual: agreed ? best[0] : null, top: best[0], agreed: best[1], of: here.length, player: mine[i] ?? null, marked: false };
+    const agreed = best[1] * 2 > theirs.length;
+    const step: OpenerStep = { usual: agreed ? best[0] : null, top: best[0], agreed: best[1], of: theirs.length, player: mine[i] ?? null, marked: false };
     if (marks && !marked && agreed && step.player !== null && step.player !== best[0]) step.marked = marked = true;
     steps.push(step);
   }
@@ -340,10 +365,11 @@ export function describePresses(input: PressInput): PressesView {
   const guide = specGuide(input.class, input.spec);
   const mine = playerPresses(input.player);
   const player = sideOf(mine ?? { seconds: input.player.fightSeconds, names: [], at: [] }, input.player, guide);
-  const all = input.members.map((m) => ({ ...m, side: sideOf(m.presses, m.sheet, guide) }));
+  const all = [...input.members].sort((a, b) => a.index - b.index).map((m) => ({ ...m, side: sideOf(m.presses, m.sheet, guide) }));
   const against = input.picked === null ? all : all.filter((m) => m.index === input.picked);
   const sides = against.map((m) => m.side);
   const marks = input.role === 'dps';
+  const picked = input.names.picked !== null;
   const ref = input.names.picked ?? 'ranked kills';
   const of = sides.length;
 
@@ -393,26 +419,34 @@ export function describePresses(input: PressInput): PressesView {
     });
   }
 
+  const me = input.names.player;
   const words = {
-    opener: opener.flatMap((s, i) =>
-      s.marked ? [`${input.names.player}’s cast number ${i + 1} was ${s.player}; ${ref} usually cast ${s.usual} there (${s.agreed} of ${s.of}).`] : [],
-    ),
-    cooldowns: cooldowns.flatMap((c) =>
-      !c.finding
-        ? []
-        : [
-            c.playerFirst === null
-              ? `${c.name} wasn’t cast; ${ref} cast it ${times(c.medianCount)} (${c.had} of ${of}).`
-              : `${c.name} was first cast at ${clock(c.playerFirst)}; ${ref}, at ${clock(c.medianFirst)} (${c.had} of ${of} cast it).`,
-          ],
-    ),
+    opener: opener.flatMap((s, i) => {
+      if (!s.marked) return [];
+      if (i === 0)
+        return [picked ? `${me} opened with ${s.player}; ${ref} opened with ${s.usual}.` : `${me} opened with ${s.player}; ${s.agreed} of ${s.of} ranked kills opened with ${s.usual}.`];
+      return [
+        picked
+          ? `${me}’s cast ${i + 1} was ${s.player}; ${ref} cast ${s.usual} there.`
+          : `${me}’s cast ${i + 1} was ${s.player}; ranked kills usually cast ${s.usual} there (${s.agreed} of ${s.of}).`,
+      ];
+    }),
+    cooldowns: cooldowns.flatMap((c) => {
+      if (!c.finding) return [];
+      const had = picked ? '' : ` (${c.had} of ${of})`;
+      return [
+        c.playerFirst === null
+          ? `${c.name} wasn’t cast; ${ref} cast it ${times(c.medianCount)}${had}.`
+          : `${c.name} was first cast at ${clock(c.playerFirst)}; ${ref}, at ${clock(c.medianFirst)}${picked ? '' : ` (${c.had} of ${of} cast it)`}.`,
+      ];
+    }),
     cadence: cadence.flatMap((c) =>
       c.finding ? [`${c.name} came round every ${seconds1(c.playerGap!)}; ${ref}, every ${seconds1(c.medianGap)}.`] : [],
     ),
     caveat: 'A longer gap between casts can be movement, a mechanic or resources, not only slower casting.',
     bundle: '',
   };
-  words.bundle = bundle(input, opener, cooldowns, cadence, words, ref, of);
+  words.bundle = bundle(input, opener, cooldowns, cadence, words, ref, of, picked);
 
   return {
     fightSeconds: input.player.fightSeconds,
@@ -428,7 +462,8 @@ export function describePresses(input: PressInput): PressesView {
   };
 }
 
-/** The three tables as plain text, for "copy for chat". Casts are where they finished. */
+/** The three tables as plain text, for "copy for chat". Casts are where they finished. With one member picked there is
+ *  no group, so no counts, no "median" and no "usually". */
 function bundle(
   input: PressInput,
   opener: OpenerStep[],
@@ -437,17 +472,22 @@ function bundle(
   words: Pick<PressesView['words'], 'opener' | 'cooldowns' | 'cadence'>,
   ref: string,
   of: number,
+  picked: boolean,
 ): string {
   const me = input.names.player;
   const at = (ms: number | null) => (ms === null ? '—' : clock(ms));
+  const med = picked ? '' : 'median ';
   return [
-    `Press order · casts are shown where they finished · ${me} against ${of === 1 ? ref : `${of} ranked kills`}`,
+    `Cast order · casts are shown where they finished · ${me} against ${picked ? ref : `${of} ranked kills`}`,
     'Opener · position | ' + ref + ' | ' + me,
-    ...opener.map((s, i) => `${i + 1} | ${s.usual === null ? `mixed (${s.top}, ${s.agreed} of ${s.of})` : `${s.usual} (${s.agreed} of ${s.of})`} | ${s.player ?? '—'}${s.marked ? ' | differs' : ''}`),
-    'Cooldown timing · ability | ' + me + ' first cast | ' + me + ' casts | ' + ref + ' median first cast | ' + ref + ' median casts | cast it',
-    ...cooldowns.map((c) => `${c.name} | ${at(c.playerFirst)} | ${c.playerCount} | ${at(c.medianFirst)} | ${c.medianCount} | ${c.had} of ${of}`),
-    'Cadence · ability | ' + me + ' median gap | ' + ref + ' median gap | ' + me + ' casts | cast often enough',
-    ...cadence.map((c) => `${c.name} | ${seconds1(c.playerGap!)} | ${seconds1(c.medianGap)} | ${c.playerCount} | ${c.had} of ${of}`),
+    ...opener.map((s, i) => {
+      const theirs = picked ? s.top : s.usual === null ? `mixed (${s.top}, ${s.agreed} of ${s.of})` : `${s.usual} (${s.agreed} of ${s.of})`;
+      return `${i + 1} | ${theirs} | ${s.player ?? '—'}${s.marked ? ' | differs' : ''}`;
+    }),
+    `Cooldown timing · ability | ${me} first cast | ${me} casts | ${ref} ${med}first cast | ${ref} ${med}casts${picked ? '' : ' | cast it'}`,
+    ...cooldowns.map((c) => `${c.name} | ${at(c.playerFirst)} | ${c.playerCount} | ${at(c.medianFirst)} | ${c.medianCount}${picked ? '' : ` | ${c.had} of ${of}`}`),
+    `Cadence · ability | ${me} ${med}gap | ${ref} ${med}gap | ${me} casts${picked ? '' : ` | cast ${CADENCE_MIN_CASTS}+ times`}`,
+    ...cadence.map((c) => `${c.name} | ${seconds1(c.playerGap!)} | ${seconds1(c.medianGap)} | ${c.playerCount}${picked ? '' : ` | ${c.had} of ${of}`}`),
     ...words.opener,
     ...words.cooldowns,
     ...words.cadence,

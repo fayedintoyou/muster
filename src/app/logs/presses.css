@@ -1,8 +1,10 @@
 /* The Timeline tab's casts view: lanes over the fight, then the opener, cooldown timing and cadence. Loaded with
    Presses.tsx. Everything read is Fraunces at --text-s or above; the axis labels alone are 12px mono (.logs-axis). */
 
-.logs-casts { display: grid; gap: 1.25rem; }
+.logs-casts { display: grid; gap: 1.25rem; margin-top: 1.25rem; }
 .logs-casts > * { margin: 0; min-width: 0; }
+.logs-casts .logs-legend { margin: 0; }
+.logs-casts .segmented { justify-self: start; }
 .logs-casts h3 { margin: 1.1rem 0 .1rem; font-size: var(--head-s); font-weight: 500; color: var(--moon); }
 .logs-casts .logs-meta { max-width: 58ch; }
 
@@ -15,8 +17,17 @@
 .logs-lanes { display: grid; grid-template-columns: minmax(5.5rem, 9rem) minmax(0, 1fr); border-block: 1px solid var(--line); }
 .logs-lane-names { list-style: none; margin: 0; padding: 0 0 26px; }
 .logs-lane-names li { display: flex; align-items: center; height: var(--lane); padding-right: .5rem; border-top: 1px solid var(--line); font-size: var(--text-s); line-height: 1.15; overflow-wrap: anywhere; }
+.logs-lane-names li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.logs-lane-names li.idle { color: var(--muted); }
 .logs-lane-names li:first-child { border-top: 0; }
-.logs-lane-scroll { overflow-x: auto; overscroll-behavior-x: contain; border-left: 1px solid var(--line); }
+.logs-lane-wrap { position: relative; min-width: 0; border-left: 1px solid var(--line); }
+/* A fade at an edge that has more to scroll to. */
+.logs-lane-wrap::before, .logs-lane-wrap::after { content: ''; position: absolute; top: 0; bottom: 0; width: 2rem; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 1; }
+.logs-lane-wrap::before { left: 0; background: linear-gradient(to right, var(--night), transparent); }
+.logs-lane-wrap::after { right: 0; background: linear-gradient(to left, var(--night), transparent); }
+.logs-lane-wrap.more-left::before, .logs-lane-wrap.more-right::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .logs-lane-wrap::before, .logs-lane-wrap::after { transition: none; } }
+.logs-lane-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
 .logs-lane-scroll:focus-visible { outline-offset: -2px; }
 .logs-lane-scroll svg { display: block; }
 .logs-axis { font-family: var(--mono); font-size: 12px; fill: var(--muted); }

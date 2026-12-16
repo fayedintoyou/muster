@@ -749,7 +749,9 @@ try {
   assert.match(await lanes.locator('.logs-casts').innerText(), /shown where it finished/);
   assert.match(await lanes.locator('.logs-lane-names').innerText(), /Fireball/);
   assert.ok((await lanes.locator('.logs-tick.you').first().getAttribute('d')).startsWith('M'), 'the player’s casts are drawn');
-  assert.ok(await lanes.locator('.logs-lane-scroll').evaluate((el) => el.scrollWidth > el.clientWidth), 'on a phone the chart scrolls inside its own box');
+  assert.ok(await lanes.locator('.logs-lane-scroll').evaluate((el) => el.scrollWidth > el.clientWidth), 'on a phone even the whole fight scrolls inside its own box (1.5 px a second at least)');
+  assert.ok(await lanes.locator('.logs-lane-wrap.more-right').count(), 'and a fade shows that there is more to the right');
+  assert.match(await lanes.locator('.logs-casts').innerText(), /The dashed line is 0:50 the raid’s first death\./, 'only the raid’s first death is drawn, and the caption says so');
   assert.equal(await lanes.locator('.logs-found').first().innerText(), 'Fireball came round every 20.0 s; ranked kills, every 8.0 s.');
   const stepped = await lanes.locator('.logs-stepper-name strong').innerText();
   await lanes.getByRole('button', { name: 'next', exact: true }).click();
@@ -757,7 +759,7 @@ try {
   await shot(lanes, 'logs-05-casts-phone');
   await lanes.click('button:has-text("copy for chat")');
   await lanes.waitForSelector('[role=status]:has-text("copied")');
-  assert.match(await lanes.evaluate(() => navigator.clipboard.readText()), /Press order · casts are shown where they finished[\s\S]*Cadence · ability[\s\S]*Fireball came round every 20\.0 s/, 'copy for chat carries the casts tables once fetched');
+  assert.match(await lanes.evaluate(() => navigator.clipboard.readText()), /Cast order · casts are shown where they finished[\s\S]*Cadence · ability[\s\S]*Fireball came round every 20\.0 s/, 'copy for chat carries the casts tables once fetched');
   await lanes.getByRole('radio', { name: 'windows', exact: true }).click();
   await lanes.waitForSelector('.logs-chart');
   await lanes.close();
@@ -795,6 +797,11 @@ try {
   await wide.waitForSelector('.logs-lane-scroll svg');
   assert.match(wide.url(), /#timeline\/casts$/);
   assert.equal(await wide.locator('.logs-found').count(), 1, 'one finding: the rhythm');
+  assert.ok(await wide.locator('.logs-lane-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth), 'on a desktop the whole fight fits its box');
+  await shot(wide, 'logs-05-casts-whole-desk');
+  await wide.getByRole('radio', { name: 'close up', exact: true }).click();
+  assert.ok(await wide.locator('.logs-lane-scroll').evaluate((el) => el.scrollWidth > el.clientWidth), 'close up scrolls');
+  assert.ok(await wide.locator('.logs-lane-wrap.more-right').count(), 'with a fade at the edge that has more');
   await shot(wide, 'logs-05-casts-desk');
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();

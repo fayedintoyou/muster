@@ -485,7 +485,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
 
   const [timeline, setTimeline] = useState<{ skill: string; buff: string; index: number; key: number } | null>(null);
   // The casts view's tables as text, once they have been fetched: "copy for chat" carries them.
-  const [pressText, setPressText] = useState('');
+  const [pressText, setPressText] = useState<{ text: string; pick: number | null } | null>(null);
   const [route, setRoute] = useState(() => location.hash.slice(1));
   const [filter, setFilter] = useState('');
   const anchor = useRef<HTMLElement>(null);
@@ -1360,7 +1360,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
           type="button"
           className="button"
           onClick={() =>
-            void copyText([words.bundle, ...[pause, death].flatMap((m) => (m ? [m.title, m.observation, m.action] : [])), ...(pressText ? [pressText] : [])].join('\n')).then(
+            void copyText([words.bundle, ...[pause, death].flatMap((m) => (m ? [m.title, m.observation, m.action] : [])), ...(pressText && pressText.pick === pick ? [pressText.text] : [])].join('\n')).then(
               (ok) => setCopied(ok ? 'copied' : 'failed'),
             )
           }

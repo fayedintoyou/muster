@@ -152,7 +152,7 @@ const UNKNOWN_RESET_MS = 10 * MINUTE;
 
 const WORDS: Record<Wanted, string> = {
   targets: 'Reading damage by target and checking phase markers.',
-  presses: 'Reading when the ranked players pressed each button.',
+  presses: 'Reading when the ranked players cast each ability.',
   raid: 'Reading the raid’s side of this fight.',
   raidref: 'Reading other guilds’ kills of this boss.',
   gear: 'Reading ranked gear and weapon buffs.',
@@ -930,6 +930,9 @@ export class LogsObject extends DurableObject<Env> {
     if (!p) {
       const group = this.keptGroup(String(args.group), Date.now());
       if (!group) throw new WclError('malformed', 'the group these casts are for is not kept');
+      // The group was chosen again after this job was asked for: what it asked about is gone, and the next request asks
+      // under the new group's time. Leave quietly (no failure to remember) rather than read the new group twice.
+      if (group.fetched !== Number(args.fetched)) return this.commit(job, () => {});
       p = {
         group: String(args.group),
         fetched: group.fetched,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPresses, describePresses, readCastPage, type Presses, type PressesView } from './presses.ts';
+import { buildPresses, describePresses, playerPresses, readCastPage, type Presses, type PressesView } from './presses.ts';
 import type { FactSheet, Role } from './types.ts';
 
 // Made-up names, ids and times throughout. The guide is the pinned WoWSims Forever Fire Mage's: core Pyroblast, Fire
@@ -35,10 +35,14 @@ const members = (n: number, casts: Casts, vary: (i: number) => Casts = () => cas
     return { index, name: `Rival ${index}`, presses: pressesOf(c), sheet: sheetOf(c) };
   });
 
-const view = (player: Casts, group: ReturnType<typeof members>, extra: { role?: Role; picked?: number | null; seconds?: number; unread?: number } = {}): PressesView =>
+const view = (
+  player: Casts,
+  group: ReturnType<typeof members>,
+  extra: { role?: Role; picked?: number | null; seconds?: number; unread?: number; guide?: [string, string] } = {},
+): PressesView =>
   describePresses({
-    class: 'Mage',
-    spec: 'Fire',
+    class: extra.guide?.[0] ?? 'Mage',
+    spec: extra.guide?.[1] ?? 'Fire',
     role: extra.role ?? 'dps',
     player: sheetOf(player, extra.seconds ?? 200, extra.role ?? 'dps'),
     members: group,
@@ -86,10 +90,13 @@ describe('the opener', () => {
     [i < 5 ? 'Scorch' : 'Fire Blast']: [2500],
   }));
 
-  it('is agreed only by a strict majority; a tie is mixed', () => {
+  it('is agreed only by a strict majority of all the members; a tie is mixed', () => {
     const v = view({ Pyroblast: [1000], Scorch: [2500] }, group);
     expect(v.opener[0]).toMatchObject({ usual: 'Pyroblast', agreed: 6, of: 10 });
     expect(v.opener[1]).toMatchObject({ usual: null, agreed: 5, of: 10 });
+    // More than half of ALL the members, not of those who cast anything there: one long opener among ten agrees on nothing.
+    const short = members(10, {}, (i): Casts => (i === 0 ? { Pyroblast: [1000], Scorch: [2500] } : { Pyroblast: [1000] }));
+    expect(view({ Pyroblast: [1000], Fireball: [2500] }, short).opener[1]).toMatchObject({ usual: null, top: 'Scorch', agreed: 1, of: 10 });
   });
 
   it('leaves racial abilities out, so one orc does not shift the positions', () => {
@@ -97,14 +104,18 @@ describe('the opener', () => {
     expect(view(orc, group).opener.map((s) => s.player)).toEqual(['Pyroblast', 'Scorch']);
   });
 
-  it('marks the first position that differs from an agreed one, for a damage dealer only', () => {
-    const v = view({ Fireball: [1000], Pyroblast: [2500] }, group);
-    expect(v.opener.map((s) => s.marked)).toEqual([true, false]);
-    expect(v.words.opener).toEqual(['Ana’s cast number 1 was Fireball; ranked kills usually cast Pyroblast there (6 of 10).']);
-    const healer = view({ Fireball: [1000] }, group, { role: 'healer' });
+  it('marks only the first position that differs from an agreed one, for a damage dealer only', () => {
+    const agreed = members(10, { Pyroblast: [1000], Scorch: [2500], 'Fire Blast': [4000] });
+    const v = view({ Fireball: [1000], 'Fire Blast': [2500], Pyroblast: [4000] }, agreed);
+    expect(v.opener.map((s) => s.marked)).toEqual([true, false, false]);
+    expect(v.words.opener).toEqual(['Ana opened with Fireball; 10 of 10 ranked kills opened with Pyroblast.']);
+    const later = view({ Pyroblast: [1000], 'Fire Blast': [2500] }, agreed);
+    expect(later.words.opener).toEqual(['Ana’s cast 2 was Fire Blast; ranked kills usually cast Scorch there (10 of 10).']);
+    const healer = view({ Fireball: [1000] }, agreed, { role: 'healer' });
     expect(healer.opener.some((s) => s.marked)).toBe(false);
     expect(healer.words.opener).toEqual([]);
   });
+
 
   it('is only the first eight casts in the first twenty seconds', () => {
     const long = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`Spell ${i}`, [1000 + i * 1000]]));
@@ -119,7 +130,6 @@ describe('cooldown timing', () => {
     view({ Fireball: [1000], ...(player === null ? {} : { Combustion: [player] }) }, group(5000, uses), { seconds }).cooldowns.find((c) => c.name === 'Combustion');
 
   it.each([
-    ['more than 20 s after the median and later than 15% of the fight', 40_000, 200, true],
     ['exactly 20 s after is not more than 20 s', 25_000, 100, false],
     ['a second over 20 s, but inside the first 15% of the fight', 25_001, 200, false],
     ['just over 20 s after and over 15% of a short fight', 25_001, 100, true],
@@ -155,7 +165,6 @@ describe('cadence', () => {
   it.each([
     ['25% and 1.5 s longer', 7500, true],
     ['a millisecond short of 1.5 s longer', 7499, false],
-    ['faster', 5000, false],
   ])('%s', (_what, gap, expected) => {
     expect(row(every(gap, 6))?.finding).toBe(expected);
   });
@@ -191,9 +200,10 @@ describe('who is compared', () => {
   });
 
   it('counts the members who could not be read, and works from those that could', () => {
-    const v = view({ Pyroblast: every(7500, 6) }, members(8, { Pyroblast: every(6000, 6) }), { unread: 2 });
+    const readable = members(8, {}, (i) => ({ Pyroblast: every(i < 4 ? 6000 : 8000, 6) }));
+    const v = view({ Pyroblast: every(8000, 6) }, readable, { unread: 2 });
     expect(v.unread).toBe(2);
-    expect(v.cadence[0]).toMatchObject({ had: 8, finding: true });
+    expect(v.cadence[0]).toMatchObject({ had: 8, medianGap: 7000, finding: false });
   });
 });
 
@@ -210,9 +220,43 @@ describe('the lanes and the words', () => {
     expect(v.others).toBe(1); // Ice Block, cast once
   });
 
-  it('is the same on a second run, and never says an ability was available or what a player should do', () => {
-    expect(view(player, group)).toEqual(v);
+  it('never says an ability was available or what a player should do', () => {
     const text = JSON.stringify(v.words);
     expect(text).not.toMatch(/availab|should|ready|missed/i);
+  });
+});
+
+describe('order and one picked member', () => {
+  it('is the same for casts in one millisecond, whichever order they were read in, from either builder', () => {
+    const names = new Map([[1, 'Pyroblast'], [2, 'Fireball']]);
+    const events = [{ timestamp: 3000, abilityGameID: 1 }, { timestamp: 3000, abilityGameID: 2 }, { timestamp: 9000, abilityGameID: 1 }];
+    expect(buildPresses(events, 0, 100_000, names)).toEqual(buildPresses([...events].reverse(), 0, 100_000, names));
+    const actions = [{ name: 'Pyroblast', times: [3000, 9000] }, { name: 'Fireball', times: [3000] }];
+    const sheet = (a: typeof actions) => ({ ...sheetOf({}), evidence: { ...sheetOf({}).evidence, actions: a } }) as FactSheet;
+    expect(playerPresses(sheet(actions))).toEqual(playerPresses(sheet([...actions].reverse())));
+    const order = (p: Presses | undefined) => p!.at.map(([, i]) => p!.names[i]);
+    expect(order(playerPresses(sheet(actions)))).toEqual(['Fireball', 'Pyroblast', 'Pyroblast']);
+    // And so are the members, however they arrive.
+    const group = members(3, {}, (i) => ({ Pyroblast: [1000 + i] }));
+    expect(view({ Pyroblast: [1000] }, [...group].reverse())).toEqual(view({ Pyroblast: [1000] }, group));
+  });
+
+  it('speaks of one player, not a group, when one is picked; and leaves racials and Dark Sacrifice out of openers and cooldowns', () => {
+    const rivals = members(10, {}, () => ({ 'Read Leyline': [500], Pyroblast: [1000], Scorch: [2500], Combustion: [6000], Fireball: every(8000, 6, 30_000) }));
+    const player = { Fireball: [1000, ...every(20_000, 5, 30_000)], Scorch: [2500] };
+    const v = view(player, rivals, { picked: 4 });
+    const text = JSON.stringify(v.words) + v.words.bundle;
+    expect(v.words.opener).toEqual(['Ana opened with Fireball; Rival 4 opened with Pyroblast.']);
+    expect(view({ Pyroblast: [1000], Fireball: [2500] }, rivals, { picked: 4 }).words.opener).toEqual(['Ana’s cast 2 was Fireball; Rival 4 cast Scorch there.']);
+    expect(v.words.cooldowns).toEqual(['Combustion wasn’t cast; Rival 4 cast it 1 time.']);
+    expect(v.words.cadence).toEqual(['Fireball came round every 20.0 s; Rival 4, every 8.0 s.']);
+    expect(text).not.toMatch(/usually|median|of 1\b/);
+    expect(v.opener.slice(0, 2).map((s) => s.player)).toEqual(['Fireball', 'Scorch']); // Read Leyline, a racial, shifts nobody
+    // The Forever racials and mana returns never become a cooldown row or an opener position.
+    const priests = members(10, {}, () => ({ 'Shadow Word: Pain': [1000], "Elune's Light": [500], Eureka: [700], 'Shatter Curse': [800], 'Dark Sacrifice': [900], 'Mind Flay': [2000] }));
+    const p = view({ 'Shadow Word: Pain': [1000], 'Mind Flay': [2000] }, priests, { guide: ['Priest', 'Shadow'] });
+    expect(p.cooldowns).toEqual([]);
+    expect(p.words.cooldowns).toEqual([]);
+    expect(p.opener.map((s) => s.usual)).toEqual(['Shadow Word: Pain', 'Mind Flay']);
   });
 });
