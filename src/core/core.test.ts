@@ -13,7 +13,7 @@ import { type Team, memberSubTeams, orderedTeams, raidsClash, teamClashes, teamM
 import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
-import { DEFAULT_SETTINGS, MAX_BOARDS, channelOf, postsTo, validateBotSettings, withKnownBoards } from './bot';
+import { ANNOUNCE_NIGHTS, DEFAULT_SETTINGS, MAX_BOARDS, channelOf, firstSettings, movedSettings, postsTo, validateAnnouncement, validateBotSettings, validateLayout, withKnownBoards } from './bot';
 import { currentEvents, eventRaid, nightsOf, parseDay, parseWhen, raidsOf, validateEvent } from './event';
 import { claimSelectId, joinClassId, joinSpecAsk, joinSpecId, noteModal, onboardAsk, parseCustomId, parseOnboardId, raidCard } from './card';
 import type { Person, PollSettings } from './types';
@@ -653,6 +653,48 @@ describe('discord cards and bot settings', () => {
       expect(withKnownBoards(withBoards, '900000000000000003')).toEqual({ ...stored, boards: [TEAM] });
       expect(withKnownBoards({ ...stored, boards: [MAIN] }, '900000000000000003')).toEqual(stored);
       expect(withKnownBoards(stored, MAIN)).toBe(stored);
+    });
+  });
+
+  describe('an announcement and where a first connection puts its posts', () => {
+    const MAIN = '900000000000000002';
+    const link = { guild: '900000000000000001', channel: MAIN, settings: { ...DEFAULT_SETTINGS, channels: { team1: '900000000000000003' } } };
+    const night = (d: number) => ({ owner: 'raid', night: `2026-12-${String(d).padStart(2, '0')}` });
+    const refused = (input: unknown) => {
+      const r = validateAnnouncement(input, link);
+      return Result.isFailure(r) ? r.failure : null;
+    };
+
+    it('refuses what the Worker would not take, in the plan’s words', () => {
+      expect(refused({})).toBe('Write a message or pick a raid first.');
+      expect(refused({ words: ' \n ', nights: [] })).toBe('Write a message or pick a raid first.');
+      expect(refused({ nights: Array.from({ length: ANNOUNCE_NIGHTS + 1 }, (_, i) => night(10 + i)) })).toBe('Pick up to 8 nights.');
+      expect(refused({ nights: [{ owner: 'raid', night: '2026-13-40' }] })).toBe('Pick raid nights from the list.');
+      expect(refused({ words: 'x', channel: '900000000000000099' })).toBe('Pick a channel the raid nights are posted in.');
+      expect(refused({ words: 'x', ping: link.guild })).toMatch(/reaches everyone/);
+      expect(refused({ words: 'x', ping: 'everyone' })).toBe('Ping a role, or no one.');
+      expect(refused({ words: 'x'.repeat(1001) })).toMatch(/1000 characters/);
+    });
+
+    it('takes words or nights alone, drops repeats, and defaults the channel and the ping', () => {
+      expect(validateAnnouncement({ nights: [night(14), night(14), night(15)] }, link)).toEqual(
+        Result.succeed({ words: '', nights: [night(14), night(15)], channel: MAIN, ping: 'none' }),
+      );
+      expect(Result.isSuccess(validateAnnouncement({ words: 'hi', channel: '900000000000000003', ping: '900000000000000009' }, link))).toBe(true);
+    });
+
+    it('starts a first connection on the schedule unless cards are asked for, and carries a main schedule to a new channel', () => {
+      expect(validateLayout(undefined)).toEqual(Result.succeed('board'));
+      expect(validateLayout({ layout: 'cards' })).toEqual(Result.succeed('cards'));
+      expect(Result.isFailure(validateLayout({ layout: 'grid' }))).toBe(true);
+      expect(firstSettings('board', MAIN).boards).toEqual([MAIN]);
+      expect(firstSettings('cards', MAIN).boards).toBeUndefined();
+      const NEW = '900000000000000004';
+      const team = '900000000000000003';
+      expect(movedSettings({ ...DEFAULT_SETTINGS, boards: [MAIN] }, MAIN, NEW).boards).toEqual([NEW]);
+      expect(movedSettings({ ...DEFAULT_SETTINGS, boards: [MAIN] }, MAIN, MAIN).boards).toEqual([MAIN]);
+      expect(movedSettings({ ...DEFAULT_SETTINGS, channels: { team1: team }, boards: [MAIN, team] }, MAIN, NEW).boards).toEqual([team, NEW]);
+      expect(movedSettings(DEFAULT_SETTINGS, MAIN, NEW)).toEqual(DEFAULT_SETTINGS);
     });
   });
 

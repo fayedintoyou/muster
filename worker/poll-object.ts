@@ -33,14 +33,16 @@ import {
   validateSettings,
 } from '../src/core/validate';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
-import { type BotLink, DEFAULT_SETTINGS, type Words, channelOf, pingOf, postsTo, validateBotSettings, validateWords, withKnownBoards } from '../src/core/bot';
+import { type BotLayout, type BotLink, type NightRef, WORDS_QUEUE, channelOf, firstSettings, movedSettings, pingOf, postsTo, validateAnnouncement, validateBotSettings, validateLayout, validateWords, withKnownBoards } from '../src/core/bot';
 import {
   ASK_GAP_MS,
   BOARD_DAYS,
   type BoardEntry,
   type BoardRecord,
+  type AnnouncedNight,
+  announceMessage,
+  announceable,
   askMessage,
-  wordsMessage,
   board,
   boardSync,
   boardTitle,
@@ -229,10 +231,21 @@ interface AskRecord {
   tries?: number;
 }
 
-/** An officer's message to go up with the raid nights ('words:<channel>'): one waiting for each channel, a newer one replacing it. */
-interface WordsRecord extends Words {
-  /** When it was asked for: part of its nonce, so a run cut off after Discord took it can't post it twice. */
+/**
+ * An officer's announcement or message ('words:<channel>:<at>:<n>'): a queue per channel, oldest first, each deleted once Discord
+ * has it. A record from before the queue is stored as 'words:<channel>'.
+ */
+interface WordsRecord {
+  words: string;
+  /** Raid nights it names, which come up as buttons if they still can at send time. */
+  nights?: NightRef[];
+  /** A channel this poll posts to. */
+  channel: string;
+  /** A role's id, or 'none'. */
+  ping: string;
+  /** When it was asked for, and its count among those asked for at that moment: its nonce, so a run cut off after Discord took it can't post it twice. */
   at: number;
+  n?: number;
   /** Failed posts so far. */
   tries?: number;
 }
@@ -1663,13 +1676,15 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** A code an organizer types into `/muster connect` in the channel the posts should go to. */
-  async botCode(admin: string | undefined): Promise<Outcome<{ code: string }>> {
+  async botCode(admin: string | undefined, input?: unknown): Promise<Outcome<{ code: string }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can connect Discord.');
     const poll = this.poll();
     if (!poll) return fail(404, 'This hub doesn’t exist.');
+    const layout = validateLayout(input);
+    if (Result.isFailure(layout)) return fail(400, layout.failure);
     const secret = randomToken().slice(0, 12);
     const hash = await sha256(secret);
-    this.kv.put('bot-code', { hash, exp: this.now() + CODE_MS });
+    this.kv.put('bot-code', { hash, exp: this.now() + CODE_MS, layout: layout.success });
     return { ok: true, code: `${poll.id}-${secret}` };
   }
 
@@ -1678,12 +1693,12 @@ export class PollObject extends DurableObject<Env> {
     secret: string,
     where: Pick<BotLink, 'guild' | 'guildName' | 'channel' | 'channelName' | 'by'>,
     origin: string,
-  ): Promise<Outcome<{ title: string }>> {
+  ): Promise<Outcome<{ title: string; layout: BotLayout }>> {
     const hash = await sha256(secret);
     // No await from here.
     const poll = this.poll();
     if (!poll) return fail(404, 'That poll doesn’t exist any more.');
-    const code = this.kv.get<{ hash: string; exp: number }>('bot-code');
+    const code = this.kv.get<{ hash: string; exp: number; layout?: BotLayout }>('bot-code');
     if (!code || code.exp < this.now() || !sameHash(code.hash, hash)) {
       return fail(403, 'That code has expired or was already used. Get a new one from the organizer tab.');
     }
@@ -1701,12 +1716,15 @@ export class PollObject extends DurableObject<Env> {
     this.bumpGen();
     this.bumpConn();
     for (const k of ['bot-auth-hold', 'bot-dm-error']) this.kv.delete(k);
-    this.kv.put('bot', { ...where, at: this.now(), settings: withKnownBoards(before?.settings ?? DEFAULT_SETTINGS, where.channel) } satisfies BotLink);
+    // A first connection is one schedule in its channel (or a card per night when the code asked for that); one with a link
+    // before keeps its settings, and a main channel that had a schedule has one in the new channel too.
+    const settings = before ? movedSettings(before.settings, before.channel, where.channel) : firstSettings(code.layout ?? 'board', where.channel);
+    this.kv.put('bot', { ...where, at: this.now(), settings } satisfies BotLink);
     this.kv.put('bot-origin', origin);
     this.kv.delete('bot-error');
     this.bump();
     this.wake(this.now());
-    return { ok: true, title: poll.title };
+    return { ok: true, title: poll.title, layout: settings.boards?.includes(where.channel) ? 'board' : 'cards' };
   }
 
   /** For the organizer tab: where posts go and the guild's choices, and the last thing that went wrong. */
@@ -1767,8 +1785,8 @@ export class PollObject extends DurableObject<Env> {
 
   /**
    * Ask the alarm to post the next upcoming night of every active raid right away, even before the lead time. With
-   * `input`, an officer's message goes up in one channel after them: kept per channel (a newer one replaces one not yet
-   * posted) in the same step as the request, and posted by the alarm once that channel's nights are up to date.
+   * `input`, an officer's message goes up in one channel after them: queued with the channel's others in the same step as the
+   * request, and posted by the alarm once that channel's nights are up to date.
    */
   async botPostNow(admin: string | undefined, input?: unknown): Promise<Outcome<{ note?: string }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can post raid nights.');
@@ -1778,7 +1796,10 @@ export class PollObject extends DurableObject<Env> {
     if (!link || !poll) return fail(409, 'Connect Discord first.');
     const words = validateWords(input, link);
     if (Result.isFailure(words)) return fail(400, words.failure);
-    if (words.success) this.kv.put(`words:${words.success.channel}`, { ...words.success, at: this.now() } satisfies WordsRecord);
+    if (words.success) {
+      const full = this.queueWords({ ...words.success, at: this.now() });
+      if (full) return fail(429, full);
+    }
     this.kv.put('bot-post-now', this.now() + 60_000);
     this.wake(this.now());
     // In a channel with a board, posting a night means bringing the board up to date now, and the board shows two weeks:
@@ -1793,6 +1814,47 @@ export class PollObject extends DurableObject<Env> {
       })
       .map((r) => plain(r.name));
     return far.length ? { ok: true, note: `${far.map((name) => `**${name}**`).join(', ')} ${far.length === 1 ? 'isn’t' : 'aren’t'} on the schedule yet. Nights appear two weeks ahead.` } : { ok: true };
+  }
+
+  /**
+   * Puts a message in its channel's queue, in the step that read the queue (no await). Returns why not when five are waiting.
+   * Two asked for in one millisecond are told apart by a counter, which is part of the key and the nonce.
+   */
+  private queueWords(record: Omit<WordsRecord, 'n'>): string | null {
+    const waiting = [...this.kv.list<WordsRecord>({ prefix: 'words:' })].filter(([k]) => k.split(':')[1] === record.channel).length;
+    if (waiting >= WORDS_QUEUE) return 'Five posts are still waiting to go up in that channel. Try again in a minute.';
+    const n = (this.kv.get<number>('words-n') ?? 0) + 1;
+    this.kv.put('words-n', n);
+    this.kv.put(`words:${record.channel}:${record.at}:${n}`, { ...record, n } satisfies WordsRecord);
+    return null;
+  }
+
+  /**
+   * An officer's announcement from the organizer tab: raid nights, words and a role, for one channel. The nights are checked
+   * against `announceable` (the list the page offers) and the message is queued in one step; the alarm posts it, with a
+   * button for each night that still can be opened then. It puts up no raid's next night: that is post-now's.
+   */
+  async botAnnounce(admin: string | undefined, input: unknown): Promise<Outcome<{ queued: true }>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can post to Discord.');
+    // No await from here.
+    const link = this.bot();
+    const poll = this.poll();
+    if (!link || !poll) return fail(409, 'Connect Discord first.');
+    const checked = validateAnnouncement(input, link);
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
+    const a = checked.success;
+    const now = this.now();
+    const raids = this.raids();
+    const open = announceable({ poll, raid: this.kv.get<Raid>('raid') ?? null, teams: this.teams(), events: this.events() }, now);
+    for (const ref of a.nights) {
+      if (open.some(({ r, n }) => r.owner === ref.owner && n.night === ref.night)) continue;
+      const raid = raids.find((r) => r.owner === ref.owner);
+      return fail(400, raid ? `${raid.name}’s night isn’t coming up any more.` : 'A raid you picked isn’t coming up any more.');
+    }
+    const full = this.queueWords({ words: a.words, nights: a.nights, channel: a.channel, ping: a.ping, at: now });
+    if (full) return fail(429, full);
+    this.wake(now);
+    return { ok: true, queued: true };
   }
 
   private url(): string {
@@ -1874,6 +1936,18 @@ export class PollObject extends DurableObject<Env> {
     if (!poll || !link || !this.linkedTo(where.guild) || !this.opensFrom(link, owner, r, where.channel)) {
       return { reply: { flags: EPHEMERAL, content: NOT_HERE, allowed_mentions: { parse: [] } } };
     }
+    return { reply: this.panel(poll, owner, night, actor.id) };
+  }
+
+  /**
+   * Someone pressed a night's button on an officer's announcement. It opens that night's private panel, from the linked server
+   * and from any channel in it: the announcement is not a board, whose own rule (its channel) is `opensFrom`'s. A night that
+   * is over answers with the "isn't coming up any more" panel, as anywhere.
+   */
+  async openAnnounced(actor: { id: string }, guild: string | undefined, owner: string, night: string): Promise<PressReply> {
+    // No await.
+    const poll = this.poll();
+    if (!poll || !this.linkedTo(guild)) return { reply: { flags: EPHEMERAL, content: NOT_HERE, allowed_mentions: { parse: [] } } };
     return { reply: this.panel(poll, owner, night, actor.id) };
   }
 
@@ -2842,34 +2916,44 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /**
-   * The officers' messages to go up with the raid nights ('words:<channel>'): one post each, in its channel, by the
+   * The officers' announcements and messages ('words:<channel>:<at>:<n>'): one post each, in its channel, oldest first, by the
    * run's own meter, after the cards and boards. Only those waiting when the run began (`due`, by when each was asked
-   * for) go: a later one belongs to the run its own post-now starts. A message whose channel the poll no longer posts
-   * to is dropped unsent. A post that keeps failing is given up on after five tries, and the organizer is told in a
-   * note that stays a day ('bot-words-error').
+   * for) go: a later one, even for the same channel, is the next run's, which its own wake brings. A message whose channel
+   * the poll no longer posts to is dropped unsent. It is built when it is sent, from the poll as it is then: a night
+   * called off, moved or over is left out, and with nothing left to say it is dropped. A post that keeps failing is given up
+   * on after five tries, and the organizer is told in a note that stays a day ('bot-words-error'); until then it holds back
+   * the ones after it in its channel.
    */
   private async words(run: BoardRun, afford: (worst: number) => boolean, due: ReadonlyMap<string, number>): Promise<void> {
     const { calls, link, live, here } = run;
-    for (const [k, record] of [...this.kv.list<WordsRecord>({ prefix: 'words:' })]) {
+    const waiting = [...this.kv.list<WordsRecord>({ prefix: 'words:' })].sort(([, a], [, b]) => a.at - b.at || (a.n ?? 0) - (b.n ?? 0));
+    for (const [k, record] of waiting) {
       if (due.get(k) !== record.at) continue;
       // The channels are this run's copy of the settings: after a save, the next run decides.
       if (!live()) throw new Unlinked();
-      const channel = k.slice('words:'.length);
+      const channel = k.split(':')[1];
       if (!postsTo(link, channel)) {
         this.kv.delete(k);
         continue;
       }
+      // Built and handed over with no await between: the nights are as they are when it is sent.
+      const message = this.announcement(record);
+      if (!message) {
+        this.kv.delete(k);
+        continue;
+      }
       if (!afford(2)) return;
+      // A record from before the queue has no counter, and keeps the nonce it had.
+      const nonce = record.n === undefined ? `wd${channel.slice(-8)}${record.at}` : `wd${channel.slice(-8)}${record.at.toString(36)}${record.n.toString(36)}`;
       try {
-        await calls.post('here', channel, wordsMessage(record), { nonce: `wd${channel.slice(-8)}${record.at}` });
+        await calls.post('here', channel, message, { nonce });
       } catch (e) {
         // A lost connection is not a failed try.
         if (e instanceof Unlinked) throw e;
         if (e instanceof DiscordError && e.status === 401) throw e;
         if (!here()) throw new Unlinked();
-        // A newer message for the channel is its own, with its own tries.
-        const current = this.kv.get<WordsRecord>(k);
-        if (current?.at !== record.at) throw e;
+        // Gone since (a disconnect took it): nothing to count the try against.
+        if (!this.kv.get<WordsRecord>(k)) throw e;
         const tries = (record.tries ?? 0) + 1;
         if (tries < MAX_SEND_TRIES) {
           this.kv.put(k, { ...record, tries });
@@ -2880,9 +2964,23 @@ export class PollObject extends DurableObject<Env> {
         this.kv.put('bot-words-error', { message: `The message for ${where} wasn’t posted: ${e instanceof Error ? e.message : String(e)}`, at: this.now() });
         throw e;
       }
-      // Discord has it: it is done, unless a newer message replaced it while the call waited. No await since the read.
-      if (this.kv.get<WordsRecord>(k)?.at === record.at) this.kv.delete(k);
+      // Discord has it: it is done. No await since the post.
+      this.kv.delete(k);
     }
+  }
+
+  /** What a queued announcement says now: its nights as they stand, or null when neither they nor words are left. */
+  private announcement(record: WordsRecord): DiscordMessage | null {
+    const poll = this.poll();
+    if (!poll) return null;
+    const now = this.now();
+    const nights: AnnouncedNight[] = [];
+    for (const ref of record.nights ?? []) {
+      const found = this.nightOf(poll, ref.owner, ref.night);
+      if (!found) continue;
+      nights.push({ poll: poll.id, owner: ref.owner, night: ref.night, name: found.r.name, start: found.n.start, end: found.n.end, off: found.n.off });
+    }
+    return announceMessage({ words: record.words, ping: record.ping, nights, tz: poll.tz, realm: poll.realm, url: this.url(), now });
   }
 
   /** One night's counts, as the board shows it (the same roster the card and the page use). */

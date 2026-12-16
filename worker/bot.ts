@@ -5,7 +5,7 @@ import { ID_PATTERN } from './crypto';
 import { auth, error, fromFailure, json } from './http';
 import { botReady, discord } from './discord-api';
 import { RAIDER_WELCOME, parseCustomId, parseOnboardId } from '../src/core/card';
-import { parseBoardOpenId, parseBoardSelectId, parseEntryValue, parsePanelId } from '../src/core/discordBoard';
+import { parseAnnounceOpenId, parseBoardOpenId, parseBoardSelectId, parseEntryValue, parsePanelId } from '../src/core/discordBoard';
 import type { PressReply } from './poll-object';
 import { craft } from './crafting/handlers';
 import type { Interaction as CraftInteraction } from './crafting/discord';
@@ -196,10 +196,14 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
     ));
     if (!result.ok) return say(result.error);
     yield* rpc(() => env.GUILDS.getByName(guildId).link(channelId, m[1]));
+    const title = result.title.replace(/[*_~`|]/g, '');
     return json({
       type: REPLY,
       data: {
-        content: `Connected: raid posts for **${result.title.replace(/[*_~`|]/g, '')}** go here. Each night’s post goes up ahead of time with sign-up buttons; change timing, channels, reminders and pings on the organizer tab.`,
+        content:
+          result.layout === 'board'
+            ? `Connected. The schedule goes up here in a moment, and it keeps itself up to date.`
+            : `Connected: raid posts for **${title}** go here. Each night’s post goes up ahead of time with sign-up buttons; change timing, channels, reminders and pings on the organizer tab.`,
         allowed_mentions: { parse: [] },
       },
     });
@@ -231,6 +235,12 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
       const choice = id.length <= MAX_ID ? boardChoice(id, i.data.values) : null;
       if (!choice) return say('That menu is from an older muster. Open the guild hub instead.');
       return answer(yield* rpc(() => env.POLLS.getByName(choice.poll).openNight(actor, { guild: guildId, channel: choice.channel }, choice.owner, choice.night)));
+    }
+    // A night's button on an officer's announcement: its panel, from the linked server.
+    if (id.startsWith('an:')) {
+      const night = id.length <= MAX_ID ? parseAnnounceOpenId(id) : null;
+      if (!night) return say('That button is from an older muster. Open the guild hub instead.');
+      return answer(yield* rpc(() => env.POLLS.getByName(night.poll).openAnnounced(actor, guildId, night.owner, night.night)));
     }
     // A press on a private panel.
     if (id.startsWith('b:')) {
@@ -340,8 +350,15 @@ export const botApi = Effect.fnUntraced(function* (request: Request, env: Env, i
     return error(405, 'Method not allowed.');
   }
   if (rest.length === 1 && rest[0] === 'code' && method === 'POST') {
-    const result = yield* rpc(() => poll.botCode(admin));
+    // The layout a first connection starts with is optional: a request with no body gets the schedule.
+    const input = yield* body();
+    const result = yield* rpc(() => poll.botCode(admin, Object.keys(input).length ? input : undefined));
     return result.ok ? json({ code: result.code }) : fromFailure(result);
+  }
+  if (rest.length === 1 && rest[0] === 'announce' && method === 'POST') {
+    const input = yield* body();
+    const result = yield* rpc(() => poll.botAnnounce(admin, input));
+    return result.ok ? json({ ok: true }) : fromFailure(result);
   }
   if (rest.length === 1 && rest[0] === 'post' && method === 'POST') {
     // A message to go with the posts is optional: a request with no body is the plain post.
@@ -354,9 +371,9 @@ export const botApi = Effect.fnUntraced(function* (request: Request, env: Env, i
 
 /**
  * Adding the bot to a server: view channels, send messages, embed links, read message history (to edit its
- * own posts), and mention roles that aren't mentionable by everyone.
+ * own posts), mention roles that aren't mentionable by everyone, and pin messages (the schedule's).
  */
-const PERMISSIONS = (1n << 10n) | (1n << 11n) | (1n << 14n) | (1n << 16n) | (1n << 17n);
+const PERMISSIONS = (1n << 10n) | (1n << 11n) | (1n << 14n) | (1n << 16n) | (1n << 17n) | (1n << 51n);
 
 function invite(env: Env): string {
   const u = new URL('/oauth2/authorize', 'https://discord.com');

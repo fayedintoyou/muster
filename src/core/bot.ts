@@ -1,5 +1,24 @@
 import * as Result from 'effect/Result';
+import { parseDate } from './time';
 import { type Validation, cleanText } from './validate';
+
+// The widest layouts a channel can have: one schedule message, or a card per raid night.
+export type BotLayout = 'board' | 'cards';
+
+/** What a connect code asks for when it is made: left out is the schedule. */
+export function validateLayout(input: unknown): Validation<BotLayout> {
+  if (input === undefined || input === null) return Result.succeed('board');
+  if (typeof input !== 'object' || Array.isArray(input)) return Result.fail('Pick the schedule or a card per raid.');
+  const layout = (input as Record<string, unknown>).layout;
+  if (layout === undefined) return Result.succeed('board');
+  return layout === 'board' || layout === 'cards' ? Result.succeed(layout) : Result.fail('Pick the schedule or a card per raid.');
+}
+
+/** A first connection's settings: a schedule board in the connected channel, or cards when asked for. */
+export function firstSettings(layout: BotLayout, channel: string): BotSettings {
+  return { ...DEFAULT_SETTINGS, pings: {}, channels: {}, ...(layout === 'board' ? { boards: [channel] } : {}) };
+}
+
 
 // The bot's settings for one poll: which Discord server and channel its raid posts go to, and the guild's
 // own choices about when posts go up, reminders, and who each raid pings. Every choice has a default and
@@ -60,6 +79,17 @@ export function channelOf(link: Pick<BotLink, 'channel' | 'settings'>, owner: st
 /** Whether a channel is one this poll's raids go to: its connected channel or a team's override. */
 export function postsTo(link: Pick<BotLink, 'channel' | 'settings'>, channel: string): boolean {
   return channel === link.channel || Object.values(link.settings.channels ?? {}).includes(channel);
+}
+
+/**
+ * The settings for a poll that connects again, in `mainChannel`: a main channel that had a board keeps one in the new
+ * channel, and any board whose channel is no longer the main channel or an override is taken out.
+ */
+export function movedSettings(settings: BotSettings, before: string, mainChannel: string): BotSettings {
+  const boards = settings.boards;
+  if (!boards || before === mainChannel || !boards.includes(before)) return withKnownBoards(settings, mainChannel);
+  const kept = boards.filter((ch) => ch !== before);
+  return withKnownBoards({ ...settings, boards: kept.includes(mainChannel) ? kept : [...kept, mainChannel] }, mainChannel);
 }
 
 /** The settings with any board whose channel is no longer the main channel or an override taken out. */
@@ -162,4 +192,58 @@ export function validateWords(input: unknown, link: Pick<BotLink, 'guild' | 'cha
   if (ping !== 'none' && !(typeof ping === 'string' && SNOWFLAKE.test(ping))) return Result.fail('Ping a role, or no one.');
   if (ping === link.guild) return Result.fail('Ping a role, or no one: the server’s own role reaches everyone.');
   return Result.succeed({ words, channel, ping });
+}
+
+/** The most nights one announcement can name. */
+export const ANNOUNCE_NIGHTS = 8;
+
+/** The most announcements and messages that wait to go up in one channel; a sixth is refused until one has gone. */
+export const WORDS_QUEUE = 5;
+
+/** One raid night an announcement names. */
+export interface NightRef {
+  owner: string;
+  night: string;
+}
+
+/** An announcement: some raid nights, words and one role to ping, for one channel. Either the words or a night may be empty, not both. */
+export interface Announcement {
+  words: string;
+  nights: NightRef[];
+  channel: string;
+  /** A role's id, or 'none'. */
+  ping: string;
+}
+
+const NIGHT_REF = /^[a-z0-9]{4,8}$/;
+
+/**
+ * Checks an announcement from the organizer tab: the words as `validateWords` cleans them (but they may be empty when a night
+ * is named), at most `ANNOUNCE_NIGHTS` nights with duplicates dropped, a channel this poll posts to, and a role or no one.
+ * Whether the nights are still coming up is the Worker's check, with `announceable`.
+ */
+export function validateAnnouncement(input: unknown, link: Pick<BotLink, 'guild' | 'channel' | 'settings'>): Validation<Announcement> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return Result.fail('Write a message or pick a raid first.');
+  const raw = input as Record<string, unknown>;
+  const words = cleanText(raw.words, Infinity);
+  if (words.length > WORDS_MAX) return Result.fail(`Keep the message to ${WORDS_MAX} characters.`);
+  if (raw.nights !== undefined && !Array.isArray(raw.nights)) return Result.fail('Pick raid nights from the list.');
+  const given = (raw.nights as unknown[] | undefined) ?? [];
+  if (given.length > ANNOUNCE_NIGHTS * 2) return Result.fail(`Pick up to ${ANNOUNCE_NIGHTS} nights.`);
+  const nights: NightRef[] = [];
+  for (const n of given) {
+    const o = n && typeof n === 'object' ? (n as Record<string, unknown>) : null;
+    if (!o || typeof o.owner !== 'string' || typeof o.night !== 'string' || !NIGHT_REF.test(o.owner) || !parseDate(o.night)) {
+      return Result.fail('Pick raid nights from the list.');
+    }
+    if (!nights.some((x) => x.owner === o.owner && x.night === o.night)) nights.push({ owner: o.owner, night: o.night });
+  }
+  if (nights.length > ANNOUNCE_NIGHTS) return Result.fail(`Pick up to ${ANNOUNCE_NIGHTS} nights.`);
+  if (!words && !nights.length) return Result.fail('Write a message or pick a raid first.');
+  const channel = raw.channel === undefined || raw.channel === '' ? link.channel : raw.channel;
+  if (typeof channel !== 'string' || !postsTo(link, channel)) return Result.fail('Pick a channel the raid nights are posted in.');
+  const ping = raw.ping === undefined || raw.ping === '' ? 'none' : raw.ping;
+  if (ping !== 'none' && !(typeof ping === 'string' && SNOWFLAKE.test(ping))) return Result.fail('Ping a role, or no one.');
+  if (ping === link.guild) return Result.fail('Ping a role, or no one: the server’s own role reaches everyone.');
+  return Result.succeed({ words, nights, channel, ping });
 }
