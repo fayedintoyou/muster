@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect';
+import { hubLogs } from './logs/access';
 import { nextRaidAlarm, raidAlarm } from './raid-alarm';
 import * as Result from 'effect/Result';
 import { privateView, raider } from './raider';
@@ -454,6 +455,7 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return null;
     return {
       poll,
+      logsPath: hubLogs(this.env, poll.id),
       people: this.people().map(publicPerson),
       raid: this.kv.get<Raid>('raid') ?? null,
       teams: this.teams(),

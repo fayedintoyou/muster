@@ -1,3 +1,4 @@
+import { allowed } from './access';
 import * as Effect from 'effect/Effect';
 import { json } from '../http';
 import { origin } from '../bot';
@@ -13,31 +14,9 @@ import { rpc } from '../rpc';
 // Every answer is either the data, a waiting state (what is being fetched, and when the budget is why, the reset
 // time), or a refusal. Nothing here reaches Warcraft Logs: requests read what is kept and add jobs.
 
-const GUILD_ID = /^\d{1,10}$/;
-const PAGE_KEY = /^[a-z0-9]{12}$/;
 const REPORT_CODE = /^[A-Za-z0-9]{8,24}$/;
 const SMALL_INT = /^\d{1,7}$/;
 const PICK = /^\d{1,2}$/;
-const MAX_GUILD = 2 ** 31 - 1;
-
-/** Equal strings, in time that doesn't depend on where they first differ. */
-function same(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/** The guild's id as a number, if `LOGS_GUILDS` lists this id with this key. */
-function allowed(env: Env, id: string | undefined, key: string | undefined): number | undefined {
-  if (!GUILD_ID.test(id ?? '') || !PAGE_KEY.test(key ?? '') || Number(id) > MAX_GUILD) return undefined;
-  let found = false;
-  for (const pair of (env.LOGS_GUILDS ?? '').split(/[\s,;]+/)) {
-    const [pairId, pairKey] = pair.split(':');
-    if (pairId === id && pairKey !== undefined && same(pairKey, key!)) found = true;
-  }
-  return found ? Number(id) : undefined;
-}
 
 const notThere = () => json({ error: 'This page doesn’t exist.' }, 404);
 const notSetUp = () => json({ status: 'not-set-up', message: 'Logs aren’t set up yet.' }, 503);

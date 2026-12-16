@@ -192,6 +192,11 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
    key that doesn't match gets "this page doesn't exist", checked first, so a stranger learns nothing.
    Then, with `WCL_CLIENT_SECRET` unset, the page says logs aren't set up and nothing is fetched: that is
    how production stays dark until the credentials are installed.
+   To show **raid logs** beside the share button, set the optional Worker secret `LOGS_HUBS`
+   to comma-separated `hubId:guildId` pairs. Anyone with that hub URL can then open the guild’s logs.
+   Only map a hub intended for the same audience. The Worker resolves the current key from
+   `LOGS_GUILDS` when reading hub state. Removing the mapping hides the link on reload.
+   Rotate the logs key separately to revoke previously shared URLs.
 3. **Storage:** one new SQLite Durable Object class, `LogsObject` (binding `LOGS`, migration `v4`, also
    bound in `preview`), one instance per Warcraft Logs guild id. Permanent from the first merge.
 4. **What is kept:** only what the fact sheet needs, never Warcraft Logs' raw answers.
