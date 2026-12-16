@@ -581,7 +581,7 @@ try {
   const page = await open(phone);
   await page.goto(`${shown.base}${base}`);
   await page.waitForSelector('.logs-list a');
-  assert.equal(await page.locator('.logs-list a').count(), 4, 'the guild’s nights');
+  assert.equal(await page.locator('.logs-list a').count(), 2 + BARRIERS.length, 'the guild’s nights');
   assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
   await shot(page, 'logs-01-nights-phone');
   await page.click(`a[href*="${NIGHT_ONE}"]`);
