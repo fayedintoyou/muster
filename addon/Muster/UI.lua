@@ -24,8 +24,8 @@ local Refresh
 local watching, clicked = false, false
 
 -- The game holds the Add buttons off while it takes in an event, and doesn't say when it is done (seen
--- 2026-12-16: they stayed off until the calendar's window was opened and shut). Opening that window asks
--- the game for the calendar's data, so that is asked here every second until the buttons can go on again.
+-- 2026-12-16: they stayed off until the calendar's window was opened and shut). So what that does is done
+-- here (Calendar.Ask), a moment after the click and then every second until the buttons can go on again.
 local function WatchPending()
     -- Only after a click on Add: a rank that can't add events has nothing to wait for.
     if watching or not clicked or Calendar.CanCreate() then
@@ -42,7 +42,7 @@ local function WatchPending()
         watching, clicked = false, false
         Refresh()
     end
-    C_Timer.After(0.5, Look)
+    C_Timer.After(1.5, Look)
 end
 
 Refresh = function()

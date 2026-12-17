@@ -101,8 +101,14 @@ function Calendar.Pending()
     return Plain(Try(C_Calendar.IsActionPending)) == true
 end
 
--- Asks the game for the calendar's data again, as opening its window does.
+-- Does what opening and shutting the calendar's window does: shuts the event left open (the one just
+-- made stays open as a draft, and the game takes no new one meanwhile) and asks for the calendar's data.
+-- Not while the player has that window up or an event is being taken out, which has its own open event.
 function Calendar.Ask()
+    if not removal and not (CalendarFrame ~= nil and CalendarFrame:IsShown())
+            and Plain(Try(C_Calendar.IsEventOpen)) == true then
+        Try(C_Calendar.CloseEvent)
+    end
     Try(C_Calendar.OpenCalendar)
 end
 
