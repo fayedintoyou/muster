@@ -76,7 +76,8 @@ export function PollPage({ id }: { id: string }) {
     }
     if (!fromLink) return saved;
     history.replaceState(null, '', location.pathname);
-    const next = { ...saved, admin: fromLink };
+    // The link itself now, whatever sign-in token was here before.
+    const next = { personId: saved.personId, token: saved.token, admin: fromLink };
     store.setMembership(id, next);
     return next;
   });
@@ -253,24 +254,32 @@ export function PollPage({ id }: { id: string }) {
   const owner = Boolean(me && me.discord && (state?.owners ?? []).includes(me.id));
   const officer = Boolean(me && me.discord && state?.officers.includes(me.id));
   const organizing = useRef(false);
+  // Asks the Worker refused, so a stale link or sign-in isn't asked about again on every refresh.
+  const refused = useRef(new Set<string>());
   useEffect(() => {
     if (!state) return;
     const byLink = Boolean(membership.admin) && !membership.officer && !membership.owner;
-    const busy = (work: Promise<unknown>) => {
+    const busy = (ask: string, work: () => Promise<unknown>) => {
+      const key = `${ask}:${membership.token}:${membership.admin ?? ''}`;
+      if (refused.current.has(key)) return;
       organizing.current = true;
-      work.catch(() => {}).finally(() => {
-        organizing.current = false;
-      });
+      work()
+        .catch(() => refused.current.add(key))
+        .finally(() => {
+          organizing.current = false;
+        });
     };
     if ((membership.owner && !owner) || (membership.officer && !officer && !owner)) {
       setMembership({ personId: membership.personId, token: membership.token });
     } else if (organizing.current || !membership.token) {
       // Nothing to ask for, or an ask is out.
     } else if (byLink && me?.discord && !owner) {
-      busy(Effect.runPromise(api.own(id, membership.admin!, membership.token)).then(applyState));
+      const { admin, token } = membership;
+      busy('own', () => Effect.runPromise(api.own(id, admin!, token)).then(applyState));
     } else if ((owner && (!membership.admin || membership.officer)) || (officer && !membership.admin)) {
-      busy(
-        Effect.runPromise(api.organize(id, membership.token)).then(({ admin, maker }) =>
+      const { token } = membership;
+      busy(owner ? 'organize:owner' : 'organize', () =>
+        Effect.runPromise(api.organize(id, token)).then(({ admin, maker }) =>
           setMembership({ ...store.membership(id), admin, officer: !maker, owner: maker }),
         ),
       );

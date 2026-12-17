@@ -488,9 +488,14 @@ export class PollObject extends DurableObject<Env> {
     return this.kv.get<string[]>('officers') ?? [];
   }
 
-  /** People who opened the maker's private link while signed in with Discord: the hub is theirs on any device. */
+  /**
+   * People who opened the maker's private link while signed in with Discord: the hub is theirs on any device.
+   * Kept as person id -> the Discord account that opened it, and an owner only while that same account is the
+   * one linked: a row that changes hands, or links another account, doesn't carry the hub with it.
+   */
   private owners(): string[] {
-    return this.kv.get<string[]>('owners') ?? [];
+    const kept = this.kv.get<Record<string, string>>('owners') ?? {};
+    return Object.keys(kept).filter((id) => this.kv.get<StoredPerson>(`p:${id}`)?.discord?.id === kept[id]);
   }
 
   /** Whoever organizes signed in as themselves: an owner or an officer. */
@@ -536,7 +541,7 @@ export class PollObject extends DurableObject<Env> {
     if (!person) return fail(403, 'Sign in first.');
     if (!person.discord) return fail(403, 'Owners sign in with Discord. Link it first.');
     if (!this.owners().includes(person.id)) {
-      this.kv.put('owners', [...this.owners(), person.id]);
+      this.kv.put('owners', { ...(this.kv.get<Record<string, string>>('owners') ?? {}), [person.id]: person.discord.id });
       this.bump();
     }
     return { ok: true, state: this.state()! };
@@ -544,8 +549,9 @@ export class PollObject extends DurableObject<Env> {
 
   /** Someone stops being an owner: their Discord link went, or they left. Their sign-in tokens go unless they're an officer still. */
   private dropOwner(personId: string): void {
-    if (!this.owners().includes(personId)) return;
-    this.kv.put('owners', this.owners().filter((id) => id !== personId));
+    const { [personId]: gone, ...kept } = this.kv.get<Record<string, string>>('owners') ?? {};
+    if (gone === undefined) return;
+    this.kv.put('owners', kept);
     if (!this.officers().includes(personId)) this.dropOfficerTokens(personId);
   }
 
