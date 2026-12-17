@@ -9,6 +9,8 @@ export interface Membership {
   admin?: string;
   /** The admin token is an officer's, which comes and goes with being an officer. */
   officer?: boolean;
+  /** The admin token is an owner's, from their Discord sign-in rather than the private link: it goes when they sign out. */
+  owner?: boolean;
 }
 
 export interface RecentPoll {

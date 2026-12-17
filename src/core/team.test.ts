@@ -51,7 +51,7 @@ function team(over: Partial<Team> = {}): Team {
 }
 
 function state(over: Partial<PollState> = {}): PollState {
-  return { poll, people: [], raid: null, teams: [], events: [], signups: {}, groups: {}, layouts: {}, officers: [], version: 1, ...over };
+  return { poll, people: [], raid: null, teams: [], events: [], signups: {}, groups: {}, layouts: {}, officers: [], owners: [], version: 1, ...over };
 }
 
 // 2 tanks, 2 healers (one a druid who can also tank), 5 dps: 9 of a 2/3/5 ten.

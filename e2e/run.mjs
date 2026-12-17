@@ -1928,6 +1928,61 @@ async function boardChecks() {
     await p2.waitForSelector('.tabs');
     await p2.waitForFunction((id) => !JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
     assert.equal(await p2.locator('#tab-organizer').count(), 0, 'and the organizer tab goes');
+
+    // ---- Owners: the private link opened while signed in with Discord makes the hub theirs on any device ----
+    const boToken = await p2.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).token, pollId);
+    const own = (admin, token) =>
+      fetch(`${BASE}/api/polls/${pollId}/owner`, {
+        method: 'PUT',
+        headers: { ...(admin ? { 'x-admin-token': admin } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      });
+    assert.equal((await own(officerToken, boToken)).status, 403, 'only the private link makes an owner');
+    assert.equal((await own(undefined, boToken)).status, 403);
+    assert.equal((await own(adminToken, undefined)).status, 401, 'and only for someone signed in');
+    assert.deepEqual((await stateNow()).owners, []);
+    // Bo opens the private link in the browser signed in with Discord: the page asks, with nothing to press.
+    await p2.goto(`${pollUrl}#admin=${adminToken}`);
+    await p2.waitForSelector('.tabs');
+    await assert.doesNotReject(async () => {
+      for (let i = 0; i < 100 && !(await stateNow()).owners.includes(bo.id); i++) await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual((await stateNow()).owners, [bo.id]);
+    });
+    await p2.click('#tab-organizer');
+    await p2.click('#org-tab-hub');
+    assert.equal(await p2.locator('.organizer :text("copy private link")').count(), 1, 'this browser still holds the link');
+    // Bo's other browser never saw the link: the sign-in alone makes it the maker's.
+    await p2.evaluate((id) => {
+      const key = `muster:poll:${id}`;
+      const { personId, token } = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ personId, token }));
+    }, pollId);
+    await p2.reload();
+    await p2.locator('#tab-organizer').click();
+    await p2.click('#org-tab-hub');
+    assert.ok((await p2.locator('.organizer :text("delete this hub")').count()) > 0, 'an owner can delete the hub');
+    assert.equal(await p2.locator('.organizer :text("copy private link")').count(), 0, 'but holds no private link to copy');
+    await p2.click('#org-tab-people');
+    assert.match(await p2.locator('.org-owners').innerText(), /^Owner: Bo/);
+    const ownerToken = await p2.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
+    const asOwner = (method, path, token = ownerToken) =>
+      fetch(`${BASE}/api/polls/${pollId}${path}`, { method, headers: { 'content-type': 'application/json', 'x-admin-token': token } }).then((r) => r.status);
+    assert.equal(await asOwner('PUT', `/officers/${bo.id}`), 200, 'an owner picks officers');
+    assert.equal(await asOwner('DELETE', `/officers/${bo.id}`), 200);
+    assert.equal(await asOwner('PUT', `/officers/${bo.id}`), 200, 'and standing down as officer leaves the owner’s token working');
+    assert.equal((await own(ownerToken, boToken)).status, 403, 'an owner’s sign-in can’t make more owners');
+    assert.equal(await asOwner('PUT', `/officers/${bo.id}`, officerToken), 403, 'the stood-down officer token gained nothing');
+    // Unlinking Discord ends it, officer or not.
+    const unlinked = await fetch(`${BASE}/api/polls/${pollId}/people/${bo.id}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${boToken}` },
+      body: JSON.stringify({ discord: null }),
+    });
+    assert.equal(unlinked.status, 200);
+    assert.deepEqual((await stateNow()).owners, []);
+    assert.equal(await asOwner('PATCH', ''), 403, 'the owner’s token stops with the link');
+    await p2.reload();
+    await p2.waitForSelector('.tabs');
+    await p2.waitForFunction((id) => !JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
   }
 
   // ---- Specific dates, made on a desktop with the calendar, then edited ----

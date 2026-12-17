@@ -159,7 +159,14 @@ const api = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): 
   if (parts[3] === 'organize' && parts.length === 4) {
     if (method !== 'POST') return error(405, 'Method not allowed.');
     const result = yield* rpc(() => poll.organize(auth(request).token));
-    return result.ok ? json({ admin: result.admin }) : fromFailure(result);
+    return result.ok ? json({ admin: result.admin, maker: result.maker }) : fromFailure(result);
+  }
+  // /owner: the private link's holder, signed in with Discord, takes the hub as their own.
+  if (parts[3] === 'owner' && parts.length === 4) {
+    if (method !== 'PUT') return error(405, 'Method not allowed.');
+    const who = auth(request);
+    const result = yield* rpc(() => poll.own(who.admin, who.token));
+    return result.ok ? json(result.state) : fromFailure(result);
   }
   if (parts[3] === 'officers' && parts.length === 5) {
     if (!ID_PATTERN.test(parts[4])) return error(404, 'Not found.');

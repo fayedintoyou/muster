@@ -247,23 +247,35 @@ export function PollPage({ id }: { id: string }) {
     };
   }, [state, id, fromDiscord, membership, me?.discord, setMembership, applyState]);
 
-  // An officer organizes from their own Discord sign-in, and stops when they're stood down.
+  // An owner or an officer organizes from their own Discord sign-in: an owner as the maker, an officer until
+  // they're stood down. Whoever holds the private link and is signed in with Discord becomes an owner, so
+  // their other devices need only the sign-in.
+  const owner = Boolean(me && me.discord && (state?.owners ?? []).includes(me.id));
   const officer = Boolean(me && me.discord && state?.officers.includes(me.id));
   const organizing = useRef(false);
   useEffect(() => {
     if (!state) return;
-    if (membership.officer && !officer) {
-      setMembership({ personId: membership.personId, token: membership.token });
-    } else if (officer && !membership.admin && membership.token && !organizing.current) {
+    const byLink = Boolean(membership.admin) && !membership.officer && !membership.owner;
+    const busy = (work: Promise<unknown>) => {
       organizing.current = true;
-      Effect.runPromise(api.organize(id, membership.token))
-        .then(({ admin }) => setMembership({ ...store.membership(id), admin, officer: true }))
-        .catch(() => {})
-        .finally(() => {
-          organizing.current = false;
-        });
+      work.catch(() => {}).finally(() => {
+        organizing.current = false;
+      });
+    };
+    if ((membership.owner && !owner) || (membership.officer && !officer && !owner)) {
+      setMembership({ personId: membership.personId, token: membership.token });
+    } else if (organizing.current || !membership.token) {
+      // Nothing to ask for, or an ask is out.
+    } else if (byLink && me?.discord && !owner) {
+      busy(Effect.runPromise(api.own(id, membership.admin!, membership.token)).then(applyState));
+    } else if ((owner && (!membership.admin || membership.officer)) || (officer && !membership.admin)) {
+      busy(
+        Effect.runPromise(api.organize(id, membership.token)).then(({ admin, maker }) =>
+          setMembership({ ...store.membership(id), admin, officer: !maker, owner: maker }),
+        ),
+      );
     }
-  }, [state, officer, membership, id, setMembership]);
+  }, [state, owner, officer, me?.discord, membership, id, setMembership, applyState]);
 
   useEffect(() => {
     const restore = () => {
@@ -1274,6 +1286,7 @@ export function PollPage({ id }: { id: string }) {
               state={state}
               admin={membership.admin}
               maker={!membership.officer}
+              byLink={!membership.officer && !membership.owner}
               meId={me?.id}
               onState={applyState}
               onPerson={(person) =>
@@ -1299,7 +1312,7 @@ export function PollPage({ id }: { id: string }) {
   );
 }
 
-/** Signing out keeps the maker's private link, but an officer's organizer token goes with them. */
+/** Signing out keeps the maker's private link, but an organizer token that came from the sign-in goes with it. */
 function signedOut(m: Membership): Membership {
-  return m.officer ? {} : { admin: m.admin };
+  return m.officer || m.owner ? {} : { admin: m.admin };
 }

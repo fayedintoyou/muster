@@ -45,6 +45,7 @@ export function Organizer({
   state,
   admin,
   maker,
+  byLink,
   meId,
   onState,
   onPerson,
@@ -55,6 +56,8 @@ export function Organizer({
   admin: string;
   /** The maker's private link, rather than an officer's sign-in. */
   maker: boolean;
+  /** This browser holds the private link itself, so it can copy it; an owner signed in elsewhere doesn't. */
+  byLink: boolean;
   meId?: string;
   onState: (s: PollState) => void;
   onPerson: (person: Person) => void;
@@ -360,13 +363,13 @@ export function Organizer({
           <button type="button" className="button small" onClick={() => copy('link', pollLink)}>
             {copied === 'link' ? 'link copied' : 'copy link'}
           </button>
-          {maker && (
+          {byLink && (
             <button type="button" className="button small" onClick={() => copy('admin', adminLink)}>
               {copied === 'admin' ? 'private link copied' : 'copy private link'}
             </button>
           )}
         </p>
-        {maker && (
+        {byLink && (
           <p className="hint">
             The private link is yours: whoever opens it can do everything you can, on any device, including delete this
             hub. To share the organizing, pick officers instead.
@@ -805,6 +808,7 @@ function Officers({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const officers = state.officers.map((id) => state.people.find((p) => p.id === id)).filter((p): p is Person => Boolean(p));
+  const owners = state.owners.map((id) => state.people.find((p) => p.id === id)).filter((p): p is Person => Boolean(p));
   const candidates = state.people.filter((p) => p.discord && !state.officers.includes(p.id));
   const set = async (person: Person, officer: boolean) => {
     setBusy(true);
@@ -828,6 +832,12 @@ function Officers({
         Officers can do everything here except pick officers or delete this hub. They sign in with Discord, so it works on
         any device and you can take it back.
       </p>
+      {owners.length > 0 && (
+        <p className="org-owners">
+          {owners.length === 1 ? 'Owner' : 'Owners'}: {owners.map((p) => p.name).join(', ')}
+          <span className="muted"> · opened the private link signed in with Discord, and can do everything on any device</span>
+        </p>
+      )}
       {officers.length > 0 && (
         <ul className="org-officers">
           {officers.map((p) => (

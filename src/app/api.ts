@@ -247,9 +247,13 @@ export const api = {
       body: JSON.stringify(link ? { person: link.person } : {}),
     });
   },
-  /** An officer's organizer token, from their own sign-in. */
+  /** An owner's or officer's organizer token, from their own sign-in; `maker` says it's an owner's. */
   organize(id: string, token: string) {
-    return call<{ admin: string }>(`/api/polls/${id}/organize`, { method: 'POST', token });
+    return call<{ admin: string; maker: boolean }>(`/api/polls/${id}/organize`, { method: 'POST', token });
+  },
+  /** The private link's holder, signed in with Discord, becomes an owner. */
+  own(id: string, admin: string, token: string) {
+    return call<PollState>(`/api/polls/${id}/owner`, { method: 'PUT', admin, token });
   },
   /** The maker makes someone an officer, or stands them down. */
   officer(id: string, personId: string, admin: string, officer: boolean) {
