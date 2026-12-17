@@ -774,6 +774,23 @@ async function boardChecks() {
   await shot(p1, '06c-team-main-spec-phone');
   await t10Roster.locator('button[aria-label="make holy Dee’s main spec"]').click();
   await t10Roster.locator('.team-role-col[data-role="healer"] li', { hasText: 'Dee' }).waitFor();
+  // The same move from inside the team form is part of the draft: cancel drops it, save keeps it.
+  const t10Form = t10Roster.locator('.team-form');
+  for (const end of ['cancel', 'save the team']) {
+    await t10Roster.locator('.team-actions button:text-is("edit team")').click();
+    await t10Form.locator('.team-pick-col[data-role="healer"] li', { hasText: 'Dee' }).waitFor();
+    await t10Form.locator('button[aria-label="make shadow Dee’s main spec"]').click();
+    await t10Form.locator('.team-pick-col[data-role="dps"] li', { hasText: 'Dee' }).waitFor();
+    if (end === 'cancel') await shot(p1, '06c-team-form-flex-phone');
+    await t10Form.locator(`button:text-is("${end}")`).click();
+    await t10Roster.locator('> .team-roster-fold > summary').waitFor();
+    if ((await t10Roster.locator('> .team-roster-fold[open]').count()) === 0) await t10Roster.locator('> .team-roster-fold > summary').click();
+    await t10Roster.locator(`.team-role-col[data-role="${end === 'cancel' ? 'healer' : 'dps'}"] li`, { hasText: 'Dee' }).waitFor();
+  }
+  const deeSaved = (await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json())).people.find((p) => p.name === 'Dee');
+  assert.deepEqual(deeSaved.specs, ['shadow', 'holy'], 'saved with the team');
+  await t10Roster.locator('button[aria-label="make holy Dee’s main spec"]').click();
+  await t10Roster.locator('.team-role-col[data-role="healer"] li', { hasText: 'Dee' }).waitFor();
 
   // Flexible team hierarchy: create a 20-man parent team, add a 10-man sub-group inside it, verify roll-up, then clean up.
   await p1.click('.teams button:text("new team")');
@@ -2462,6 +2479,57 @@ async function guildChecks(p1) {
     await bigDesk.mouse.up();
     await emberForm.locator('.team-pool-list li', { hasText: who }).waitFor();
     assert.equal(await onRoster.count(), 0, 'and back in the pool');
+    // Someone with a second spec is dragged from the pool straight onto that spec's column, moved by their
+    // flex button, and dragged between columns. A role and the team over their counts say so in the error
+    // colour, and nothing is sent until the team is saved.
+    const sent = [];
+    const note = (r) => r.method() !== 'GET' && sent.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    bigDesk.on('request', note);
+    const colOf = (role) => emberForm.locator(`.team-pick-col[data-role="${role}"]`);
+    const lark = (role) => colOf(role).locator('li', { hasText: 'Larkspur' });
+    const dragTo = async (from, role) => {
+      await emberForm.locator('.team-pick-grid').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+      const a = await at(from);
+      await bigDesk.mouse.move(a.x, a.y);
+      await bigDesk.mouse.down();
+      const b = await at(colOf(role));
+      await bigDesk.mouse.move(b.x, b.y, { steps: 6 });
+      // A held pointer keeps sending its position in a browser; here it has to move to say so.
+      await bigDesk.mouse.move(b.x + 3, b.y + 3, { steps: 3 });
+      await emberForm.locator(`.team-pick-col[data-role="${role}"][data-landing="true"]`).waitFor();
+      assert.equal(await emberForm.locator('.team-pick-col[data-landing="true"]').count(), 1, 'only the column they play is marked');
+      await bigDesk.mouse.up();
+    };
+    await emberForm.locator('input[type=search]').fill('Larkspur');
+    await dragTo(emberForm.locator('.team-pool-list li', { hasText: 'Larkspur' }), 'tank');
+    await lark('tank').waitFor();
+    assert.match(await lark('tank').innerText(), /protection \/ fury warrior/, 'the spec for that column is now their main');
+    assert.equal(await colOf('tank').locator('.team-role-count').innerText(), '1/2');
+    await lark('tank').locator('button[aria-label="make fury Larkspur’s main spec"]').click();
+    await lark('dps').waitFor();
+    assert.equal(await lark('tank').count(), 0, 'the flex button moves them, once');
+    await dragTo(lark('dps'), 'tank');
+    await lark('tank').waitFor();
+    const accent = await bigDesk.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+    const colour = (loc) => loc.evaluate((e) => {
+      const [r, g, b] = getComputedStyle(e).color.match(/\d+/g).map(Number);
+      return '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('');
+    });
+    for (const name of ['Isolde Marsh', 'Juniper', 'Fenwick']) {
+      await emberForm.locator('input[type=search]').fill(name);
+      await emberForm.locator(`.team-pool-list button[aria-label="add ${name}"]`).click();
+    }
+    const healers = colOf('healer').locator('.team-role-count');
+    assert.equal(await healers.innerText(), '5/3 · 2 over', 'a role past its seats still takes people');
+    assert.equal(await colour(healers), accent, 'in the error colour');
+    const overAll = emberForm.locator('legend .team-over');
+    assert.match(await emberForm.locator('legend', { hasText: 'Who’s on it?' }).innerText(), /11 of 10 · 1 over/);
+    assert.equal(await colour(overAll), accent);
+    assert.ok(await emberForm.locator('button:text-is("save the team")').isEnabled(), 'and can still be saved');
+    await emberForm.locator('.team-pick-grid').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+    await shot(bigDesk, '15e-team-form-over-desk');
+    assert.deepEqual(sent, [], 'none of it is sent before the save');
+    bigDesk.off('request', note);
     await emberForm.locator('button:text-is("cancel")').click();
     await ember.locator('.team-actions button:text-is("recruiting")').click();
     const recruiting = ember.locator('.recruit-form');
