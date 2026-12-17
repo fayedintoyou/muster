@@ -20,10 +20,36 @@ local function When(night)
     return ("%s, %d:%02d%s"):format(day, hour == 0 and 12 or hour, night.minute, night.hour < 12 and "am" or "pm")
 end
 
-local function Refresh()
+local Refresh
+local watching, clicked = false, false
+
+-- The game holds the Add buttons off while it takes in an event, and doesn't say when it is done (seen
+-- 2026-12-16: they stayed off until the calendar's window was opened and shut). So what that does is done
+-- here (Calendar.Ask), a moment after the click and then every second until the buttons can go on again.
+local function WatchPending()
+    -- Only after a click on Add: a rank that can't add events has nothing to wait for.
+    if watching or not clicked or Calendar.CanCreate() then
+        return
+    end
+    watching = true
+    local tries = 0
+    local function Look()
+        tries = tries + 1
+        if not Calendar.CanCreate() and window and window:IsShown() and tries < 30 then
+            Calendar.Ask()
+            return C_Timer.After(1, Look)
+        end
+        watching, clicked = false, false
+        Refresh()
+    end
+    C_Timer.After(1.5, Look)
+end
+
+Refresh = function()
     if not window or not window:IsShown() then
         return
     end
+    WatchPending()
     local work = Calendar.Work()
     local canCreate, busy = Calendar.CanCreate(), Calendar.Removing()
     for i, row in ipairs(rows) do
@@ -131,6 +157,7 @@ local function Build()
             -- First thing in the click, or the game refuses it.
             if row.night then
                 Calendar.Create(row.night)
+                clicked = true
             end
             ns.Changed()
         end)
@@ -179,7 +206,7 @@ SLASH_MUSTER1 = "/muster"
 SlashCmdList.MUSTER = function(message)
     local kind = (message or ""):lower():match("^%s*kind%s*(%a*)")
     if kind == "signup" or kind == "announcement" then
-        MusterDB.kind = kind == "signup" and "signup" or nil
+        MusterDB.kind = kind == "announcement" and "announcement" or nil
     end
     if kind then
         print(GOLD .. (Calendar.Kind() == "announcement"

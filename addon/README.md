@@ -38,9 +38,9 @@ Copy the `Muster` folder into `World of Warcraft\_forever_\Interface\AddOns\`.
 The game's rules here come from the [Guild Raids & Events](https://github.com/Nedyar/GuildRaidsEvents)
 addon's notes on WoW Forever (build 71037), not from our own play:
 
-- **Announcements.** The addon makes a "guild announcement", which takes no sign-ups, if the game has
-  them. If it doesn't, or the first one fails, it makes a guild event that is locked instead. `/muster kind`
-  says which is in use; `/muster kind signup` or `/muster kind announcement` sets it.
+- **Announcements.** The addon makes a guild event that is locked, so it takes no sign-ups. A "guild
+  announcement" would suit better, but the one the game made on 2026-12-16 was refused with "Enter a
+  title." `/muster kind announcement` tries them again; `/muster kind signup` goes back.
 - **Title length.** muster cuts titles to 31 bytes, the limit of the retail game's calendar.
 - **Reading a description.** Taking an event out depends on the game giving an open event's description,
   as the retail game does. If it doesn't, nothing is taken out and the window says to remove it by hand.

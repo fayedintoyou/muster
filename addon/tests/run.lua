@@ -76,6 +76,10 @@ C_Calendar = {
         if not world.inClick then
             return Fire("ADDON_ACTION_BLOCKED", "Muster", "AddEvent()")
         end
+        if draft.kind == "GUILD_ANNOUNCEMENT" and world.noAnnouncements then
+            -- As WoW Forever did: said while the event is added, not after.
+            return Fire("CALENDAR_UPDATE_ERROR", "Enter a title.")
+        end
         world.nextId = world.nextId + 1
         draft.id = world.nextId
         world.events[#world.events + 1] = draft
@@ -192,23 +196,26 @@ world.events[2] = { id = 50, kind = "GUILD_EVENT", mine = true, title = "Barrow 
     hour = 20, minute = 0 }
 Fire("CALENDAR_UPDATE_EVENT_LIST")
 
--- In a click it goes in as an announcement, in server time, and is remembered as ours.
+-- An announcement the game refuses as it is added counts as refused, not as on its way, and the next
+-- click makes a locked guild event.
+MusterDB.kind = "announcement"
+world.noAnnouncements = true
+Click(function() Calendar.Create(work.create[1]) end)
+check("refused as it was added", Calendar.error:find("Enter a title.", 1, true) ~= nil, true)
+check("not counted as sent", Calendar.Work().waiting, 0)
+
+-- In a click it goes in as a locked guild event, in server time, and is remembered as ours.
 Click(function() Calendar.Create(work.create[1]) end)
 local made = world.events[3]
-check("kind", made.kind, "GUILD_ANNOUNCEMENT")
+check("kind", made.kind, "GUILD_EVENT")
+check("locked", made.locked, true)
 check("when", ("%d/%d/%d %d:%02d"):format(made.m, made.d, made.y, made.hour, made.minute), "12/18/2026 20:00")
 check("description", made.description, "Sign up in #murky on Discord. Bring flasks.")
 work = Calendar.Work()
 check("one left", #work.create, 1)
 check("remembered by its own id", Calendar.Made()["barrow/2026-12-18"].id, made.id)
 
--- Without announcements in the game, a locked sign-up event goes in instead.
-local announcement = C_Calendar.CreateGuildAnnouncementEvent
-C_Calendar.CreateGuildAnnouncementEvent = nil
 Click(function() Calendar.Create(work.create[1]) end)
-check("fallback kind", world.events[4].kind, "GUILD_EVENT")
-check("fallback locked", world.events[4].locked, true)
-C_Calendar.CreateGuildAnnouncementEvent = announcement
 check("all in", #Calendar.Work().create, 0)
 
 -- muster calls Friday off. While our event is being opened, another officer adds one earlier that day,
