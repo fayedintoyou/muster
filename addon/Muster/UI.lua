@@ -20,10 +20,33 @@ local function When(night)
     return ("%s, %d:%02d%s"):format(day, hour == 0 and 12 or hour, night.minute, night.hour < 12 and "am" or "pm")
 end
 
-local function Refresh()
+local Refresh
+local watching = false
+
+-- The game holds the Add buttons off while it takes in an event, and doesn't always say when it is done
+-- (seen 2026-12-16: they stayed off until the calendar's window was opened). So it is looked at again
+-- until it is, and the calendar asked for what it now holds.
+local function WatchPending()
+    if watching or not Calendar.Pending() then
+        return
+    end
+    watching = true
+    local function Look()
+        if Calendar.Pending() and window and window:IsShown() then
+            return C_Timer.After(0.5, Look)
+        end
+        watching = false
+        Calendar.Ask()
+        Refresh()
+    end
+    C_Timer.After(0.5, Look)
+end
+
+Refresh = function()
     if not window or not window:IsShown() then
         return
     end
+    WatchPending()
     local work = Calendar.Work()
     local canCreate, busy = Calendar.CanCreate(), Calendar.Removing()
     for i, row in ipairs(rows) do

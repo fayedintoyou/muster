@@ -95,6 +95,17 @@ function Calendar.CanCreate()
     return Plain(Try(C_Calendar.CanAddEvent)) == true and Plain(Try(C_Calendar.IsActionPending)) ~= true
 end
 
+-- Whether the game is still at a change just sent. It doesn't always say when it is done, so whoever waits
+-- on it looks again.
+function Calendar.Pending()
+    return Plain(Try(C_Calendar.IsActionPending)) == true
+end
+
+-- Asks the game for the calendar's data again, as opening its window does.
+function Calendar.Ask()
+    Try(C_Calendar.OpenCalendar)
+end
+
 -- Whether an event is being taken out: the calendar has one open event, so nothing is made meanwhile.
 function Calendar.Removing()
     return removal ~= nil
