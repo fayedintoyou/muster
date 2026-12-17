@@ -1,4 +1,4 @@
-# Muster, the addon
+# Muster Roll, muster's addon
 
 Puts the raid nights from muster into the game's calendar, so the guild sees them there. Sign-ups stay
 where they are: each event's description says which Discord channel to sign up in.
@@ -41,7 +41,7 @@ The addon can also hand your professions to muster, so the recipe checklist does
 The window says which professions it has read and which still need their window opened. It reads only your
 own professions, not a linked recipe or a guild member's. Recipes the game knows are ticked and the ones it
 doesn't are unticked; if the game's recipe numbers turn out not to be muster's, the page only adds ticks and
-says so, so nothing logged by hand is lost. The text's format is written down in `Muster/Professions.lua`
+says so, so nothing logged by hand is lost. The text's format is written down in `MusterRoll/Professions.lua`
 and in `src/core/crafting/gamePaste.ts`.
 
 ## Installing
@@ -49,13 +49,13 @@ and in `src/core/crafting/gamePaste.ts`.
 With WowUp: Get Addons, **Install from URL**, and paste `https://github.com/fayedintoyou/muster`. It then
 updates with each release.
 
-By hand: download `Muster-<version>.zip` from the repository's
+By hand: download `MusterRoll-<version>.zip` from the repository's
 [releases](https://github.com/fayedintoyou/muster/releases) and unzip it into
 `World of Warcraft\_forever_\Interface\AddOns\`.
 
 ## Releasing
 
-Set `## Version` in `Muster/Muster.toc`, merge, then tag that commit `addon-v<version>` and push the tag:
+Set `## Version` in `MusterRoll/MusterRoll.toc`, merge, then tag that commit `addon-v<version>` and push the tag:
 `.github/workflows/addon-release.yml` runs the addon's tests and publishes the zip. The tag and the version
 must agree, or an addon manager would offer the same update for ever.
 

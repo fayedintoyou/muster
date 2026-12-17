@@ -28,7 +28,7 @@ export function EditPage({ id, token }: { id: string; token: string }) {
   const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
-  // A text pasted from the game (addon/Muster/Professions.lua): its skills wait here until Save, its recipes are
+  // A text pasted from the game (addon/MusterRoll/Professions.lua): its skills wait here until Save, its recipes are
   // ticks like any other, and what it said goes in `notes`. `held` is a paste from another name, awaiting a word.
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState('');

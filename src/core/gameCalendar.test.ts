@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type OneOff, raidsOf } from './event';
 import { GAME_PREFIX, gameCalendarText, gameNights } from './gameCalendar';
 
-// The text an officer pastes into the Muster addon. addon/tests/fixture.txt is what this produces, and the
+// The text an officer pastes into the Muster Roll addon. addon/tests/fixture.txt is what this produces, and the
 // addon's own test (luajit addon/tests/run.lua) reads that same file, so the two sides can't drift apart.
 
 const poll = { id: 'hub1', title: 'Lantern Company', mode: 'weekly' as const, tz: 'America/New_York', realm: 'America/Chicago' };

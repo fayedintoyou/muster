@@ -362,7 +362,7 @@ local function Settle()
             if record and record.id == item.id then
                 Calendar.Made()[key] = nil
             end
-            print(("|cffe8b86dMuster|r: took %s on %d/%d out of the calendar (called off or changed in muster).")
+            print(("|cffe8b86dMuster Roll|r: took %s on %d/%d out of the calendar (called off or changed in muster).")
                 :format(item.title, item.m, item.d))
             if removal == item then
                 removal = nil

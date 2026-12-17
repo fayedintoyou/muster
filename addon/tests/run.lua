@@ -6,7 +6,7 @@
 
 local ns = {}
 local function Load(file)
-    assert(loadfile("addon/Muster/" .. file))("Muster", ns)
+    assert(loadfile("addon/MusterRoll/" .. file))("MusterRoll", ns)
 end
 
 local say = print
@@ -74,7 +74,7 @@ C_Calendar = {
     EventSetLocked = function() draft.locked = true end,
     AddEvent = function()
         if not world.inClick then
-            return Fire("ADDON_ACTION_BLOCKED", "Muster", "AddEvent()")
+            return Fire("ADDON_ACTION_BLOCKED", "MusterRoll", "AddEvent()")
         end
         if draft.kind == "GUILD_ANNOUNCEMENT" and world.noAnnouncements then
             -- As WoW Forever did: said while the event is added, not after.
