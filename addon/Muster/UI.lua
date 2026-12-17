@@ -312,6 +312,11 @@ end
 
 SLASH_MUSTER1 = "/muster"
 SlashCmdList.MUSTER = function(message)
+    if (message or ""):lower():match("^%s*recipes%s+check%s*$") then
+        -- With a profession window open: what the game gives, to tell why its recipes were not read.
+        print(GOLD .. ns.Professions.Describe())
+        return
+    end
     if (message or ""):lower():match("^%s*recipes%s*$") then
         return ShowRecipes()
     end

@@ -184,7 +184,10 @@ function Professions.Read()
     end
     local held = Professions.Mine()
     local info = Try(api.GetBaseProfessionInfo)
-    local prof = type(info) == "table" and Professions.LINES[Plain(info.professionID)]
+    -- The open list may be a part of the profession with an id of its own (the game splits professions by
+    -- era); its parent is then the profession itself.
+    local prof = type(info) == "table"
+        and (Professions.LINES[Plain(info.professionID)] or Professions.LINES[Plain(info.parentProfessionID)])
     local all = Try(api.GetAllRecipeIDs)
     if not held or not prof or type(all) ~= "table" or #all == 0 then
         return
@@ -208,6 +211,32 @@ function Professions.Read()
     if ns.RecipesChanged then
         ns.RecipesChanged()
     end
+end
+
+-- What the game says about the open profession window, in words, for when nothing is read from it.
+function Professions.Describe()
+    local api = C_TradeSkillUI
+    if type(api) ~= "table" then
+        return "the game has no C_TradeSkillUI"
+    end
+    local info = Try(api.GetBaseProfessionInfo)
+    local all = Try(api.GetAllRecipeIDs)
+    local learned, spells = 0, 0
+    for _, id in ipairs(type(all) == "table" and all or {}) do
+        local recipe = Try(api.GetRecipeInfo, id)
+        if type(recipe) == "table" and Plain(recipe.learned) == true then
+            learned = learned + 1
+        end
+        if Try(IsPlayerSpell, id) == true then
+            spells = spells + 1
+        end
+    end
+    return ("profession %s (parent %s, %s), %s recipes listed, %d learned, %d known as spells, linked %s, guild %s")
+        :format(tostring(type(info) == "table" and Plain(info.professionID)),
+            tostring(type(info) == "table" and Plain(info.parentProfessionID)),
+            tostring(type(info) == "table" and Plain(info.professionName)),
+            type(all) == "table" and tostring(#all) or "no list of", learned, spells,
+            tostring(Try(api.IsTradeSkillLinked)), tostring(Try(api.IsTradeSkillGuild)))
 end
 
 function Professions.Init()
