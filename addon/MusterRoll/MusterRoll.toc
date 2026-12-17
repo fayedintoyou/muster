@@ -1,8 +1,8 @@
 ## Interface: 16001
-## Title: Muster
-## Notes: Puts your guild's raid nights from muster into the game's calendar.
+## Title: Muster Roll
+## Notes: Puts your guild's raid nights from muster into the game's calendar, and reads your professions for muster's recipe checklist.
 ## Author: fayedintoyou
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: MusterDB
 ## IconTexture: Interface\Icons\INV_Misc_Note_01
 

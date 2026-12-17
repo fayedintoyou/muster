@@ -5,7 +5,7 @@ local ADDON, ns = ...
 local Codec, Calendar = ns.Codec, ns.Calendar
 
 local ROWS = 8
-local GOLD = "|cffe8b86dMuster|r: "
+local GOLD = "|cffe8b86dMuster Roll|r: "
 
 local window, rows, summary, problem, box, hint
 local pasteProblem
@@ -103,7 +103,7 @@ local function Build()
     if not window.TitleText then
         title:SetPoint("TOP", 0, -6)
     end
-    title:SetText("Muster")
+    title:SetText("Muster Roll")
 
     box = CreateFrame("EditBox", nil, window, "InputBoxTemplate")
     box:SetSize(400, 22)
@@ -255,7 +255,7 @@ local function BuildRecipes()
     if not recipeWindow.TitleText then
         title:SetPoint("TOP", 0, -6)
     end
-    title:SetText("Muster recipes")
+    title:SetText("Muster Roll recipes")
 
     recipeBox = CreateFrame("EditBox", nil, recipeWindow, "InputBoxTemplate")
     recipeBox:SetSize(400, 22)

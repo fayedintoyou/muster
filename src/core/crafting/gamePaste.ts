@@ -3,7 +3,7 @@ import { MAX_SKILL, type Character, type ProfessionId } from './types';
 import { isProfessionId } from './professions';
 import { nameKey } from './validate';
 
-// What the Muster addon (addon/Muster/Professions.lua) writes for a player to paste into the private recipe
+// What the Muster Roll addon (addon/MusterRoll/Professions.lua) writes for a player to paste into the private recipe
 // checklist. The writer and this reader describe one format, and addon/tests/professions.txt is the single
 // copy both sides' tests read:
 //
@@ -30,7 +30,7 @@ export function readGamePaste(text: string): ReadGamePaste {
   // A paste may wrap or carry a stray newline; nothing in the format has a space.
   const flat = text.replace(/\s+/g, '');
   if (!flat.startsWith(PREFIX)) {
-    return { ok: false, error: 'That isn’t text from the Muster addon. In the game, type /muster recipes and copy what it shows.' };
+    return { ok: false, error: 'That isn’t text from the Muster Roll addon. In the game, type /muster recipes and copy what it shows.' };
   }
   const parts = flat.slice(PREFIX.length).split('|');
   if (parts.pop() !== 'end') {
