@@ -32,6 +32,10 @@
   recipes and board; its tables and stored ids are anvil's, so add tables rather than altering them. Every Discord
   call it makes is a `Calls` from `Wire.under`, and its alarm takes only as many due items as its meter has room
   for, marking each done after Discord answers. A button or form id starts with `craft:` and carries no server id.
+- A hub shows its server's crafting through `GET /api/polls/:id/crafting` (`docs/ux/crafting-in-hub.md`): `matchCrafters`
+  (`src/core/crafting/hub.ts`) runs on the Worker, because its inputs carry Discord ids and its output must not. Its two
+  object methods, `PollObject.craftingSource` and `CraftingObject.forHub`, are reads: no write, no key made, no alarm, no
+  `recipes` table. `/api/craft/g/…` is sent without each character's `owner`.
 - A recipe's id is the crafting spell's id, and logged recipes are stored by it. Don't renumber, and keep
   `scripts/crafting/recipes.mjs` producing spell ids. Profession ids (`firstaid`, …) are stored too.
 - `src/core/crafting/recipes.json`, `crafting.json` and `wowhead.json` are generated: change

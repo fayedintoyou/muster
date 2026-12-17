@@ -32,6 +32,7 @@ import {
   validateClass,
   validateSettings,
 } from '../src/core/validate';
+import type { HubPerson } from '../src/core/crafting/hub';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
 import { type BotLayout, type BotLink, type NightRef, WORDS_QUEUE, channelOf, firstSettings, movedSettings, pingOf, postsTo, validateAnnouncement, validateBotSettings, validateLayout, validateWords, withKnownBoards } from '../src/core/bot';
 import {
@@ -3560,6 +3561,25 @@ export class PollObject extends DurableObject<Env> {
       coming = Object.entries(answers).filter(([id, s]) => ids.has(id) && (s.status === 'in' || s.status === 'late')).length;
     }
     return { title: poll.title, people: people.length, coming };
+  }
+
+  /**
+   * What the hub's crafting route matches against: the Discord server this hub is connected to, and each person
+   * with their linked account's id and their alts. A read, with nothing to wait for: it writes nothing. The ids
+   * stay on the Worker (src/core/crafting/hub.ts); null when there is no hub or it isn't connected.
+   */
+  craftingSource(): { guild: string; people: HubPerson[] } | null {
+    const link = this.bot();
+    if (!link || !this.poll()) return null;
+    return {
+      guild: link.guild,
+      people: this.people().map((p) => ({
+        id: p.id,
+        name: p.name,
+        ...(p.discord ? { discord: p.discord.id } : {}),
+        alts: (p.alts ?? []).map((a) => ({ id: a.id, name: a.name })),
+      })),
+    };
   }
 
   /** A short summary for link previews. */

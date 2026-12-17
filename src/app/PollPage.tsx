@@ -1,4 +1,4 @@
-import { after, watch } from './runtime';
+import { after, read, watch } from './runtime';
 import * as Effect from 'effect/Effect';
 import { GuildLights } from './GuildLights';
 import { moveChoice } from './moveChoice';
@@ -10,6 +10,7 @@ import { formatDuration, formatRange, plural, serverTime, zonePlace } from '../c
 import { DAY_MINUTES, MINUTE, windowLength } from '../core/time';
 import { nextOccurrence } from '../core/occurrence';
 import { LIMITS } from '../core/validate';
+import type { HubCrafting } from '../core/crafting/hub';
 import { ApiError, api } from './api';
 import { Wordmark, navigate } from './App';
 import { BestTimes } from './BestTimes';
@@ -195,6 +196,16 @@ export function PollPage({ id }: { id: string }) {
       },
     });
   }, { interval: REFRESH_MS, idle: IDLE_MS }), [id, applyState]);
+
+  // The people's professions and the crafting page's link, matched on the Worker. Read when the hub opens and again
+  // only when who is on it changes (their ids, names, alts, or being linked to Discord), never on a timer or on every
+  // new version. Nothing shows until it answers, and a read that fails leaves what was there.
+  const [crafting, setCrafting] = useState<HubCrafting | null>(null);
+  const who = useMemo(
+    () => (state ? JSON.stringify(state.people.map((p) => [p.id, p.name, p.discord, p.alts.map((a) => [a.id, a.name])])) : null),
+    [state],
+  );
+  useEffect(() => (who === null ? undefined : read(api.crafting(id), setCrafting)), [id, who]);
 
   const poll = state?.poll;
   const me = state?.people.find((p) => p.id === membership.personId);
@@ -724,6 +735,11 @@ export function PollPage({ id }: { id: string }) {
             </div>
           ) : (
             <div className="hub-actions">
+              {crafting?.path && (
+                <a className="button small" href={crafting.path} referrerPolicy="no-referrer">
+                  crafting
+                </a>
+              )}
               {state.logsPath && (
                 <a className="button small" href={state.logsPath} referrerPolicy="no-referrer">
                   raid logs
@@ -1134,6 +1150,7 @@ export function PollPage({ id }: { id: string }) {
             )}
             <People
               people={people}
+              crafters={crafting?.people}
               meId={me?.id}
               excluded={excluded}
               required={required}

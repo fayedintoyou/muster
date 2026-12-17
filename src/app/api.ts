@@ -7,6 +7,7 @@ import type { Move, SignupStatus } from '../core/signup';
 import type { Absence } from '../core/absence';
 import type { GroupMove } from '../core/groups';
 import type { BotLink, BotSettings } from '../core/bot';
+import type { HubCrafting } from '../core/crafting/hub';
 
 export class ApiError extends Error {
   constructor(
@@ -50,6 +51,10 @@ export const api = {
   read(id: string, since?: number) {
     const query = since === undefined ? '' : `?since=${since}`;
     return call<PollState | undefined>(`/api/polls/${id}${query}`);
+  },
+  /** Which of the hub's people have which professions, matched on the Worker. */
+  crafting(id: string) {
+    return call<HubCrafting>(`/api/polls/${id}/crafting`);
   },
   update(id: string, admin: string, patch: Partial<PollSettings>) {
     return call<PollState>(`/api/polls/${id}`, { method: 'PATCH', admin, body: JSON.stringify(patch) });

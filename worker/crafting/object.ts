@@ -4,6 +4,7 @@ import type { Character, ProfessionId, Roster } from '../../src/core/crafting/ty
 import { checkPrimaryLimit, nameKey } from '../../src/core/crafting/validate';
 import { professionName } from '../../src/core/crafting/professions';
 import { recipe as recipeById } from '../../src/core/crafting/recipes';
+import type { HubCharacter } from '../../src/core/crafting/hub';
 import type { Actor } from './discord';
 import { DiscordError, Unlinked, Wire, botReady, type Calls, type DmChannels, type Guards } from '../discord-api';
 import * as Effect from 'effect/Effect';
@@ -228,13 +229,18 @@ export class CraftingObject extends DurableObject<Env> {
     return this.sql.exec<CharacterRow>('SELECT * FROM characters WHERE key = ?', nameKey(name)).toArray()[0];
   }
 
-  private characters(): Character[] {
+  private skillsByCharacter(): Map<string, Character['skills']> {
     const skills = new Map<string, Character['skills']>();
     for (const s of this.sql.exec<{ character: string; profession: string; skill: number }>('SELECT * FROM skills')) {
       const map = skills.get(s.character) ?? {};
       map[s.profession as ProfessionId] = s.skill;
       skills.set(s.character, map);
     }
+    return skills;
+  }
+
+  private characters(): Character[] {
+    const skills = this.skillsByCharacter();
     const recipes = new Map<string, number[]>();
     for (const r of this.sql.exec<{ character: string; recipe: number }>('SELECT * FROM recipes ORDER BY recipe')) {
       recipes.set(r.character, [...(recipes.get(r.character) ?? []), r.recipe]);
@@ -297,6 +303,20 @@ export class CraftingObject extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(Math.ceil(Date.now() + 60_000 * Math.min(1, this.scale * 1000))); // a minute, or less when sped up
     }
     return this.snapshot();
+  }
+
+  /**
+   * What a hub matches its people against (src/core/crafting/hub.ts): each character's owner, name and skills, and
+   * the page's key if it has one. A read that stays one: it makes no key, sets no alarm and doesn't open the
+   * recipes table. Synchronous, and never sent to a page as it is: the owners are Discord ids.
+   */
+  forHub(): { pageKey?: string; characters: HubCharacter[] } {
+    const skills = this.skillsByCharacter();
+    const characters = this.sql
+      .exec<CharacterRow>('SELECT * FROM characters ORDER BY key')
+      .toArray()
+      .map((c) => ({ owner: c.owner, name: c.name, skills: skills.get(c.key) ?? {} }));
+    return { pageKey: this.setting('pageKey'), characters };
   }
 
   private snapshot(): Roster {

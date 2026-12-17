@@ -3,6 +3,8 @@ import * as Effect from 'effect/Effect';
 import { json } from '../http';
 import { origin } from '../bot';
 import { craftAdmin } from './admin';
+import { matchCrafters, type HubCrafting } from '../../src/core/crafting/hub';
+import type { PageRoster } from '../../src/core/crafting/types';
 
 // The addresses crafting adds to the Worker (worker/index.ts hands them over):
 //   /craft/<server>/<key>            the guild's crafting page, made by `/craft page`; its key keeps it unlisted
@@ -29,7 +31,10 @@ export const craftApi = Effect.fnUntraced(function* (request: Request, env: Env,
   if (kind === 'admin') return yield* craftAdmin(request, env, url);
   if (kind === 'g' && request.method === 'GET') {
     const g = yield* guildFor(env, id, key);
-    return g ? json(yield* rpc(() => g.roster())) : json({ error: 'This page doesn’t exist.' }, 404);
+    if (!g) return json({ error: 'This page doesn’t exist.' }, 404);
+    // Not the owners: a character's owner is a Discord user id, which nothing on the page reads.
+    const roster = yield* rpc(() => g.roster());
+    return json({ ...roster, characters: roster.characters.map(({ owner: _owner, ...character }) => character) } satisfies PageRoster);
   }
   if (kind !== 'e') return json({ error: 'Not found.' }, 404);
   if (!GUILD_ID.test(id ?? '') || !EDIT_TOKEN.test(key ?? '')) return json({ error: 'expired' }, 404);
@@ -103,4 +108,23 @@ export const craftPage = Effect.fnUntraced(function* (request: Request, env: Env
     .on('meta[name="twitter:description"]', setContent(description))
     .on('meta[name="twitter:image"]', setContent(picture))
     .transform(new Response(shell.body, { status: 200, headers }));
+});
+
+/**
+ * GET /api/polls/:id/crafting: which of a hub's people have which professions, from the crafting of the Discord
+ * server the hub is connected to. The matching is here so no Discord id, and no Discord name, reaches the page:
+ * the answer holds hub person ids, alt ids, profession ids and skill levels, the names of characters that are
+ * neither a main nor an alt, and the crafting page's path. Two reads and no write: neither object's method
+ * changes anything, makes the page's key, or sets an alarm. A hub that isn't connected, or a server with nothing
+ * logged, is an answer with no people.
+ */
+export const hubCrafting = Effect.fnUntraced(function* (env: Env, pollId: string): Effect.fn.Return<Response> {
+  const source = yield* rpc(() => env.POLLS.getByName(pollId).craftingSource());
+  if (!source) return json({ people: {} } satisfies HubCrafting);
+  const { pageKey, characters } = yield* rpc(() => env.CRAFTING.getByName(source.guild).forHub());
+  const answer: HubCrafting = {
+    ...(pageKey && characters.length > 0 && GUILD_ID.test(source.guild) && PAGE_KEY.test(pageKey) ? { path: `/craft/${source.guild}/${pageKey}` } : {}),
+    people: matchCrafters(source.people, characters),
+  };
+  return json(answer);
 });

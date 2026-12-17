@@ -1,6 +1,6 @@
 # Crafting in the hub
 
-Status: plan, 2026-12-16. Source: Faye, "i think we shuld add some stuff into the hub linking the data".
+Status: built, 2026-12-16 (departures at the end). Source: Faye, "i think we shuld add some stuff into the hub linking the data".
 `docs/crafting-port.md` left two things for later: a way into crafting from a hub page, and tying crafting
 characters to a hub's people and alts. This is the first slice of both. Written by a planning agent against
 `origin/main` at `ffe3667` (file and line for each claim), read and accepted by the orchestrating session;
@@ -164,3 +164,15 @@ No unit tests.
 - Separately, and after this lands: remove the one-time admin routes (`worker/crafting/admin.ts`, `dump.ts`,
   the import, status and clear methods, `scripts/crafting/migrate.mjs`, their e2e section). One trap: the
   alarm reads `generation`, which only `clear` raises; keep the field or drop the guard knowingly.
+
+## As built
+
+- The route's entries carry `alt` (the alt's id, as the hub's state has it) beside `name`: the page names an alt by
+  the hub's own record, so a matched alt's name isn't sent twice. `name` is only for a character that is neither.
+- A main or an alt holds one character: a second one that would sit there (two surnames on one first name) goes under
+  its own name, so a line never names one slot twice.
+- The people list is in the availability tab's "everyone" view (`?view=availability&chart=group`), not "your times".
+- `/api/craft/g/…` still sends `ownerName`: the crafting page shows it (`GuildPage.tsx`). The plan's section 8 line
+  "no `ownerName`" holds for the hub's route only.
+- Types: `PageCharacter` and `PageRoster` (`types.ts`) are what the page reads; `whoCan`, `coverage` and `isStale` accept
+  them, so the page's character has no `owner` to read.

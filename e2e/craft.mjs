@@ -3,7 +3,9 @@
 // signs interactions with its own key, as Discord does, for three people in one server, and a small server plays
 // Discord's REST API, recording what the bot posts, edits and sends. A hub made through muster's own API stands in
 // for the one /craft raid counts heads from. The pages themselves, the guild page and the checklist, are opened in
-// Chrome at phone and desktop sizes, with shots in e2e/shots/ that go through type.mjs's check.
+// Chrome at phone and desktop sizes, with shots in e2e/shots/ that go through type.mjs's check. A hub connected to
+// a server shows that server's crafting: the matching of its people to the server's characters, the link to the
+// crafting page, and what the two JSON answers must never carry are the last section.
 //
 // Two Workers start together: the first on real time, the second where a day is 86 ms (CRAFT_TIME_SCALE), for what
 // takes time in Discord: a cooldown coming ready, a month-old entry, the digest. Needs a built UI (npm run build).
@@ -72,10 +74,22 @@ async function fakeDiscord() {
   const calls = [];
   const nonces = new Map(); // a second post with the same nonce, enforce_nonce set, is answered with the first message, as Discord does
   let posted = 0;
-  const state = { calls, down: false };
+  const state = { calls, down: false, oauthUser: null };
   const http = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req) text += chunk;
+    // OAuth2, for linking hub people to Discord accounts the way the page does (nothing the bot does).
+    const asked = new URL(req.url, 'http://x');
+    if (asked.pathname === '/oauth2/authorize') {
+      const back = new URL(asked.searchParams.get('redirect_uri'));
+      back.searchParams.set('code', state.oauthUser.id);
+      back.searchParams.set('state', asked.searchParams.get('state'));
+      res.writeHead(302, { location: back.toString() });
+      return res.end();
+    }
+    const oauth = (status, body) => (res.writeHead(status, { 'content-type': 'application/json' }), res.end(JSON.stringify(body)));
+    if (asked.pathname === '/api/v10/oauth2/token') return oauth(200, { access_token: `at-${new URLSearchParams(text).get('code')}` });
+    if (asked.pathname === '/api/v10/users/@me') return oauth(200, { ...state.oauthUser, id: req.headers.authorization.replace('Bearer at-', '') });
     const path = req.url.replace(/^\/api\/v10/, '');
     const call = { method: req.method, path, auth: req.headers.authorization, body: text ? JSON.parse(text) : undefined, run: req.headers['x-muster-run'], status: 0 };
     calls.push(call);
@@ -112,6 +126,10 @@ async function fakeDiscord() {
     },
     set down(value) {
       state.down = value;
+    },
+    /** Who Discord's sign-in says someone is, for the next person linked. */
+    set oauthUser(value) {
+      state.oauthUser = value;
     },
     url: `http://127.0.0.1:${http.address().port}`,
     close: () => http.close(),
@@ -208,7 +226,7 @@ async function startWrangler(discord, vars = []) {
 }
 
 const discord = await fakeDiscord();
-const servers = await Promise.all([startWrangler(discord, [`CRAFT_MIGRATE_KEY:${MIGRATE_KEY}`]), startWrangler(discord, ['CRAFT_TIME_SCALE:0.000001'])]);
+const servers = await Promise.all([startWrangler(discord, [`CRAFT_MIGRATE_KEY:${MIGRATE_KEY}`, 'DISCORD_CLIENT_SECRET:e2e-secret']), startWrangler(discord, ['CRAFT_TIME_SCALE:0.000001'])]);
 let BASE = servers[0].base;
 process.on('SIGTERM', () => (servers.forEach((s) => s.stop()), process.exit(1)));
 
@@ -1203,6 +1221,147 @@ try {
   assert.ok(kept.character.recipes.includes(17571) && !kept.character.recipes.includes(2389), 'the page’s save is kept');
   const overflowEdit = await editPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflowEdit <= 0, `the checklist fits a phone (${overflowEdit}px)`);
+
+  // ---------- A hub shows its server's crafting ----------
+  // Fictional people, each with a Discord account for crafting (/craft, as the bot sees them) and, for those linked in
+  // the hub, an account the hub knows by another display name: neither id nor name may reach the hub's page.
+  BASE = servers[0].base; // the first Worker again, on real time, with Discord sign-in set up
+  const here = { guild: HUB_GUILD, channel: HUB_CHANNEL };
+  const crew = {
+    fennel: { id: '100000000000000021', name: 'Fennel Ashgrove', permissions: '0' },
+    tamsin: { id: '100000000000000022', name: 'Tamsin Reedwater', permissions: '0' },
+    orsolya: { id: '100000000000000023', name: 'Orsolya Pike', permissions: '0' },
+    lysander: { id: '100000000000000024', name: 'Lysander Quill', permissions: '0' },
+    ned: { id: '100000000000000026', name: 'Ned Falk', permissions: '0' },
+  };
+  Object.assign(people, crew);
+  /** The hub's own Discord sign-ins: the same account as `fennel` (so Bramble is Fennel's), and another for Lysandra. */
+  const signedIn = { fennel: { id: crew.fennel.id, name: 'Hollis Reed' }, pip: { id: '100000000000000025', name: 'Pip Marlow' } };
+  const setSkill = (who, character, profession, skill) => run(who, 'prof', 'set', { character, profession, skill }, here);
+
+  const crewHub = await api('POST', '/api/polls', {
+    title: 'Crafting night', mode: 'dates', days, start: 0, end: 0, slot: 15, tz: TZ, realm: TZ,
+    roles: ['tank', 'healer', 'dps'], classes: ['warrior', 'priest', 'mage', 'rogue'], size: 10, makeup: { tank: 2, healer: 3 },
+  });
+  const crewApi = `/api/polls/${crewHub.id}`;
+  const mage = { cls: 'mage', specs: ['frost'] };
+  const joinOpen = (name) => api('POST', `${crewApi}/people`, { name, ...mage, skipDiscord: true });
+  /** Linking a new person to a Discord account as the page does: sign in with Discord, then answer with the ticket. */
+  const joinLinked = async (account, name) => {
+    discord.oauthUser = { ...account, username: name.toLowerCase(), global_name: account.name };
+    const start = await fetch(`${BASE}${crewApi}/discord`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const cookie = start.headers.get('set-cookie').split(';')[0];
+    const toCallback = await fetch((await start.json()).url, { redirect: 'manual' });
+    const back = await fetch(toCallback.headers.get('location'), { redirect: 'manual', headers: { cookie } });
+    const hash = new URLSearchParams(new URL(back.headers.get('location')).hash.slice(1));
+    assert.equal(hash.get('discord'), 'none', 'not in the hub yet');
+    return api('POST', `${crewApi}/people`, { name, ...mage, discordTicket: hash.get('ticket') });
+  };
+  const bramble = await joinLinked(signedIn.fennel, 'Bramble');
+  const lysandra = await joinLinked(signedIn.pip, 'Lysandra');
+  const cedric = await joinOpen('Cedric');
+  const perrin = await joinOpen('Perrin');
+  const thorne = await joinOpen('Thorne');
+  const odile = await joinOpen('Odile');
+  await joinOpen('Wren');
+  await joinOpen('Marrow'); // nobody logged anything for them: their row is as it was
+  const addAlts = (who, names) =>
+    api('PUT', `${crewApi}/people/${who.person.id}`, { alts: names.map((name) => ({ name, ...mage })) }, { authorization: `Bearer ${who.token}` });
+  await addAlts(bramble, ['Brakka']);
+  await addAlts(cedric, ['Sable']);
+  await addAlts(odile, ['Wren']); // Wren is also Wren's own name: two hub characters with one name
+  const altOf = async (who, name) => (await api('GET', crewApi)).people.find((p) => p.id === who.person.id).alts.find((a) => a.name === name).id;
+  const [brakka, sable] = [await altOf(bramble, 'Brakka'), await altOf(cedric, 'Sable')];
+
+  // What the guild logged, each by its Discord account. Rule 1 (Discord first): Fennel's three go to Bramble, one on
+  // the main by first name, one on the alt by name, and one, Thorne, under its own name though a hub person is called
+  // that. Rule 2 (name only): Tamsin's Cedric, Sable (Cedric's alt) and Perrin. Rule 3: Lysandra is linked to another
+  // account than the Lysander who logged Lysandra. Rule 4: Wren is twice in the hub. Rule 5: Gorrim isn't in it.
+  await setSkill('fennel', 'Bramble Oakhart', 'tailoring', 285);
+  await setSkill('fennel', 'Bramble Oakhart', 'alchemy', 300);
+  await setSkill('fennel', 'Bramble Oakhart', 'cooking', 150);
+  await setSkill('fennel', 'Brakka', 'mining', 225);
+  await setSkill('fennel', 'Brakka', 'enchanting', 300);
+  await setSkill('fennel', 'Thorne', 'skinning', 75);
+  await setSkill('fennel', 'Thorne', 'herbalism', 150);
+  await setSkill('tamsin', 'Cedric', 'leatherworking', 210);
+  await setSkill('tamsin', 'Sable', 'skinning', 90);
+  await setSkill('tamsin', 'Perrin', 'mining', 300);
+  await setSkill('tamsin', 'Perrin', 'blacksmithing', 300);
+  await setSkill('orsolya', 'Wren', 'tailoring', 120);
+  await setSkill('lysander', 'Lysandra', 'alchemy', 111);
+  await setSkill('ned', 'Gorrim', 'engineering', 222);
+  await setSkill('ned', 'Fisher', 'fishing', 77); // a character with no primary profession isn't shown
+
+  // Connected to the server: matched, with no link yet, since nothing has made the page's key.
+  const crewCode = (await api('POST', `${crewApi}/bot/code`, { layout: 'cards' }, { 'x-admin-token': crewHub.admin })).code;
+  const crewConnected = await post({ ...interaction('officer', 2, 'muster', [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: crewCode }] }], HUB_CHANNEL), guild_id: HUB_GUILD });
+  assert.match((await crewConnected.json()).data.content, /^Connected: raid posts for \*\*Crafting night\*\*/);
+  const rawCrafting = async () => (await fetch(`${BASE}${crewApi}/crafting`)).text();
+  const crafted = async () => JSON.parse(await rawCrafting());
+  const oakhart = [{ profs: [['alchemy', 300], ['tailoring', 285]] }, { alt: brakka, profs: [['enchanting', 300], ['mining', 225]] }, { name: 'Thorne', profs: [['herbalism', 150], ['skinning', 75]] }];
+  const matched = {
+    [bramble.person.id]: oakhart,
+    [cedric.person.id]: [{ profs: [['leatherworking', 210]] }, { alt: sable, profs: [['skinning', 90]] }],
+    [perrin.person.id]: [{ profs: [['blacksmithing', 300], ['mining', 300]] }],
+  };
+  let found = await crafted();
+  assert.equal(found.path, undefined, 'no page key yet, so no link: a read makes none');
+  assert.deepEqual(found.people, matched, 'rules 1 to 5: Discord first, a full name alone, never another account’s, never a name twice, never a stranger');
+  assert.equal(found.people[thorne.person.id], undefined, 'a Discord match beats the hub person who has that name');
+  assert.equal((await api('GET', crewApi)).people.length, 8, 'and the hub’s own answer has not changed shape');
+
+  // The crafting page's key is made by /craft page, and from then on the hub has the link.
+  r = await run('officer', 'page', null, { title: 'Crafting Night Crafters' }, here);
+  const crewPath = /(\/craft\/\d+\/[a-z0-9]{12})/.exec(r.text)?.[1];
+  assert.ok(crewPath, `the page was made: ${r.text}`);
+  found = await crafted();
+  assert.equal(found.path, crewPath, 'the link is the crafting page’s own path');
+  assert.deepEqual(found.people, matched);
+
+  // Nothing Discord knows about anyone is in either answer: not an id, not a display name (the crafting page's own
+  // answer still has them: its page shows who a character belongs to).
+  const everyId = [...Object.values(crew).map((c) => c.id), signedIn.pip.id];
+  const everyName = [...Object.values(crew).map((c) => c.name), ...Object.values(signedIn).map((c) => c.name)];
+  const hubRaw = await rawCrafting();
+  for (const secret of [...everyId, ...everyName]) assert.ok(!hubRaw.includes(secret), `the hub's crafting answer holds nothing of ${secret}: ${hubRaw}`);
+  const pageRaw = await (await fetch(`${BASE}/api/craft/g/${HUB_GUILD}/${crewPath.slice(-12)}`)).text();
+  assert.ok(JSON.parse(pageRaw).characters.length >= 8, 'the crafting page still has its characters');
+  assert.doesNotMatch(pageRaw, /"owner"\s*:/, 'the crafting page is not sent whose each character is');
+  for (const id of everyId) assert.ok(!pageRaw.includes(id), `the crafting page's answer holds no Discord id: ${id}`);
+
+  // The hub in Chrome, at a phone's and a desktop's width.
+  const hubUrl = `${BASE}/e/${crewHub.id}?view=availability&chart=group`;
+  const onHub = async (context, name) => {
+    const tab = await context.newPage();
+    watch(tab, name);
+    const asked = [];
+    tab.on('request', (q) => q.url().endsWith('/crafting') && asked.push(q.url()));
+    await tab.goto(hubUrl);
+    await tab.waitForSelector('.people-list li');
+    await tab.waitForSelector('.person-crafts');
+    assert.equal(await tab.locator('.hub-actions a:text-is("crafting")').getAttribute('href'), crewPath, 'the crafting link opens the crafting page');
+    assert.equal(await tab.locator('.hub-actions a:text-is("crafting")').evaluate((a) => a.referrerPolicy), 'no-referrer');
+    const row = (who) => tab.locator('.people-list li', { has: tab.locator('.person-name', { hasText: new RegExp(`^${who}$`) }) });
+    const words = async (who) => (await row(who).locator('.person-crafts').innerText()).replaceAll('\u00a0', ' '); // a line breaks after a dot and keeps a level with its profession, by no-break spaces
+    assert.equal(await words('Bramble'), 'Alchemy 300 · Tailoring 285 · Brakka: Enchanting 300 · Mining 225 · Thorne: Herbalism 150 · Skinning 75');
+    assert.equal(await words('Cedric'), 'Leatherworking 210 · Sable: Skinning 90');
+    assert.equal(await words('Perrin'), 'Blacksmithing 300 · Mining 300');
+    assert.equal(await tab.locator('.person-crafts').count(), 3, 'and nobody else has a line');
+    assert.equal(await tab.locator('.hub-actions > :first-child').innerText(), 'crafting', 'the link comes first among the hub’s actions');
+    const hubOverflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(hubOverflow <= 0, `nothing runs off the screen (${hubOverflow}px)`);
+    await sleep(1000); // a refresh of the hub's state is not a reason to ask again
+    assert.equal(asked.length, 1, 'the page asked for the crafting once');
+    await shot(tab, name);
+    return tab;
+  };
+  await (await onHub(phone, 'craft-hub-phone')).close();
+  await (await onHub(desk, 'craft-hub-desktop')).close();
+
+  // Disconnected, the hub has nothing of the server's.
+  await api('DELETE', `${crewApi}/bot`, undefined, { 'x-admin-token': crewHub.admin });
+  assert.deepEqual(await crafted(), { people: {} }, 'a hub that isn’t connected has no link and no one');
 
   assert.deepEqual(errors, [], 'Chrome logged no errors on the pages');
   typeReport('craft');
