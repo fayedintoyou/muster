@@ -1057,7 +1057,7 @@ export class PollObject extends DurableObject<Env> {
     const link = this.bot();
     if (link?.settings.channels?.[teamId]) {
       const { [teamId]: _channel, ...channels } = link.settings.channels;
-      this.kv.put('bot', { ...link, settings: withKnownBoards({ ...link.settings, channels }, link.channel) } satisfies BotLink);
+      this.saveBot({ ...link, settings: withKnownBoards({ ...link.settings, channels }, link.channel) } satisfies BotLink);
       this.bumpGen();
     }
     this.bump();
@@ -1677,6 +1677,14 @@ export class PollObject extends DurableObject<Env> {
     return this.kv.get<StoredPerson>(`p:${personId}`)?.discord?.id;
   }
 
+  /** Drop unsent posts in the same step that removes their destination, even during a retry wait. */
+  private saveBot(link: BotLink): void {
+    this.kv.put('bot', link);
+    for (const [key] of this.kv.list<WordsRecord>({ prefix: 'words:' })) {
+      if (!postsTo(link, key.split(':')[1])) this.kv.delete(key);
+    }
+  }
+
   /** A code an organizer types into `/muster connect` in the channel the posts should go to. */
   async botCode(admin: string | undefined, input?: unknown): Promise<Outcome<{ code: string }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can connect Discord.');
@@ -1721,7 +1729,7 @@ export class PollObject extends DurableObject<Env> {
     // A first connection is one schedule in its channel (or a card per night when the code asked for that); one with a link
     // before keeps its settings, and a main channel that had a schedule has one in the new channel too.
     const settings = before ? movedSettings(before.settings, before.channel, where.channel) : firstSettings(code.layout ?? 'board', where.channel);
-    this.kv.put('bot', { ...where, at: this.now(), settings } satisfies BotLink);
+    this.saveBot({ ...where, at: this.now(), settings } satisfies BotLink);
     this.kv.put('bot-origin', origin);
     this.kv.delete('bot-error');
     this.bump();
@@ -1755,7 +1763,7 @@ export class PollObject extends DurableObject<Env> {
     const checked = validateBotSettings(input, owners, link.settings, link.channel);
     if (Result.isFailure(checked)) return fail(400, checked.failure);
     const next = { ...link, settings: checked.success };
-    this.kv.put('bot', next);
+    this.saveBot(next);
     // Only the end-to-end run, which can't move the date, sets the heads-up's clock.
     if (this.env.BOT_TEST_CLOCK === '1' && typeof (input as { digestClock?: unknown }).digestClock === 'number') {
       this.kv.put('digest-shift', (input as { digestClock: number }).digestClock);
@@ -2940,14 +2948,14 @@ export class PollObject extends DurableObject<Env> {
       // The channels are this run's copy of the settings: after a save, the next run decides.
       if (!live()) throw new Unlinked();
       const channel = k.split(':')[1];
+      if (!postsTo(link, channel)) {
+        this.kv.delete(k);
+        continue;
+      }
       if (blocked.has(channel)) continue;
       // Waiting out a failed try: it holds its channel's later ones back, and the alarm comes for it then.
       if ((record.retryAt ?? 0) > this.now()) {
         blocked.add(channel);
-        continue;
-      }
-      if (!postsTo(link, channel)) {
-        this.kv.delete(k);
         continue;
       }
       // Built and handed over with no await between: the nights are as they are when it is sent.
@@ -2966,14 +2974,17 @@ export class PollObject extends DurableObject<Env> {
         if (e instanceof Unlinked) throw e;
         if (e instanceof DiscordError && e.status === 401) throw e;
         if (!here()) throw new Unlinked();
-        // Gone since (a disconnect took it): nothing to count the try against.
+        // Gone since (the destination was removed): nothing to count the try against.
         const current = this.kv.get<WordsRecord>(k);
         if (!current) {
           blocked.add(channel);
           continue;
         }
-        // Discord is telling the bot to wait: nothing more goes out this run.
-        if (e instanceof DiscordError && e.status === 429) throw e;
+        // Replace even an expired retry deadline. A rate limit costs no delivery attempt.
+        if (e instanceof DiscordError && e.status === 429) {
+          this.kv.put(k, { ...current, retryAt: this.now() + Math.max(1_500, e.retryAfter ?? 30_000) });
+          throw e;
+        }
         const tries = (current.tries ?? 0) + 1;
         if (tries < MAX_SEND_TRIES) {
           // As the alarm's own retry: soon while Discord still remembers the nonce of a post it may have taken, else later.

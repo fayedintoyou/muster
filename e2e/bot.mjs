@@ -3142,8 +3142,8 @@ try {
     assert.equal(announcement.body.content, `<@&${ROLE}>\nSplitting into two tens this week.\nSign up for the one you can make. @everyone`);
     assert.deepEqual(announcement.body.allowed_mentions, { roles: [ROLE] });
     assert.equal(buttonsOf(announcement.body).filter((b) => b.custom_id?.startsWith('an:')).length, 2, 'a button for each night');
-    await page.getByRole('button', { name: 'posted' }).waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'posted', 'focus stays on the button');
+    await page.getByRole('button', { name: 'queued' }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'queued', 'focus stays on the button');
     assert.equal(await messageBox.inputValue(), '', 'the form is cleared');
     assert.equal(await nightToggle('Announce one').getAttribute('aria-pressed'), 'false');
 

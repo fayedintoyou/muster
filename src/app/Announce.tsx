@@ -46,7 +46,7 @@ export function Announce({
   const [ping, setPing] = useState('none');
   const [more, setMore] = useState(false);
   const [sending, setSending] = useState(false);
-  const [posted, setPosted] = useState(false);
+  const [queued, setQueued] = useState(false);
   const [limit, setLimit] = useState(false);
   const [gone, setGone] = useState(false);
   const timer = useRef<(() => void) | undefined>(undefined);
@@ -100,9 +100,10 @@ export function Announce({
     setPing('none');
     setWhere('');
     setGone(false);
-    setPosted(true);
+    setLimit(false);
+    setQueued(true);
     timer.current?.();
-    timer.current = after(2500, () => setPosted(false));
+    timer.current = after(2500, () => setQueued(false));
   };
 
   return (
@@ -113,7 +114,7 @@ export function Announce({
       {offered.length > 0 && (
         <div className="org-nights" role="group" aria-labelledby="org-post-heading">
           {shown.map((o) => (
-            <button key={keyOf(o)} type="button" className="toggle org-night" aria-pressed={picked.includes(keyOf(o))} onClick={() => toggle(o)}>
+            <button disabled={sending} key={keyOf(o)} type="button" className="toggle org-night" aria-pressed={picked.includes(keyOf(o))} onClick={() => toggle(o)}>
               {dayOf(o)} · {o.r.name}
             </button>
           ))}
@@ -135,11 +136,11 @@ export function Announce({
           {r.name} is team-only: only its team can sign up from the post.
         </p>
       ))}
-      <textarea aria-label="message" className="org-post-words" value={words} maxLength={WORDS_MAX} rows={4} onChange={(e) => setWords(e.target.value)} />
+      <textarea disabled={sending} aria-label="message" className="org-post-words" value={words} maxLength={WORDS_MAX} rows={4} onChange={(e) => setWords(e.target.value)} />
       <div className="org-post-where">
         <label>
           <span>ping</span>
-          <select value={ping} onChange={(e) => setPing(e.target.value)}>
+          <select disabled={sending} value={ping} onChange={(e) => setPing(e.target.value)}>
             <option value="none">no one</option>
             {roles.map((r) => (
               <option key={r.id} value={r.id}>
@@ -151,7 +152,7 @@ export function Announce({
         {channelIds.length > 1 && (
           <label>
             <span>in</span>
-            <select value={channel} onChange={(e) => setWhere(e.target.value)}>
+            <select disabled={sending} value={channel} onChange={(e) => setWhere(e.target.value)}>
               {channelIds.map((id) => (
                 <option key={id} value={id}>
                   {channelName(id) ? `#${channelName(id)}` : 'a channel'}
@@ -187,8 +188,8 @@ export function Announce({
         </div>
       )}
       <p className="org-actions">
-        <button type="button" className="button primary" aria-disabled={(empty && !posted) || sending} onClick={() => void post()}>
-          {posted && empty ? 'posted' : 'post'}
+        <button type="button" className="button primary" aria-disabled={empty || sending} onClick={() => void post()}>
+          {queued && empty ? 'queued' : 'post'}
         </button>
       </p>
     </div>

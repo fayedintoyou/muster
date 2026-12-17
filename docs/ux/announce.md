@@ -46,7 +46,7 @@ At the top of the Discord section, once connected, before any setting:
   its own check too, so the page never offers a night the Worker refuses: for each of `raidsOf(state, ids)`,
   `nightsOf(poll, r, now, 4)` filtered to `!off && start > now && inBoardWindow(n, tz, now)`, soonest first.
   They are `.toggle` pills with `aria-pressed` (a choice, not an action), in a group named by the heading.
-  More than eight: the rest sit behind a quiet "more nights". At most `ANNOUNCE_NIGHTS` = 8 can be on.
+  More than five: the rest sit behind a quiet "more nights". At most `ANNOUNCE_NIGHTS` = 8 can be on.
 - A picked night that is team-only gets one line under the toggles: "<name> is team-only: only its team can
   sign up from the post." (Faye's case is two tens cut from a 20-player team; pinging the twenty with two
   closed tens would refuse half the presses.)
@@ -54,13 +54,12 @@ At the top of the Discord section, once connected, before any setting:
   accessible name is "message".
 - The preview appears once there is a night on or a word typed. It is plain text and pills in the page's own
   styles, not a Discord imitation. Times in it are in the viewer's zone, as Discord will show them.
-- "post" is the section's one primary button, disabled until there is a message or a night. While it is
-  being sent it is `aria-disabled` (not `disabled`, which would drop focus); afterwards it reads "posted" for
-  2.5 s, the form clears, and focus stays on it. A refusal is shown as the section's error and nothing is
-  cleared. The request only queues the post, so the section reloads the bot's info about four seconds later:
-  a post Discord refused shows as the problem line.
-- The draft (nights, words, ping, channel) lives above the views of section 4, so looking at the people view
-  mid-compose loses nothing.
+- "post" is the section's one primary button. It needs a message or a night. While the request is in flight,
+  the draft controls are disabled and the button uses `aria-disabled` to keep focus. Once the Worker accepts
+  the post, the form clears and the button reads "queued" for 2.5 seconds. A refusal leaves the draft intact.
+  The section reloads the bot's info after four seconds to show any problem known by then. Delivery can take longer.
+- The draft (nights, words, ping, channel) lives in the composer. All three views stay mounted, so looking
+  at the people view mid-compose loses nothing.
 - "add a message" under "post next raid nights now" goes: this replaces it on the page.
 
 ### The request
@@ -107,7 +106,8 @@ nights). Built by the alarm at send time from the poll as it is then:
   button (not `LIMITS.label`, which is a menu option's 100). The date is absolute, from the night in the
   guild's zone: never `shortDay`, whose "today" and "tomorrow" are only right on a message that is edited
   daily. Four to a row, then a link button "open muster". Each id is `an:<poll>:<owner>:<night>`.
-- The nonce, tries, the "wasn’t posted" note and the meter are `PollObject.words` as it is.
+- A failed post waits 30 seconds after a 5xx or five minutes otherwise. Rate limits have their own wait
+  and cost no attempt. See `discord-board.md` for the queue rules.
 
 ### Opening a night from the announcement
 
@@ -190,7 +190,7 @@ Fixed here so the build doesn't invent any; a copy pass may change them before t
 | Channel label | in |
 | Overflow | more nights |
 | Preview caption | none (a rule above and below) |
-| Button | post → posted |
+| Button | post → queued |
 | Refusals | Write a message or pick a raid first. · Pick up to 8 nights. · <name>’s night isn’t coming up any more. |
 | Details summary | settings |
 | Post-now (boards only) | bring the schedule up to date |

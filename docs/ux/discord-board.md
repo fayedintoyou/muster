@@ -314,7 +314,9 @@ preview, and "post". Words, nights or both. Everything else in the section sits 
   board) is edited.
 - **Dropped unsent** when its channel stops being one the poll posts to or Discord is disconnected (disconnecting clears
   it). One that keeps failing is given up on after five tries and the organizer is told in a note that stays for a day, and it
-  holds back the ones after it in its channel until then.
+  holds back the ones after it in its channel until then. A 5xx waits 30 seconds and other counted failures wait five
+  minutes. A 429 after the client retry replaces the wait with Discord’s retry delay (at least 1.5 seconds, default
+  30 seconds) without using a try. A 401 follows the bot’s token hold. The page says “queued” on acceptance.
 - It doesn't say who sent it.
 
 ## Not in this pull request

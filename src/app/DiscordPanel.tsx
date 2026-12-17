@@ -102,7 +102,7 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
           onAnnounce={(input: AnnounceInput) =>
             run(async () => {
               await Effect.runPromise(api.botAnnounce(poll.id, admin, input));
-              setStatus('Posted to Discord.');
+              setStatus('Queued for Discord.');
               // The post is only queued: what Discord made of it shows as the problem line a few seconds on.
               reloadTimer.current?.();
               reloadTimer.current = after(4000, () => start(load()));
