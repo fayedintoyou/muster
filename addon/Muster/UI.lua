@@ -179,7 +179,7 @@ SLASH_MUSTER1 = "/muster"
 SlashCmdList.MUSTER = function(message)
     local kind = (message or ""):lower():match("^%s*kind%s*(%a*)")
     if kind == "signup" or kind == "announcement" then
-        MusterDB.kind = kind == "signup" and "signup" or nil
+        MusterDB.kind = kind == "announcement" and "announcement" or nil
     end
     if kind then
         print(GOLD .. (Calendar.Kind() == "announcement"
