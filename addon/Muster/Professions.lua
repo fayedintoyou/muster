@@ -156,9 +156,13 @@ function Professions.Skills()
     for slot = 2, 7 do
         local index = Plain(got[slot])
         if type(index) == "number" then
-            local ok2, _, _, skill, _, _, _, line = pcall(GetProfessionInfo, index)
-            skill, line = ok2 and Plain(skill), ok2 and Plain(line)
+            local ok2, name, _, skill, _, _, _, line = pcall(GetProfessionInfo, index)
+            skill, line, name = ok2 and Plain(skill), ok2 and Plain(line), ok2 and Plain(name)
             local prof = type(line) == "number" and Professions.LINES[line]
+            if prof and type(name) == "string" then
+                -- The older profession windows name their profession and give no id.
+                Professions.names[name] = prof
+            end
             if prof and type(skill) == "number" and skill > 0 then
                 found[prof] = skill
             end
@@ -170,6 +174,64 @@ function Professions.Skills()
         return
     end
     Professions.Merge(held, found, time())
+end
+
+-- The game's own names for the professions, as GetProfessionInfo gave them: [name] = prof.
+Professions.names = {}
+
+-- The older profession windows (seen in WoW Forever 2026-12-16: C_TradeSkillUI answers with nothing there).
+-- One lists a profession's recipes, the other ("craft") enchanting's. They list only what the character
+-- knows, under headings, and give each recipe as a link that holds its spell id. A heading the player has
+-- folded hides its recipes from this, as does a filter or a search.
+local function OldList(count, info, typeAt, link, line)
+    local n, name = Plain(Try(count)), Plain(Try(line))
+    local prof = type(name) == "string" and Professions.names[name]
+    if type(n) ~= "number" or n < 1 or not prof or type(link) ~= "function" then
+        return nil
+    end
+    local ids = {}
+    for i = 1, n do
+        local got = { pcall(info, i) }
+        if got[1] and Plain(got[typeAt + 1]) ~= "header" then
+            local text = Plain(Try(link, i))
+            local id = type(text) == "string" and (text:match("enchant:(%d+)") or text:match("spell:(%d+)"))
+            if id then
+                ids[#ids + 1] = tonumber(id)
+            end
+        end
+    end
+    return prof, ids
+end
+
+function Professions.ReadOld()
+    local held = Professions.Mine()
+    if not held then
+        return
+    end
+    Professions.Skills()
+    if Try(IsTradeSkillLinked) == true then
+        return
+    end
+    for _, list in ipairs({
+        { GetNumTradeSkills, GetTradeSkillInfo, 2, GetTradeSkillRecipeLink, GetTradeSkillLine },
+        { GetNumCrafts, GetCraftInfo, 3, GetCraftRecipeLink or GetCraftItemLink, GetCraftDisplaySkillLine or GetCraftSkillLine },
+    }) do
+        if type(list[1]) == "function" and type(list[2]) == "function" then
+            local prof, ids = OldList(list[1], list[2], list[3], list[4], list[5])
+            local skill = prof and held[prof] and held[prof].skill
+            -- An empty list is a window still loading or wholly folded, not a profession with no recipes.
+            if prof and type(skill) == "number" and #ids > 0 then
+                -- Folded headings hide recipes: what was read before and is not listed now is kept.
+                for _, id in ipairs(held[prof].recipes or {}) do
+                    ids[#ids + 1] = id
+                end
+                Professions.Learn(held, prof, skill, ids, time())
+                if ns.RecipesChanged then
+                    ns.RecipesChanged()
+                end
+            end
+        end
+    end
 end
 
 -- The open profession window, if it is the player's own.
@@ -231,17 +293,37 @@ function Professions.Describe()
             spells = spells + 1
         end
     end
+    local old = {}
+    for _, name in ipairs({ "GetNumTradeSkills", "GetTradeSkillLine", "GetTradeSkillRecipeLink", "GetNumCrafts",
+            "GetCraftDisplaySkillLine", "GetCraftSkillLine", "GetCraftRecipeLink", "GetCraftItemLink" }) do
+        local fn = _G[name]
+        if type(fn) == "function" then
+            local ok, value = pcall(fn, 1)
+            value = ok and Plain(value)
+            old[#old + 1] = name .. "=" .. (type(value) == "string" and value:gsub("|", "!") or tostring(value))
+        end
+    end
+    local shown = {}
+    for _, name in ipairs({ "TradeSkillFrame", "CraftFrame", "ProfessionsFrame" }) do
+        if _G[name] and _G[name].IsShown and _G[name]:IsShown() then
+            shown[#shown + 1] = name
+        end
+    end
+    -- Appended, not part of the format: a link may hold a "%".
+    local rest = "; older calls: " .. (next(old) and table.concat(old, ", ") or "none") .. "; open: "
+        .. (next(shown) and table.concat(shown, ", ") or "none")
     return ("profession %s (parent %s, %s), %s recipes listed, %d learned, %d known as spells, linked %s, guild %s")
         :format(tostring(type(info) == "table" and Plain(info.professionID)),
             tostring(type(info) == "table" and Plain(info.parentProfessionID)),
             tostring(type(info) == "table" and Plain(info.professionName)),
             type(all) == "table" and tostring(#all) or "no list of", learned, spells,
-            tostring(Try(api.IsTradeSkillLinked)), tostring(Try(api.IsTradeSkillGuild)))
+            tostring(Try(api.IsTradeSkillLinked)), tostring(Try(api.IsTradeSkillGuild))) .. rest
 end
 
 function Professions.Init()
     local frame = CreateFrame("Frame")
-    for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "SKILL_LINES_CHANGED" }) do
+    for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_UPDATE", "CRAFT_SHOW",
+            "CRAFT_UPDATE", "SKILL_LINES_CHANGED" }) do
         pcall(frame.RegisterEvent, frame, event)
     end
     frame:SetScript("OnEvent", function(_, event)
@@ -249,6 +331,7 @@ function Professions.Init()
             Professions.Skills()
         else
             Professions.Read()
+            Professions.ReadOld()
         end
     end)
     Professions.Skills()
