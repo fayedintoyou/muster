@@ -23,20 +23,22 @@ end
 local Refresh
 local watching = false
 
--- The game holds the Add buttons off while it takes in an event, and doesn't always say when it is done
--- (seen 2026-12-16: they stayed off until the calendar's window was opened). So it is looked at again
--- until it is, and the calendar asked for what it now holds.
+-- The game holds the Add buttons off while it takes in an event, and doesn't say when it is done (seen
+-- 2026-12-16: they stayed off until the calendar's window was opened and shut). Opening that window asks
+-- the game for the calendar's data, so that is asked here every second until the buttons can go on again.
 local function WatchPending()
-    if watching or not Calendar.Pending() then
+    if watching or not MusterDB.text or Calendar.CanCreate() then
         return
     end
     watching = true
+    local tries = 0
     local function Look()
-        if Calendar.Pending() and window and window:IsShown() then
-            return C_Timer.After(0.5, Look)
+        tries = tries + 1
+        if not Calendar.CanCreate() and window and window:IsShown() and tries < 30 then
+            Calendar.Ask()
+            return C_Timer.After(1, Look)
         end
         watching = false
-        Calendar.Ask()
         Refresh()
     end
     C_Timer.After(0.5, Look)
