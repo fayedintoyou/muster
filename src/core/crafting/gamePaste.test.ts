@@ -37,10 +37,10 @@ describe('the addon’s paste', () => {
     ]);
     expect([...ticksAfterPaste([17571, handLogged], applied)].sort()).toEqual([17571, 17635, 2389, 22902].sort());
 
-    // The same paste with ids that are no recipes of ours: nothing may be taken off.
-    const foreign = read(text.replace('2389,22902', '991,992,993,2389'));
+    // The same paste with one id that is no recipe of ours among ones that are: nothing may be taken off.
+    const foreign = read(text.replace('2389,22902', '991,2389,22902'));
     const mismatched = applyGamePaste(character, foreign);
-    expect(mismatched.professions[2]).toMatchObject({ addOnly: true, unknown: 3, known: [2389] });
+    expect(mismatched.professions[2]).toMatchObject({ addOnly: true, unknown: 1, known: [2389, 22902] });
     expect(ticksAfterPaste([handLogged], mismatched).has(handLogged)).toBe(true);
     expect(applyGamePaste({ name: 'Ysolde', skills: {} }, foreign).nameDiffers).toBe(true);
   });

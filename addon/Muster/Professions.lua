@@ -128,7 +128,12 @@ function Professions.Mine()
     if type(MusterDB) ~= "table" then
         return nil
     end
-    local me = (Plain(Try(UnitName, "player")) or "?") .. "-" .. (Plain(Try(GetRealmName)) or "?")
+    local name, realm = Plain(Try(UnitName, "player")), Plain(Try(GetRealmName))
+    if type(name) ~= "string" or type(realm) ~= "string" then
+        -- The game is keeping them back (inside an instance): nothing is filed under a made-up name.
+        return nil
+    end
+    local me = name .. "-" .. realm
     MusterDB.professions = MusterDB.professions or {}
     MusterDB.professions[me] = MusterDB.professions[me] or {}
     return MusterDB.professions[me]
@@ -158,6 +163,11 @@ function Professions.Skills()
                 found[prof] = skill
             end
         end
+    end
+    -- The game lists nothing while it loads (at login, on a loading screen): that is not a character with no
+    -- professions, and must not drop what was read.
+    if next(found) == nil then
+        return
     end
     Professions.Merge(held, found, time())
 end

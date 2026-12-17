@@ -161,6 +161,8 @@ export function EditPage({ id, token }: { id: string; token: string }) {
         body: JSON.stringify({ add, remove, skills: Object.fromEntries(skillChanges.map((p) => [p.id, pasted[p.id]])) }),
       }));
       setView(result.view);
+      // The pasted levels are saved now: kept, they would offer to put an old level back after a later change.
+      setPasted({});
       // What the Worker kept, with anything ticked or unticked while the save was on its way put back on top.
       const now = latest.current;
       const kept = new Set(result.view.character.recipes);

@@ -68,7 +68,8 @@ export interface ProfessionPaste {
   /** The game listed recipes for this profession. Without any, its window wasn't opened (or it has none to
    *  list), so the paste says nothing about the recipes either. */
   read: boolean;
-  /** The paste may add recipes but must never take one off: it has no ids, or most of them aren't ours.
+  /** The paste may add recipes but must never take one off: it has no ids, or one of them isn't a recipe of
+   *  ours, so the game's ids and ours can't be trusted to agree (trainer recipes might while drops don't).
    *  Taking off what the game "lacks" then would untick what someone logged by hand. */
   addOnly: boolean;
 }
@@ -94,8 +95,8 @@ export function applyGamePaste(character: Pick<Character, 'name' | 'skills'>, pa
         known: [...new Set(known)].sort((a, b) => a - b),
         unknown: ids.length - matching.length,
         read: ids.length > 0,
-        // Fewer than half ours, or none: a paste with no ids at all can't prove the ids agree either.
-        addOnly: matching.length * 2 < ids.length || ids.length === 0,
+        // Any id that isn't ours, or no ids at all: neither proves the game's ids and ours agree.
+        addOnly: matching.length < ids.length || ids.length === 0,
       };
     }),
   };
