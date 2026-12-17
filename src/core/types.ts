@@ -98,5 +98,7 @@ export interface PollState {
   layouts: Record<string, Groups>;
   /** People the poll's maker made officers: they organize it too, signed in with Discord. */
   officers: string[];
+  /** People who hold the maker's private link and signed in with Discord: the hub is theirs on any device. */
+  owners: string[];
   version: number;
 }

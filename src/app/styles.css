@@ -1772,3 +1772,4 @@ button.group-person:disabled { cursor: progress; }
 @media (max-width: 359px) {
   .group-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.org-owners { margin: 0 0 0.75rem; font-size: var(--text-m); }

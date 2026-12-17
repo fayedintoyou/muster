@@ -479,6 +479,7 @@ export class PollObject extends DurableObject<Env> {
       groups: this.groups(poll.tz),
       layouts: this.kv.get<Record<string, Groups>>('layouts') ?? {},
       officers: this.officers(),
+      owners: this.owners(),
       version: this.kv.get<number>('version') ?? 0,
     };
   }
@@ -487,10 +488,71 @@ export class PollObject extends DurableObject<Env> {
     return this.kv.get<string[]>('officers') ?? [];
   }
 
-  /** The maker's private link: only it can delete the poll or pick officers. */
+  /**
+   * People who opened the maker's private link while signed in with Discord: the hub is theirs on any device.
+   * Kept as person id -> the Discord account that opened it, and an owner only while that same account is the
+   * one linked: a row that changes hands, or links another account, doesn't carry the hub with it.
+   */
+  private owners(): string[] {
+    const kept = this.kv.get<Record<string, string>>('owners') ?? {};
+    return Object.keys(kept).filter((id) => this.kv.get<StoredPerson>(`p:${id}`)?.discord?.id === kept[id]);
+  }
+
+  /** Whoever organizes signed in as themselves: an owner or an officer. */
+  private organizes(personId: string): boolean {
+    return this.owners().includes(personId) || this.officers().includes(personId);
+  }
+
+  /** The person a sign-in organizer token was given to, while it still holds: they have the standing and Discord linked. */
+  private tokenHolder(hash: string, standing: (personId: string) => boolean): boolean {
+    const personId = this.kv.get<Record<string, string>>('officer-tokens')?.[hash];
+    if (!personId || !standing(personId)) return false;
+    return Boolean(this.kv.get<StoredPerson>(`p:${personId}`)?.discord);
+  }
+
+  /**
+   * The maker: the private link, or an owner's token from their own sign-in. Only a maker can delete the
+   * poll or pick officers. An owner's token stops working the moment they unlink Discord or leave the hub.
+   */
   private async makerOk(admin: string | undefined): Promise<boolean> {
+    if (!admin) return false;
+    const hash = await sha256(admin);
+    const stored = this.kv.get<string>('admin');
+    if (stored && sameHash(hash, stored)) return true;
+    return this.tokenHolder(hash, (id) => this.owners().includes(id));
+  }
+
+  /** Only the private link itself makes owners: an owner's sign-in can't hand the hub on. */
+  private async linkOk(admin: string | undefined): Promise<boolean> {
     const stored = this.kv.get<string>('admin');
     return Boolean(admin && stored && sameHash(await sha256(admin), stored));
+  }
+
+  /**
+   * Whoever holds the private link and is signed in with Discord becomes an owner, so the hub is theirs on a
+   * device that never saw the link. Asked for by the page; a second ask changes nothing.
+   */
+  async own(admin: string | undefined, token: string | undefined): Promise<Outcome<{ state: PollState }>> {
+    if (!(await this.linkOk(admin))) return fail(403, 'Only the private link can make someone an owner.');
+    if (!token) return fail(401, 'Sign in first.');
+    const tokenHash = await sha256(token);
+    // No await from here on.
+    const person = this.people().find((p) => p.tokens.some((t) => sameHash(t, tokenHash)));
+    if (!person) return fail(403, 'Sign in first.');
+    if (!person.discord) return fail(403, 'Owners sign in with Discord. Link it first.');
+    if (!this.owners().includes(person.id)) {
+      this.kv.put('owners', { ...(this.kv.get<Record<string, string>>('owners') ?? {}), [person.id]: person.discord.id });
+      this.bump();
+    }
+    return { ok: true, state: this.state()! };
+  }
+
+  /** Someone stops being an owner: their Discord link went, or they left. Their sign-in tokens go unless they're an officer still. */
+  private dropOwner(personId: string): void {
+    const { [personId]: gone, ...kept } = this.kv.get<Record<string, string>>('owners') ?? {};
+    if (gone === undefined) return;
+    this.kv.put('owners', kept);
+    if (!this.officers().includes(personId)) this.dropOfficerTokens(personId);
   }
 
   /**
@@ -502,13 +564,11 @@ export class PollObject extends DurableObject<Env> {
     const hash = await sha256(admin);
     const stored = this.kv.get<string>('admin');
     if (stored && sameHash(hash, stored)) return true;
-    const personId = this.kv.get<Record<string, string>>('officer-tokens')?.[hash];
-    if (!personId || !this.officers().includes(personId)) return false;
-    return Boolean(this.kv.get<StoredPerson>(`p:${personId}`)?.discord);
+    return this.tokenHolder(hash, (id) => this.organizes(id));
   }
 
-  /** An officer, signed in as themselves with Discord linked, gets a token to organize with. */
-  async organize(token: string | undefined): Promise<Outcome<{ admin: string }>> {
+  /** An owner or officer, signed in as themselves with Discord linked, gets a token to organize with; `maker` says it's an owner's. */
+  async organize(token: string | undefined): Promise<Outcome<{ admin: string; maker: boolean }>> {
     if (!token) return fail(401, 'Sign in first.');
     const tokenHash = await sha256(token);
     const admin = randomToken();
@@ -516,7 +576,7 @@ export class PollObject extends DurableObject<Env> {
     // No await from here on.
     const person = this.people().find((p) => p.tokens.some((t) => sameHash(t, tokenHash)));
     if (!person) return fail(403, 'Sign in first.');
-    if (!this.officers().includes(person.id)) return fail(403, 'You’re not an officer of this hub.');
+    if (!this.organizes(person.id)) return fail(403, 'You’re not an officer of this hub.');
     if (!person.discord) return fail(403, 'Officers sign in with Discord. Link it first.');
     const tokens = this.kv.get<Record<string, string>>('officer-tokens') ?? {};
     // A few devices each; the oldest goes first.
@@ -524,7 +584,7 @@ export class PollObject extends DurableObject<Env> {
     for (const old of theirs.slice(0, Math.max(0, theirs.length - (MAX_TOKENS - 1)))) delete tokens[old];
     tokens[adminHash] = person.id;
     this.kv.put('officer-tokens', tokens);
-    return { ok: true, admin };
+    return { ok: true, admin, maker: this.owners().includes(person.id) };
   }
 
   /** The maker picks officers from people linked to Discord, or stands one down. */
@@ -536,7 +596,7 @@ export class PollObject extends DurableObject<Env> {
       if (!person) return fail(404, 'That person isn’t in this hub any more.');
       if (!person.discord) return fail(400, `${person.name} needs to link Discord before they can be an officer.`);
       officers.push(personId);
-    } else {
+    } else if (!this.owners().includes(personId)) {
       this.dropOfficerTokens(personId);
     }
     this.kv.put('officers', officers);
@@ -821,6 +881,7 @@ export class PollObject extends DurableObject<Env> {
       if (!mine) return fail(403, 'Only they can unlink their Discord account.');
       this.forgetDiscordUser(person.discord?.id);
       delete person.discord;
+      this.dropOwner(person.id);
     }
     person.updated = this.now();
     this.kv.put(`p:${person.id}`, person);
@@ -875,6 +936,7 @@ export class PollObject extends DurableObject<Env> {
     if (!mine && !isAdmin) return fail(403, 'Only they, or an organizer, can remove them.');
     this.forgetDiscordUser(person.discord?.id);
     this.kv.delete(`p:${personId}`);
+    this.dropOwner(personId);
     if (this.officers().includes(personId)) {
       this.kv.put('officers', this.officers().filter((id) => id !== personId));
       this.dropOfficerTokens(personId);
@@ -906,6 +968,8 @@ export class PollObject extends DurableObject<Env> {
     delete person.tries;
     this.forgetDiscordUser(person.discord?.id);
     delete person.discord;
+    // Whoever takes the name over next doesn't take the hub with it.
+    this.dropOwner(person.id);
     person.tokens = [];
     person.updated = this.now();
     this.kv.put(`p:${person.id}`, person);
@@ -1904,7 +1968,7 @@ export class PollObject extends DurableObject<Env> {
     const people = this.people().map(publicPerson);
     const event = this.kv.get<EventSignups>(`s:${eventKey(owner, night)}`);
     const entry = entryFrom({ poll, owner, name: r.name, people, team: r.seats, raid: r.raid, night: n, event });
-    const officer = Boolean(person && this.officers().includes(person.id));
+    const officer = Boolean(person && this.organizes(person.id));
     const link = this.bot();
     return eventPanel({
       entry,
@@ -3053,7 +3117,7 @@ export class PollObject extends DurableObject<Env> {
     const say = (words: string) => this.onPanel(poll, owner, night, actor.id, words);
     const link = this.bot();
     const person = this.people().find((p) => p.discord?.id === actor.id);
-    if (!link || !person || !this.officers().includes(person.id)) return say('Only officers can ask the channel.');
+    if (!link || !person || !this.organizes(person.id)) return say('Only officers can ask the channel.');
     const now = this.now();
     const entry = this.entryOfNight(poll, found.r, found.n);
     if (!stillNeeds(entry)) return say('This night has everyone it needs.');
