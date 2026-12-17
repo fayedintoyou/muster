@@ -117,6 +117,11 @@
 
 .craft-edit { padding-bottom: 7rem; }
 .craft-edit .craft-search { margin-top: 1.25rem; }
+.craft-paste { max-width: var(--craft-measure); font-size: var(--text-field); margin-top: 1.25rem; }
+.craft-edit .craft-paste + .craft-search, .craft-edit .craft-paste-note + .craft-search { margin-top: 0.75rem; }
+.craft-paste-note { max-width: var(--craft-measure); margin-top: 0.6rem; }
+.craft-paste-list { list-style: none; padding: 0; font-size: var(--text-m); color: var(--ink); }
+.craft-paste-list li { padding: 0.15rem 0; }
 .craft-group { margin-top: 2.5rem; max-width: var(--craft-measure); }
 .craft-group .section-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin-bottom: 0.5rem; }
 .craft-ticks { list-style: none; margin: 0; padding: 0; }

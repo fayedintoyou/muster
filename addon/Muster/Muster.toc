@@ -6,8 +6,10 @@
 ## SavedVariables: MusterDB
 ## IconTexture: Interface\Icons\INV_Misc_Note_01
 
-# Pure files (no game calls) first: the tests load these two alone.
+# Pure files (no game calls) first: the tests load these two alone. Professions.lua keeps its pure part at the
+# top and its game calls after, behind checks, so the tests load it too.
 Codec.lua
 Plan.lua
 Calendar.lua
+Professions.lua
 UI.lua

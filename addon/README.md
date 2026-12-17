@@ -29,6 +29,21 @@ It takes out only events it made itself on this character, known by the calendar
 never one made by hand or by someone else. Before one goes, the open event must still carry the
 description the addon wrote; otherwise it is left alone and the window says so.
 
+## Syncing recipes
+
+The addon can also hand your professions to muster, so the recipe checklist doesn't have to be ticked by hand.
+
+1. In the game, open each profession's window once (the gathering professions have none to open).
+2. Type `/muster recipes`. The box holds a line of text, already selected: press Ctrl+C.
+3. In Discord, run `/craft recipe edit` for the character and paste the text into **paste from the game**
+   on the page. It shows the skills and recipes it found, and nothing is saved until you press **save**.
+
+The window says which professions it has read and which still need their window opened. It reads only your
+own professions, not a linked recipe or a guild member's. Recipes the game knows are ticked and the ones it
+doesn't are unticked; if the game's recipe numbers turn out not to be muster's, the page only adds ticks and
+says so, so nothing logged by hand is lost. The text's format is written down in `Muster/Professions.lua`
+and in `src/core/crafting/gamePaste.ts`.
+
 ## Installing
 
 Copy the `Muster` folder into `World of Warcraft\_forever_\Interface\AddOns\`.
@@ -46,6 +61,15 @@ addon's notes on WoW Forever (build 71037), not from our own play:
   as the retail game does. If it doesn't, nothing is taken out and the window says to remove it by hand.
 - **The limit of events.** The game refuses new events past a number it names in its own message, which
   the window shows.
+- **Professions.** The `C_TradeSkillUI` calls (`GetBaseProfessionInfo`, `GetAllRecipeIDs`, `GetRecipeInfo`)
+  are the retail game's, not tried on this client. That a recipe's id there is the site's spell id is also
+  untried: the page's count of recipes in the paste that muster doesn't know is the tell.
+- **Skill lines.** The ids that name each profession (171 alchemy, 164 blacksmithing, ...) and what
+  `GetProfessions` and `GetProfessionInfo` return are from the retail game.
+- **Linked and guild views.** Telling someone else's open recipe list from your own relies on
+  `C_TradeSkillUI.IsTradeSkillLinked` and `IsTradeSkillGuild`, which may not exist here; without them the
+  addon can't tell, so open only your own professions while using it.
+- **A long text.** That the edit box holds and copies a text several thousand characters long.
 
 ## Tests
 

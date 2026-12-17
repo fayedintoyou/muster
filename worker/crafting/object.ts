@@ -1,8 +1,8 @@
 import * as Result from 'effect/Result';
 import { DurableObject } from 'cloudflare:workers';
 import type { Character, ProfessionId, Roster } from '../../src/core/crafting/types';
-import { checkPrimaryLimit, nameKey } from '../../src/core/crafting/validate';
-import { professionName } from '../../src/core/crafting/professions';
+import { checkPrimaryLimit, checkSkill, nameKey } from '../../src/core/crafting/validate';
+import { isProfessionId, professionName } from '../../src/core/crafting/professions';
 import { recipe as recipeById } from '../../src/core/crafting/recipes';
 import type { Actor } from './discord';
 import { DiscordError, Unlinked, Wire, botReady, type Calls, type DmChannels, type Guards } from '../discord-api';
@@ -27,7 +27,7 @@ export type Outcome = { ok: true; message: string } | { ok: false; error: string
 
 /** What a batch of recipe changes did: the paste box and the checklist page both report it. */
 export type Changes =
-  | { ok: true; character: string; added: string[]; removed: string[]; tooLow: string[] }
+  | { ok: true; character: string; added: string[]; removed: string[]; tooLow: string[]; skills?: string[] }
   | { ok: false; error: string };
 
 export interface ImportBoard {
@@ -329,6 +329,25 @@ export class CraftingObject extends DurableObject<Env> {
     return { ok: true, message: `The page is now called “${title}”.` };
   }
 
+  /** A character's skills, by profession. */
+  private skillsOf(key: string): Map<string, number> {
+    return new Map(
+      this.sql
+        .exec<{ profession: string; skill: number }>('SELECT profession, skill FROM skills WHERE character = ?', key)
+        .toArray()
+        .map((s) => [s.profession, s.skill]),
+    );
+  }
+
+  /** Sets one skill, logging a `skill` event when it rises. Synchronous: the callers' checks and writes stay together. */
+  private writeSkill(row: CharacterRow, prof: ProfessionId, skill: number) {
+    const before = this.sql
+      .exec<{ skill: number }>('SELECT skill FROM skills WHERE character = ? AND profession = ?', row.key, prof)
+      .toArray()[0]?.skill;
+    this.sql.exec('INSERT OR REPLACE INTO skills (character, profession, skill) VALUES (?, ?, ?)', row.key, prof, skill);
+    if (skill > (before ?? 0)) this.logEvent('skill', row, { profession: prof, before: before ?? 0, after: skill });
+  }
+
   async setSkill(actor: Actor, name: string, prof: ProfessionId, skill: number): Promise<Outcome> {
     let row = this.row(name);
     let isNew = false;
@@ -336,12 +355,7 @@ export class CraftingObject extends DurableObject<Env> {
       return { ok: false, error: `${row.name} belongs to ${row.owner_name}. Only they, or someone with Manage Server, can change it.` };
     }
     if (row) {
-      const skills = Object.fromEntries(
-        this.sql
-          .exec<{ profession: string; skill: number }>('SELECT profession, skill FROM skills WHERE character = ?', row.key)
-          .toArray()
-          .map((s) => [s.profession, s.skill]),
-      );
+      const skills = Object.fromEntries(this.skillsOf(row.key));
       const limit = checkPrimaryLimit(skills, prof);
       if (Result.isFailure(limit)) return { ok: false, error: limit.failure };
     } else {
@@ -356,11 +370,7 @@ export class CraftingObject extends DurableObject<Env> {
       );
       row = this.row(name)!;
     }
-    const before = this.sql
-      .exec<{ skill: number }>('SELECT skill FROM skills WHERE character = ? AND profession = ?', row.key, prof)
-      .toArray()[0]?.skill;
-    this.sql.exec('INSERT OR REPLACE INTO skills (character, profession, skill) VALUES (?, ?, ?)', row.key, prof, skill);
-    if (skill > (before ?? 0)) this.logEvent('skill', row, { profession: prof, before: before ?? 0, after: skill });
+    this.writeSkill(row, prof, skill);
     this.touch(row.key, actor);
     await this.changed();
     // A new character's first reply says what comes next.
@@ -466,12 +476,18 @@ export class CraftingObject extends DurableObject<Env> {
     const found = this.editable(actor, name);
     if (!found.ok) return found;
     const { row } = found;
-    const skills = new Map(
-      this.sql
-        .exec<{ profession: string; skill: number }>('SELECT profession, skill FROM skills WHERE character = ?', row.key)
-        .toArray()
-        .map((s) => [s.profession, s.skill]),
-    );
+    const { added, removed, tooLow, firsts } = this.judgeRecipes(row, this.skillsOf(row.key), add, remove);
+    if (added.length || removed.length) {
+      this.touch(row.key, actor);
+      this.announceFirsts(row.name, firsts);
+      await this.changed();
+    }
+    return { ok: true, character: row.name, added, removed, tooLow };
+  }
+
+  /** Logs and takes off recipes against the skills given: ones the profession or skill isn't there for are listed
+   *  in `tooLow`, not logged. Synchronous, so a caller can keep its reads and writes free of any await. */
+  private judgeRecipes(row: CharacterRow, skills: Map<string, number>, add: number[], remove: number[]) {
     const added: string[] = [];
     const removed: string[] = [];
     const tooLow: string[] = [];
@@ -491,12 +507,7 @@ export class CraftingObject extends DurableObject<Env> {
         removed.push(recipeById(id)?.name ?? String(id));
       }
     }
-    if (added.length || removed.length) {
-      this.touch(row.key, actor);
-      this.announceFirsts(row.name, firsts);
-      await this.changed();
-    }
-    return { ok: true, character: row.name, added, removed, tooLow };
+    return { added, removed, tooLow, firsts };
   }
 
   // ---------- Firsts, bounties and the activity log ----------
@@ -822,11 +833,42 @@ export class CraftingObject extends DurableObject<Env> {
     return character && { guildName: this.setting('title') ?? '', character, expires: link.expires };
   }
 
-  async editSave(token: string, add: number[], remove: number[]): Promise<Changes> {
+  /** A save from the checklist page: recipes to log and take off, and skills the page read from the game. All of it
+   *  is checked before anything is written (ownership, every skill, the two-primary limit across all the new
+   *  skills together), then written as one change with no await in between: a refused skill leaves everything as
+   *  it was. The recipes are judged against the new skills, so a recipe the skill has just reached counts. */
+  async editSave(token: string, add: number[], remove: number[], skills: Record<string, unknown> = {}): Promise<Changes> {
     const link = this.editLinkRow(token);
     const row = link && this.sql.exec<CharacterRow>('SELECT * FROM characters WHERE key = ?', link.key).toArray()[0];
     if (!link || !row) return { ok: false, error: 'expired' };
-    return this.changeRecipes(link.actor, row.name, add, remove);
+    const found = this.editable(link.actor, row.name);
+    if (!found.ok) return found;
+    const levels = this.skillsOf(row.key);
+    const setting: [ProfessionId, number][] = [];
+    const now: Character['skills'] = Object.fromEntries(levels);
+    for (const [prof, raw] of Object.entries(skills)) {
+      if (!isProfessionId(prof)) return { ok: false, error: `${prof} isn’t a profession muster knows.` };
+      const skill = checkSkill(raw);
+      if (Result.isFailure(skill)) return { ok: false, error: skill.failure };
+      const limit = checkPrimaryLimit(now, prof, '/craft prof drop');
+      if (Result.isFailure(limit)) return { ok: false, error: limit.failure };
+      now[prof] = skill.success;
+      if (levels.get(prof) !== skill.success) setting.push([prof, skill.success]);
+    }
+    const changedSkills: string[] = [];
+    for (const [prof, skill] of setting) {
+      const before = levels.get(prof);
+      this.writeSkill(row, prof, skill);
+      levels.set(prof, skill);
+      changedSkills.push(before === undefined ? `${professionName(prof)} ${skill}` : `${professionName(prof)} ${before} → ${skill}`);
+    }
+    const { added, removed, tooLow, firsts } = this.judgeRecipes(row, levels, add, remove);
+    if (added.length || removed.length || changedSkills.length) {
+      this.touch(row.key, link.actor);
+      this.announceFirsts(row.name, firsts);
+      await this.changed();
+    }
+    return { ok: true, character: row.name, added, removed, tooLow, skills: changedSkills };
   }
 
   // ---------- The board ----------
