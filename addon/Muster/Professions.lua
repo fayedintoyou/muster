@@ -146,8 +146,9 @@ function Professions.Skills()
         return
     end
     local found = {}
-    -- The game leaves a slot empty (nil) between professions, so ipairs would stop at the first gap.
-    for slot = 2, 6 do
+    -- Two primary, then archaeology (elsewhere), fishing, cooking and first aid, after pcall's own first
+    -- value. The game leaves a slot empty (nil) between professions, so ipairs would stop at the first gap.
+    for slot = 2, 7 do
         local index = Plain(got[slot])
         if type(index) == "number" then
             local ok2, _, _, skill, _, _, _, line = pcall(GetProfessionInfo, index)
