@@ -121,7 +121,7 @@ export function EditPage({ id, token }: { id: string; token: string }) {
       const name = professionName(p.prof);
       if (p.before !== p.skill) lines.push(p.before === undefined ? `${name} ${p.skill}, new` : `${name} ${p.before} → ${p.skill}`);
       if (p.read && p.addOnly) {
-        lines.push(`${name}: the game’s recipe numbers mostly aren’t muster’s, so recipes are only added here, never unticked.`);
+        lines.push(`${name}: ${p.unknown} of the game’s recipes ${p.unknown === 1 ? 'isn’t one' : 'aren’t ones'} muster knows, so recipes are only added here, never unticked.`);
       } else if (!p.read && !GATHERING.includes(p.prof)) {
         lines.push(`${name} came with no recipes, so its ticks stay as they were. Open its window in the game once.`);
       }
@@ -161,8 +161,10 @@ export function EditPage({ id, token }: { id: string; token: string }) {
         body: JSON.stringify({ add, remove, skills: Object.fromEntries(skillChanges.map((p) => [p.id, pasted[p.id]])) }),
       }));
       setView(result.view);
-      // The pasted levels are saved now: kept, they would offer to put an old level back after a later change.
-      setPasted({});
+      // The pasted levels that were sent are saved now: kept, they would offer to put an old level back after a
+      // later change. One pasted while the save was on its way stays.
+      const sentSkills = pasted;
+      setPasted((now) => Object.fromEntries(Object.entries(now).filter(([prof, level]) => sentSkills[prof as ProfessionId] !== level)));
       // What the Worker kept, with anything ticked or unticked while the save was on its way put back on top.
       const now = latest.current;
       const kept = new Set(result.view.character.recipes);

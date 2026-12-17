@@ -62,8 +62,8 @@ export interface ProfessionPaste {
   isNew: boolean;
   /** The recipes the game says are known that the checklist logs: ours, of this profession, not trainer-taught. */
   known: number[];
-  /** How many pasted ids are no recipe of this profession that the site has. When this is most of them, the
-   *  game's ids aren't ours, and the paste says nothing about what is or isn't known. */
+  /** How many pasted ids are no recipe of this profession that the site has. When there is even one, the
+   *  game's ids can't be trusted to be ours, and the paste takes nothing off. */
   unknown: number;
   /** The game listed recipes for this profession. Without any, its window wasn't opened (or it has none to
    *  list), so the paste says nothing about the recipes either. */
