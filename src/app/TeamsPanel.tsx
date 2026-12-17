@@ -379,7 +379,7 @@ function RegularLine({ s }: { s: TeamSummary }) {
             {target !== undefined ? (
               <>
                 <span aria-hidden="true">{`${have}/${target}`}</span>
-                <span className="visually-hidden">{`${have} of ${target}`}</span>
+                <span className="visually-hidden">{`${have} of ${target}${over ? `, ${have - target} over` : ''}`}</span>
                 {` ${roleWord(role, target)}`}
               </>
             ) : (
@@ -596,10 +596,11 @@ function TeamCard({
                     <span>{ROLE_TITLES[role] ?? role}</span>
                     <span className={target !== undefined && list.length > target ? 'team-role-count team-role-over' : short ? 'team-role-count team-role-short' : 'team-role-count'} aria-hidden="true">
                       {list.length}
-                      {target !== undefined && target > 0 ? `/${target}` : ''}
+                      {target !== undefined && (target > 0 || list.length > 0) ? `/${target}` : ''}
                     </span>
                     <span className="visually-hidden">
-                      {target !== undefined && target > 0 ? `, ${list.length} of ${target}` : `, ${list.length}`}
+                      {target !== undefined && (target > 0 || list.length > 0) ? `, ${list.length} of ${target}` : `, ${list.length}`}
+                      {target !== undefined && list.length > target && `, ${list.length - target} over`}
                     </span>
                   </h4>
                   {list.length > 0 && (

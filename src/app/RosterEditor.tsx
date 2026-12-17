@@ -328,8 +328,11 @@ export function RosterEditor({
                           e.preventDefault();
                           e.stopPropagation();
                           const id = drag.id;
-                          setDrag(null);
+                          // Taking a seat in their second role's column makes that their role, as the column's mark says.
+                          const specs = moveTo(dragged, spot.role);
+                          endDrag();
                           place(id, nameOf(id), spot);
+                          if (dragged && specs) main(dragged, spot.role, specs);
                         }}
                       >
                         <span className="pick-who">
