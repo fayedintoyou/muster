@@ -21,13 +21,14 @@ local function When(night)
 end
 
 local Refresh
-local watching = false
+local watching, clicked = false, false
 
 -- The game holds the Add buttons off while it takes in an event, and doesn't say when it is done (seen
 -- 2026-12-16: they stayed off until the calendar's window was opened and shut). Opening that window asks
 -- the game for the calendar's data, so that is asked here every second until the buttons can go on again.
 local function WatchPending()
-    if watching or not MusterDB.text or Calendar.CanCreate() then
+    -- Only after a click on Add: a rank that can't add events has nothing to wait for.
+    if watching or not clicked or Calendar.CanCreate() then
         return
     end
     watching = true
@@ -38,7 +39,7 @@ local function WatchPending()
             Calendar.Ask()
             return C_Timer.After(1, Look)
         end
-        watching = false
+        watching, clicked = false, false
         Refresh()
     end
     C_Timer.After(0.5, Look)
@@ -156,6 +157,7 @@ local function Build()
             -- First thing in the click, or the game refuses it.
             if row.night then
                 Calendar.Create(row.night)
+                clicked = true
             end
             ns.Changed()
         end)
