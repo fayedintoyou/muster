@@ -64,7 +64,8 @@ const OTHERS = [
   ['Maple Fern', 'shaman', 'elemental', 1],
   ['Tansy Brook', 'mage', 'frost', 1],
   ['Elowen Thatch', 'priest', 'shadow'],
-  ['Larkspur', 'warrior', 'fury'],
+  // Two specs, so the team form has someone who can change column.
+  ['Larkspur', 'warrior', ['fury', 'protection']],
   ['Sorrel Windmere', 'paladin', 'retribution'],
 ];
 
@@ -98,7 +99,7 @@ export async function seedGuild(base) {
   let mine;
   const add = async (name, cls, spec, { marks, levelling } = {}) => {
     const made = await send('POST', `/${hub.id}/people`, {
-      name, cls, specs: [spec], level60: !levelling, ...(marks ? { marks } : {}),
+      name, cls, specs: [spec].flat(), level60: !levelling, ...(marks ? { marks } : {}),
     });
     ids[name] = made.person.id;
     tokens[name] = made.token;

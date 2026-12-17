@@ -25,6 +25,16 @@ export function primaryRole(p: Pick<Person, 'cls' | 'specs' | 'roles'>): string 
   return 'other';
 }
 
+/**
+ * Their specs with one that plays `role` moved to the front, which makes it their main and `role` the one
+ * they're counted under. Null when no spec of theirs leads there (a feral druid's one spec is counted as a tank).
+ */
+export function specsLeading(p: Pick<Person, 'cls' | 'specs'>, role: string): string[] | null {
+  if (!p.cls) return null;
+  const lead = p.specs.find((s) => rolesFor(p.cls, [s])[0] === role);
+  return lead === undefined ? null : [lead, ...p.specs.filter((s) => s !== lead)];
+}
+
 /** Roles someone can flex into besides their primary one. */
 export function flexRoles(p: Pick<Person, 'cls' | 'specs' | 'roles'>, primary: string): string[] {
   const all = p.cls && p.specs.length > 0 ? rolesFor(p.cls, p.specs) : p.roles;

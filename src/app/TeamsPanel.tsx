@@ -79,6 +79,14 @@ function personAdder(pollId: string, admin: string | undefined, onState: (state:
   };
 }
 
+/** Saves one person's specs in a new order (the first their main), touching nothing else of theirs. */
+function mainSaver(pollId: string, admin: string | undefined, onPerson: (person: Person) => void) {
+  return async (id: string, specs: string[]) => {
+    if (!admin) throw new Error('Only organizers can change someone’s main spec.');
+    onPerson((await Effect.runPromise(api.save(pollId, id, { admin }, { specs }))).person);
+  };
+}
+
 /** Where someone returning from Raids left off, so the tab can put them back on the same button. */
 let returnTo: string | null = null;
 
@@ -233,6 +241,7 @@ export function TeamsPanel({
             classes={poll.classes}
             poll={poll}
             addPerson={addPerson}
+            saveMain={mainSaver(poll.id, admin, onPerson)}
             usesDiscord={hubDiscord}
             submitLabel="make the team"
             onCancel={() => setMaking(false)}
@@ -364,12 +373,13 @@ function RegularLine({ s }: { s: TeamSummary }) {
         const target = want?.[role];
         if (want && !target && !have) return null;
         const short = target !== undefined && have < target;
+        const over = target !== undefined && have > target;
         return (
-          <span key={role} className="team-comp-role" data-short={short || undefined}>
+          <span key={role} className="team-comp-role" data-short={short || undefined} data-over={over || undefined}>
             {target !== undefined ? (
               <>
                 <span aria-hidden="true">{`${have}/${target}`}</span>
-                <span className="visually-hidden">{`${have} of ${target}`}</span>
+                <span className="visually-hidden">{`${have} of ${target}${over ? `, ${have - target} over` : ''}`}</span>
                 {` ${roleWord(role, target)}`}
               </>
             ) : (
@@ -473,6 +483,7 @@ function TeamCard({
           classes={poll.classes}
           poll={poll}
           addPerson={addPerson}
+          saveMain={mainSaver(poll.id, admin, onPerson)}
           usesDiscord={hubDiscord}
           submitLabel="save the team"
           onCancel={() => setEditing(false)}
@@ -583,12 +594,13 @@ function TeamCard({
                   <h4 className="team-role-head" id={headId}>
                     <RoleIcon role={role} />
                     <span>{ROLE_TITLES[role] ?? role}</span>
-                    <span className={short ? 'team-role-count team-role-short' : 'team-role-count'} aria-hidden="true">
+                    <span className={target !== undefined && list.length > target ? 'team-role-count team-role-over' : short ? 'team-role-count team-role-short' : 'team-role-count'} aria-hidden="true">
                       {list.length}
-                      {target !== undefined && target > 0 ? `/${target}` : ''}
+                      {target !== undefined && (target > 0 || list.length > 0) ? `/${target}` : ''}
                     </span>
                     <span className="visually-hidden">
-                      {target !== undefined && target > 0 ? `, ${list.length} of ${target}` : `, ${list.length}`}
+                      {target !== undefined && (target > 0 || list.length > 0) ? `, ${list.length} of ${target}` : `, ${list.length}`}
+                      {target !== undefined && list.length > target && `, ${list.length - target} over`}
                     </span>
                   </h4>
                   {list.length > 0 && (
@@ -768,6 +780,7 @@ function TeamCard({
                 classes={poll.classes}
                 poll={poll}
                 addPerson={addPerson}
+                saveMain={mainSaver(poll.id, admin, onPerson)}
                 usesDiscord={hubDiscord}
                 submitLabel="add sub-group"
                 onCancel={() => setAddingSub(false)}
@@ -929,6 +942,7 @@ function TeamForm({
   classes,
   poll,
   addPerson,
+  saveMain,
   usesDiscord: hubDiscord,
   submitLabel,
   onCancel,
@@ -944,6 +958,8 @@ function TeamForm({
   slot: number;
   poll: Poll;
   addPerson: (input: { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean }) => Promise<string>;
+  /** Saves someone's specs in a new order, for those moved to another role's column. */
+  saveMain: (id: string, specs: string[]) => Promise<void>;
   usesDiscord: boolean;
   submitLabel: string;
   onCancel: () => void;
@@ -956,6 +972,9 @@ function TeamForm({
   const [members, setMembers] = useState<string[]>(initial.members);
   const [spots, setSpots] = useState<Spot[]>(initial.spots ?? []);
   const [closed, setClosed] = useState(initial.closed);
+  // Main specs changed here by moving someone to another role's column: part of the draft, saved with the team.
+  const [mains, setMains] = useState<Record<string, string[]>>({});
+  const drafted = people.map((p) => (mains[p.id] ? { ...p, specs: mains[p.id] } : p));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const forbiddenParents = editingId ? new Set([editingId, ...teamDescendants(editingId, teams)]) : new Set<string>();
@@ -980,6 +999,11 @@ function TeamForm({
         setBusy(true);
         setError('');
         try {
+          // Only for those still on the team, and only where it differs from what's saved; a retry repeats nothing.
+          for (const p of people) {
+            const specs = mains[p.id];
+            if (specs && (members.includes(p.id) || inherited.has(p.id)) && specs.join('/') !== p.specs.join('/')) await saveMain(p.id, specs);
+          }
           await onSubmit({ name, parent: parent || null, members, spots, size, makeup: size ? makeup : {}, closed });
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err));
@@ -1023,7 +1047,8 @@ function TeamForm({
         />
       </fieldset>
       <RosterEditor
-        people={people}
+        people={drafted}
+        onMain={(id, specs) => setMains((m) => ({ ...m, [id]: specs }))}
         members={members}
         setMembers={setMembers}
         inherited={inherited}
