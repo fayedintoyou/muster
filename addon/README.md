@@ -46,7 +46,18 @@ and in `src/core/crafting/gamePaste.ts`.
 
 ## Installing
 
-Copy the `Muster` folder into `World of Warcraft\_forever_\Interface\AddOns\`.
+With WowUp: Get Addons, **Install from URL**, and paste `https://github.com/fayedintoyou/muster`. It then
+updates with each release.
+
+By hand: download `Muster-<version>.zip` from the repository's
+[releases](https://github.com/fayedintoyou/muster/releases) and unzip it into
+`World of Warcraft\_forever_\Interface\AddOns\`.
+
+## Releasing
+
+Set `## Version` in `Muster/Muster.toc`, merge, then tag that commit `addon-v<version>` and push the tag:
+`.github/workflows/addon-release.yml` runs the addon's tests and publishes the zip. The tag and the version
+must agree, or an addon manager would offer the same update for ever.
 
 ## What hasn't been tried in the game yet
 
