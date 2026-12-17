@@ -35,10 +35,10 @@ export function checkSkill(raw: unknown): Validation<number> {
 
 /** A third primary profession is turned away with the two it would join, so the reply can say which
  *  to drop. */
-export function checkPrimaryLimit(skills: Character['skills'], adding: ProfessionId): Validation<null> {
+export function checkPrimaryLimit(skills: Character['skills'], adding: ProfessionId, dropCommand = '/prof drop'): Validation<null> {
   if (!profession(adding)?.primary || skills[adding] !== undefined) return Result.succeed(null);
   const primaries = (Object.keys(skills) as ProfessionId[]).filter((p) => profession(p)?.primary);
   if (primaries.length < MAX_PRIMARY) return Result.succeed(null);
   const names = primaries.map((p) => profession(p)!.name).join(' and ');
-  return Result.fail(`That character already has ${names}. Drop one first with /prof drop.`);
+  return Result.fail(`That character already has ${names}. Drop one first with ${dropCommand}.`);
 }

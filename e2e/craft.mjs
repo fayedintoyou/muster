@@ -31,6 +31,8 @@ const SHOTS = new URL('./shots/', import.meta.url).pathname;
 const DIST = new URL('../dist/', import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
 
+// recipes.json's rows are [id, name, profession, ...]; plain Node can't load recipes.ts, which imports without extensions.
+const RECIPE_PROF = new Map(JSON.parse(readFileSync(new URL('../src/core/crafting/recipes.json', import.meta.url), 'utf8')).map((row) => [row[0], row[2]]));
 const POLL_RAID = 'raid';
 /** The first Worker's CRAFT_MIGRATE_KEY (the second has none): what opens the routes that move a server in from anvil. */
 const MIGRATE_KEY = 'a9f3c0de'.repeat(4);
@@ -1221,6 +1223,34 @@ try {
   assert.ok(kept.character.recipes.includes(17571) && !kept.character.recipes.includes(2389), 'the page’s save is kept');
   const overflowEdit = await editPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflowEdit <= 0, `the checklist fits a phone (${overflowEdit}px)`);
+
+  // Syncing from the game: the addon's text (addon/tests/professions.txt, which the addon's own test makes) pasted on the
+  // checklist of a character whose stored skill is lower. It names Faye, not Ysolde, so the page asks first.
+  assert.ok(kept.character.recipes.includes(18405), 'Runecloth Bag is logged by hand, and the game’s list lacks it');
+  const refused = await fetch(editApi, { method: 'POST', body: JSON.stringify({ add: [2403], remove: [], skills: { tailoring: 300, herbalism: 100 } }) });
+  assert.equal(refused.status, 403, 'a third primary profession is refused');
+  assert.match((await refused.json()).error, /\/craft prof drop/);
+  const afterRefusal = await (await fetch(editApi)).json();
+  assert.deepEqual([afterRefusal.character.skills, afterRefusal.character.recipes.includes(2403)], [kept.character.skills, false], 'and nothing else of that save is kept');
+  const fromGame = readFileSync(new URL('../addon/tests/professions.txt', import.meta.url), 'utf8').trim();
+  await editPage.fill('.craft-paste', fromGame.slice(0, -8));
+  assert.match(await editPage.locator('[data-paste-error]').innerText(), /cut short/, 'a text cut short is refused');
+  await editPage.fill('.craft-paste', fromGame);
+  assert.match(await editPage.locator('[data-paste-name]').innerText(), /from Faye, and this page is Ysolde’s/);
+  await editPage.getByRole('button', { name: 'use it anyway' }).click();
+  const told = await editPage.locator('[data-paste-notes]').innerText();
+  assert.match(told, /Tailoring 250 → 275/);
+  assert.match(told, /Fishing 225, new/);
+  assert.ok(await editPage.locator('input[data-recipe="22902"]').isChecked(), 'a recipe above the stored skill has a row, ticked');
+  assert.ok(!(await editPage.locator('input[data-recipe="18405"]').isChecked()), 'what the game lacks is unticked');
+  await shot(editPage, 'craft-07-edit-paste-phone', false);
+  await editPage.locator('.craft-save button').click();
+  await editPage.waitForSelector('[role="status"]:text("Saved")');
+  assert.match(await editPage.locator('.craft-save').innerText(), /updated Tailoring 250 → 275, Fishing 225/);
+  const synced = (await (await fetch(editApi)).json()).character;
+  assert.deepEqual([synced.skills.alchemy, synced.skills.tailoring, synced.skills.fishing], [300, 275, 225], 'the skills are kept');
+  const ofProf = (prof) => synced.recipes.filter((id) => RECIPE_PROF.get(id) === prof).sort((a, b) => a - b);
+  assert.deepEqual([ofProf('alchemy'), ofProf('tailoring')], [[17571, 17635], [2389, 22902]], 'the recipes are what the game said');
 
   // ---------- A hub shows its server's crafting ----------
   // Fictional people, each with a Discord account for crafting (/craft, as the bot sees them) and, for those linked in

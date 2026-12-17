@@ -9,7 +9,7 @@ import { useCopied } from './copy';
 import { read } from './runtime';
 
 // The organizer's way into the game's calendar: one copy of every raid night of the next three weeks,
-// pasted into the Muster addon (addon/Muster), which adds, moves and takes out its own events from it.
+// pasted into the Muster Roll addon (addon/MusterRoll), which adds, moves and takes out its own events from it.
 
 export function GameCalendar({ state, admin }: { state: PollState; admin: string }) {
   const { poll } = state;
@@ -49,7 +49,7 @@ export function GameCalendar({ state, admin }: { state: PollState; admin: string
             </button>
           </p>
           <p className="hint">
-            {plural(on, 'night', 'nights')} in the next three weeks. In game, type /muster and paste; the Muster addon
+            {plural(on, 'night', 'nights')} in the next three weeks. In game, type /muster and paste; the Muster Roll addon
             adds what’s new and takes out what was called off.
           </p>
         </>

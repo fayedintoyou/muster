@@ -5,7 +5,7 @@ local ADDON, ns = ...
 local Codec, Calendar = ns.Codec, ns.Calendar
 
 local ROWS = 8
-local GOLD = "|cffe8b86dMuster|r: "
+local GOLD = "|cffe8b86dMuster Roll|r: "
 
 local window, rows, summary, problem, box, hint
 local pasteProblem
@@ -20,10 +20,36 @@ local function When(night)
     return ("%s, %d:%02d%s"):format(day, hour == 0 and 12 or hour, night.minute, night.hour < 12 and "am" or "pm")
 end
 
-local function Refresh()
+local Refresh
+local watching, clicked = false, false
+
+-- The game holds the Add buttons off while it takes in an event, and doesn't say when it is done (seen
+-- 2026-12-16: they stayed off until the calendar's window was opened and shut). So what that does is done
+-- here (Calendar.Ask), a moment after the click and then every second until the buttons can go on again.
+local function WatchPending()
+    -- Only after a click on Add: a rank that can't add events has nothing to wait for.
+    if watching or not clicked or Calendar.CanCreate() then
+        return
+    end
+    watching = true
+    local tries = 0
+    local function Look()
+        tries = tries + 1
+        if not Calendar.CanCreate() and window and window:IsShown() and tries < 30 then
+            Calendar.Ask()
+            return C_Timer.After(1, Look)
+        end
+        watching, clicked = false, false
+        Refresh()
+    end
+    C_Timer.After(1.5, Look)
+end
+
+Refresh = function()
     if not window or not window:IsShown() then
         return
     end
+    WatchPending()
     local work = Calendar.Work()
     local canCreate, busy = Calendar.CanCreate(), Calendar.Removing()
     for i, row in ipairs(rows) do
@@ -37,7 +63,7 @@ local function Refresh()
     end
     local lines = {}
     if not MusterDB.text then
-        lines[1] = "On muster's raids tab, press \"copy for the game\", then paste it above."
+        lines[1] = "At the top of muster's organizer tab, press \"copy raid nights\", then paste it above."
     elseif not Calendar.scanned then
         lines[1] = "Reading the calendar..."
     else
@@ -77,7 +103,7 @@ local function Build()
     if not window.TitleText then
         title:SetPoint("TOP", 0, -6)
     end
-    title:SetText("Muster")
+    title:SetText("Muster Roll")
 
     box = CreateFrame("EditBox", nil, window, "InputBoxTemplate")
     box:SetSize(400, 22)
@@ -131,6 +157,7 @@ local function Build()
             -- First thing in the click, or the game refuses it.
             if row.night then
                 Calendar.Create(row.night)
+                clicked = true
             end
             ns.Changed()
         end)
@@ -175,11 +202,129 @@ function ns.Changed()
     Refresh()
 end
 
+-- The recipes window (/muster recipes): the text for muster's recipe checklist, selected so Ctrl+C takes it.
+local recipeWindow, recipeBox, recipeNote
+local recipeText = ""
+
+local function Names(list)
+    local names = {}
+    for i, prof in ipairs(list) do
+        names[i] = prof == "firstaid" and "First Aid" or prof:sub(1, 1):upper() .. prof:sub(2)
+    end
+    return table.concat(names, ", ")
+end
+
+local function FillRecipes()
+    if not recipeWindow or not recipeWindow:IsShown() then
+        return
+    end
+    local Professions = ns.Professions
+    Professions.Skills()
+    local held = Professions.Mine() or {}
+    recipeText = Professions.Text(UnitName and UnitName("player"), held) or ""
+    recipeBox:SetText(recipeText)
+    recipeBox:SetCursorPosition(0)
+    recipeBox:HighlightText()
+    local read, needed = Professions.Status(held)
+    local lines = {}
+    if #read > 0 then
+        lines[#lines + 1] = "Read: " .. Names(read) .. "."
+    end
+    if #needed > 0 then
+        lines[#lines + 1] = "Open the window of " .. Names(needed) .. " once to read it."
+    end
+    if recipeText == "" then
+        lines[#lines + 1] = "No professions found yet. Open a profession's window once."
+    end
+    recipeNote:SetText(table.concat(lines, " "))
+end
+
+local function BuildRecipes()
+    recipeWindow = CreateFrame("Frame", "MusterRecipesWindow", UIParent, "BasicFrameTemplateWithInset")
+    recipeWindow:SetSize(440, 150)
+    recipeWindow:SetPoint("CENTER")
+    recipeWindow:SetFrameStrata("DIALOG")
+    recipeWindow:SetMovable(true)
+    recipeWindow:EnableMouse(true)
+    recipeWindow:RegisterForDrag("LeftButton")
+    recipeWindow:SetScript("OnDragStart", recipeWindow.StartMoving)
+    recipeWindow:SetScript("OnDragStop", recipeWindow.StopMovingOrSizing)
+    recipeWindow:Hide()
+    tinsert(UISpecialFrames, "MusterRecipesWindow")
+    local title = recipeWindow.TitleText or recipeWindow:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    if not recipeWindow.TitleText then
+        title:SetPoint("TOP", 0, -6)
+    end
+    title:SetText("Muster Roll recipes")
+
+    recipeBox = CreateFrame("EditBox", nil, recipeWindow, "InputBoxTemplate")
+    recipeBox:SetSize(400, 22)
+    recipeBox:SetPoint("TOPLEFT", 22, -36)
+    recipeBox:SetAutoFocus(false)
+    recipeBox:SetMaxLetters(0)
+    recipeBox:SetScript("OnEscapePressed", recipeBox.ClearFocus)
+    -- Not HighlightText itself as the handler: the game passes the handler more than the box, which
+    -- HighlightText takes for a range and refuses.
+    recipeBox:SetScript("OnEditFocusGained", function(self)
+        self:HighlightText()
+    end)
+    -- Typing in it changes nothing: the text goes back and stays selected.
+    recipeBox:SetScript("OnTextChanged", function(self, user)
+        if user then
+            self:SetText(recipeText)
+            self:HighlightText()
+        end
+    end)
+
+    local how = recipeWindow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    how:SetPoint("TOPLEFT", 24, -66)
+    how:SetPoint("TOPRIGHT", -24, -66)
+    how:SetJustifyH("LEFT")
+    how:SetText("Press Ctrl+C, then paste it on the page from /craft recipe edit in Discord.")
+    recipeNote = recipeWindow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    recipeNote:SetPoint("TOPLEFT", 24, -86)
+    recipeNote:SetPoint("TOPRIGHT", -24, -86)
+    recipeNote:SetJustifyH("LEFT")
+    recipeWindow:SetScript("OnShow", function()
+        FillRecipes()
+        if recipeBox:GetText() ~= "" then
+            recipeBox:SetFocus()
+            recipeBox:HighlightText()
+        end
+    end)
+end
+
+local function ShowRecipes()
+    if not recipeWindow then
+        BuildRecipes()
+    end
+    if recipeWindow:IsShown() then
+        recipeWindow:Hide()
+    else
+        recipeWindow:Show()
+    end
+end
+
+-- A profession's window was read while this one is open: the text is new.
+function ns.RecipesChanged()
+    FillRecipes()
+end
+
 SLASH_MUSTER1 = "/muster"
 SlashCmdList.MUSTER = function(message)
+    if (message or ""):lower():match("^%s*recipes%s+check%s*$") then
+        -- With a profession window open: what the game gives, to tell why its recipes were not read.
+        ns.Professions.Read()
+        ns.Professions.ReadOld()
+        print(GOLD .. ns.Professions.Describe())
+        return
+    end
+    if (message or ""):lower():match("^%s*recipes%s*$") then
+        return ShowRecipes()
+    end
     local kind = (message or ""):lower():match("^%s*kind%s*(%a*)")
     if kind == "signup" or kind == "announcement" then
-        MusterDB.kind = kind == "signup" and "signup" or nil
+        MusterDB.kind = kind == "announcement" and "announcement" or nil
     end
     if kind then
         print(GOLD .. (Calendar.Kind() == "announcement"
@@ -199,4 +344,5 @@ loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent", function()
     MusterDB = MusterDB or {}
     Calendar.Init()
+    ns.Professions.Init()
 end)

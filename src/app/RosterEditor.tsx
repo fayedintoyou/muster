@@ -4,7 +4,7 @@ import { ROLES, classLabel, rolesFor } from '../core/classes';
 import { formatDuration } from '../core/format';
 import { notLinked } from '../core/linked';
 import type { Spot } from '../core/team';
-import { primaryRole } from '../core/teamview';
+import { flexRoles, primaryRole, specsLeading } from '../core/teamview';
 import { moveChoice } from './moveChoice';
 import { ClassName, ClassPicker } from './ClassPicker';
 import { Composition } from './Composition';
@@ -45,7 +45,9 @@ type Drag = { id: string; from: 'pool' | 'roster' };
 /**
  * Who is on a team, and who could be added, as two separate lists. The roster is the team now, in role
  * columns; the pool is everyone else, most hours free first. A tap on a pool row adds that person, a tap on
- * "remove" takes one off; with a mouse a row can be dragged across instead.
+ * "remove" takes one off; with a mouse a row can be dragged across instead. Someone who plays a second role
+ * moves to its column by their "flex" button or by a drag onto it, which makes that spec their main. A role
+ * or a team over its count is allowed, and says so.
  */
 /** How many empty seats a short column draws; a 40's DPS column doesn't need twenty-six of them. */
 const OPEN_SHOWN = 3;
@@ -66,6 +68,7 @@ export function RosterEditor({
   setSpots,
   addPerson,
   usesDiscord,
+  onMain,
 }: {
   people: Person[];
   /** Added to this team directly. */
@@ -88,11 +91,15 @@ export function RosterEditor({
   addPerson: (input: { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean }) => Promise<string>;
   /** The hub has linked Discord, so someone who hasn't is worth a tag. */
   usesDiscord: boolean;
+  /** Someone's specs in a new order, the first their main: they move to that role's column. */
+  onMain: (id: string, specs: string[]) => void;
 }) {
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [showOthers, setShowOthers] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
+  // The column a held person is over, when it's one they'd move to.
+  const [overCol, setOverCol] = useState<string | null>(null);
   const [said, setSaid] = useState('');
   // A seat being made, the seat the next person picked goes in, and a person being added by name (for that seat, if any).
   const [placing, setPlacing] = useState<{ role: string; cls: string; specs: string[] } | null>(null);
@@ -125,8 +132,14 @@ export function RosterEditor({
     .sort((a, b) => Number(elsewhereOf(a.id).length > 0) - Number(elsewhereOf(b.id).length > 0) || byFreeHours(a, b));
 
   const dragged = drag ? people.find((p) => p.id === drag.id) : undefined;
-  const landing = drag?.from === 'pool' && dragged ? primaryRole(dragged) : null;
+  // The specs that would put the held person in this column, when it isn't the one they're counted under now.
+  const moveTo = (p: Person | undefined, role: string) => (p && primaryRole(p) !== role ? specsLeading(p, role) : null);
+  // Where a held person lands: from the pool, the column they're over if they play it, else their own; from
+  // the roster, every other column they play.
+  const landing = drag?.from === 'pool' && dragged ? (overCol ?? primaryRole(dragged)) : null;
+  const lands = (role: string) => (drag?.from === 'roster' ? moveTo(dragged, role) !== null : landing === role);
   const cols = [...ROLES, ...(roster.some((p) => primaryRole(p) === 'other') || landing === 'other' ? ['other'] : [])];
+  const over = size ? Math.max(0, roster.length - size) : 0;
 
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? 'someone';
   const spotName = (spot: Spot) => (spot.cls ? classLabel(spot.cls, spot.specs) : spot.role);
@@ -162,14 +175,22 @@ export function RosterEditor({
     refocus.current = null;
     const next = [...(rosterRef.current?.querySelectorAll<HTMLElement>('[data-pick]') ?? []), ...(poolRef.current?.querySelectorAll<HTMLElement>('[data-pick]') ?? [])];
     next.find((e) => e.dataset.pick === id)?.focus({ preventScroll: true });
-  }, [members]);
+  }, [members, people]);
 
   const startDrag = (id: string, from: Drag['from']) => (e: DragEvent) => {
     e.dataTransfer.setData('text/plain', id);
     e.dataTransfer.effectAllowed = 'move';
     setDrag({ id, from });
   };
-  const endDrag = () => setDrag(null);
+  const endDrag = () => {
+    setDrag(null);
+    setOverCol(null);
+  };
+  const main = (p: Person, role: string, specs: string[]) => {
+    refocus.current = `${p.id}/flex`;
+    onMain(p.id, specs);
+    setSaid(`${p.name} moved to ${ROLE_TITLES[role] ?? role}, ${specs[0]} their main spec`);
+  };
   const dropsOn = (from: Drag['from'], act: (id: string) => void) => ({
     onDragOver: (e: DragEvent) => {
       if (drag?.from === from) {
@@ -181,8 +202,30 @@ export function RosterEditor({
       if (drag?.from !== from) return;
       e.preventDefault();
       const id = drag.id;
-      setDrag(null);
+      endDrag();
       act(id);
+    },
+  });
+  // A role's column takes someone who plays it as a second spec: from the roster they change column, from the
+  // pool they join in it. Anyone else held over it falls through to the roster as a whole.
+  const dropsOnCol = (role: string) => ({
+    onDragOver: (e: DragEvent) => {
+      const can = moveTo(dragged, role) !== null;
+      if (drag?.from === 'pool') setOverCol(can ? role : null);
+      if (!can) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+    },
+    onDrop: (e: DragEvent) => {
+      const specs = moveTo(dragged, role);
+      if (!drag || !dragged || !specs) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const from = drag.from;
+      endDrag();
+      if (from === 'pool') add(dragged.id);
+      main(dragged, role, specs);
     },
   });
 
@@ -193,6 +236,7 @@ export function RosterEditor({
           Who’s on it?{' '}
           <span>
             {size ? `${roster.length} of ${size}` : `${roster.length} picked`}
+            {over > 0 && <span className="team-over">{` · ${over} over`}</span>}
             {spots.length > 0 && ` + ${spots.length} open`}
             {inherited.size > 0 && ` (${inherited.size} via sub-groups)`}
           </span>
@@ -203,14 +247,16 @@ export function RosterEditor({
             const rows = roster.filter((p) => primaryRole(p) === role);
             const target = want && role in want ? want[role] : undefined;
             const short = target !== undefined && rows.length < target;
+            const extra = target !== undefined && size ? Math.max(0, rows.length - target) : 0;
             return (
-              <section key={role} className="team-pick-col" data-role={role} data-landing={landing === role} aria-label={ROLE_TITLES[role] ?? role}>
+              <section key={role} className="team-pick-col" data-role={role} data-landing={lands(role)} aria-label={ROLE_TITLES[role] ?? role} {...dropsOnCol(role)}>
                 <h4 className="team-role-head">
                   <RoleIcon role={role} />
                   <span>{ROLE_TITLES[role] ?? role}</span>
-                  <span className={short ? 'team-role-count team-role-short' : 'team-role-count'}>
+                  <span className={extra ? 'team-role-count team-role-over' : short ? 'team-role-count team-role-short' : 'team-role-count'}>
                     {rows.length}
-                    {target !== undefined && target > 0 ? `/${target}` : ''}
+                    {target !== undefined && (target > 0 || extra > 0) ? `/${target}` : ''}
+                    {extra > 0 && ` · ${extra} over`}
                   </span>
                 </h4>
                 <ul className="team-pick">
@@ -231,6 +277,23 @@ export function RosterEditor({
                             <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                             {via.length > 0 && <span className="subgroup-tag">via {via.join(', ')}</span>}
                             {notLinked(p, usesDiscord) && <span className="unlinked-tag">not linked</span>}
+                            {flexRoles(p, role).map((r) => {
+                              const specs = specsLeading(p, r);
+                              return (
+                                specs && (
+                                  <button
+                                    key={r}
+                                    type="button"
+                                    className="flex-tag flex-swap"
+                                    data-pick={`${p.id}/flex`}
+                                    aria-label={`make ${specs[0]} ${p.name}’s main spec`}
+                                    onClick={() => main(p, r, specs)}
+                                  >
+                                    flex {r} ⇄
+                                  </button>
+                                )
+                              );
+                            })}
                           </span>
                         </span>
                         {mine && (
@@ -265,8 +328,11 @@ export function RosterEditor({
                           e.preventDefault();
                           e.stopPropagation();
                           const id = drag.id;
-                          setDrag(null);
+                          // Taking a seat in their second role's column makes that their role, as the column's mark says.
+                          const specs = moveTo(dragged, spot.role);
+                          endDrag();
                           place(id, nameOf(id), spot);
+                          if (dragged && specs) main(dragged, spot.role, specs);
                         }}
                       >
                         <span className="pick-who">

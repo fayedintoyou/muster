@@ -6,7 +6,7 @@
 
 local ns = {}
 local function Load(file)
-    assert(loadfile("addon/Muster/" .. file))("Muster", ns)
+    assert(loadfile("addon/MusterRoll/" .. file))("MusterRoll", ns)
 end
 
 local say = print
@@ -74,7 +74,11 @@ C_Calendar = {
     EventSetLocked = function() draft.locked = true end,
     AddEvent = function()
         if not world.inClick then
-            return Fire("ADDON_ACTION_BLOCKED", "Muster", "AddEvent()")
+            return Fire("ADDON_ACTION_BLOCKED", "MusterRoll", "AddEvent()")
+        end
+        if draft.kind == "GUILD_ANNOUNCEMENT" and world.noAnnouncements then
+            -- As WoW Forever did: said while the event is added, not after.
+            return Fire("CALENDAR_UPDATE_ERROR", "Enter a title.")
         end
         world.nextId = world.nextId + 1
         draft.id = world.nextId
@@ -136,6 +140,7 @@ end
 Load("Codec.lua")
 Load("Plan.lua")
 Load("Calendar.lua")
+Load("Professions.lua")
 function ns.Changed() end
 local Codec, Calendar = ns.Codec, ns.Calendar
 
@@ -192,23 +197,26 @@ world.events[2] = { id = 50, kind = "GUILD_EVENT", mine = true, title = "Barrow 
     hour = 20, minute = 0 }
 Fire("CALENDAR_UPDATE_EVENT_LIST")
 
--- In a click it goes in as an announcement, in server time, and is remembered as ours.
+-- An announcement the game refuses as it is added counts as refused, not as on its way, and the next
+-- click makes a locked guild event.
+MusterDB.kind = "announcement"
+world.noAnnouncements = true
+Click(function() Calendar.Create(work.create[1]) end)
+check("refused as it was added", Calendar.error:find("Enter a title.", 1, true) ~= nil, true)
+check("not counted as sent", Calendar.Work().waiting, 0)
+
+-- In a click it goes in as a locked guild event, in server time, and is remembered as ours.
 Click(function() Calendar.Create(work.create[1]) end)
 local made = world.events[3]
-check("kind", made.kind, "GUILD_ANNOUNCEMENT")
+check("kind", made.kind, "GUILD_EVENT")
+check("locked", made.locked, true)
 check("when", ("%d/%d/%d %d:%02d"):format(made.m, made.d, made.y, made.hour, made.minute), "12/18/2026 20:00")
 check("description", made.description, "Sign up in #murky on Discord. Bring flasks.")
 work = Calendar.Work()
 check("one left", #work.create, 1)
 check("remembered by its own id", Calendar.Made()["barrow/2026-12-18"].id, made.id)
 
--- Without announcements in the game, a locked sign-up event goes in instead.
-local announcement = C_Calendar.CreateGuildAnnouncementEvent
-C_Calendar.CreateGuildAnnouncementEvent = nil
 Click(function() Calendar.Create(work.create[1]) end)
-check("fallback kind", world.events[4].kind, "GUILD_EVENT")
-check("fallback locked", world.events[4].locked, true)
-C_Calendar.CreateGuildAnnouncementEvent = announcement
 check("all in", #Calendar.Work().create, 0)
 
 -- muster calls Friday off. While our event is being opened, another officer adds one earlier that day,
@@ -287,6 +295,65 @@ Fire("CALENDAR_UPDATE_EVENT_LIST")
 check("the refused one is offered again", Calendar.Work().create[1].key, "pair/2")
 check("the other is ours", (Calendar.Made()["pair/1"] or {}).id, world.events[count + 1].id)
 world.slow = false
+
+-- The recipes text -----------------------------------------------------------------------------------
+-- A character with alchemy and tailoring windows opened and fishing never opened (it has no recipes), driven
+-- through the real event handlers; the text must be exactly addon/tests/professions.txt, which muster's own
+-- test (src/core/crafting/gamePaste.test.ts) reads too.
+local Professions = ns.Professions
+local realCreateFrame = CreateFrame
+local professionHandler
+function CreateFrame()
+    return { RegisterEvent = function() end, SetScript = function(_, _, fn) professionHandler = fn end }
+end
+MusterDB = {}
+local windowOf = { [171] = { 17635, 17571, 5000 }, [197] = { 2389, 22902, 3839 } }
+local unlearned = { [5000] = true, [3839] = true }
+local open
+local linked = false
+function GetProfessions() return 1, 2, nil, 3 end
+local lines = { [1] = { "Alchemy", 0, 300, 300, 0, 0, 171 }, [2] = { "Tailoring", 0, 275, 300, 0, 0, 197 },
+    [3] = { "Fishing", 0, 225, 300, 0, 0, 356 } }
+function GetProfessionInfo(index) return unpack(lines[index]) end
+C_TradeSkillUI = {
+    IsTradeSkillLinked = function() return linked end,
+    IsTradeSkillGuild = function() return false end,
+    GetBaseProfessionInfo = function() return { professionID = open } end,
+    GetAllRecipeIDs = function() return windowOf[open] or {} end,
+    GetRecipeInfo = function(id) return { learned = not unlearned[id] } end,
+}
+Professions.Init()
+check("nothing read yet", Professions.Text("Faye", Professions.Mine()) ~= nil, true)
+local read, needed = Professions.Status(Professions.Mine())
+check("alchemy waits for its window", needed[1], "alchemy")
+open = 171
+professionHandler(nil, "TRADE_SKILL_SHOW")
+open = 197
+professionHandler(nil, "TRADE_SKILL_LIST_UPDATE")
+-- Someone else's window changes nothing.
+linked, open = true, 171
+unlearned[17571] = true
+professionHandler(nil, "TRADE_SKILL_SHOW")
+unlearned[17571] = nil
+linked = false
+local held = MusterDB.professions["Faye-Blackwater"]
+check("alchemy skill", held.alchemy.skill, 300)
+check("fishing has no recipes read", held.fishing.recipes, nil)
+read, needed = Professions.Status(held)
+check("read", table.concat(read, ","), "alchemy,tailoring")
+check("nothing more needed", #needed, 0)
+local want = assert(io.open("addon/tests/professions.txt")):read("*a"):gsub("%s+$", "")
+check("the text", Professions.Text("Faye", held), want)
+-- A game without the calls raises nothing and reads nothing.
+local saved = C_TradeSkillUI
+C_TradeSkillUI, GetProfessions = nil, nil
+check("no C_TradeSkillUI", pcall(professionHandler, nil, "TRADE_SKILL_SHOW"), true)
+check("no GetProfessions", pcall(professionHandler, nil, "SKILL_LINES_CHANGED"), true)
+C_TradeSkillUI = { GetAllRecipeIDs = function() error("boom") end, GetBaseProfessionInfo = function() return {} end }
+check("a failing call", pcall(professionHandler, nil, "TRADE_SKILL_SHOW"), true)
+C_TradeSkillUI = saved
+check("what was read is kept", Professions.Text("Faye", held), want)
+CreateFrame = realCreateFrame
 
 say(failed == 0 and "addon tests passed" or (failed .. " failed"))
 os.exit(failed == 0 and 0 or 1)

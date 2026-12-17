@@ -1,0 +1,39 @@
+name: addon release
+
+# A tag like addon-v0.2.0 publishes the Muster Roll addon as a GitHub release with one zip, MusterRoll-0.2.0.zip,
+# holding the MusterRoll folder at its top: the shape WowUp and other addon managers install from a repository
+# address. Nothing else makes a release, so deploying the site never does.
+on:
+  push:
+    tags: ['addon-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version the addon says it is
+        run: |
+          version="${GITHUB_REF_NAME#addon-v}"
+          said="$(sed -n 's/^## Version: *//p' addon/MusterRoll/MusterRoll.toc | tr -d '\r')"
+          if [ "$version" != "$said" ]; then
+            echo "The tag says $version and addon/MusterRoll/MusterRoll.toc says $said: an addon manager would then offer the same update again and again." >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: The addon's own tests
+        run: |
+          sudo apt-get install -y -q luajit
+          luajit addon/tests/run.lua
+      - name: Zip the MusterRoll folder
+        run: cd addon && zip -r "../MusterRoll-$VERSION.zip" MusterRoll
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "MusterRoll-$VERSION.zip" \
+            --title "Muster Roll $VERSION" \
+            --notes "Muster Roll, the muster addon for WoW Forever. In WowUp: Get Addons, Install from URL, and paste this repository's address. By hand: unzip into World of Warcraft/_forever_/Interface/AddOns."

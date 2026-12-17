@@ -3,9 +3,9 @@ import { POLL_RAID } from './signup';
 import { DAY_MINUTES, MINUTE, localTime } from './time';
 import type { Poll } from './types';
 
-// The coming raid nights as one line of text an officer pastes into the Muster addon (addon/Muster), which
+// The coming raid nights as one line of text an officer pastes into the Muster Roll addon (addon/MusterRoll), which
 // puts them in the game's calendar. The game lets nothing outside it write to the calendar, so this text is
-// the only way in. The addon reads exactly this format (addon/Muster/Codec.lua); both sides are checked
+// the only way in. The addon reads exactly this format (addon/MusterRoll/Codec.lua); both sides are checked
 // against the same file, addon/tests/fixture.txt.
 //
 //   muster1:<base64 of the lines below, as UTF-8>

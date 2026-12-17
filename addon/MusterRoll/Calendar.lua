@@ -95,6 +95,23 @@ function Calendar.CanCreate()
     return Plain(Try(C_Calendar.CanAddEvent)) == true and Plain(Try(C_Calendar.IsActionPending)) ~= true
 end
 
+-- Whether the game is still at a change just sent. It doesn't always say when it is done, so whoever waits
+-- on it looks again.
+function Calendar.Pending()
+    return Plain(Try(C_Calendar.IsActionPending)) == true
+end
+
+-- Does what opening and shutting the calendar's window does: shuts the event left open (the one just
+-- made stays open as a draft, and the game takes no new one meanwhile) and asks for the calendar's data.
+-- Not while the player has that window up or an event is being taken out, which has its own open event.
+function Calendar.Ask()
+    if not removal and not (CalendarFrame ~= nil and CalendarFrame:IsShown())
+            and Plain(Try(C_Calendar.IsEventOpen)) == true then
+        Try(C_Calendar.CloseEvent)
+    end
+    Try(C_Calendar.OpenCalendar)
+end
+
 -- Whether an event is being taken out: the calendar has one open event, so nothing is made meanwhile.
 function Calendar.Removing()
     return removal ~= nil
@@ -168,19 +185,21 @@ function Calendar.Work()
     return work
 end
 
--- Which kind of event is made: "announcement" when the game has them and they have not failed here.
+-- Which kind of event is made: a locked guild event, which is what the game is known to take. A guild
+-- announcement only when asked for ("/muster kind announcement") and the game has them: in WoW Forever the
+-- call is there, but the event it makes was refused for having no title (seen 2026-12-16).
 function Calendar.Kind()
-    if MusterDB.kind == "signup" or type(C_Calendar.CreateGuildAnnouncementEvent) ~= "function" then
-        return "signup"
+    if MusterDB.kind == "announcement" and type(C_Calendar.CreateGuildAnnouncementEvent) == "function" then
+        return "announcement"
     end
-    return "announcement"
+    return "signup"
 end
 
 -- A night's event was refused as it was made. An announcement refused is tried as a locked guild event next.
 local function Refused(key, kind, why)
     Sent()[key] = nil
     if kind == "announcement" then
-        MusterDB.kind = "signup"
+        MusterDB.kind = nil
         why = why .. " Trying a locked guild event instead: click again."
     end
     Calendar.error = why
@@ -215,10 +234,10 @@ function Calendar.Create(night)
         end
         C_Calendar.AddEvent()
     end)
-    local blocked = current.blocked
+    local blocked, refused = current.blocked, current.refused
     current = nil
-    if not ok or blocked then
-        Refused(night.key, kind, ok and "The game blocked it." or "The game refused it: " .. tostring(err))
+    if not ok or blocked or refused then
+        Refused(night.key, kind, refused or (ok and "The game blocked it.") or "The game refused it: " .. tostring(err))
         return false
     end
     Calendar.error = nil
@@ -343,7 +362,7 @@ local function Settle()
             if record and record.id == item.id then
                 Calendar.Made()[key] = nil
             end
-            print(("|cffe8b86dMuster|r: took %s on %d/%d out of the calendar (called off or changed in muster).")
+            print(("|cffe8b86dMuster Roll|r: took %s on %d/%d out of the calendar (called off or changed in muster).")
                 :format(item.title, item.m, item.d))
             if removal == item then
                 removal = nil
@@ -389,6 +408,12 @@ function Calendar.Init()
                 local ok, formatted = pcall(string.format, text, b)
                 text = ok and formatted or text
             end
+            if current then
+                -- Said during the call that makes an event (the game checks a new event as it is added):
+                -- that one is refused, and is not counted as sent.
+                current.refused = text
+                return
+            end
             -- The last one sent, if that was a moment ago, is offered again; nothing else is touched, so a
             -- night sent just before it and accepted is still known as the addon's when it shows. An error
             -- long after a send is about something else, such as the player's own change in the calendar's
@@ -402,9 +427,6 @@ function Calendar.Init()
             end
             local any = last ~= nil
             if last then
-                if sent[last].kind == "announcement" then
-                    text = text .. " If it keeps happening, type \"/muster kind signup\"."
-                end
                 sent[last] = nil
             end
             if any then

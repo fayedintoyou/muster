@@ -178,6 +178,12 @@
 .team-pick-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: 1.1rem 1.5rem; margin-top: 0.5rem; }
 .team-pick-roles .team-role-head { margin-bottom: 0.2rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--line-strong); }
 .team-pick-roles .team-role-short { color: var(--lamp); }
+/* More people than the size or a role's seats: allowed, and said in the error colour. */
+.team-over, .team-role-count.team-role-over, .team-comp-role[data-over='true'] { color: var(--accent); }
+.team-pick .flex-swap { white-space: nowrap; }
+@media (pointer: coarse), (max-width: 720px) {
+  .team-pick .flex-swap { padding: 0.35rem 0.6rem; }
+}
 .team-pick-col[data-role='other'] { grid-column: 1 / -1; }
 .team-pick-col[data-landing='true'],
 .team-pool[data-landing='true'] { background: var(--lamp-soft); box-shadow: 0 0 0 0.5rem var(--lamp-soft); border-radius: var(--radius); }
