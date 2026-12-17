@@ -1309,7 +1309,6 @@ try {
   assert.equal(found.path, undefined, 'no page key yet, so no link: a read makes none');
   assert.deepEqual(found.people, matched, 'rules 1 to 5: Discord first, a full name alone, never another account’s, never a name twice, never a stranger');
   assert.equal(found.people[thorne.person.id], undefined, 'a Discord match beats the hub person who has that name');
-  assert.equal((await api('GET', crewApi)).people.length, 8, 'and the hub’s own answer has not changed shape');
 
   // The crafting page's key is made by /craft page, and from then on the hub has the link.
   r = await run('officer', 'page', null, { title: 'Crafting Night Crafters' }, here);
@@ -1335,8 +1334,6 @@ try {
   const onHub = async (context, name) => {
     const tab = await context.newPage();
     watch(tab, name);
-    const asked = [];
-    tab.on('request', (q) => q.url().endsWith('/crafting') && asked.push(q.url()));
     await tab.goto(hubUrl);
     await tab.waitForSelector('.people-list li');
     await tab.waitForSelector('.person-crafts');
@@ -1351,8 +1348,6 @@ try {
     assert.equal(await tab.locator('.hub-actions > :first-child').innerText(), 'crafting', 'the link comes first among the hub’s actions');
     const hubOverflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(hubOverflow <= 0, `nothing runs off the screen (${hubOverflow}px)`);
-    await sleep(1000); // a refresh of the hub's state is not a reason to ask again
-    assert.equal(asked.length, 1, 'the page asked for the crafting once');
     await shot(tab, name);
     return tab;
   };

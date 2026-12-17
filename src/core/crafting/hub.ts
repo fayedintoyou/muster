@@ -37,7 +37,8 @@ export interface HubCrafting {
 const firstWord = (name: string) => nameKey(name).split(/\s+/)[0];
 
 /** Forever names carry an optional surname, so "Bramble" in the hub is "Bramble Oakhart" in crafting. */
-const sameName = (a: string, b: string) => nameKey(a) === nameKey(b) || firstWord(a) === firstWord(b);
+const fullName = (a: string, b: string) => nameKey(a) === nameKey(b);
+const firstName = (a: string, b: string) => firstWord(a) === firstWord(b);
 
 const PRIMARY = PROFESSIONS.filter((p) => p.primary);
 
@@ -48,9 +49,9 @@ function primaries(skills: HubCharacter['skills']): [ProfessionId, number][] {
 
 /**
  * Who each crafting character is, by these rules in this order:
- *  1. Discord first. A person linked to the character's owner has it: on their main if its name equals theirs or
- *     their first words are equal, else on an alt that matches the same way, else under its own name. This beats
- *     any name match.
+ *  1. Discord first. A person linked to the character's owner has it: on their main or the alt whose whole name is
+ *     its own; else on their main, then an alt, whose first word is its first word; else under its own name. This
+ *     beats any name match.
  *  2. Only when no account matched: the hub character (main or alt) whose full name is the character's, if it is
  *     the only one in the whole hub with that name and its person has no linked account.
  *  3. A name that matches someone linked to another account matches no one (that is rule 2's last condition).
@@ -86,12 +87,13 @@ export function matchCrafters(people: HubPerson[], characters: HubCharacter[]): 
   for (const c of [...characters].sort((a, b) => nameKey(a.name).localeCompare(nameKey(b.name)))) {
     const owner = byAccount.get(c.owner);
     if (owner) {
-      if (sameName(owner.name, c.name)) place(owner, undefined, c, false);
-      else {
-        const alt = owner.alts.find((a) => sameName(a.name, c.name));
-        if (alt) place(owner, alt.id, c, false);
-        else place(owner, undefined, c, true);
-      }
+      // A whole name, on the main or on any alt, before a first word: "Ash Two" is the alt "Ash Two", not the
+      // main "Ash" or the alt "Ash One".
+      const whole = fullName(owner.name, c.name) ? { alt: undefined } : owner.alts.find((a) => fullName(a.name, c.name));
+      const first = firstName(owner.name, c.name) ? { alt: undefined } : owner.alts.find((a) => firstName(a.name, c.name));
+      const slot = whole ?? first;
+      if (slot) place(owner, 'id' in slot ? slot.id : undefined, c, false);
+      else place(owner, undefined, c, true);
       continue;
     }
     const named = holders.get(nameKey(c.name));

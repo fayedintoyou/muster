@@ -22,7 +22,7 @@ function craftersLine(person: Person, crafters: Crafter[]): string {
       const label = c.name ?? (c.alt === undefined ? undefined : person.alts.find((a) => a.id === c.alt)?.name);
       if (c.alt !== undefined && label === undefined) return [];
       const profs = c.profs.map(([id, skill]) => `${PROFESSION_NAME[id]}\u00a0${skill}`).join(DOT);
-      return [label === undefined ? profs : `${label}: ${profs}`];
+      return [label === undefined ? profs : `${label}:\u00a0${profs}`];
     })
     .join(DOT);
 }

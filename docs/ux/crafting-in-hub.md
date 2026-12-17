@@ -176,3 +176,21 @@ No unit tests.
   "no `ownerName`" holds for the hub's route only.
 - Types: `PageCharacter` and `PageRoster` (`types.ts`) are what the page reads; `whoCan`, `coverage` and `isStale` accept
   them, so the page's character has no `owner` to read.
+
+## Output review (2026-12-16)
+
+A fresh reviewer probed a local Worker at `15bba8c`: no Discord id on either answer, no Discord display name
+on the hub's, both new reads write nothing, the hub's own answer and its 204 unchanged, +1,372 B on the entry
+chunk. Fixed after it: a character whose whole name is an alt's now sits on that alt before a first word is
+tried on the main or an earlier alt; a character's name no longer ends a line with its professions on the
+next; three test lines that proved nothing are gone.
+
+Known and left as they are:
+
+- Opening a connected hub starts that server's `CraftingObject`, whose constructor makes its empty tables,
+  also for a server that never used `/craft`. Avoiding it needs a record of which servers craft, kept
+  somewhere that is not that object.
+- A page already open keeps its link and professions after the hub is disconnected or moved to another
+  server, until it is reloaded: the connection is not in the hub's page state.
+- The crafting page the link opens still shows each crafter's Discord display name, as it always has, and
+  its key never changes. With the hub link, everyone who can open the hub can open it.
