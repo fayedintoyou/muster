@@ -43,7 +43,7 @@ export const craftApi = Effect.fnUntraced(function* (request: Request, env: Env,
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return json({ error: 'That request is too large.' }, 413);
   const text = yield* Effect.promise(() => request.text());
   if (text.length > MAX_BODY) return json({ error: 'That request is too large.' }, 413);
-  let body: { add?: unknown; remove?: unknown } | null = null;
+  let body: { add?: unknown; remove?: unknown; skills?: unknown } | null = null;
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed && typeof parsed === 'object') body = parsed;
@@ -52,7 +52,9 @@ export const craftApi = Effect.fnUntraced(function* (request: Request, env: Env,
   }
   const ids = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)).slice(0, 3000) : []);
   if (!body) return json({ error: 'Bad request.' }, 400);
-  const result = yield* rpc(() => g.editSave(key, ids(body.add), ids(body.remove)));
+  // Skills the page read from a pasted game text: profession id to level, each checked by the Worker.
+  const skills = body.skills && typeof body.skills === 'object' && !Array.isArray(body.skills) ? Object.fromEntries(Object.entries(body.skills).slice(0, 20)) : {};
+  const result = yield* rpc(() => g.editSave(key, ids(body.add), ids(body.remove), skills));
   if (!result.ok) return json({ error: result.error }, result.error === 'expired' ? 404 : 403);
   return json({ ...result, view: yield* rpc(() => g.editView(key)) });
 });
