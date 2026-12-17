@@ -55,27 +55,10 @@
   }
 }
 
-.org-jump {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.2rem 1rem;
-  margin: 0 0 1rem;
-  padding-bottom: 0.65rem;
-  border-bottom: 1px solid var(--line);
-  font-size: var(--text-m);
-}
-.org-jump a {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.25rem 0;
-  white-space: nowrap;
-}
-.org-jump + .org-section {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
-}
+/* The organizer tab's three views: a choice of one, so pills in a track. The others stay mounted, hidden. */
+.org-views { margin: 0 0 1.25rem; }
+.org-view[hidden] { display: none; }
+.org-view > .org-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 
 .org-title-count {
   color: var(--muted);
@@ -126,9 +109,6 @@
     align-items: center;
     padding: 0.4rem 0.15rem;
   }
-  .organizer .org-jump {
-    gap: 0.1rem 1rem;
-  }
   .organizer .org-person-actions {
     gap: 0.25rem 1rem;
   }
@@ -151,6 +131,33 @@
 }
 
 /* ---------- DiscordPanel ---------- */
+
+/* The composer at the top of the Discord section. */
+.org-post { display: grid; gap: 0.75rem; margin: 0.9rem 0 1.1rem; min-width: 0; }
+.org-sub { margin: 0; font-size: var(--text-l); font-weight: 400; overflow-wrap: anywhere; }
+.org-nights { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; max-width: 36rem; }
+/* A raid's name can be long: it wraps inside its pill instead of widening the page. */
+.org-night { white-space: normal; text-align: left; overflow-wrap: anywhere; max-width: 100%; padding-block: 0.3rem; }
+.org-post-words { width: 100%; max-width: 36rem; }
+.org-post-where { display: flex; flex-wrap: wrap; gap: 0.6rem 1.25rem; }
+.org-post-where label { display: grid; gap: 0.3rem; font-size: var(--text-m); min-width: 0; }
+.org-post-where select { max-width: 100%; }
+/* What goes up, set in from the form by a rule down its side, as a quoted message is: not a second form. */
+.org-preview { display: grid; gap: 0.4rem; max-width: 34rem; padding: 0.1rem 0 0.1rem 0.9rem; border-left: 2px solid var(--line-strong); color: var(--muted); overflow-wrap: anywhere; }
+.org-preview > * { margin: 0; }
+.org-preview-ping { color: var(--moon); }
+.org-preview-words { white-space: pre-wrap; }
+.org-preview-nights { list-style: none; padding: 0; display: grid; gap: 0.15rem; font-size: var(--text-m); }
+/* Discord's buttons are blocks; the pills above are this page's choices, and these must not look like more of them. */
+.org-preview-buttons { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.org-preview-buttons span { padding: 0.2rem 0.6rem; background: var(--line); border-radius: 3px; font-size: var(--text-s); }
+.org-post .org-actions { margin: 0; }
+/* Nothing to do yet: the lamp fill waits for something to post. Dimmed ink, not faded, so the word stays readable. */
+.org-post .button[aria-disabled='true'],
+.org-post .button.primary[aria-disabled='true']:hover { background: transparent; border-color: var(--line-strong); color: var(--muted); cursor: default; }
+.org-settings { margin-top: 0.4rem; border-top: 1px solid var(--line); }
+.org-settings summary { cursor: pointer; font-size: var(--text-m); color: var(--ink); padding: 0.85rem 0; }
+.org-settings summary:hover { color: var(--lamp); }
 
 .org-bot-section {
   padding-top: 0.85rem;
