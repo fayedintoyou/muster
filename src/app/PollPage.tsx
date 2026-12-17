@@ -264,7 +264,10 @@ export function PollPage({ id }: { id: string }) {
       if (refused.current.has(key)) return;
       organizing.current = true;
       work()
-        .catch(() => refused.current.add(key))
+        // Only a refusal is remembered: a dropped connection is asked again on the next refresh.
+        .catch((err) => {
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) refused.current.add(key);
+        })
         .finally(() => {
           organizing.current = false;
         });
