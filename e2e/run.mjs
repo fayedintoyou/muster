@@ -1056,6 +1056,7 @@ async function boardChecks() {
     assert.equal((await fetch(`${BASE}/api/polls/${pollId}/signups/${tFirst.id}/${plusDays(cyFrom, 7)}/${cyId}`, { method: 'PUT', headers: asOrganizer, body: JSON.stringify({ status: 'in' }) })).status, 200);
     await p1.reload();
     await goTab(p1, 'organizer');
+    await p1.click('#org-tab-people');
     const awayList = p1.locator('section[aria-labelledby="org-away"]');
     const boLine = awayList.locator('li', { hasText: 'Bo' });
     await boLine.waitFor();
@@ -1752,6 +1753,7 @@ async function boardChecks() {
   await p1.reload();
   await p1.waitForSelector('.tabs');
   await p1.click('#tab-organizer');
+  await p1.click('#org-tab-people');
   const halRow = p1.locator('.org-people li', { hasText: 'Hal' });
   assert.match(await halRow.locator('.org-meta').innerText(), /password/, 'the organizer sees who’s locked');
   assert.match(await p1.locator('.organizer').innerText(), /No times yet: .*Hal/, 'and who hasn’t marked times');
@@ -1798,7 +1800,7 @@ async function boardChecks() {
     'only organizers add people',
   );
   await p1.click('.org-add button:text("add someone")');
-  const addForm = p1.locator('.organizer > section .org-change');
+  const addForm = p1.locator('#org-view-people > section .org-change');
   await addForm.locator('input[id^="org-name"]').fill('Jun');
   await addForm.locator('button:text("add")').click();
   await addForm.locator('[aria-invalid="true"]').first().waitFor();
@@ -1818,6 +1820,7 @@ async function boardChecks() {
   assert.equal(jun.person.cls, 'priest', 'with what the organizer set');
   await fetch(`${BASE}/api/polls/${pollId}/people/${jun.person.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${jun.token}` } });
   // Closed: no one new, but people who've answered still sign in.
+  await p1.click('#org-tab-hub');
   await p1.click('.org-closed button:text("close to new people")');
   await p1.locator('.org-status').waitFor();
   const ivy = await joinPoll({ name: 'Ivy', cls: 'rogue', specs: ['combat'] });
@@ -1825,8 +1828,9 @@ async function boardChecks() {
   assert.equal((await ivy.json()).closed, true);
   assert.equal((await joinPoll({ name: 'Halric', claim: true })).status, 201, 'but someone who answered can still sign in');
   // The organizer still adds someone, who then takes the name over though the hub is closed.
+  await p1.click('#org-tab-people');
   await p1.click('.org-add button:text("add someone")');
-  const lateForm = p1.locator('.organizer > section .org-change');
+  const lateForm = p1.locator('#org-view-people > section .org-change');
   await lateForm.locator('input[id^="org-name"]').fill('Kit');
   await lateForm.locator('button:text-is("rogue")').click();
   await lateForm.locator('button:text-is("combat")').click();
@@ -1838,6 +1842,7 @@ async function boardChecks() {
   await fetch(`${BASE}/api/polls/${pollId}/people/${kit.person.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${kit.token}` } });
   await p1.locator('.org-people li', { hasText: 'Kit' }).waitFor({ state: 'detached', timeout: 30000 });
   await shot(p1, '12-organizer-phone');
+  await p1.click('#org-tab-hub');
   await p1.click('.org-closed button:text("open to new people")');
   await p1.locator('.org-closed button:text("close to new people")').waitFor();
   assert.equal((await joinPoll({ name: 'Ivy', cls: 'rogue', specs: ['combat'] })).status, 201, 'opened again');
@@ -1846,6 +1851,7 @@ async function boardChecks() {
   if (discord) {
     const bo = (await (await fetch(`${BASE}/api/polls/${pollId}`)).json()).people.find((p) => p.name === 'Bo');
     assert.ok(bo.discord, 'Bo is linked to Discord');
+    await p1.click('#org-tab-people');
     assert.deepEqual(await p1.locator('.org-officers li').count(), 0);
     assert.equal(await p1.locator('select[aria-label="Make an officer"] option').allInnerTexts().then((o) => o.includes('Halric')), false, 'only people linked to Discord can be picked');
     await p1.selectOption('select[aria-label="Make an officer"]', bo.id);
@@ -1856,9 +1862,14 @@ async function boardChecks() {
     await p2.reload();
     await p2.locator('#tab-organizer').click();
     await p2.locator('.organizer').waitFor();
+    await p2.click('#org-tab-hub');
+    await p1.click('#org-tab-hub');
     assert.equal(await p2.locator('.organizer :text("The private link is yours")').count(), 0, 'the private link’s warning is for its holder');
     assert.equal(await p1.locator('.organizer :text("The private link is yours")').count(), 1, 'and the maker still reads it');
-    assert.equal(await p2.locator('.organizer :text("delete this hub"), .organizer :text("copy private link"), #org-officers').count(), 0, 'officers can’t delete or pick officers');
+    assert.equal(await p2.locator('.organizer :text("delete this hub"), .organizer :text("copy private link")').count(), 0, 'officers can’t delete the hub or copy its private link');
+    await p2.click('#org-tab-people');
+    assert.equal(await p2.locator('#org-officers').count(), 0, 'or pick officers');
+    await p2.click('#org-tab-hub');
     await p2.click('.org-closed button:text("close to new people")');
     await p2.locator('.org-status').waitFor();
     await p2.click('.org-closed button:text("open to new people")');
@@ -1892,6 +1903,7 @@ async function boardChecks() {
     assert.equal(await asOfficer('DELETE', ''), 403, 'an officer can’t delete the poll');
     assert.equal(await asOfficer('PUT', `/officers/${bo.id}`), 403, 'or pick officers');
     // Stood down: the tab goes, and the token stops working.
+    await p1.click('#org-tab-people');
     await p1.locator('.org-officers li', { hasText: 'Bo' }).locator('button:text("stand down")').click();
     await p1.locator('.org-officers li').waitFor({ state: 'detached' });
     assert.equal(await asOfficer('PATCH', '', { closed: true }), 403, 'a stood-down officer can’t organize');
@@ -1918,6 +1930,7 @@ async function boardChecks() {
   const heads = await p5.locator('.paint-wrap .col-head, .join').count();
   assert.ok(heads > 0);
   await p5.click('#tab-organizer');
+  await p5.click('#org-tab-hub');
   await p5.click('.org-edit summary');
   await p5.fill('.org-edit #poll-title', 'Launch week raids');
   await p5.click('.org-edit button:text("save changes")');

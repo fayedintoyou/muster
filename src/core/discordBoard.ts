@@ -5,6 +5,7 @@ import { type DiscordMessage, type EmojiMap, EPHEMERAL, RAIDER_WELCOME, type Pre
 import { SNOWFLAKE } from './bot';
 import { classLabel } from './classes';
 import { formatRange } from './format';
+import { type RaidOf, nightsOf, raidsOf } from './event';
 import { addDays, compareDates, dateKey, localTime, parseDate, today, zonedInstant } from './time';
 
 // The Worker's alarm posts and keeps these (PollObject.boardStep); a channel gets a board only when it is in
@@ -229,12 +230,17 @@ export function boardDays(entries: BoardEntry[], tz: string, now: number, days =
     .map(([date, list]) => ({ date, entries: list.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name)) }));
 }
 
-/** "today · Sun Dec 13", "Mon Dec 14". */
-export function dayHeading(date: string, tz: string, now: number): string {
+/** "Mon Dec 14": a date's own name, the same whenever it is read. */
+export function dayLabel(date: string, tz: string): string {
   const ymd = parseDate(date)!;
   // Noon on the day, so the label is that day in every zone's formatter.
   const noon = zonedInstant(ymd, 12 * 60, tz);
-  const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: tz }).format(noon).replace(',', '');
+  return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: tz }).format(noon).replace(',', '');
+}
+
+/** "today · Sun Dec 13", "Mon Dec 14". */
+export function dayHeading(date: string, tz: string, now: number): string {
+  const label = dayLabel(date, tz);
   const t = today(tz, now);
   if (date === dateKey(t)) return `today · ${label}`;
   if (date === dateKey(addDays(t, 1))) return `tomorrow · ${label}`;
@@ -297,6 +303,15 @@ export function parseBoardOpenId(id: string): { channel: string; poll: string; o
   const m = id.match(/^bs:(\d{5,25}):(.+)$/);
   const night = m && parseEntryValue(m[2]);
   return m && night ? { channel: m[1], ...night } : null;
+}
+
+/** An announcement's night button. Its own prefix: it opens the night's panel from the linked server, in any channel. */
+export function announceOpenId(e: Pick<BoardEntry, 'poll' | 'owner' | 'night'>): string {
+  return `an:${entryValue(e)}`;
+}
+
+export function parseAnnounceOpenId(id: string): { poll: string; owner: string; night: string } | null {
+  return id.startsWith('an:') ? parseEntryValue(id.slice(3)) : null;
 }
 
 export function entryValue(e: Pick<BoardEntry, 'poll' | 'owner' | 'night'>): string {
@@ -793,13 +808,68 @@ export function askMessage(input: { roles: string[]; title: string; needs: strin
   return { content: `${mentions}\n${text}`, allowed_mentions: { roles } };
 }
 
+// An officer's announcement: some raid nights, words and one role.
+
+/** The nights an organizer may announce now, soonest first: each raid's coming nights that are on, still ahead and on the board's window. The page and the Worker both ask this. */
+export function announceable(
+  state: Parameters<typeof raidsOf>[0],
+  now: number,
+): { r: RaidOf; n: ReturnType<typeof nightsOf>[number] }[] {
+  const out: { r: RaidOf; n: ReturnType<typeof nightsOf>[number] }[] = [];
+  for (const r of raidsOf(state, [])) {
+    for (const n of nightsOf(state.poll, r, now, 4)) {
+      if (!n.off && n.start > now && inBoardWindow(n, state.poll.tz, now)) out.push({ r, n });
+    }
+  }
+  return out.sort((a, b) => a.n.start - b.n.start || a.r.name.localeCompare(b.r.name));
+}
+
+/** Discord's own limit for a button's label (a menu option's is `LIMITS.label`). */
+export const BUTTON_LABEL = 80;
+/** Night buttons to a row, leaving room for the link. */
+const NIGHTS_PER_ROW = 4;
+
+export interface AnnouncedNight {
+  poll: string;
+  owner: string;
+  night: string;
+  name: string;
+  start: number;
+  end: number;
+  /** Called off since it was picked. */
+  off?: boolean;
+}
+
 /**
- * An officer's own message, posted after the raid nights: the role mentioned (if any) on the first line, then the words as
- * typed. It mentions that one role and nothing else, so an `@everyone`, `@here` or mention in the words pings no one.
+ * An officer's announcement: the role mentioned (if any) on the first line, then the words as typed, a line per night
+ * in an embed (name, its time for each viewer, the server's time) and a button per night that opens its private
+ * panel. A night that is called off or over by `now` is left out. Nothing in it changes afterwards, so it carries no counts or names. It mentions that one role and nothing
+ * else, so an `@everyone`, `@here` or mention in the words pings no one. With no night it is only the words. Null with
+ * neither words nor a night.
  */
-export function wordsMessage(input: { words: string; ping: string }): DiscordMessage {
+export function announceMessage(input: { words: string; ping: string; nights: AnnouncedNight[]; tz: string; realm: string; url: string; now: number }): DiscordMessage | null {
   const role = input.ping !== 'none' && SNOWFLAKE.test(input.ping) ? input.ping : null;
-  const head = role ? `<@&${role}>\n` : '';
+  const nights = input.nights.filter((e) => !e.off && e.end > input.now).sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+  if (!input.words && !nights.length) return null;
+  const head = role ? `<@&${role}>${input.words ? '\n' : ''}` : '';
   const content = `${head}${input.words}`.slice(0, LIMITS.content);
-  return { content, allowed_mentions: role ? { roles: [role] } : { parse: [] } };
+  const message: DiscordMessage = { allowed_mentions: role ? { roles: [role] } : { parse: [] } };
+  if (content) message.content = content;
+  if (!nights.length) return message;
+  const lines = nights.map((e) => {
+    const server = input.realm ? ` · ${formatRange(e.start, e.end, input.realm, true)} server` : '';
+    return `**${plain(e.name)}** · <t:${Math.floor(e.start / 1000)}:F>${server}`;
+  });
+  message.embeds = [{ description: lines.join('\n'), color: LAMP }];
+  const buttons = nights.map((e) => ({
+    type: BUTTON,
+    style: STYLE.secondary,
+    label: clip(`${dayLabel(dateKey(localTime(e.start, input.tz)), input.tz)} · ${plain(e.name)}`, BUTTON_LABEL),
+    custom_id: announceOpenId(e),
+  }));
+  const rows: object[][] = [];
+  for (let i = 0; i < buttons.length; i += NIGHTS_PER_ROW) rows.push(buttons.slice(i, i + NIGHTS_PER_ROW));
+  rows[rows.length - 1].push({ type: BUTTON, style: STYLE.link, label: 'open muster', url: input.url });
+  message.components = rows.map((components) => ({ type: ROW, components }));
+  return message;
 }

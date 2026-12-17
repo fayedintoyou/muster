@@ -27,6 +27,20 @@ import './controls.css';
 
 type PeopleFilter = 'all' | 'quiet' | 'unlinked' | 'levelling';
 
+// The tab's three views. All three stay mounted, so a half-written post or a person being edited survives a switch.
+const VIEWS = ['discord', 'people', 'hub'] as const;
+type View = (typeof VIEWS)[number];
+
+/** The view last open for this poll in this browser tab, so a refresh stays put. */
+function savedView(pollId: string): View {
+  try {
+    const v = sessionStorage.getItem(`muster-org-view-${pollId}`);
+    return VIEWS.find((x) => x === v) ?? 'discord';
+  } catch {
+    return 'discord';
+  }
+}
+
 export function Organizer({
   state,
   admin,
@@ -61,6 +75,7 @@ export function Organizer({
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<PeopleFilter>('all');
+  const [view, setView] = useState<View>(() => savedView(poll.id));
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
   const savedTimer = useRef<(() => void) | undefined>(undefined);
   const quiet = people.filter((p) => Object.keys(p.marks).length === 0);
@@ -97,6 +112,15 @@ export function Organizer({
     : people;
   const filtered = showPeopleTools && (activeFilter !== 'all' || query.length > 0);
 
+  const openView = (next: View) => {
+    setView(next);
+    try {
+      sessionStorage.setItem(`muster-org-view-${poll.id}`, next);
+    } catch {
+      // Private windows and blocked site data: the view just isn't remembered.
+    }
+  };
+
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -112,96 +136,36 @@ export function Organizer({
   return (
     <div className="organizer">
       <h2 className="panel-heading">Organizer</h2>
-      <nav className="org-jump" aria-label="Organizer sections">
-        <a href="#org-game">game calendar</a>
-        <a href="#org-answers">availability</a>
-        <a href="#org-people">people ({people.length})</a>
-        {Object.values(current).some((l) => l.length > 0) && <a href="#org-away">away</a>}
-        {maker && <a href="#org-officers">officers</a>}
-        <a href="#org-discord">discord</a>
-        <a href="#org-share">sharing</a>
-        <a href="#org-edit">settings</a>
-      </nav>
-      <GameCalendar state={state} admin={admin} />
-      <section className="org-section" aria-labelledby="org-name">
-        <h3 className="org-title" id="org-name">
-          Guild hub name
-        </h3>
-        <form
-          className="org-rename"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const next = title.trim();
-            if (!next || next === poll.title) return;
-            void run(async () => {
-              onState(await Effect.runPromise(api.update(poll.id, admin, { title: next })));
-              setSavedTitle(true);
-              setStatus(`Saved guild hub name as ${next}.`);
-              savedTimer.current?.();
-              savedTimer.current = after(2000, () => setSavedTitle(false));
-            });
-          }}
-        >
-          <label className="visually-hidden" htmlFor="org-title-input">
-            Guild or schedule name
-          </label>
-          <input
-            id="org-title-input"
-            value={title}
-            maxLength={LIMITS.title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              setSavedTitle(false);
-            }}
-          />
-          <button type="submit" className="button small" disabled={busy || !title.trim() || title.trim() === poll.title}>
-            {savedTitle ? 'saved' : 'rename'}
-          </button>
-        </form>
-      </section>
-
-      <section className="org-section" aria-labelledby="org-answers">
-        <h3 className="org-title" id="org-answers">
-          Availability chart
-        </h3>
-        <p className="org-count">
-          {people.length === 0
-            ? 'No one on the chart yet.'
-            : `${plural(people.length - quiet.length, 'person', 'people')} with times${quiet.length ? `, ${quiet.length} still to mark any` : ''}.`}
-        </p>
-        {quiet.length > 0 && (
-          <p className="hint">
-            No times yet: {quiet.map((p) => p.name).join(', ')}.
-          </p>
-        )}
-        <div className="org-closed">
-          <p className={poll.closed ? 'org-status' : 'muted'}>
-            {poll.closed
-              ? 'Closed to new people. People already on the chart can still update their hours.'
-              : 'Open: anyone with the link can add themselves.'}
-          </p>
+      <div className="segmented org-views" role="tablist" aria-label="Organizer sections" onKeyDown={moveChoice}>
+        {VIEWS.map((v) => (
           <button
+            key={v}
             type="button"
-            className="button small"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const nextClosed = !poll.closed;
-                onState(await Effect.runPromise(api.update(poll.id, admin, { closed: nextClosed })));
-                setStatus(nextClosed ? 'Closed hub to new people.' : 'Opened hub to new people.');
-              })
-            }
+            role="tab"
+            id={`org-tab-${v}`}
+            aria-controls={`org-view-${v}`}
+            aria-selected={view === v}
+            tabIndex={view === v ? 0 : -1}
+            onClick={() => openView(v)}
           >
-            {poll.closed ? 'open to new people' : 'close to new people'}
+            {v}
           </button>
-        </div>
-      </section>
-
+        ))}
+      </div>
+      <div className="org-view" id="org-view-discord" role="tabpanel" aria-labelledby="org-tab-discord" hidden={view !== 'discord'}>
+        <DiscordPanel state={state} admin={admin} />
+      </div>
+      <div className="org-view" id="org-view-people" role="tabpanel" aria-labelledby="org-tab-people" hidden={view !== 'people'}>
       <section className="org-section" aria-labelledby="org-people">
         <h3 className="org-title" id="org-people">
           People
           {people.length > 0 && <span className="org-title-count"> ({people.length})</span>}
         </h3>
+        {quiet.length > 0 && (
+          <p className="hint">
+            No times yet: {quiet.map((p) => p.name).join(', ')}.
+          </p>
+        )}
         {adding ? (
           <PersonForm
             poll={poll}
@@ -316,7 +280,77 @@ export function Organizer({
 
       {maker && <Officers state={state} admin={admin} onState={onState} onStatus={setStatus} />}
 
-      <DiscordPanel state={state} admin={admin} />
+      </div>
+      <div className="org-view" id="org-view-hub" role="tabpanel" aria-labelledby="org-tab-hub" hidden={view !== 'hub'}>
+      <GameCalendar state={state} admin={admin} />
+      <section className="org-section" aria-labelledby="org-name">
+        <h3 className="org-title" id="org-name">
+          Guild hub name
+        </h3>
+        <form
+          className="org-rename"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = title.trim();
+            if (!next || next === poll.title) return;
+            void run(async () => {
+              onState(await Effect.runPromise(api.update(poll.id, admin, { title: next })));
+              setSavedTitle(true);
+              setStatus(`Saved guild hub name as ${next}.`);
+              savedTimer.current?.();
+              savedTimer.current = after(2000, () => setSavedTitle(false));
+            });
+          }}
+        >
+          <label className="visually-hidden" htmlFor="org-title-input">
+            Guild or schedule name
+          </label>
+          <input
+            id="org-title-input"
+            value={title}
+            maxLength={LIMITS.title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setSavedTitle(false);
+            }}
+          />
+          <button type="submit" className="button small" disabled={busy || !title.trim() || title.trim() === poll.title}>
+            {savedTitle ? 'saved' : 'rename'}
+          </button>
+        </form>
+      </section>
+
+      <section className="org-section" aria-labelledby="org-answers">
+        <h3 className="org-title" id="org-answers">
+          Availability chart
+        </h3>
+        <p className="org-count">
+          {people.length === 0
+            ? 'No one on the chart yet.'
+            : `${plural(people.length - quiet.length, 'person', 'people')} with times${quiet.length ? `, ${quiet.length} still to mark any` : ''}.`}
+        </p>
+        <div className="org-closed">
+          <p className={poll.closed ? 'org-status' : 'muted'}>
+            {poll.closed
+              ? 'Closed to new people. People already on the chart can still update their hours.'
+              : 'Open: anyone with the link can add themselves.'}
+          </p>
+          <button
+            type="button"
+            className="button small"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const nextClosed = !poll.closed;
+                onState(await Effect.runPromise(api.update(poll.id, admin, { closed: nextClosed })));
+                setStatus(nextClosed ? 'Closed hub to new people.' : 'Opened hub to new people.');
+              })
+            }
+          >
+            {poll.closed ? 'open to new people' : 'close to new people'}
+          </button>
+        </div>
+      </section>
 
       <section className="org-section" aria-labelledby="org-share">
         <h3 className="org-title" id="org-share">
@@ -346,6 +380,7 @@ export function Organizer({
       </details>
 
       {maker && <DeletePoll state={state} admin={admin} />}
+      </div>
 
       <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
         {status}

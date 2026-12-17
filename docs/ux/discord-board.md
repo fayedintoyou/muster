@@ -1,12 +1,12 @@
 # Discord board · one living schedule per channel
 
-Status: **built, off by default**. The message builders and their tests are in `src/core/discordBoard.ts` and
+Status: **built**; a first connection starts on the schedule, and an older connection keeps what it has (see "A first connection" under Lifecycle). The message builders and their tests are in `src/core/discordBoard.ts` and
 `src/core/discordBoard.test.ts`. The Worker answers a board's menu and button and a panel's buttons and note
 form (`worker/bot.ts`, `PollObject.openNight` and `press`), and the alarm posts, edits and takes down boards
 (`PollObject.boardStep`), sends a board night's reminders, call-offs and new times as direct messages, and posts
 the weekly heads-up (`PollObject.headsUp`). A channel gets one only when its id is in `settings.boards`, which an
-organizer sets for each channel in the Discord settings (`DiscordPanel.tsx`: "a card per raid" or "one schedule").
-Every other channel still gets a card per night (`raidCard` in `src/core/card.ts`), with every text, ping and timing it had.
+organizer sets for each channel in the Discord settings (`DiscordPanel.tsx`: "one schedule" or "a card per raid"), or that a
+first connection puts there. Every other channel still gets a card per night (`raidCard` in `src/core/card.ts`), with every text, ping and timing it had.
 
 ## The problem today
 
@@ -117,7 +117,7 @@ out or none. The panel and any future direct message use the same words.
 
 ## Permissions
 
-The bot needs these in each board channel (the invite's permissions are unchanged by the alarm pull request):
+The bot needs these in each board channel (the invite asks for all of them, Pin Messages included):
 
 - **View Channel, Send Messages, Embed Links**: post the board.
 - **Read Message History**: edit its own message after a restart (it is addressed by id; no reads
@@ -128,8 +128,9 @@ The bot needs these in each board channel (the invite's permissions are unchange
 - **Pin Messages** (optional, `1 << 51`): pin the board. Pinning has its own permission and its own route
   (`PUT channels/<id>/messages/pins/<message>`) since Discord split it out of Manage Messages; Manage Messages
   no longer pins. The bot asks once per board; a refusal (403, or the 250-pin limit, 30003) is remembered and it
-  never asks again for that board, and officers pin it by hand. The invite's permission number does not include
-  it yet. The bot never deletes anyone else's messages.
+  never asks again for that board, and officers pin it by hand. The invite's permission number includes it, so a
+  server that adds muster now grants it; a server that added muster before must grant it by hand or pin the board
+  itself. The bot never deletes anyone else's messages.
 
 No new OAuth scopes. Ephemeral replies and direct messages already work with the interaction
 token and the bot's existing DM path.
@@ -158,6 +159,16 @@ the poll's officers list, looked up at press time, never from the custom id.
 
 ## Lifecycle
 
+0. **A first connection** (`PollObject.botConnect`) puts one schedule in the connected channel: the code made on the
+   organizer tab carries a `layout` (`POST /bot/code` takes `{ layout?: 'board' | 'cards' }`, the page sends none, so
+   `board`), and a connection with no link before stores `boards: [channel]`, so the alarm posts the board at once. `cards`
+   is for a guild that asks for a card per night (the end-to-end helpers that expect cards do). Setting it after connecting
+   would race the alarm, which posts a board at once. A connection with a link before keeps the stored settings: a guild
+   on cards stays on cards, and one that moves to another channel keeps a schedule in the new main channel when the old
+   one had it (`movedSettings`; a board in a team's own channel is kept as before). Disconnecting clears the link and its
+   settings, so connecting again afterwards is a first connection and gets the schedule. `/muster connect` answers a
+   schedule with "Connected. The schedule goes up here in a moment, and it keeps itself up to date." (cards: the sentence it
+   had).
 1. **Created** when a channel is switched on (even with nothing planned: it shows the empty state):
    `boardSync(undefined, msg) → 'post'`. The message id is stored per channel (`b:<channel>`:
    `BoardRecord { channel, message, fingerprint }` plus when it was last edited and whether pinning was
@@ -269,28 +280,43 @@ no role to ask, and no button.
 
 ## Words to go with a post
 
-Under the organizer tab's Discord section, above "post next raid nights now", a quiet "add a message" opens a box, in
-place, for a few words of the officer's own (up to 1000 characters, line breaks kept), a choice of channel ("in", only
-when the poll posts to more than one: the connected channel and each team's own) and a role to ping ("ping": no one, or
-any role the per-raid ping offers). "no message" closes it and clears it. With words in the box the button reads "post
-with message"; with none it is the plain post. Once it is posted the box clears and closes.
+The organizer tab's Discord section opens with the composer (`Announce.tsx`; the plan is `docs/ux/announce.md`): "Post to
+#raids", a toggle for each night `announceable` returns (the raids' coming nights that are on, still ahead and inside the
+board's two weeks, soonest first; eight shown, the rest behind "more nights"), a box for the officer's own words (up to 1000
+characters, line breaks kept), "ping" (no one, or a role) and "in" (only when the poll posts to more than one channel), a
+preview, and "post". Words, nights or both. Everything else in the section sits in a closed "settings" details below it.
+`POST /bot/post` with words (the old "add a message") still works and uses the same queue.
 
-- **Authorized and checked in the Durable Object**, as post now is: officers only, the words trimmed to 1 to 1000 characters
-  with control characters removed, the channel one this poll posts to, the ping `none` or a role's id and never the
-  server's own id (the role that reaches everyone). A request that fails any of it is refused in a plain sentence and
-  posts nothing, nights included.
-- **One waiting for each channel** (`words:<channel>`): a newer one replaces one not yet posted. It is written in the same
-  step as the post-now request, and the alarm posts it.
-- **After the nights.** In a run, the message goes out only once that run has brought the cards and boards up to date, so
+- **Authorized and checked in the Durable Object**: officers only (`POST /bot/announce`, `validateAnnouncement`): the words
+  with control characters removed, at most 1000 characters; at most 8 nights, each one `announceable` returns at that
+  moment (else "<name>’s night isn’t coming up any more."); at least a word or a night; the channel one this poll posts to;
+  the ping `none` or a role's id and never the server's own id (the role that reaches everyone). Refused in a plain sentence,
+  storing nothing. The checks and the write are one step with no `await`. An announcement puts up no raid's next night: it
+  does not set post-now.
+- **A queue for each channel** (`words:<channel>:<at>:<n>`, `n` counting those asked for in one millisecond): sent oldest
+  first, each deleted once Discord has it. At most five wait for a channel; a sixth is refused ("Five posts are still waiting
+  to go up in that channel. Try again in a minute."). A record stored under the old key (`words:<channel>`) is still sent.
+- **After the nights.** In a run, a message goes out only once that run has brought the cards and boards up to date, so
   "sign up above" is true. A run with no room left on its meter leaves it for the next run, which comes soon. A run
-  posts only the messages that were waiting when it began: one sent while it waits on Discord belongs to the run its own
-  press asks for, which the first run comes back for when it ends.
-- **What it says**: the role mention on the first line when there is one, then the words as typed, markdown untouched. The
-  message mentions that one role, or no one (`allowed_mentions: { parse: [] }`), so an `@everyone`, `@here`, role or
-  person typed into the words pings nobody. It carries a nonce made from its channel and the time it was asked for, so a
-  run cut off after Discord took it can't post it twice.
+  posts only the messages that were waiting when it began (`wordsDue`): one that arrives while it waits on Discord is the
+  next run's, which it comes back for, so it is never dropped; its key is its own, so it cannot replace one already waiting,
+  and its nonce keeps a run cut off after Discord took it from posting it twice.
+- **What it says** (`announceMessage`, built when it is sent, from the poll as it is then): the role mention on the first
+  line when there is one, then the words as typed, markdown untouched; an embed with a line for each night still on
+  (`**name** · <t:start:F> · the server's time`, no counts or names, since it is never edited); and a button for each night,
+  four to a row, labelled "Tue Dec 15 · name" (an absolute date, never "today", cut to Discord's 80), then a link "open
+  muster". A night called off, moved away or over by then is left out; with no night and no words the record is dropped
+  unsent. The message mentions that one role, or no one (`allowed_mentions: { parse: [] }`), so an `@everyone`, `@here`,
+  role or person typed into the words pings nobody.
+- **A night's button** (`an:<poll>:<owner>:<night>`, its own prefix) opens that night's private panel from the linked server,
+  in any channel of it (`PollObject.openAnnounced`). It checks only the server; a board's `bs:` buttons keep their own rule
+  (`opensFrom`: the night's channel). A press on the panel goes through `press(…, 'panel')` as ever, so the night's card (or
+  board) is edited.
 - **Dropped unsent** when its channel stops being one the poll posts to or Discord is disconnected (disconnecting clears
-  it). One that keeps failing is given up on after five tries and the organizer is told in a note that stays for a day.
+  it). One that keeps failing is given up on after five tries and the organizer is told in a note that stays for a day, and it
+  holds back the ones after it in its channel until then. A 5xx waits 30 seconds and other counted failures wait five
+  minutes. A 429 after the client retry replaces the wait with Discord’s retry delay (at least 1.5 seconds, default
+  30 seconds) without using a try. A 401 follows the bot’s token hold. The page says “queued” on acceptance.
 - It doesn't say who sent it.
 
 ## Not in this pull request
@@ -391,10 +417,11 @@ The pull requests, in order:
      replaced them.)
    - **4b, direct messages, the heads-up and the officer's ask** (built). For a channel in `boards`; every other channel is
      as it was. See "Direct messages", "The weekly heads-up" and "The officer's ask for people" below.
-5. **The organizer's switch** in `DiscordPanel.tsx` (built): a choice for each channel the bot posts in, the connected
-   one and each distinct team channel, saved through the settings as the full `boards` list. When any channel has a
-   schedule the panel says in one line what changes for people, and under the ping of a raid whose channel has one and
-   whose ping is its people or no one it says that raid is left out of the heads-up and has no "ask for people" button.
+5. **The organizer's switch** in `DiscordPanel.tsx` (built), in the section's closed "settings": "This channel shows" for the
+   connected channel, and, behind "give a team its own channel" until one exists, a channel for each team raid and the same
+   choice for each distinct team channel, saved through the settings as the full `boards` list. When any channel has a
+   schedule the panel says in one line, under "Roles", what a raid that pings no role loses (the weekly heads-up and "ask for
+   people"), and on a schedule's channel the people-or-no-one option reads "no one yet".
    Then the pilot in one channel.
 
 Left for the later pull requests by the review of the first (the first two were settled in pull request 3,
@@ -422,4 +449,4 @@ Built with the first option unless she says otherwise.
 - **Who sees names in the panel**: decided 2026-12-15. Everyone sees names and lateness, and who is out by
   name; only officers see others' notes.
 - **Pinning**: built as the bot asking for Pin Messages and pinning once, best effort; officers pin by hand if it
-  is refused. The invite's permission number does not include it yet.
+  is refused. The invite's permission number includes it.

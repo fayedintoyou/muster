@@ -2,11 +2,12 @@ import { after, start } from './runtime';
 import * as Effect from 'effect/Effect';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PollState } from '../core/types';
-import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, WORDS_MAX, channelOf, pingOf } from '../core/bot';
+import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, channelOf, pingOf } from '../core/bot';
 import { POLL_RAID } from '../core/signup';
 import { plural } from '../core/format';
 import { notLinked } from '../core/linked';
 import { api } from './api';
+import { Announce, type AnnounceInput } from './Announce';
 import { useCopied } from './copy';
 import { DiscordIcon } from './icons';
 import { moveChoice } from './moveChoice';
@@ -29,6 +30,8 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, copy] = useCopied();
+  const reloadTimer = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => reloadTimer.current?.(), []);
 
   const load = useCallback(() => Effect.match(api.bot(poll.id, admin), {
     onSuccess: setInfo,
@@ -95,10 +98,20 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
               setStatus('Saved Discord setting.');
             })
           }
-          onPostNow={(words) =>
+          error={error}
+          onAnnounce={(input: AnnounceInput) =>
             run(async () => {
-              await Effect.runPromise(api.botPostNow(poll.id, admin, words));
-              setStatus(words ? 'Posted next raid nights to Discord, with your message.' : 'Posted next raid nights to Discord.');
+              await Effect.runPromise(api.botAnnounce(poll.id, admin, input));
+              setStatus('Queued for Discord.');
+              // The post is only queued: what Discord made of it shows as the problem line a few seconds on.
+              reloadTimer.current?.();
+              reloadTimer.current = after(4000, () => start(load()));
+            })
+          }
+          onPostNow={() =>
+            run(async () => {
+              await Effect.runPromise(api.botPostNow(poll.id, admin));
+              setStatus('Posted next raid nights to Discord.');
             })
           }
           onDisconnect={() =>
@@ -164,7 +177,7 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
       <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
         {status}
       </p>
-      {error && info && (
+      {error && info && !link && (
         <p className="error" role="alert">
           {error}
         </p>
@@ -178,7 +191,9 @@ function Connected({
   info,
   state,
   busy,
+  error,
   onChange,
+  onAnnounce,
   onPostNow,
   onDisconnect,
 }: {
@@ -186,17 +201,14 @@ function Connected({
   info: Info;
   state: PollState;
   busy: boolean;
+  error: string;
   onChange: (settings: Partial<BotLink['settings']>) => void;
-  onPostNow: (words?: { words: string; channel: string; ping: string }) => Promise<boolean>;
+  onAnnounce: (input: AnnounceInput) => Promise<boolean>;
+  onPostNow: () => Promise<boolean>;
   onDisconnect: () => void;
 }) {
   const [leaving, setLeaving] = useState(false);
   const [posted, setPosted] = useState(false);
-  // An officer's own message to go up with the nights: open, what it says, where, and which role it pings.
-  const [writing, setWriting] = useState(false);
-  const [words, setWords] = useState('');
-  const [where, setWhere] = useState('');
-  const [ping, setPing] = useState('none');
   const postedTimer = useRef<(() => void) | undefined>(undefined);
   const disconnectButtonRef = useRef<HTMLButtonElement | null>(null);
   const s = link.settings;
@@ -212,259 +224,230 @@ function Connected({
     onChange({ boards: schedule ? [...boards.filter((b) => b !== id), id] : boards.filter((b) => b !== id) });
   const linkedCount = state.people.filter((p) => p.discord).length;
   const unlinked = state.people.filter((p) => notLinked(p, true));
+  // Which of a raid's channels show a schedule decides the words its settings use.
+  const onBoard = (owner: string) => boards.includes(channelOf(link, owner));
+  const someCards = channelIds.some((id) => !boards.includes(id));
+  const someBoard = raids.some((r) => onBoard(r.owner));
+  // The poll's own raid goes to the connected channel; it is listed only when it was once sent elsewhere, so that can be undone.
+  const teamRaids = raids.filter((r) => r.owner !== POLL_RAID || Boolean(s.channels?.[POLL_RAID]));
+  const teamChannels = channelIds.filter((id) => id !== link.channel);
+  // A team's own channel is offered behind a quiet word until one has been given.
+  const [teamsOpen, setTeamsOpen] = useState(teamChannels.length > 0);
+  // Once there is one it stays open, so taking the last away doesn't pull the choice out from under the pointer.
+  useEffect(() => {
+    if (teamChannels.length > 0) setTeamsOpen(true);
+  }, [teamChannels.length]);
+  const showTeams = teamRaids.length > 0 && info.channels.length > 1 && teamsOpen;
 
   useEffect(() => () => postedTimer.current?.(), []);
 
-  const channel = channelIds.includes(where) ? where : link.channel;
-  const withWords = writing && words.trim() !== '';
-  const closeWords = () => {
-    setWriting(false);
-    setWords('');
-    setWhere('');
-    setPing('none');
+  const segmented = (id: string, name: string) => {
+    const on = boards.includes(id);
+    return (
+      <div key={id} className="org-bot-channel">
+        <span className="org-bot-channel-name" id={`org-board-${id}`}>
+          {name ? `#${name}` : 'a channel'}
+        </span>
+        <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-labelledby={`org-board-${id}`}>
+          <button type="button" role="radio" tabIndex={on ? 0 : -1} aria-checked={on} disabled={busy} onClick={() => !on && setBoard(id, true)}>
+            one schedule
+          </button>
+          <button type="button" role="radio" tabIndex={on ? -1 : 0} aria-checked={!on} disabled={busy} onClick={() => on && setBoard(id, false)}>
+            a card per raid
+          </button>
+        </div>
+      </div>
+    );
   };
 
   return (
     <>
       <p className="org-count">
-        Raid posts go to <strong>#{link.channelName || 'a channel'}</strong>
+        Posting in <strong>#{link.channelName || 'a channel'}</strong>
         {link.guildName ? ` in ${link.guildName}` : ''}.
       </p>
-      <p className="hint">
-        {plural(linkedCount, 'person', 'people')} here {linkedCount === 1 ? 'is' : 'are'} linked to Discord, so their
-        taps sign them up in one click. Anyone else can claim their name or pick a class right from a raid post.
-      </p>
-      {unlinked.length > 0 && (
-        <p className="hint">
-          Not linked yet ({unlinked.length}): {unlinked.map((p) => p.name).join(', ')}.
-        </p>
-      )}
       {info.problem && (
         <p className="error" role="alert">
           Discord said: {info.problem}
         </p>
       )}
-      <div className="org-bot">
-        <div className="org-bot-section">
-          <fieldset className="org-bot-group">
-            <legend>Timing</legend>
-            <div className="org-bot-group-body">
-              <label>
-                <span>Posts go up</span>
-                <select value={s.lead} disabled={busy} onChange={(e) => onChange({ lead: Number(e.target.value) })}>
-                  {LEAD_DAYS.map((d) => (
-                    <option key={d} value={d}>
-                      {d === 1 ? 'a day before' : `${d} days before`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Remind those coming</span>
-                <select value={s.remind} disabled={busy} onChange={(e) => onChange({ remind: Number(e.target.value) })}>
-                  {REMIND_MINUTES.map((m) => (
-                    <option key={m} value={m}>
-                      {remindLabel(m)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Nudge who hasn’t answered, privately</span>
-                <select value={s.nudge} disabled={busy} onChange={(e) => onChange({ nudge: Number(e.target.value) })}>
-                  {NUDGE_HOURS.map((h) => (
-                    <option key={h} value={h}>
-                      {nudgeLabel(h)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </fieldset>
-        </div>
-        <div className="org-bot-section">
-          <fieldset className="org-bot-group">
-            <legend>Channels</legend>
-            <div className="org-bot-group-body">
-              {channelIds.map((id) => {
-                const on = boards.includes(id);
-                const name = nameOf(id);
-                return (
-                  <div key={id} className="org-bot-channel">
-                    <span className="org-bot-channel-name" id={`org-board-${id}`}>
-                      {name ? `#${name}` : 'a channel'}
-                    </span>
-                    <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-labelledby={`org-board-${id}`}>
-                      <button type="button" role="radio" tabIndex={on ? -1 : 0} aria-checked={!on} disabled={busy} onClick={() => on && setBoard(id, false)}>
-                        a card per raid
-                      </button>
-                      <button type="button" role="radio" tabIndex={on ? 0 : -1} aria-checked={on} disabled={busy} onClick={() => !on && setBoard(id, true)}>
-                        one schedule
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-              {boards.length > 0 && (
-                <p className="hint">
-                  People sign up from the schedule’s menu, on a private panel. Reminders, call-offs and time changes go to
-                  them by direct message.
-                </p>
-              )}
-            </div>
-          </fieldset>
-        </div>
-        {raids.length > 0 && (
+      <Announce link={link} channelIds={channelIds} channelName={nameOf} roles={info.roles} state={state} onPost={onAnnounce} />
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <details className="org-settings">
+        <summary>settings</summary>
+        <p className="hint">
+          {plural(linkedCount, 'person', 'people')} here {linkedCount === 1 ? 'is' : 'are'} linked to Discord, so their
+          taps sign them up in one click. Anyone else can claim their name or pick a class right from a raid post.
+        </p>
+        {unlinked.length > 0 && (
+          <p className="hint">
+            Not linked yet ({unlinked.length}): {unlinked.map((p) => p.name).join(', ')}.
+          </p>
+        )}
+        <div className="org-bot">
           <div className="org-bot-section">
             <fieldset className="org-bot-group">
-              <legend>Per raid ({raids.length})</legend>
+              <legend>Reminders</legend>
               <div className="org-bot-group-body">
-                {raids.map((r) => (
-                  <div key={r.owner} className="org-bot-raid">
-                    <p className="org-bot-raid-name">{r.name}</p>
-                    <div className="org-bot-raid-fields">
-                      <label>
-                        <span>New posts for {r.name} ping</span>
-                        <select
-                          value={pingOf(s, r.owner)}
-                          disabled={busy}
-                          onChange={(e) => onChange({ pings: { [r.owner]: e.target.value } })}
-                        >
-                          <option value="members">{r.owner === POLL_RAID ? 'everyone here on Discord' : 'the team’s people on Discord'}</option>
-                          {info.roles.map((role) => (
-                            <option key={role.id} value={role.id}>
-                              @{role.name}
-                            </option>
-                          ))}
-                          <option value="none">no one</option>
-                        </select>
-                      </label>
-                      {info.channels.length > 1 && (
-                        <label>
-                          <span>Channel for {r.name}</span>
-                          <select
-                            value={s.channels?.[r.owner] ?? 'default'}
-                            disabled={busy}
-                            onChange={(e) => onChange({ channels: { [r.owner]: e.target.value } })}
-                          >
-                            <option value="default">#{link.channelName || 'default'} (default)</option>
-                            {info.channels
-                              .filter((ch) => ch.id !== link.channel)
-                              .map((ch) => (
-                                <option key={ch.id} value={ch.id}>
-                                  #{ch.name}
-                                </option>
-                              ))}
-                          </select>
-                        </label>
-                      )}
-                    </div>
-                    {boards.includes(channelOf(link, r.owner)) && ['members', 'none'].includes(pingOf(s, r.owner)) && (
-                      <p className="hint">Pick a role to put this raid in the weekly heads-up and show “ask for people”.</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </fieldset>
-          </div>
-        )}
-      </div>
-      {raids.length > 0 && (
-        <>
-          {writing ? (
-            <div className="org-words">
-              <textarea
-                aria-label="message"
-                value={words}
-                maxLength={WORDS_MAX}
-                rows={3}
-                disabled={busy}
-                onChange={(e) => setWords(e.target.value)}
-              />
-              {channelIds.length > 1 && (
+                {someCards && (
+                  <label>
+                    <span>Posts go up</span>
+                    <select value={s.lead} disabled={busy} onChange={(e) => onChange({ lead: Number(e.target.value) })}>
+                      {LEAD_DAYS.map((d) => (
+                        <option key={d} value={d}>
+                          {d === 1 ? 'a day before' : `${d} days before`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
-                  <span>in</span>
-                  <select value={channel} disabled={busy} onChange={(e) => setWhere(e.target.value)}>
-                    {channelIds.map((id) => (
-                      <option key={id} value={id}>
-                        {nameOf(id) ? `#${nameOf(id)}` : 'a channel'}
+                  <span>Remind those coming</span>
+                  <select value={s.remind} disabled={busy} onChange={(e) => onChange({ remind: Number(e.target.value) })}>
+                    {REMIND_MINUTES.map((m) => (
+                      <option key={m} value={m}>
+                        {remindLabel(m)}
                       </option>
                     ))}
                   </select>
                 </label>
-              )}
-              <label>
-                <span>ping</span>
-                <select value={ping} disabled={busy} onChange={(e) => setPing(e.target.value)}>
-                  <option value="none">no one</option>
-                  {info.roles.map((role) => (
-                    <option key={role.id} value={role.id}>
-                      @{role.name}
-                    </option>
+                <label>
+                  <span>Nudge who hasn’t answered, privately</span>
+                  <select value={s.nudge} disabled={busy} onChange={(e) => onChange({ nudge: Number(e.target.value) })}>
+                    {NUDGE_HOURS.map((h) => (
+                      <option key={h} value={h}>
+                        {nudgeLabel(h)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+          {raids.length > 0 && (
+            <div className="org-bot-section">
+              <fieldset className="org-bot-group">
+                <legend>Roles</legend>
+                <div className="org-bot-group-body">
+                  {someBoard && <p className="hint">Pick a role for a raid to ping it in the weekly heads-up and to show “ask for people”.</p>}
+                  {raids.map((r) => (
+                    <label key={r.owner}>
+                      <span>{r.name}</span>
+                      <select value={pingOf(s, r.owner)} disabled={busy} onChange={(e) => onChange({ pings: { [r.owner]: e.target.value } })}>
+                        <option value="members">
+                          {onBoard(r.owner) ? 'no one yet' : r.owner === POLL_RAID ? 'everyone here on Discord' : 'the team’s people on Discord'}
+                        </option>
+                        {info.roles.map((role) => (
+                          <option key={role.id} value={role.id}>
+                            @{role.name}
+                          </option>
+                        ))}
+                        <option value="none">no one</option>
+                      </select>
+                    </label>
                   ))}
-                </select>
-              </label>
-              <button type="button" className="text-button" disabled={busy} onClick={closeWords}>
-                no message
-              </button>
+                </div>
+              </fieldset>
             </div>
-          ) : (
-            <p className="org-words-open">
-              <button type="button" className="text-button" onClick={() => setWriting(true)}>
-                add a message
-              </button>
-            </p>
           )}
+          <div className="org-bot-section">
+            <fieldset className="org-bot-group">
+              <legend>This channel shows</legend>
+              <div className="org-bot-group-body">
+                {segmented(link.channel, link.channelName)}
+                {boards.length > 0 && (
+                  <p className="hint">
+                    People sign up from the schedule’s menu, on a private panel. Reminders, call-offs and time changes go to
+                    them by direct message.
+                  </p>
+                )}
+              </div>
+            </fieldset>
+          </div>
+          {teamRaids.length > 0 && info.channels.length > 1 && (
+            <div className="org-bot-section">
+              {showTeams ? (
+                <fieldset className="org-bot-group">
+                  <legend>Team channels</legend>
+                  <div className="org-bot-group-body">
+                    {teamRaids.map((r) => (
+                      <label key={r.owner}>
+                        <span>Channel for {r.name}</span>
+                        <select
+                          value={s.channels?.[r.owner] ?? 'default'}
+                          disabled={busy}
+                          onChange={(e) => onChange({ channels: { [r.owner]: e.target.value } })}
+                        >
+                          <option value="default">#{link.channelName || 'default'} (default)</option>
+                          {info.channels
+                            .filter((ch) => ch.id !== link.channel)
+                            .map((ch) => (
+                              <option key={ch.id} value={ch.id}>
+                                #{ch.name}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    ))}
+                    {teamChannels.map((id) => segmented(id, nameOf(id)))}
+                  </div>
+                </fieldset>
+              ) : (
+                <button type="button" className="text-button" onClick={() => setTeamsOpen(true)}>
+                  give a team its own channel
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {raids.length > 0 && (
           <p className="org-actions">
             <button
               type="button"
               className="button small"
               disabled={busy}
               onClick={() => {
-                void onPostNow(withWords ? { words, channel, ping } : undefined).then((ok) => {
+                void onPostNow().then((ok) => {
                   if (!ok) return;
-                  closeWords();
                   setPosted(true);
                   postedTimer.current?.();
                   postedTimer.current = after(2500, () => setPosted(false));
                 });
               }}
             >
-              {posted ? 'posted' : withWords ? 'post with message' : 'post next raid nights now'}
+              {posted ? 'posted' : someCards ? 'post next raid nights now' : 'bring the schedule up to date'}
             </button>
           </p>
-        </>
-      )}
-      <p className="org-do">
-        {leaving ? (
-          <>
-            Stop posting to Discord? Posts already there stay as they are.{' '}
-            <button
-              type="button"
-              className="button small danger"
-              disabled={busy}
-              aria-label="confirm disconnect discord"
-              onClick={onDisconnect}
-            >
-              disconnect
-            </button>{' '}
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                setLeaving(false);
-                window.requestAnimationFrame(() => disconnectButtonRef.current?.focus());
-              }}
-            >
-              keep it
-            </button>
-          </>
-        ) : (
-          <button ref={disconnectButtonRef} type="button" className="text-button danger" onClick={() => setLeaving(true)}>
-            disconnect discord
-          </button>
         )}
-      </p>
+        <p className="org-do">
+          {leaving ? (
+            <>
+              Stop posting to Discord? Posts already there stay as they are.{' '}
+              <button type="button" className="button small danger" disabled={busy} aria-label="confirm disconnect discord" onClick={onDisconnect}>
+                disconnect
+              </button>{' '}
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setLeaving(false);
+                  window.requestAnimationFrame(() => disconnectButtonRef.current?.focus());
+                }}
+              >
+                keep it
+              </button>
+            </>
+          ) : (
+            <button ref={disconnectButtonRef} type="button" className="text-button danger" onClick={() => setLeaving(true)}>
+              disconnect discord
+            </button>
+          )}
+        </p>
+      </details>
     </>
   );
 }

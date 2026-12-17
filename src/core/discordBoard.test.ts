@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASK_GAP_MS,
+  type AnnouncedNight,
   type BoardEntry,
   type EntryInput,
+  announceMessage,
+  announceable,
   askMessage,
   board,
   boardDays,
@@ -22,6 +25,7 @@ import {
   nextDigest,
   nextRefresh,
   panelId,
+  parseAnnounceOpenId,
   parseBoardOpenId,
   parseBoardSelectId,
   parseEntryValue,
@@ -772,5 +776,72 @@ describe('which nights the board shows', () => {
     expect(inBoardWindow(day(27), NY, NOW)).toBe(false);
     expect(inBoardWindow(entry({ start: at(13, 8), end: at(13, 10) }), NY, NOW)).toBe(false);
     expect(inBoardWindow(entry({ start: at(13, 8), end: at(13, 14) }), NY, NOW)).toBe(true);
+  });
+});
+
+describe('an officer’s announcement', () => {
+  const ROLE = '900000000000000009';
+  const night = (i: number, name = `Raid ${i} ${'x'.repeat(80)}`.slice(0, 80)): AnnouncedNight => ({
+    poll: 'abcd1234',
+    owner: i === 0 ? 'raid' : `team${i}`,
+    night: `2026-12-${String(14 + i).padStart(2, '0')}`,
+    name,
+    start: at(14 + i, 20),
+    end: at(14 + i, 22),
+  });
+  const input = { words: '@everyone @here <@&900000000000000001> <@1> hello', ping: ROLE, tz: NY, realm: CHI, url: 'https://muster.test/e/abcd1234', now: NOW };
+
+  it('keeps eight long-named nights inside Discord’s limits, with the date written out and only the one role mentioned', () => {
+    const message = announceMessage({ ...input, nights: Array.from({ length: 8 }, (_, i) => night(i)) })!;
+    expect(message.content).toBe(`<@&${ROLE}>\n${input.words}`);
+    expect(message.allowed_mentions).toEqual({ roles: [ROLE] });
+    const rows = message.components as { components: { label: string; custom_id?: string }[] }[];
+    expect(rows.length).toBeLessThanOrEqual(5);
+    for (const row of rows) expect(row.components.length).toBeLessThanOrEqual(5);
+    const buttons = rows.flatMap((r) => r.components).filter((b) => b.custom_id);
+    expect(buttons).toHaveLength(8);
+    for (const b of buttons) {
+      expect(b.label.length).toBeLessThanOrEqual(80);
+      expect(b.custom_id!.length).toBeLessThanOrEqual(100);
+      expect(b.label).not.toMatch(/today|tomorrow/i);
+      expect(parseAnnounceOpenId(b.custom_id!)).toMatchObject({ poll: 'abcd1234' });
+    }
+    expect(buttons[0].label).toMatch(/^Mon Dec 14 · /);
+    const embed = (message.embeds as { description: string }[])[0];
+    expect(embed.description.split('\n')).toHaveLength(8);
+    expect(embed.description.length).toBeLessThan(4096);
+    expect(JSON.stringify(message).length).toBeLessThan(6000);
+  });
+
+  it('leaves out a night called off or over, and says nothing with nothing left', () => {
+    const nights = [night(0, 'Kept'), { ...night(1, 'Called off'), off: true }, { ...night(2, 'Over'), end: NOW - 1 }];
+    const message = announceMessage({ ...input, words: '', ping: 'none', nights })!;
+    expect(message.content).toBeUndefined();
+    expect(message.allowed_mentions).toEqual({ parse: [] });
+    expect((message.embeds as { description: string }[])[0].description).toMatch(/^\*\*Kept\*\* · <t:\d+:F> · /);
+    expect(JSON.stringify(message)).not.toMatch(/Called off|Over/);
+    expect(announceMessage({ ...input, words: '', nights: nights.slice(1) })).toBeNull();
+    // The words alone, as an officer’s message before there were nights: no embed, no buttons.
+    expect(announceMessage({ ...input, nights: nights.slice(1) })).toEqual({ content: `<@&${ROLE}>\n${input.words}`, allowed_mentions: { roles: [ROLE] } });
+  });
+
+  it('offers the nights that are on, still ahead and inside the board’s two weeks', () => {
+    const event = (id: string, d: number, hour: number, extra: object = {}) => ({ id, name: id, at: at(d, hour), minutes: 120, size: 10, makeup: {}, team: null, note: '', off: false, version: 1, ...extra });
+    const state = {
+      poll: { title: 'Hub', mode: 'weekly' as const, tz: NY },
+      raid: null,
+      teams: [],
+      events: [
+        event('started', 13, 11), // under way at NOW: no longer ahead
+        event('soonest', 13, 18),
+        event('lastday', 26, 20), // the 14th day counting today
+        event('toofar', 27, 20),
+        event('calledoff', 14, 20, { off: true }),
+      ],
+    };
+    expect(announceable(state, NOW).map(({ r, n }) => [r.name, n.night])).toEqual([
+      ['soonest', '2026-12-13'],
+      ['lastday', '2026-12-26'],
+    ]);
   });
 });

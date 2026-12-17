@@ -414,7 +414,7 @@ try {
   assert.equal(before.link, null, 'not connected yet');
   assert.match(before.invite, /scope=bot\+applications\.commands/, 'an invite to add the bot');
   await assert.rejects(api('GET', `/api/polls/${pollId}/bot`), /403/, 'only organizers see the settings');
-  const { code } = await api('POST', `/api/polls/${pollId}/bot/code`, undefined, adminHeaders);
+  const { code } = await api('POST', `/api/polls/${pollId}/bot/code`, { layout: 'cards' }, adminHeaders);
   const connect = (c) =>
     interact({
       type: 2,
@@ -1079,7 +1079,7 @@ try {
     const made = await joinLinked(q.id, user, { name: `Raider ${i}`, cls: 'warrior', specs: ['protection'] });
     raiders.push({ user, id: made.person.id, token: made.token });
   }
-  assert.match(await connectIn((await api('POST', `${qApi}/bot/code`, undefined, qAdmin)).code), /Connected: raid posts for \*\*Queue night\*\*/);
+  assert.match(await connectIn((await api('POST', `${qApi}/bot/code`, { layout: 'cards' }, qAdmin)).code), /Connected: raid posts for \*\*Queue night\*\*/);
   const qSettings = (change) => api('PUT', `${qApi}/bot`, change, qAdmin);
   const night = soon.date;
   const qIn = (who, owner = POLL_RAID, status = 'in') => api('PUT', `${qApi}/signups/${owner}/${night}/${who.id}`, { status }, { authorization: `Bearer ${who.token}` });
@@ -1101,7 +1101,7 @@ try {
   // Connects the channel afresh (after a disconnect, settings are the defaults) and waits for the poll's card; returns its message id.
   const reconnect = async () => {
     const at = sent.length;
-    assert.match(await connectIn((await api('POST', `${qApi}/bot/code`, undefined, qAdmin)).code), /Connected: raid posts for \*\*Queue night\*\*/);
+    assert.match(await connectIn((await api('POST', `${qApi}/bot/code`, { layout: 'cards' }, qAdmin)).code), /Connected: raid posts for \*\*Queue night\*\*/);
     return (await waitFor('the poll’s raid post again', isPollCard, at)).id;
   };
 
@@ -1417,7 +1417,7 @@ try {
     await held.arrivedAt;
     await api('DELETE', `${qApi}/bot`, undefined, qAdmin);
     mark = sent.length;
-    await connectIn((await api('POST', `${qApi}/bot/code`, undefined, qAdmin)).code);
+    await connectIn((await api('POST', `${qApi}/bot/code`, { layout: 'cards' }, qAdmin)).code);
     held.release();
     await waitFor('the poll’s card posted afresh, not taken for the old one', isPollCard, mark);
   }
@@ -1534,7 +1534,7 @@ try {
     const tam = await api('POST', `${pApi}/people`, { add: true, name: 'Tam', cls: 'mage', specs: ['frost'] }, pAdmin);
     const spare = await api('POST', `${pApi}/people`, { add: true, name: 'Una', cls: 'mage', specs: ['frost'] }, pAdmin);
     const bearer = (who) => ({ authorization: `Bearer ${who.token}` });
-    const code = (await api('POST', `${pApi}/bot/code`, undefined, pAdmin)).code;
+    const code = (await api('POST', `${pApi}/bot/code`, { layout: 'cards' }, pAdmin)).code;
     const connected = await interact({
       type: 2,
       guild_id: GUILD,
@@ -2015,7 +2015,7 @@ try {
         guild_id: GUILD,
         channel_id: channel,
         member: { user: { id: ANA } },
-        data: { name: 'muster', options: [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: (await api('POST', `${p.api}/bot/code`, undefined, p.admin)).code }] }] },
+        data: { name: 'muster', options: [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: (await api('POST', `${p.api}/bot/code`, { layout: 'cards' }, p.admin)).code }] }] },
       });
       assert.match(connect.body.data.content, /Connected: raid posts for/);
       return p;
@@ -2406,7 +2406,8 @@ try {
     await wait(1500);
     assert.equal(sent.slice(mark).filter((m) => m.method === 'PATCH' && m.path === `channels/${chan(6)}/messages/${orphan.id}`).length, 0, 'nothing is written under the old connection');
     assert.equal(boardPosts(chan(6), mark).length, 1);
-    // Connected again, the poll has no boards until they are switched on, and then there is one, not two.
+    // Connected again, with no layout asked for, it is a first connection: a schedule goes up by itself, and there is one, not two.
+    mark = sent.length;
     const reconnect = await interact({
       type: 2,
       guild_id: GUILD,
@@ -2414,9 +2415,8 @@ try {
       member: { user: { id: ANA } },
       data: { name: 'muster', options: [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: (await api('POST', `${gone.api}/bot/code`, undefined, gone.admin)).code }] }] },
     });
-    assert.match(reconnect.body.data.content, /Connected/);
-    mark = sent.length;
-    await settings(gone, { boards: [chan(6)] });
+    assert.match(reconnect.body.data.content, /^Connected\. The schedule goes up here in a moment/, 'the board’s own words');
+    assert.deepEqual((await api('GET', `${gone.api}/bot`, undefined, gone.admin)).link.settings.boards, [chan(6)], 'disconnected and connected again: a first connection');
     const fresh = await firstBoard(chan(6), mark);
     assert.notEqual(fresh.id, orphan.id);
     await wait(2000);
@@ -2993,7 +2993,7 @@ try {
       const heldEdit = hold((m) => m.method === 'PATCH' && m.path.startsWith(`channels/${chan(60)}/messages/`) && /Kit/.test(embedText(m)));
       await answerTo(wd, evCards, nightOf(cardNight), kit, { status: 'in' });
       await heldEdit.arrivedAt;
-      await addEvent(wd, 'Later words night', cardNight + 2 * HOUR);
+      const evLater = await addEvent(wd, 'Later words night', cardNight + 2 * HOUR);
       await post({ words, channel: chan(60), ping: ROLE });
       heldEdit.release();
       const said = await waitFor('the message', (m) => m.method === 'POST' && m.path === `channels/${chan(60)}/messages` && (m.body?.content ?? '').includes('Sign up above.'), wMark);
@@ -3011,6 +3011,49 @@ try {
       assert.equal(onBoard.body.content, words);
       assert.deepEqual(onBoard.body.allowed_mentions, { parse: [] }, 'no one at all');
       assert.equal(sent.slice(wMark).filter((m) => m.method === 'POST' && /Sign up above\.|REFUSED/.test(m.body?.content ?? '')).length, 2, 'two messages in all, and none of the refused');
+      assert.equal(await problemOf(wd), null);
+
+      // An announcement: two nights and a role in one post with a button for each.
+      const announce = (body, admin = wd.admin) => api('POST', `${wd.api}/bot/announce`, body, admin);
+      const firstNight = nightOf(cardNight);
+      const laterNight = nightOf(cardNight + 2 * HOUR);
+      await assert.rejects(announce({ words: 'REFUSED' }, { 'x-admin-token': 'not-the-organizer' }), /403/, 'only an organizer');
+      await assert.rejects(announce({ nights: [{ owner: evCards, night: '2001-01-01' }] }), /400/, 'a night that isn’t coming up is refused');
+      await assert.rejects(announce({ nights: [] }), /400/, 'and so is nothing to say');
+      const aMark = sent.length;
+      await announce({ words, nights: [{ owner: evCards, night: firstNight }, { owner: evLater, night: laterNight }], channel: chan(60), ping: ROLE });
+      const announced = await waitFor('the announcement', (m) => m.method === 'POST' && m.path === `channels/${chan(60)}/messages` && /an:/.test(JSON.stringify(m.body?.components ?? [])), aMark);
+      assert.equal(announced.body.content, `<@&${ROLE}>\n${words}`);
+      assert.deepEqual(announced.body.allowed_mentions, { roles: [ROLE] }, 'only the one role');
+      const nightButtons = buttonsOf(announced.body).filter((b) => b.custom_id);
+      assert.deepEqual(nightButtons.map((b) => b.custom_id), [`an:${wd.id}:${evCards}:${firstNight}`, `an:${wd.id}:${evLater}:${laterNight}`], 'a button for each night, in order');
+      assert.match(nightButtons[0].label, /^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} · Words night$/, 'the date written out');
+      assert.equal(buttonsOf(announced.body).filter((b) => b.url).length, 1, 'and a link to muster');
+      assert.match(embedText(announced), /Words night.*Later words night/s);
+
+      // A button pressed in a channel that isn't the night's own opens its panel; "in" there edits the night's card.
+      const at = (user, customId, channel, guild = GUILD) => interact({ type: 3, guild_id: guild, channel_id: channel, member: { user: { id: user, username: 'kit' } }, data: { custom_id: customId, component_type: 2 } });
+      const opened = await at(person(401), nightButtons[1].custom_id, chan(62));
+      assert.equal(opened.body.type, 4, 'a reply');
+      assert.equal(opened.body.data.flags, 64, 'privately');
+      assert.match(JSON.stringify(opened.body.data.components), new RegExp(`b:${wd.id}:${evLater}:${laterNight}:in`), 'with the night’s buttons');
+      assert.match((await at(person(401), nightButtons[1].custom_id, chan(62), '999999999999999999')).body.data.content, /isn’t connected to this server/, 'only from the linked server');
+      const inMark = sent.length;
+      await at(person(401), `b:${wd.id}:${evLater}:${laterNight}:in`, chan(62));
+      await waitFor('the night’s card with Kit', (m) => m.method === 'PATCH' && m.path.startsWith(`channels/${chan(60)}/messages/`) && /Later words night/.test(embedText(m)) && /Kit/.test(embedText(m)), inMark);
+
+      // Two announcements to one channel, the first asked for while a run waits on Discord: each goes up once, in order.
+      const held = hold((m) => m.method === 'PATCH' && m.path.startsWith(`channels/${chan(60)}/messages/`) && /Words night/.test(embedText(m)) && !/Later/.test(embedText(m)));
+      await answerTo(wd, evCards, firstNight, kit, { status: 'out' });
+      await held.arrivedAt;
+      const twoMark = sent.length;
+      await announce({ words: 'First in flight', channel: chan(60) });
+      held.release();
+      await announce({ words: 'Second right after', channel: chan(60) });
+      const second = await waitFor('the second announcement', (m) => m.method === 'POST' && m.path === `channels/${chan(60)}/messages` && m.body?.content === 'Second right after', twoMark);
+      const firsts = sent.slice(twoMark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(60)}/messages` && m.body?.content === 'First in flight');
+      assert.equal(firsts.length, 1, 'the first went up once');
+      assert.ok(sent.indexOf(firsts[0]) < sent.indexOf(second), 'and before the second');
       assert.equal(await problemOf(wd), null);
     }
 
@@ -3033,6 +3076,10 @@ try {
   if (!inPart('cards')) break skipped4;
   // ---- The organizer tab, connected and not, on a phone and a desktop ----
   lap('The organizer tab, connected and not, on a phone and a desktop');
+  // Two nights to announce, apart from the poll's own.
+  for (const [i, eventName] of ['Announce one', 'Announce two'].entries()) {
+    await api('POST', `/api/polls/${pollId}/events`, { name: eventName, at: Math.floor((Date.now() + (30 + 24 * i) * 3_600_000) / 60_000) * 60_000, minutes: 120, size: 10, makeup: { tank: 2, healer: 3 }, team: null, note: '' }, adminHeaders);
+  }
   for (const [name, viewport] of [
     ['phone', { width: 390, height: 844 }],
     ['desktop', { width: 1366, height: 900 }],
@@ -3045,12 +3092,68 @@ try {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${BASE}/e/${pollId}#admin=${admin}`);
     await page.click('.tabs button:text("organizer")');
-    await page.waitForSelector('.org-discord .org-bot');
-    assert.match(await page.locator('.org-discord').innerText(), /Raid posts go to #raids in Lamplight/);
+    await page.waitForSelector('.org-discord .org-post');
+    const discordText = await page.locator('.org-discord').innerText();
+    assert.match(discordText, /Posting in #raids in Lamplight/);
+    assert.equal(await page.locator('#org-tab-discord').getAttribute('aria-selected'), 'true', 'the discord view first');
+    assert.equal(await page.locator('details.org-settings').getAttribute('open'), null, 'the settings are closed until asked for');
+    assert.equal(await page.locator('#org-view-people').isHidden(), true, 'and the other views are put away, not gone');
+    await page.locator('.org-discord').scrollIntoViewIfNeeded();
+    await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-announce-empty-${name}.png` });
+    await typeCheck(page, `bot-announce-empty-${name}`);
+
+    // An announcement: two nights, a message and a role. The draft stays while another view is open; "post" keeps focus.
+    const group = page.getByRole('group', { name: 'Post to #raids' });
+    const nightToggle = (raid) => group.getByRole('button', { name: new RegExp(`· ${raid}$`) });
+    const messageBox = page.getByRole('textbox', { name: 'message' });
+    const postSelect = (label) => page.locator('.org-post-where label', { has: page.locator('span', { hasText: new RegExp(`^${label}$`) }) }).locator('select');
+    assert.equal(await nightToggle('Announce one').getAttribute('aria-pressed'), 'false', 'a night is a choice, off until picked');
+    await nightToggle('Announce one').click();
+    await nightToggle('Announce two').click();
+    assert.equal(await nightToggle('Announce two').getAttribute('aria-pressed'), 'true');
+    await messageBox.fill('Splitting into two tens this week.\nSign up for the one you can make. @everyone');
+    assert.equal(await postSelect('in').inputValue(), CHANNEL, 'the connected channel unless another is picked');
+    assert.equal(await postSelect('ping').inputValue(), 'none', 'no one unless a role is picked');
+    await postSelect('ping').selectOption(ROLE);
+    assert.match(await page.locator('.org-preview').innerText(), /@Thursday 10[\s\S]*Splitting into two tens[\s\S]*Announce one[\s\S]*Announce two[\s\S]*open muster/, 'what will go up');
+    await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-announce-filled-${name}.png` });
+    await typeCheck(page, `bot-announce-filled-${name}`);
+    // One view switch, by keyboard: nothing is fetched again, and the half-written post is still there.
+    const botGets = [];
+    page.on('request', (r) => r.method() === 'GET' && /^\/api\/polls\/[^/]+\/bot$/.test(new URL(r.url()).pathname) && botGets.push(r.url()));
+    await page.focus('#org-tab-discord');
+    await page.keyboard.press('ArrowRight');
+    await page.locator('#org-tab-people[aria-selected=true]').waitFor();
+    assert.equal(await page.locator('#org-view-discord').isHidden(), true);
+    await page.locator('#org-view-people .org-people li').first().waitFor();
+    await page.locator('#org-view-people').screenshot({ path: `${SHOTS}bot-view-people-${name}.png` });
+    await typeCheck(page, `bot-view-people-${name}`);
+    await page.keyboard.press('ArrowRight');
+    await page.locator('#org-tab-hub[aria-selected=true]').waitFor();
+    await page.locator('#org-view-hub').screenshot({ path: `${SHOTS}bot-view-hub-${name}.png` });
+    await typeCheck(page, `bot-view-hub-${name}`);
+    await page.click('#org-tab-discord');
+    assert.equal(await messageBox.inputValue(), 'Splitting into two tens this week.\nSign up for the one you can make. @everyone', 'the draft is kept');
+    assert.equal(await nightToggle('Announce two').getAttribute('aria-pressed'), 'true', 'and the nights');
+    assert.deepEqual(botGets, [], 'switching views asks the server for nothing');
+    const announceMark = sent.length;
+    await page.getByRole('button', { name: 'post', exact: true }).click();
+    const announcement = await waitFor('the announcement', (m) => m.method === 'POST' && m.path === `channels/${CHANNEL}/messages` && /an:/.test(JSON.stringify(m.body?.components ?? [])), announceMark);
+    assert.equal(announcement.body.content, `<@&${ROLE}>\nSplitting into two tens this week.\nSign up for the one you can make. @everyone`);
+    assert.deepEqual(announcement.body.allowed_mentions, { roles: [ROLE] });
+    assert.equal(buttonsOf(announcement.body).filter((b) => b.custom_id?.startsWith('an:')).length, 2, 'a button for each night');
+    await page.getByRole('button', { name: 'queued' }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'queued', 'focus stays on the button');
+    assert.equal(await messageBox.inputValue(), '', 'the form is cleared');
+    assert.equal(await nightToggle('Announce one').getAttribute('aria-pressed'), 'false');
+
+    // The settings, opened.
+    await page.locator('details.org-settings summary').click();
     assert.match(await page.locator('.org-discord').innerText(), /Not linked yet \(1\): Fay/);
-    const ping = page.locator('.org-discord label', { hasText: 'New posts for Thursday 10 ping' }).locator('select');
+    const roleSelect = (raid) => page.locator('.org-settings label', { has: page.locator('span', { hasText: new RegExp(`^${raid}$`) }) }).locator('select');
+    const ping = roleSelect('Thursday 10');
     assert.equal(await ping.inputValue(), ROLE, 'the team’s role is picked');
-    const altCh = page.locator('.org-discord label', { hasText: 'Channel for Alt run' }).locator('select');
+    const altCh = page.locator('.org-settings label', { hasText: 'Channel for Alt run' }).locator('select');
     assert.equal(await altCh.inputValue(), ALT_CHANNEL, 'the team’s channel override is shown');
     await page.locator('.org-discord').scrollIntoViewIfNeeded();
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-connected-${name}.png` });
@@ -3061,11 +3164,13 @@ try {
     const boardsOf = async () => (await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders)).link.settings.boards;
     const mainChoice = page.getByRole('radiogroup', { name: '#raids' });
     const altChoice = page.getByRole('radiogroup', { name: '#alt-raids' });
-    const channelNote = page.locator('.org-discord .org-bot-group', { hasText: 'Channels' }).locator('.hint');
-    const pingNote = (raid) => page.locator('.org-bot-raid', { has: page.locator(`label:has-text("New posts for ${raid} ping")`) }).locator('.hint');
+    const channelNote = page.locator('.org-settings .org-bot-group', { hasText: 'This channel shows' }).locator('.hint');
+    const rolesNote = page.locator('.org-settings .org-bot-group', { has: page.locator('legend', { hasText: 'Roles' }) }).locator('.hint');
+    const noPing = (raid) => roleSelect(raid).locator('option[value=members]');
     assert.equal(await mainChoice.getByRole('radio', { name: 'a card per raid' }).getAttribute('aria-checked'), 'true', 'cards unless a schedule is chosen');
     assert.equal(await channelNote.count(), 0, 'nothing to say while every channel has cards');
-    assert.equal(await pingNote('Barrow Deeps').count(), 0, 'and no note on a ping');
+    assert.equal(await rolesNote.count(), 0, 'and no note on a ping');
+    assert.equal(await noPing('Barrow Deeps').innerText(), 'everyone here on Discord');
     const switchMark = sent.length;
     await mainChoice.getByRole('radio', { name: 'one schedule' }).click();
     await mainChoice.locator('button[aria-checked=true]:text("one schedule")').waitFor();
@@ -3073,9 +3178,9 @@ try {
     const board = await waitFor('a schedule in the connected channel', (m) => m.method === 'POST' && m.path === `channels/${CHANNEL}/messages` && (m.body?.embeds?.[0]?.title ?? '').endsWith('· schedule') && m.id, switchMark);
     assert.equal(await altChoice.getByRole('radio', { name: 'a card per raid' }).getAttribute('aria-checked'), 'true', 'the team’s own channel keeps its cards');
     assert.match(await channelNote.innerText(), /schedule’s menu.*direct message/s, 'what changes for people');
-    assert.match(await pingNote('Barrow Deeps').innerText(), /weekly heads-up.*ask for people/, 'a raid that pings no role says what it loses');
-    assert.equal(await pingNote('Thursday 10').count(), 0, 'a role keeps the heads-up, so no note');
-    assert.equal(await pingNote('Alt run').count(), 0, 'and a raid in a channel with cards has none');
+    assert.match(await rolesNote.innerText(), /weekly heads-up.*ask for people/, 'and for a raid that pings no role');
+    assert.equal(await noPing('Barrow Deeps').innerText(), 'no one yet', 'where a schedule has no people to ping');
+    assert.equal(await noPing('Alt run').innerText(), 'the team’s people on Discord', 'a channel with cards still does');
     await page.locator('.org-discord').scrollIntoViewIfNeeded();
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-schedule-${name}.png` });
     await typeCheck(page, `bot-schedule-${name}`);
@@ -3090,31 +3195,6 @@ try {
     assert.equal(await channelNote.count(), 0, 'and nothing left to say');
     await waitFor('the schedule taken down', (m) => m.method === 'DELETE' && m.path === `channels/${CHANNEL}/messages/${board.id}`, switchMark);
 
-    // A message of the officer's own to go with the posts: opened in place, sent to the channel picked, then cleared and closed.
-    const wordsMark = sent.length;
-    const wordsBox = page.locator('.org-words');
-    assert.equal(await wordsBox.count(), 0, 'closed until asked for');
-    const wordsSelect = (label) => wordsBox.locator('label', { has: page.locator('span', { hasText: new RegExp(`^${label}$`) }) }).locator('select');
-    await page.getByRole('button', { name: 'add a message' }).click();
-    await page.getByRole('textbox', { name: 'message' }).fill('Posts are up.\nSign up above. @everyone');
-    assert.equal(await wordsSelect('in').inputValue(), CHANNEL, 'the connected channel unless another is picked');
-    await wordsSelect('in').selectOption(ALT_CHANNEL);
-    assert.equal(await wordsSelect('ping').inputValue(), 'none', 'no one unless a role is picked');
-    await wordsSelect('ping').selectOption(ROLE);
-    await page.locator('.org-discord').scrollIntoViewIfNeeded();
-    await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-words-${name}.png` });
-    await typeCheck(page, `bot-words-${name}`);
-    await page.getByRole('button', { name: 'post with message' }).click();
-    const wordsPost = await waitFor('the message', (m) => m.method === 'POST' && m.path === `channels/${ALT_CHANNEL}/messages` && /Posts are up\./.test(m.body?.content ?? ''), wordsMark);
-    assert.equal(wordsPost.body.content, `<@&${ROLE}>\nPosts are up.\nSign up above. @everyone`);
-    assert.deepEqual(wordsPost.body.allowed_mentions, { roles: [ROLE] });
-    await page.getByRole('button', { name: 'posted' }).waitFor();
-    assert.equal(await wordsBox.count(), 0, 'cleared and closed once posted');
-    await page.getByRole('button', { name: 'add a message' }).click();
-    assert.equal(await page.getByRole('textbox', { name: 'message' }).inputValue(), '', 'and nothing is left in it');
-    await page.getByRole('button', { name: 'no message' }).click();
-    assert.equal(await wordsBox.count(), 0, 'no message closes it');
-
     const { id: freshId, admin: freshAdmin } = await api('POST', '/api/polls', { title: 'Onyxia', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: TZ });
     await page.goto(`${BASE}/e/${freshId}#admin=${freshAdmin}`);
     await page.click('.tabs button:text("organizer")');
@@ -3126,8 +3206,9 @@ try {
     if (name === 'phone') {
       // Sending it in Discord: the tab notices on its own.
       const fresh = await connect(command.replace('/muster connect code:', ''));
-      assert.match(fresh.body.data.content, /Onyxia/);
-      await page.waitForSelector('.org-discord .org-bot', { timeout: 10_000 });
+      assert.match(fresh.body.data.content, /^Connected\. The schedule goes up here in a moment, and it keeps itself up to date\.$/, 'a first connection is one schedule, and says so');
+      assert.deepEqual((await api('GET', `/api/polls/${freshId}/bot`, undefined, { 'x-admin-token': freshAdmin })).link.settings.boards, [CHANNEL], 'the code asked for no layout: the schedule');
+      await page.waitForSelector('.org-discord .org-post', { timeout: 10_000 });
     }
     assert.deepEqual(errors, [], `no page errors on the ${name}`);
     await context.close();
