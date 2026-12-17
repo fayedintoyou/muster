@@ -263,7 +263,11 @@ local function BuildRecipes()
     recipeBox:SetAutoFocus(false)
     recipeBox:SetMaxLetters(0)
     recipeBox:SetScript("OnEscapePressed", recipeBox.ClearFocus)
-    recipeBox:SetScript("OnEditFocusGained", recipeBox.HighlightText)
+    -- Not HighlightText itself as the handler: the game passes the handler more than the box, which
+    -- HighlightText takes for a range and refuses.
+    recipeBox:SetScript("OnEditFocusGained", function(self)
+        self:HighlightText()
+    end)
     -- Typing in it changes nothing: the text goes back and stays selected.
     recipeBox:SetScript("OnTextChanged", function(self, user)
         if user then
