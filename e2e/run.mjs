@@ -182,6 +182,14 @@ const newPhone = () => browser.newContext({
 });
 
 async function boardChecks() {
+  // The private pages reuse the homepage shell, but must never run its analytics script.
+  for (const path of ['/', '/?test=1', '/e/example', '/craft/edit/123/example', '/logs/123/example']) {
+    const response = await fetch(BASE + path);
+    const policy = response.headers.get('content-security-policy') ?? '';
+    assert.match(policy, /script-src 'self'/, path);
+    assert.equal(policy.includes('https://static.cloudflareinsights.com/beacon.min.js/'), path === '/', path);
+  }
+
   // The verification links must serve real text to a signed-out visitor, even without JavaScript.
   for (const width of [390, 1366]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, javaScriptEnabled: false });

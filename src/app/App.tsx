@@ -36,6 +36,11 @@ function CraftingUnavailable(_: { edit: boolean; id: string; token: string }) {
 
 export function navigate(path: string): void {
   if (path === location.pathname) return;
+  // Unload the analytics-enabled homepage before opening a private hub URL.
+  if (location.pathname === '/') {
+    location.assign(path);
+    return;
+  }
   history.pushState(null, '', path);
   window.dispatchEvent(new PopStateEvent('popstate'));
   window.scrollTo(0, 0);
