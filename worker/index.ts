@@ -349,6 +349,16 @@ const route = Effect.fnUntraced(function* (request: Request, env: Env, ctx: Exec
   if (url.pathname === '/auth/discord/callback') return yield* discordCallback(request, env, url);
   if (url.pathname === '/discord/interactions') return yield* interactions(request, env, url, ctx);
   if (request.method === 'GET' || request.method === 'HEAD') {
+    // Only the public landing page can run Cloudflare's injected analytics script.
+    // Private routes fetch the same shell directly from ASSETS with the original policy.
+    if (url.pathname === '/' && !url.search) {
+      const home = yield* Effect.promise(() => env.ASSETS.fetch(request));
+      const policy = home.headers.get('content-security-policy');
+      if (!policy || !home.ok) return home;
+      const headers = new Headers(home.headers);
+      headers.set('content-security-policy', policy.replace("script-src 'self';", "script-src 'self' https://static.cloudflareinsights.com/beacon.min.js/;"));
+      return new Response(home.body, { status: home.status, headers });
+    }
     if (url.pathname.startsWith('/e/')) return yield* pollPage(request, env, url);
     if (url.pathname.startsWith('/craft/')) return yield* craftPage(request, env, url);
     if (url.pathname.startsWith('/logs/')) return yield* logsPage(request, env, url);
