@@ -231,6 +231,7 @@ describe('the board', () => {
   });
 
   it('refreshes at the next night’s end or the guild’s midnight, whichever is first', () => {
+    expect(nextRefresh(entries, NY, NOW, true)).toBe(at(13, 20));
     expect(nextRefresh(entries, NY, NOW)).toBe(at(13, 23));
     expect(nextRefresh([], NY, NOW)).toBe(at(14, 0));
   });
@@ -249,8 +250,21 @@ it('keeps complete names and counts omitted people when a single role fills the 
 describe('the private panel', () => {
   const base = { poll, people, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', detail: ['Bring fire resistance'] };
 
+  it('shows live status and compact role rows without repeating the team or class', () => {
+    const entry = { ...entryFrom(input(signups)), name: 'Murky Monday' };
+    const show = (team: string, now: number) => featuredNight({ ...base, entry, event: signups }, team, now);
+    const live = show('Murky', entry.start);
+    expect(live.embeds?.[0]).toMatchObject({ title: 'Murky Monday', color: 0x74dbc7, fields: [] });
+    expect(JSON.stringify(live)).toMatch(/In progress.*Tanks.*tank1/);
+    expect(JSON.stringify(live)).not.toMatch(/server time|warrior|emoji/);
+    expect((live.components as Row[])[0].components.map(c => c.style)).toEqual([3, 2, 2, 2, 2]);
+    const future = show('Terky', entry.start - 1);
+    expect(future.embeds?.[0]).toMatchObject({ color: 0xffbf6a });
+    expect(JSON.stringify(future)).not.toContain('In progress');
+  });
+
   it('features only seated names, with no notes, answers or private update controls', () => {
-    const msg = featuredNight({ ...base, entry: entryFrom(input(signups)), event: signups }, 'Murky');
+    const msg = featuredNight({ ...base, entry: entryFrom(input(signups)), event: signups }, 'Murky', NOW);
     expect(msg.flags).toBeUndefined();
     expect(msg.allowed_mentions).toEqual({ parse: [] });
     const text = JSON.stringify(msg);
@@ -259,10 +273,10 @@ describe('the private panel', () => {
     expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|dps3|Bring fire/);
     const rows = msg.components as Row[];
     expect(rows).toHaveLength(1);
-    expect(rows[0].components.map(c => c.label)).toEqual(['in', 'late', 'maybe', 'out', 'Details']);
+    expect(rows[0].components.map(c => c.label)).toEqual(['In', 'Late', 'Maybe', 'Out', 'Details']);
     expect(rows[0].components.every(c => c.custom_id?.startsWith('f:'))).toBe(true);
     const draft = entryFrom(input(signups, { curation: { published: false } }));
-    expect(JSON.stringify(featuredNight({ ...base, entry: draft, event: signups }, 'Murky'))).not.toMatch(/tank1|heal1|dps1/);
+    expect(JSON.stringify(featuredNight({ ...base, entry: draft, event: signups }, 'Murky', NOW))).not.toMatch(/tank1|heal1|dps1/);
   });
 
   it('keeps the existing sign-up actions, privately, on panel ids', () => {

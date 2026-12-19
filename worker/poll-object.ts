@@ -3223,6 +3223,12 @@ export class PollObject extends DurableObject<Env> {
     const all = [...(entries.get(link.channel) ?? [])];
     const seen = new Set<string>();
     const emojis = discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis') ?? undefined;
+    const byChannel = new Map<string, DiscordMessage[]>();
+    const add = (channel: string, message: DiscordMessage) => {
+      const list = byChannel.get(channel) ?? [];
+      list.push(message);
+      byChannel.set(channel, list);
+    };
     for (const entry of all.sort((a, b) => a.start - b.start)) {
       const r = raids.get(entry.owner);
       if (!r || !r.teams?.length) continue;
@@ -3231,25 +3237,31 @@ export class PollObject extends DurableObject<Env> {
       destinations.delete(link.channel);
       if (entry.state === 'off' || !inBoardWindow(entry, poll.tz, now)) continue;
       const next = r.teams.filter(t => !seen.has(t.id));
-      const key = eventKey(entry.owner, entry.night);
       const input = {
         entry, poll, people: state.people, team: r.seats, raid: r.raid,
-        event: state.signups[key], emojis, url: this.raidUrl(entry.owner, entry.night),
+        event: state.signups[eventKey(entry.owner, entry.night)], emojis, url: this.raidUrl(entry.owner, entry.night),
       };
       if (next.length) {
         for (const t of next) seen.add(t.id);
-        posts.set(`${link.channel}:next:${next[0].id}`, {
-          channel: link.channel,
-          message: featuredNight(input, next.map(t => t.name).join(' & ')),
-        });
+        add(link.channel, featuredNight(input, next.map(t => t.name).join(' & '), now));
       }
       for (const channel of destinations) {
-        if (!boards.has(channel)) continue;
-        posts.set(`${channel}:night:${key}`, {
-          channel,
-          message: featuredNight(input, teamNamesOf(r, ' & '), 'dated'),
-        });
+        if (boards.has(channel)) add(channel, featuredNight(input, teamNamesOf(r, ' & '), now));
       }
+    }
+    // Discord opens at the bottom. Keep the oldest physical slots (including legacy
+    // next/night keys) and edit each whole card, including its night-specific buttons.
+    // Holds and idempotency nonces stay with their original slot across retries.
+    const records = [...this.kv.list<StoredBoard>({ prefix: 'b:' })];
+    const holds = [...this.kv.list<BoardHold>({ prefix: 'bh:' })];
+    for (const [channel, messages] of byChannel) {
+      const existing = records.filter(([k, r]) => k.startsWith(`b:${channel}:`) && !r.lost)
+        .sort(([, a], [, b]) => a.message.length - b.message.length || a.message.localeCompare(b.message));
+      const slots = new Set(existing.map(([k]) => k.slice(2)));
+      for (const [k] of holds) if (k.startsWith(`bh:${channel}:`)) slots.add(k.slice(3));
+      for (let n = 0; slots.size < messages.length; n++) slots.add(`${channel}:position:${n}`);
+      const keys = [...slots];
+      messages.reverse().forEach((message, i) => posts.set(keys[i], { channel, message }));
     }
     return posts;
   }
@@ -3258,7 +3270,11 @@ export class PollObject extends DurableObject<Env> {
     const teams = this.teams();
     const assigned = link.settings.featured && channel !== link.channel
       ? teams.filter(t => link.settings.channels?.[t.id] === channel) : [];
-    const message = board({
+    return board({
+      directory: assigned.length ? {
+        team: assigned.length === 1 ? assigned[0].name : undefined,
+        text: regulars(assigned, teams, this.people().map(publicPerson), discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis')),
+      } : undefined,
       shortcuts: link.settings.featured,
       channel,
       tz: poll.tz,
@@ -3268,7 +3284,6 @@ export class PollObject extends DurableObject<Env> {
       entries,
       now,
     });
-    return assigned.length ? { ...message, content: regulars(assigned, teams, this.people().map(publicPerson)) } : message;
   }
 
   private failureOf(e: unknown): { status?: number; code?: number } {
@@ -3439,7 +3454,7 @@ export class PollObject extends DurableObject<Env> {
       const now = this.now();
       const entries = entriesOf.get(channel) ?? [];
       // The next time it changes by itself: a night ends and drops off, or the guild's day turns over.
-      if (!post) at(nextRefresh(entries, poll.tz, snapshot) + 1_000);
+      if (!post) at(nextRefresh(entries, poll.tz, snapshot, link.settings.featured) + 1_000);
       const hold = this.kv.get<BoardHold>(`bh:${slot}`);
       if (hold?.until && hold.until > now) {
         at(hold.until);
@@ -3521,6 +3536,8 @@ export class PollObject extends DurableObject<Env> {
           { channel, message: sent.id, fingerprint: reused ? '' : fingerprint(message), at: this.now(), ...(record?.pin === 'refused' ? { pin: 'refused' as const } : {}) } satisfies StoredBoard,
         );
         this.kv.delete(`bh:${slot}`);
+        // A recovered or delayed post can land after a nearer night. Recheck actual order.
+        if (post) at(this.now() + this.brief(BOARD_EDIT_GAP_MS));
       }
       if (!post) await this.pinBoard(run, channel, start);
     }
