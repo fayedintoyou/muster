@@ -786,12 +786,17 @@ try {
   await shot(page, 'logs-phases-phone');
   await tab(page,'Overview');
   await page.locator('.review-chart button').filter({hasText:'Pyroblast'}).click();
+  const review = page.getByRole('region', { name: 'Class review' });
+  await review.waitFor();
+  assert.match(await review.locator('details[open]').innerText(), /Pyroblast[\s\S]*damage per hit/);
+  await shot(page, 'logs-coaching-phone');
   const source = page.locator('.logs-main .logs-advice').filter({hasText:'Pyroblast'}).first();
   assert.match(await source.innerText(), /Pyroblast/);
   await source.locator('summary').click();
   assert.match(await source.locator('table').innerText(), /damage\/sec/);
   assert.match(await source.locator('table').innerText(), /damage per hit/);
   await page.getByRole('searchbox').fill('Well Fed');
+  assert.equal(await review.count(), 0);
   await page.locator('.review-skills table').getByText('Well Fed').waitFor();
   assert.equal(await page.locator('.review-skills select').count(), 0);
   await page.getByRole('searchbox').fill('fireb');
@@ -942,6 +947,7 @@ try {
   assert.equal(wcl.count('Targets'), 1);
   await shot(wide, 'logs-03-comparison-desk');
   await tab(wide,'Rotation');
+  await shot(wide, 'logs-coaching-desk');
   await wide.click('button:has-text("only in this fight")');
 
 

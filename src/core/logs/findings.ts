@@ -276,7 +276,8 @@ export function compare(
         ...(cls.prof ? { prof: cls.prof } : {}),
         ...(cls.item ? { item: cls.item } : {}),
       };
-      result.rows.push({ type: side.type, name, kind, player: value, median: med, had, ...meta });
+      const faster = side.type === 'cast' && kind === 'own' ? present.filter(r => r.value > value + EPS).length : undefined;
+      result.rows.push({ type: side.type, name, kind, player: value, median: med, had, ...meta, ...(faster !== undefined ? { faster } : {}) });
 
       if (side.type === 'buff' && cls.mode === 'persistent' && cls.slot) {
         const users = prepUsers.get(cls.slot) ?? new Set<number>();

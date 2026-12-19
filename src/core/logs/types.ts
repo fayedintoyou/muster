@@ -149,6 +149,8 @@ export interface NotCompared {
 
 /** Every row compared, finding or not, for the plain-text bundle and structured review tabs. */
 export interface ComparedRow {
+  /** Kills with a higher cast rate, including zeros in the comparison population. */
+  faster?: number;
   type: 'buff' | 'cast';
   name: string;
   kind: Kind;

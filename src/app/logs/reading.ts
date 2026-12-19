@@ -46,9 +46,9 @@ export function readAbility(name: string, c: Comparison, player: string, picked:
     return { category, observation, action };
   }
   if (rot?.role === 'off-rotation') {
-    category = 'Off-rotation cast';
-    observation = `${player} spent fight time on ${name}, which ranked players rarely use here.`;
-    action = 'Check whether this was needed for mana or a raid assignment, or if those globals could stay on your core rotation.';
+    category = 'Less common ability';
+    observation = `${player} had ${name} recorded. It was uncommon in this comparison.`;
+    action = 'Check whether this was part of your assignment, a resource tool or a passive effect.';
     return { category, observation, action };
   }
 
@@ -92,7 +92,7 @@ export function readAbility(name: string, c: Comparison, player: string, picked:
         observation = `${player} cast ${name} less often than ${ref}.` + (smaller ? ' Each hit also dealt less damage on average.' : '');
       action = `Review the break between casts${when}. Was ${name} available while handling mechanics?`;
       if (!when) action = 'Check whether movement, another assignment or the ability’s cooldown limited its use.';
-    } else if (smaller) action = 'Compare critical hits, gear and active buffs before changing the rotation.';
+    } else if (smaller) action = 'Check whether gear, active buffs or target debuffs differed on these hits.';
     else action = 'Check which targets were available and whether this ability was part of the plan.';
   } else if (finding?.type === 'cast-less') {
     category = 'Personal review';
@@ -103,7 +103,7 @@ export function readAbility(name: string, c: Comparison, player: string, picked:
     observation =
       output && output.gap < 0
         ? `${player} recorded more ${measure} per second from ${name} than ${ref}.`
-        : 'The recorded output matches the comparison.';
+        : output ? 'The recorded output matches the comparison.' : 'See the recorded casts or buff uptime for this ability.';
   }
   return { category, observation, action };
 }

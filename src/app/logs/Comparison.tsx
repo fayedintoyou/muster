@@ -1,3 +1,5 @@
+import { PlayReview } from './PlayReview';
+import { playChecks } from '../../core/logs/coaching';
 import { Consumables } from './Consumables';
 import { preparationReview } from '../../core/logs/preparation';
 import { FightNav, NightNav } from './Navigation';
@@ -455,8 +457,9 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
       ...rotation.gear.map((r) => r.name),
     ]),
   ];
+  const checks = playChecks(c, answer.details, current ? answer.evidence : undefined);
   const priority = [
-    ...new Set([...(tank ? [] : c.largestGaps), ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)]),
+    ...new Set([...checks.map(check => check.name), ...(tank ? [] : c.largestGaps), ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)]),
   ].slice(0, 3 - Number(preparation) - Number(!!pause) - Number(tank && !!c.largestGaps.length));
   const remaining = [
     ...new Set([
@@ -527,6 +530,12 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
       ? [{ name: 'Compare time on the boss', text: 'Review tank swaps before comparing damage.', run: () => open('abilities') }]
       : []),
     ...priority.map((name) => {
+      const check = checks.find(row => row.name === name);
+      if (check) return {
+        name: name + ' · ' + check.label,
+        text: check.observation,
+        run: () => open('abilities', name),
+      };
       const gap = c.findings.find((f) => f.name === name);
       const why =
         gap?.type === 'buff'
@@ -557,8 +566,8 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
     { key: 'core', title: 'Core rotation', items: rotation.core.filter((r) => matches(r.name)) },
     {
       key: 'off',
-      title: 'Off-rotation casts in this kill',
-      subtitle: 'Abilities you spent fight time on that ranked players rarely use here.',
+      title: 'Less common abilities',
+      subtitle: 'These occur less often in the comparison. Check your assignment before changing them.',
       items: rotation.offRotation.filter((r) => matches(r.name)),
     },
     { key: 'cd', title: 'Cooldowns & active buffs', items: rotation.cooldowns.filter((r) => matches(r.name)) },
@@ -749,6 +758,10 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
               Find an ability, buff or proc
               <input type="search" value={filter} placeholder="Search by name" onChange={(e) => setFilter(e.target.value)} />
             </label>
+            {!query && (
+              <PlayReview key={item + ':' + picked} checks={checks} spec={answer.player.spec + ' ' + answer.player.class}
+                player={names.player} peer={picked} size={c.groupSize} jump={jump} selected={item} />
+            )}
             {rotation.summary && !query && (
               <div className="rot-summary">
                 <span className="logs-category">
@@ -812,9 +825,9 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
                               {r.status !== 'ok' && (
                                 <span className={`rot-flag rot-${r.status}`}>
                                   {r.status === 'missing'
-                                    ? 'missing'
+                                    ? 'not seen'
                                     : r.role === 'off-rotation'
-                                      ? 'off-rotation'
+                                      ? 'less common'
                                       : r.status === 'high'
                                         ? 'extra casts'
                                         : 'below median'}

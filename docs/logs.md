@@ -450,3 +450,18 @@ WoWSims Forever APLs.
   *Optional extras* (such as Manual Crowd Pummeler openers or melee weaving, clearly badged as optional),
   and *Gear & enchant procs* (kept out of rotation findings and linked to Gear). Healer HoTs and full raw
   cast/buff tables stay behind a collapsible *Full raw log* disclosure (auto-opened while searching).
+
+### Class review
+
+The Rotation tab compares core abilities and cooldowns for the same boss and spec. Overview links
+open the matching explanation. The rates include zeroes. A pace check requires a rate at least
+15% lower than the median, a difference of at least one cast at this kill length, and at least 70%
+of the comparison kills casting faster. The projected count illustrates pace. It cannot establish
+how many casts were possible. The longest break needs at least four casts and a matching event count.
+
+Cooldown counts include fight lengths. Personal buff checks require a 15 percentage point difference.
+Healer and tank reviews skip cast pace. Overhealing needs a ten percentage point difference. Hit
+size needs at least a 10% difference and a source gap of at least 2% of median total output. Hit
+statistics only include recorded samples. Each check reports one primary difference per ability.
+The spec guide informs questions about priorities. Movement, assignments, talents and availability
+still need player judgment.
