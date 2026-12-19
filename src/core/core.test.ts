@@ -10,7 +10,7 @@ import { cleanMarks, validateClass, validateSettings } from './validate';
 import { seat } from './seating';
 import { raidCalendar, raidNights, validateRaid } from './raid';
 import { type Team, memberSubTeams, orderedTeams, raidsClash, teamClashes, teamMembers, validateTeam } from './team';
-import { nextSignup, roster, usuallyFree, validateSignup } from './signup';
+import { checkPlaying, nextSignup, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
 import { ANNOUNCE_NIGHTS, DEFAULT_SETTINGS, MAX_BOARDS, channelOf, firstSettings, movedSettings, postsTo, validateAnnouncement, validateBotSettings, validateLayout, withKnownBoards } from './bot';
@@ -437,6 +437,10 @@ describe('validation', () => {
     expect(Result.isFailure(fresh) && fresh.failure).toBe('Pick feral tank or feral dps instead of feral.');
     const kept = validateClass('druid', ['feral'], ['druid'], ['feral']);
     expect(Result.isSuccess(kept) && kept.success.specs).toEqual(['feral']);
+    // And for one night, only on a character that still has it.
+    const druid = { cls: 'druid', specs: ['feral', 'restoration'], alts: [] };
+    expect(Result.isSuccess(checkPlaying(druid, { status: 'in', specs: ['feral'] }, undefined))).toBe(true);
+    expect(Result.isSuccess(checkPlaying({ ...druid, specs: ['restoration'] }, { status: 'in', specs: ['feral'] }, undefined))).toBe(false);
   });
 
   it('keeps only marks for the poll’s slots', () => {
