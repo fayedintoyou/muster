@@ -106,6 +106,7 @@ const BO = '100000000000000002';
 const CY = '100000000000000003';
 const STRANGER = '100000000000000009';
 const NEWCOMER = '100000000000000010';
+const DRUID = '100000000000000011';
 const QUEUE_CHANNEL = '900000000000000021';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -391,7 +392,7 @@ try {
     tz: TZ,
     realm: TZ,
     roles: ['tank', 'healer', 'dps'],
-    classes: ['warrior', 'priest', 'mage', 'rogue'],
+    classes: ['warrior', 'priest', 'mage', 'rogue', 'druid'],
     size: 10,
     makeup: { tank: 2, healer: 3 },
   });
@@ -609,6 +610,15 @@ try {
   assert.equal(joined.body.type, 7);
   assert.match(joined.body.data.content, /Added \*\*Erin\*\* \(fury warrior\) and signed you in/);
   await waitFor('the card edited for newcomer Erin', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Erin · warrior'), mark);
+  // A feral druid says which feral: one that deals damage is listed as dps, not as a tank.
+  const druidJoin = buttonsOf((await press(DRUID, button('in'), { nick: 'Wren' })).body.data).find((c) => c.type === 3 && c.custom_id.startsWith('j:'));
+  const druidSpecs = await press(DRUID, druidJoin.custom_id, { nick: 'Wren', values: ['druid'] });
+  assert.deepEqual(buttonsOf(druidSpecs.body.data).map((b) => b.label), ['balance', 'feral tank', 'feral dps', 'restoration'], 'feral comes as tank or dps');
+  mark = sent.length;
+  await press(DRUID, buttonsOf(druidSpecs.body.data).find((b) => b.label === 'feral dps').custom_id, { nick: 'Wren' });
+  const wrenCard = await waitFor('the card edited for Wren', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Wren · druid'), mark);
+  assert.doesNotMatch(embedText(wrenCard), /Tanks[^}]*Wren/, 'a feral dps druid isn’t listed as a tank');
+  assert.match(embedText(wrenCard), /DPS[^}]*Wren · druid/, 'but under dps');
 
   // ---- The web and the card stay in step: Cy signs up on the page ----
   lap('The web and the card stay in step: Cy signs up on the page');
@@ -669,7 +679,7 @@ try {
   await api('PUT', `/api/polls/${pollId}/teams/${team.id}/raid`, { start: `${tomorrow}/1200`, minutes: 180, skips: [tomorrow] }, adminHeaders);
   await waitFor('the called-off card', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && /Called off/.test(embedText(m)), mark);
   const off = await waitFor('the called-off notice', (m) => m.method === 'POST' && /is called off/.test(m.body?.content ?? ''), mark);
-  assert.deepEqual(off.body.allowed_mentions.users.sort(), [ANA, BO, CY, STRANGER, NEWCOMER], 'everyone signed up hears, standby and walk-ups too');
+  assert.deepEqual(off.body.allowed_mentions.users.sort(), [ANA, BO, CY, STRANGER, NEWCOMER, DRUID], 'everyone signed up hears, standby and walk-ups too');
 
   await press(BO, pollPost.body.components[0].components[0].custom_id);
   mark = sent.length;
@@ -896,7 +906,7 @@ try {
   const eventPost = await waitFor('the event’s post', (m) => m.method === 'POST' && embedText(m).includes('Pug night'), mark);
   assert.match(embedText(eventPost), /9–11pm server time/, 'at 9pm server time, for two hours');
   assert.match(embedText(eventPost), /Open to the guild\\nBring fire resistance/, 'who it’s for, and the note');
-  assert.deepEqual(eventPost.body.allowed_mentions.users.sort(), [ANA, BO, CY, STRANGER, NEWCOMER], 'a guild event pings every linked person');
+  assert.deepEqual(eventPost.body.allowed_mentions.users.sort(), [ANA, BO, CY, STRANGER, NEWCOMER, DRUID], 'a guild event pings every linked person');
   state = await api('GET', `/api/polls/${pollId}`);
   const pug = state.events.find((o) => o.name === 'Pug night');
   assert.equal(pug.size, 10);

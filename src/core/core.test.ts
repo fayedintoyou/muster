@@ -6,7 +6,7 @@ import { nextOccurrence, discordTimestamps } from './occurrence';
 import { slotKeys } from './slots';
 import { localTime, tzOffset, windowLength, zonedInstant } from './time';
 import { formatMinute, formatRange, serverTime } from './format';
-import { cleanMarks, validateSettings } from './validate';
+import { cleanMarks, validateClass, validateSettings } from './validate';
 import { seat } from './seating';
 import { raidCalendar, raidNights, validateRaid } from './raid';
 import { type Team, memberSubTeams, orderedTeams, raidsClash, teamClashes, teamMembers, validateTeam } from './team';
@@ -428,6 +428,15 @@ describe('validation', () => {
     const many = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
     expect(Result.isSuccess(validateSettings({ ...weekly, mode: 'dates', days: many, slot: 15, start: 0, end: 0 }, NOW))).toBe(false);
     expect(Result.isSuccess(validateSettings({ ...weekly, mode: 'dates', days: ['2031-01-01'] }, NOW))).toBe(false);
+  });
+
+  // Unit test, by exception: saved people can't be made with the old spec through the Worker any more, so an
+  // e2e can't reach a druid still on "feral".
+  it('keeps a druid’s old "feral" where it’s saved, and asks a new one which feral', () => {
+    const fresh = validateClass('druid', ['feral'], ['druid']);
+    expect(Result.isFailure(fresh) && fresh.failure).toBe('Pick feral tank or feral dps instead of feral.');
+    const kept = validateClass('druid', ['feral'], ['druid'], ['feral']);
+    expect(Result.isSuccess(kept) && kept.success.specs).toEqual(['feral']);
   });
 
   it('keeps only marks for the poll’s slots', () => {

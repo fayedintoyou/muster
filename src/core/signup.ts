@@ -5,7 +5,7 @@ import { parseSlotKey } from './slots';
 import { type Seating, seat } from './seating';
 import { LIMITS, type Validation, cleanLine } from './validate';
 import { type Absence, awayOn } from './absence';
-import { rolesFor, specsFor } from './classes';
+import { rolesFor, savedSpecsFor, specsFor } from './classes';
 import { parseDate, weekdayOf } from './time';
 
 // Sign-ups: each night of a locked-in raid is an event people answer in, late, tentative or out. Being
@@ -145,7 +145,7 @@ export function playing(person: Person, signup: Pick<Signup, 'as' | 'specs'> | u
   const alt = signup?.as ? person.alts.find((a) => a.id === signup.as) : undefined;
   const base = alt ?? person;
   // A night's specs from before a class change are dropped: they'd be another class's.
-  const night = signup?.specs?.filter((x) => specsFor(base.cls).includes(x)) ?? [];
+  const night = signup?.specs?.filter((x) => savedSpecsFor(base.cls).includes(x)) ?? [];
   const specs = night.length ? night : base.specs;
   // Both of their specs, in either order, is their usual.
   const changed = night.length > 0 && [...specs].sort().join() !== [...base.specs].sort().join();
