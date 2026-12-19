@@ -3117,6 +3117,9 @@ try {
     const nightToggle = (raid) => group.getByRole('button', { name: new RegExp(`· ${raid}$`) });
     const messageBox = page.getByRole('textbox', { name: 'message' });
     const postSelect = (label) => page.locator('.org-post-where label', { has: page.locator('span', { hasText: new RegExp(`^${label}$`) }) }).locator('select');
+    // Only the first few nights show until asked for more; on some weekdays the poll's own nights come first.
+    const moreNights = group.getByRole('button', { name: 'more nights' });
+    if (await moreNights.isVisible()) await moreNights.click();
     assert.equal(await nightToggle('Announce one').getAttribute('aria-pressed'), 'false', 'a night is a choice, off until picked');
     await nightToggle('Announce one').click();
     await nightToggle('Announce two').click();
