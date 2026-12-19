@@ -222,6 +222,16 @@ function Connected({
   const boards = (s.boards ?? []).filter((id) => channelIds.includes(id));
   const setBoard = (id: string, schedule: boolean) =>
     onChange({ boards: schedule ? [...boards.filter((b) => b !== id), id] : boards.filter((b) => b !== id) });
+  const setChannel = (owner: string, id: string) => {
+    const channels = { ...s.channels, [owner]: id };
+    // Never post a legacy card (including public notes) while a new team schedule is being configured.
+    if (s.featured && id !== 'default' && !channelIds.includes(id)) {
+      const known = new Set([link.channel, ...Object.values(channels)]);
+      onChange({ channels: { [owner]: id }, boards: [...boards.filter(ch => known.has(ch)), id] });
+    } else {
+      onChange({ channels: { [owner]: id } });
+    }
+  };
   const linkedCount = state.people.filter((p) => p.discord).length;
   const unlinked = state.people.filter((p) => notLinked(p, true));
   // Which of a raid's channels show a schedule decides the words its settings use.
@@ -359,6 +369,20 @@ function Connected({
               <legend>This channel shows</legend>
               <div className="org-bot-group-body">
                 {segmented(link.channel, link.channelName)}
+                {boards.includes(link.channel) && (
+                  <div>
+                    <button type="button" className="toggle" aria-pressed={!!s.featured} disabled={busy}
+                      onClick={() => onChange({ featured: !s.featured })}>
+                      {s.featured ? '✓ ' : ''}show next raid per team
+                    </button>
+                    <p className="hint">
+                      #{link.channelName} shows each team’s next raid with names and classes.
+                      Choose dedicated signup channels below, separate from team chat. Each gets a pinned schedule
+                      with regulars and recruiting contacts, plus a card for every raid in the next two weeks.
+                      Cards disappear when raids end. For existing channels, choose “one schedule” to include them.
+                    </p>
+                  </div>
+                )}
                 {boards.length > 0 && (
                   <p className="hint">
                     People sign up from the schedule’s menu, on a private panel. Reminders, call-offs and time changes go to
@@ -380,7 +404,7 @@ function Connected({
                         <select
                           value={s.channels?.[r.owner] ?? 'default'}
                           disabled={busy}
-                          onChange={(e) => onChange({ channels: { [r.owner]: e.target.value } })}
+                          onChange={(e) => setChannel(r.owner, e.target.value)}
                         >
                           <option value="default">#{link.channelName || 'default'} (default)</option>
                           {info.channels

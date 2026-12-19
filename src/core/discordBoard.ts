@@ -1,3 +1,5 @@
+import { primaryRole } from './teamview';
+import { teamMembers, type Team } from './team';
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
 import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, playing, roster } from './signup';
@@ -337,6 +339,7 @@ export function parsePanelId(id: string): { poll: string; owner: string; night: 
 }
 
 export interface BoardInput {
+  shortcuts?: boolean;
   channel: string;
   /** The guild's zone: days are grouped by its calendar. */
   tz: string;
@@ -409,6 +412,10 @@ export function board(input: BoardInput): DiscordMessage {
   components.push({
     type: ROW,
     components: [
+      ...(input.shortcuts ? [
+        { type: BUTTON, style: STYLE.primary, label: 'My raids', custom_id: 'raider-mine' },
+        { type: BUTTON, style: STYLE.secondary, label: 'My signups', custom_id: 'raider-signups' },
+      ] : []),
       { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
       { type: BUTTON, style: STYLE.secondary, label: 'Getting started', custom_id: 'raider-help' },
       { type: BUTTON, style: STYLE.link, label: 'Open website (optional)', url: input.url },
@@ -565,6 +572,15 @@ const STANDING_TEXT: Record<Standing, string> = {
 
 /** The night's details and buttons, only for whoever opened it. */
 export function eventPanel(input: PanelInput): DiscordMessage {
+  return renderNight(input);
+}
+
+/** A public night has no viewer, officer privileges, notes or private panel controls. */
+export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, kind: 'next' | 'dated' = 'next'): DiscordMessage {
+  return renderNight({ ...input, viewer: null, officer: false, ask: false, detail: undefined }, { team, kind });
+}
+
+function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' | 'dated' }): DiscordMessage {
   const { entry, poll, people, event, viewer, officer } = input;
   const s = Math.floor(entry.start / 1000);
   const e = Math.floor(entry.end / 1000);
@@ -590,7 +606,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
   const own = viewer ? signups[viewer] : undefined;
   // Late is an answer of its own: the sentence says so, as the pressed button does.
   const late = own?.status === 'late' && (mine === 'seated' || mine === 'standby') ? `You’re coming${own.late ? ` ${own.late}m late` : ' late'}, ${mine === 'seated' ? 'with a seat' : 'on standby'}.` : null;
-  fields.push({ name: 'Your answer', text: (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
+  if (featured === undefined) fields.push({ name: 'Your answer', text: (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
 
   if (entry.selection === 'open') {
     const r = roster(people, event, input.raid, input.team, poll, null);
@@ -604,14 +620,24 @@ export function eventPanel(input: PanelInput): DiscordMessage {
         inline: true,
       });
     }
-    if (r.standby.length) fields.push({ name: `🪑 Standby ${r.standby.length}`, lines: r.standby.map(name) });
-    if (r.tentative.length) fields.push({ name: `❓ Maybe ${r.tentative.length}`, lines: r.tentative.map(name) });
+    if (featured !== undefined) {
+      const counts = [r.standby.length && `Standby ${r.standby.length}`, r.tentative.length && `Maybe ${r.tentative.length}`, r.out.length && `Out ${r.out.length}`];
+      const seats = entry.size ? `${entry.seated}/${entry.size}` : '';
+      const restriction = entry.only ? `${plain(entry.only)} only` : '';
+      lines.push([restriction, seats, needsText(entry), ...counts].filter(Boolean).join(' · '));
+    } else {
+      if (r.standby.length) fields.push({ name: `🪑 Standby ${r.standby.length}`, lines: r.standby.map(name) });
+      if (r.tentative.length) fields.push({ name: `❓ Maybe ${r.tentative.length}`, lines: r.tentative.map(name) });
+    }
   } else {
     const c = curatedPicks(input);
     if (entry.published || officer) {
       const heading = entry.published ? 'Roster' : 'Picked so far (only officers see this)';
       fields.push({ name: `${heading} ${c.picked.length}${entry.size ? `/${entry.size}` : ''}`, lines: c.picked.map((p) => name(p.id)) });
-      if (c.standby.length) fields.push({ name: `Standby ${c.standby.length}`, lines: c.standby.map(name) });
+      if (c.standby.length) {
+        if (featured !== undefined) lines.push(`Standby ${c.standby.length}`);
+        else fields.push({ name: `Standby ${c.standby.length}`, lines: c.standby.map(name) });
+      }
     }
     if (officer) {
       if (c.pending.length) fields.push({ name: `Available, not picked ${c.pending.length}`, lines: c.pending.map(name) });
@@ -624,9 +650,12 @@ export function eventPanel(input: PanelInput): DiscordMessage {
   }
   // Who can't come is named for everyone, on open and curated nights alike; `name` keeps their notes to officers.
   const out = roster(people, event, input.raid, input.team, poll, null).out;
-  if (out.length) fields.push({ name: `❌ Out ${out.length}`, lines: out.map(name) });
+  if (!featured && out.length) fields.push({ name: `❌ Out ${out.length}`, lines: out.map(name) });
 
-  const id = (press: Press | 'refresh' | 'ask') => panelId(entry.poll, entry.owner, entry.night, press);
+  const id = (press: Press | 'refresh' | 'ask') => {
+    const key = panelId(entry.poll, entry.owner, entry.night, press);
+    return featured === undefined ? key : 'f:' + key.slice(2);
+  };
   const on = (status: SignupStatus) => (own?.status === status ? STYLE.success : status === 'out' ? STYLE.secondary : STYLE.primary);
   const curated = entry.selection === 'curated';
   const components: object[] =
@@ -640,6 +669,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
               { type: BUTTON, style: on('late'), label: 'late', emoji: { name: '⏰' }, custom_id: id('late') },
               { type: BUTTON, style: on('tentative'), label: 'maybe', emoji: { name: '❓' }, custom_id: id('tentative') },
               { type: BUTTON, style: on('out'), label: curated ? 'can’t' : 'out', emoji: { name: '❌' }, custom_id: id('out') },
+              ...(featured !== undefined ? [{ type: BUTTON, style: STYLE.secondary, label: 'Details', custom_id: id('refresh') }] : []),
             ],
           },
           {
@@ -655,7 +685,9 @@ export function eventPanel(input: PanelInput): DiscordMessage {
           ...(officer && input.ask ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'ask for people', custom_id: id('ask') }] }] : []),
         ];
   // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
-  const title = clip(entry.state === 'off' ? `Called off: ${plain(entry.name)}` : plain(entry.name), 256);
+  const heading = featured && featured.team !== entry.name ? `${plain(featured.team)} · ` : '';
+  const prefix = featured ? (featured.kind === 'next' ? `Next up · ${heading}` : heading) : entry.state === 'off' ? 'Called off: ' : '';
+  const title = clip(prefix + plain(entry.name), 256);
   const description = clip(entry.state === 'off' ? `~~${lines[0]}~~` : lines.join('\n'), 2000);
   // What is left for the cut fields once the title, description, field names and fixed values are counted,
   // shared out smallest first so a short field keeps all of its lines and the long ones split the rest.
@@ -670,7 +702,7 @@ export function eventPanel(input: PanelInput): DiscordMessage {
     left -= value.length;
   });
   return {
-    flags: EPHEMERAL,
+    ...(featured === undefined ? { flags: EPHEMERAL } : {}),
     embeds: [
       {
         title,
@@ -679,12 +711,33 @@ export function eventPanel(input: PanelInput): DiscordMessage {
         fields: fields.map((f, i) => ({ name: f.name, value: f.text ?? values.get(i)!, ...(f.inline ? { inline: true } : {}) })),
       },
     ],
-    components,
+    components: featured === undefined ? components : components.slice(0, 1),
     allowed_mentions: { parse: [] },
   };
 }
 
-/** What a panel becomes when its night is no longer one of the raid's: nothing to answer, only the way to muster. */
+export function regulars(assigned: Team[], teams: Team[], people: Person[]): string {
+  const byId = new Map(people.map(p => [p.id, p]));
+  const lines = assigned.flatMap(t => {
+    const members = teamMembers(t, teams).flatMap(id => byId.get(id) ?? []);
+    const r = t.recruit;
+    const contact = r?.contact && byId.get(r.contact);
+    const groups = new Map<string, string[]>();
+    for (const p of members) {
+      const role = primaryRole(p);
+      const names = groups.get(role) ?? [];
+      names.push(plain(p.name) + (p.cls ? ' · ' + plain(p.cls) : ''));
+      groups.set(role, names);
+    }
+    return [
+      `**${plain(t.name)} · Regulars (${members.length})**`,
+      ...(r ? [[r.status, ...r.roles, ...(contact ? ['Ask ' + plain(contact.name)] : [])].join(' · ')] : []),
+      ...Array.from(groups, ([role, names]) => `**${ROLE_LABEL[role] ?? plain(role)} (${names.length})**  ${names.join('  •  ')}`),
+    ];
+  });
+  return lines.length ? fitLines(lines, LIMITS.content) : '';
+}
+
 export function goneNightPanel(_url: string): DiscordMessage {
   return {
     flags: EPHEMERAL,

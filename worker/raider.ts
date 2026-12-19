@@ -499,7 +499,8 @@ export function raider(
       [row(button('Teams', 'teams'), button('Browse raids', 'raids'))],
     );
   }
-  if (op === 'raids' || op === 'mine' || op === 'night') {
+  if (!me && (op === 'mine' || op === 'signups')) return start();
+  if (op === 'raids' || op === 'mine' || op === 'signups' || op === 'night') {
     const now = Date.now();
     const list = raids
       .flatMap((r) =>
@@ -507,10 +508,12 @@ export function raider(
           .filter((n) => !n.off && n.end > now)
           .map((n) => ({ n, r, key: eventKey(r.owner, n.night) })),
       )
-      .filter(
-        ({ r, key }) =>
-          op !== 'mine' || (me && (state.signups[key]?.people[me.id] || !r.seats || r.seats.members.includes(me.id))),
-      )
+      .filter(({ r, key }) => {
+        if (op !== 'mine' && op !== 'signups') return true;
+        if (!me) return false;
+        if (state.signups[key]?.people[me.id]) return true;
+        return op === 'mine' && (!r.seats || r.seats.members.includes(me.id));
+      })
       .sort((a, b) => a.n.start - b.n.start);
     if (op === 'night') {
       const found = list.find((x) => x.key === value);
@@ -534,7 +537,7 @@ export function raider(
       return `**${i + j + 1}. ${plain(r.name)}** · ${stamp(n.start)}\n${signup?.status === 'tentative' ? 'maybe' : (signup?.status ?? (awayOn(absences, n.night) ? 'away' : 'unanswered'))}${seat}${who ? ' · ' + plain(who.name) + ' · ' + classLabel(who.cls, who.specs) : ''}`;
     });
     return privateView(
-      `**${op === 'mine' ? 'My raids' : 'Browse raids'}** · ${list.length} upcoming\n${lines.join('\n') || 'No upcoming nights.'}`,
+      `**${op === 'mine' ? 'My raids' : op === 'signups' ? 'My signups' : 'Browse raids'}** · ${list.length} upcoming\n${lines.join('\n') || 'No upcoming nights.'}`,
       [
         ...(shown.length
           ? [

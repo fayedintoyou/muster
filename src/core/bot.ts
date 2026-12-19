@@ -52,6 +52,8 @@ export interface BotSettings {
    * Left out or empty: every channel gets cards, as before. 
    */
   boards?: string[];
+  /** Show one upcoming card per team in the main channel and every upcoming card in team schedule channels. */
+  featured?: boolean;
 }
 
 export const LEAD_DAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -98,9 +100,9 @@ export function movedSettings(settings: BotSettings, before: string, mainChannel
 export function withKnownBoards(settings: BotSettings, mainChannel: string): BotSettings {
   if (!settings.boards) return settings;
   const known = new Set([mainChannel, ...Object.values(settings.channels ?? {})]);
-  const { boards: _before, ...rest } = settings;
+  const { boards: _before, featured, ...rest } = settings;
   const boards = settings.boards.filter((ch) => known.has(ch));
-  return boards.length ? { ...rest, boards } : rest;
+  return boards.length ? { ...rest, boards, ...(featured && boards.includes(mainChannel) ? { featured: true } : {}) } : rest;
 }
 
 /**
@@ -161,7 +163,9 @@ export function validateBotSettings(
     }
   }
   // An absent or empty list is left out, so settings stored before the field existed come back unchanged.
-  return Result.succeed({ lead, remind, nudge, pings, channels, ...(boards.length ? { boards } : {}) });
+  const featured = raw.featured === undefined ? before.featured : raw.featured;
+  if (featured !== undefined && typeof featured !== 'boolean') return Result.fail('Choose whether to show team rosters.');
+  return Result.succeed({ lead, remind, nudge, pings, channels, ...(featured && mainChannel && boards.includes(mainChannel) ? { featured: true } : {}), ...(boards.length ? { boards } : {}) });
 }
 
 /** The most characters an officer's message to post with the raid nights can have. */

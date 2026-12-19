@@ -8,6 +8,36 @@ the weekly heads-up (`PollObject.headsUp`). A channel gets one only when its id 
 organizer sets for each channel in the Discord settings (`DiscordPanel.tsx`: "one schedule" or "a card per raid"), or that a
 first connection puts there. Every other channel still gets a card per night (`raidCard` in `src/core/card.ts`), with every text, ping and timing it had.
 
+## Featured team raids
+
+In **Organizer → Discord → Channels**, select **one schedule** for the main signup channel,
+then **show next raid per team**. This is opt-in because names become visible to everyone
+who can read the channel. Turning off the main schedule also clears the setting.
+
+- The main schedule includes the upcoming nights from every schedule channel. The bot tries
+  to pin it once. **My raids** opens a private list including unanswered team nights.
+  **My signups** includes only nights the viewer has answered, including maybe and out.
+- Each team gets its next active night in the same two-week window. Guild-wide events stay
+  in the schedule. A joint run can cover more than one team's next night in a single post.
+  The public card shows seated characters, classes, lateness and counts for other responses.
+  Its four attendance buttons and **Details** open private replies. Personal answers and
+  notes stay off the public card.
+- Assign each team a dedicated signup channel under **Per raid**. Leave chat channels unassigned. While
+  featured raids are enabled, a newly assigned channel starts with **one schedule**.
+  For an existing channel, explicitly choose **one schedule**. The bot tries to pin that
+  schedule with regular members grouped by primary role, recruiting status and the named
+  recruiting contact if supplied. Regular membership does not guarantee attendance.
+  Each active night in the next 14 days gets its own dated card in that channel.
+  Joint raids appear once in each participating team signup channel. The same signup record
+  feeds all copies. Each dated card is removed after the raid ends or is called off.
+- Only schedules are pinned. If Discord refuses, the posts still work. The alarm edits
+  each main-channel featured message in place as the next night changes, retiring it when there is
+  no eligible night or the setting is turned off. Normal reminder and weekly notice
+  routing stays tied to the original channel. Channels set to **a card per raid** keep
+  their existing behavior, including the visibility of notes.
+
+The sections below describe the original schedule mode with featured raids turned off.
+
 ## The problem today
 
 Each night of each raid or event gets its own card in #signups. A busy two weeks therefore means:

@@ -131,7 +131,8 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
   const control = i.data?.custom_id ?? '';
   const postMenu = i.type === COMMAND && i.data?.name === 'raider-menu';
   const help = (i.type === COMMAND && i.data?.name === 'raider-help') || (i.type === COMPONENT && control === 'raider-help');
-  const launch = help || (i.type === COMMAND && i.data?.name === 'raider') || (i.type === COMPONENT && control === 'raider');
+  const shortcut = i.type === COMPONENT && (control === 'raider-mine' || control === 'raider-signups');
+  const launch = shortcut || help || (i.type === COMMAND && i.data?.name === 'raider') || (i.type === COMPONENT && control === 'raider');
   if (postMenu || launch || ((i.type === COMPONENT || i.type === MODAL_SUBMIT) && control.startsWith('r:') && control.length <= MAX_ID)) {
     if (!guildId || !channelId) return say('Use this in your guild’s raid channel.');
     const pollId = yield* rpc(() => env.GUILDS.getByName(guildId).pollFor(channelId, true));
@@ -165,7 +166,7 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
       return answer(
         yield* rpc(() => hub.awayFromDiscord(actor, guildId, { add: { first: fields.first, last: fields.last, note: fields.note } })),
       );
-    const result = yield* rpc(() => hub.raiderMenu(actor, guildId, help ? 'help' : launch ? 'home' : control.slice(2), i.data?.values?.[0], fields));
+    const result = yield* rpc(() => hub.raiderMenu(actor, guildId, shortcut ? control.slice(7) : help ? 'help' : launch ? 'home' : control.slice(2), i.data?.values?.[0], fields));
     // Public launch buttons always create a private reply. Only private controls may edit their message.
     return answer(launch && 'replace' in result ? { reply: result.replace } : result);
   }
@@ -241,6 +242,14 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
       const night = id.length <= MAX_ID ? parseAnnounceOpenId(id) : null;
       if (!night) return say('That button is from an older muster. Open the guild hub instead.');
       return answer(yield* rpc(() => env.POLLS.getByName(night.poll).openAnnounced(actor, guildId, night.owner, night.night)));
+    }
+    // Featured buttons start a private panel. Never replace the public post with personal data.
+    if (id.startsWith('f:')) {
+      const panel = id.length <= MAX_ID ? parsePanelId('b:' + id.slice(2)) : null;
+      if (!panel || !['in', 'late', 'tentative', 'out', 'refresh'].includes(panel.press))
+        return say('Open the current schedule instead.');
+      const result = yield* rpc(() => env.POLLS.getByName(panel.poll).press(actor, panel.owner, panel.night, panel.press, 'panel', guildId));
+      return answer('replace' in result ? { reply: { ...result.replace, flags: EPHEMERAL } } : result);
     }
     // A press on a private panel.
     if (id.startsWith('b:')) {

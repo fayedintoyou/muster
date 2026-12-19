@@ -17,6 +17,7 @@ import {
   entryLine,
   entryValue,
   eventPanel,
+  featuredNight,
   fingerprint,
   inBoardWindow,
   jumpUrl,
@@ -236,6 +237,22 @@ describe('the board', () => {
 
 describe('the private panel', () => {
   const base = { poll, people, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', detail: ['Bring fire resistance'] };
+
+  it('features only seated names, with no notes, answers or private update controls', () => {
+    const msg = featuredNight({ ...base, entry: entryFrom(input(signups)), event: signups }, 'Murky');
+    expect(msg.flags).toBeUndefined();
+    expect(msg.allowed_mentions).toEqual({ parse: [] });
+    const text = JSON.stringify(msg);
+    expect(text).toContain('tank1');
+    expect(text).toContain('30m late');
+    expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|dps3|Bring fire/);
+    const rows = msg.components as Row[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].components.map(c => c.label)).toEqual(['in', 'late', 'maybe', 'out', 'Details']);
+    expect(rows[0].components.every(c => c.custom_id?.startsWith('f:'))).toBe(true);
+    const draft = entryFrom(input(signups, { curation: { published: false } }));
+    expect(JSON.stringify(featuredNight({ ...base, entry: draft, event: signups }, 'Murky'))).not.toMatch(/tank1|heal1|dps1/);
+  });
 
   it('keeps the existing sign-up actions, privately, on panel ids', () => {
     const e = entryFrom(input(signups));
