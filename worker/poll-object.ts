@@ -834,7 +834,7 @@ export class PollObject extends DurableObject<Env> {
     }
     if (poll.classes.length) {
       if (input.cls !== undefined || input.specs !== undefined) {
-        const picked = validateClass(input.cls ?? person.cls, input.specs ?? person.specs ?? [], poll.classes);
+        const picked = validateClass(input.cls ?? person.cls, input.specs ?? person.specs ?? [], poll.classes, person.specs);
         if (Result.isFailure(picked)) return fail(400, picked.failure);
         person.cls = picked.success.cls;
         person.specs = picked.success.specs;

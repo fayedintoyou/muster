@@ -1,7 +1,7 @@
 import * as Result from 'effect/Result';
 import type { Raid } from './raid';
 import { parseSlotKey } from './slots';
-import { ROLES, rolesFor, specsFor } from './classes';
+import { ROLES, rolesFor, savedSpecsFor } from './classes';
 import { LIMITS, type Validation, cleanLine, cleanPersonClass, validateRaidSize } from './validate';
 
 // A raid team: people the organizer picked from the guild roster, with an optional size, role make-up,
@@ -224,7 +224,7 @@ function validateSpots(input: unknown, poll: { roles: string[]; classes: string[
     if (raw.cls) {
       cls = cleanPersonClass(raw.cls, poll.classes);
       if (!cls) return Result.fail('That class isn’t in this hub.');
-      const known = specsFor(cls);
+      const known = savedSpecsFor(cls);
       const spec = Array.isArray(raw.specs) && typeof raw.specs[0] === 'string' ? cleanLine(raw.specs[0], LIMITS.spec).toLocaleLowerCase('en-US') : '';
       if (spec && known.length && !known.includes(spec)) return Result.fail(`${spec} isn’t a ${cls} spec.`);
       specs = spec ? [spec] : [];

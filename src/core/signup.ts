@@ -5,7 +5,7 @@ import { parseSlotKey } from './slots';
 import { type Seating, seat } from './seating';
 import { LIMITS, type Validation, cleanLine } from './validate';
 import { type Absence, awayOn } from './absence';
-import { rolesFor, specsFor } from './classes';
+import { rolesFor, savedSpecsFor, specsFor } from './classes';
 import { parseDate, weekdayOf } from './time';
 
 // Sign-ups: each night of a locked-in raid is an event people answer in, late, tentative or out. Being
@@ -112,7 +112,7 @@ export function nextSignup(before: Signup | undefined, change: SignupChange, now
 }
 
 /** Checks that the alt is theirs and the specs are its class's. */
-export function checkPlaying(person: Pick<Person, 'cls' | 'alts'>, change: SignupChange, before: Signup | undefined): Validation<SignupChange> {
+export function checkPlaying(person: Pick<Person, 'cls' | 'specs' | 'alts'>, change: SignupChange, before: Signup | undefined): Validation<SignupChange> {
   const as = change.as === undefined ? before?.as : change.as;
   const alt = as ? person.alts.find((a) => a.id === as) : undefined;
   if (as && !alt) {
@@ -122,7 +122,9 @@ export function checkPlaying(person: Pick<Person, 'cls' | 'alts'>, change: Signu
   }
   if (!change.specs) return Result.succeed(change);
   const cls = alt?.cls ?? person.cls;
-  const known = specsFor(cls);
+  // A retired spec (a druid's old "feral") only if the character still has it saved.
+  const saved = alt?.specs ?? person.specs;
+  const known = savedSpecsFor(cls).filter((x) => specsFor(cls).includes(x) || saved.includes(x));
   const specs = [...new Set(change.specs.map((x) => x.toLocaleLowerCase('en-US')))];
   if (!known.length) return Result.fail('Specs are for a class with specs.');
   if (specs.length > LIMITS.specs || specs.some((x) => !known.includes(x))) return Result.fail(`Pick a ${cls} spec.`);
@@ -145,7 +147,7 @@ export function playing(person: Person, signup: Pick<Signup, 'as' | 'specs'> | u
   const alt = signup?.as ? person.alts.find((a) => a.id === signup.as) : undefined;
   const base = alt ?? person;
   // A night's specs from before a class change are dropped: they'd be another class's.
-  const night = signup?.specs?.filter((x) => specsFor(base.cls).includes(x)) ?? [];
+  const night = signup?.specs?.filter((x) => savedSpecsFor(base.cls).includes(x)) ?? [];
   const specs = night.length ? night : base.specs;
   // Both of their specs, in either order, is their usual.
   const changed = night.length > 0 && [...specs].sort().join() !== [...base.specs].sort().join();

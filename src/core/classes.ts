@@ -12,11 +12,20 @@ const SPECS: Record<string, string[]> = {
   shaman: ['elemental', 'enhancement', 'restoration'],
   mage: ['arcane', 'fire', 'frost'],
   warlock: ['affliction', 'demonology', 'destruction'],
-  druid: ['balance', 'feral', 'restoration'],
+  druid: ['balance', 'feral tank', 'feral dps', 'restoration'],
 };
+
+// Specs muster offered once and may still have saved, which it reads but no longer offers. A druid's
+// "feral" from before it split in two still counts as both tank and dps until they pick one.
+const RETIRED: Record<string, string[]> = { druid: ['feral'] };
 
 export function specsFor(cls: string): string[] {
   return SPECS[cls] ?? [];
+}
+
+/** The specs a saved answer may hold for this class: the ones offered, and retired ones still on file. */
+export function savedSpecsFor(cls: string): string[] {
+  return [...specsFor(cls), ...(RETIRED[cls] ?? [])];
 }
 
 /** WoW Forever's US realms run on Central time: the default server time for a poll. */
@@ -24,13 +33,13 @@ export const REALM_TIME = 'America/Chicago';
 
 export const ROLES = ['tank', 'healer', 'dps'];
 
-// What each spec does in a raid. A feral druid can tank or deal damage, so it counts as both.
+// What each spec does in a raid.
 const SPEC_ROLES: Record<string, Record<string, string[]>> = {
   warrior: { arms: ['dps'], fury: ['dps'], protection: ['tank'] },
   paladin: { holy: ['healer'], protection: ['tank'], retribution: ['dps'] },
   priest: { discipline: ['healer'], holy: ['healer'], shadow: ['dps'] },
   shaman: { elemental: ['dps'], enhancement: ['dps'], restoration: ['healer'] },
-  druid: { balance: ['dps'], feral: ['tank', 'dps'], restoration: ['healer'] },
+  druid: { balance: ['dps'], 'feral tank': ['tank'], 'feral dps': ['dps'], feral: ['tank', 'dps'], restoration: ['healer'] },
 };
 
 /** The roles someone covers with these specs, in tank, healer, dps order. Hunters, rogues, mages and warlocks deal damage. */

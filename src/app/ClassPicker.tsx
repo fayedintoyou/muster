@@ -56,7 +56,9 @@ export function ClassPicker({
   role?: string;
 }) {
   const known = specsFor(cls).filter((sp) => !role || rolesFor(cls, [sp]).includes(role));
-  const full = role ? false : specs.length >= LIMITS.specs;
+  // A retired spec still on file (a druid's old "feral") isn't shown, and goes at the first change.
+  const mine = specsFor(cls).length ? specs.filter((sp) => specsFor(cls).includes(sp)) : specs;
+  const full = role ? false : mine.length >= LIMITS.specs;
   const offered = role ? classes.filter((c) => specsFor(c).length === 0 || rolesFor(c, specsFor(c)).includes(role)) : classes;
   return (
     <div className="class-picker">
@@ -93,7 +95,7 @@ export function ClassPicker({
           </legend>
           <div className="day-chips">
             {known.map((sp) => {
-              const on = specs.includes(sp);
+              const on = mine.includes(sp);
               return (
                 <button
                   type="button"
@@ -102,7 +104,7 @@ export function ClassPicker({
                   style={classStyle(cls)}
                   aria-pressed={on}
                   disabled={!on && full}
-                  onClick={() => onChange(cls, on ? specs.filter((x) => x !== sp) : role ? [sp] : [...specs, sp])}
+                  onClick={() => onChange(cls, on ? mine.filter((x) => x !== sp) : role ? [sp] : [...mine, sp])}
                 >
                   {sp}
                 </button>
@@ -116,17 +118,17 @@ export function ClassPicker({
           )}
         </fieldset>
       )}
-      {!role && cls && known.length > 0 && specs.length > 1 && (
+      {!role && cls && known.length > 0 && mine.length > 1 && (
         <fieldset className="field">
           <legend>Which is your main?</legend>
           <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Main spec">
-            {specs.map((sp, i) => (
+            {mine.map((sp, i) => (
               <button
                 type="button"
                 role="radio"
                 key={sp}
                 tabIndex={i === 0 ? 0 : -1} aria-checked={i === 0}
-                onClick={() => i > 0 && onChange(cls, [sp, ...specs.filter((x) => x !== sp)])}
+                onClick={() => i > 0 && onChange(cls, [sp, ...mine.filter((x) => x !== sp)])}
               >
                 {sp}
               </button>

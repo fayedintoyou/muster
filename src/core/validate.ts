@@ -1,6 +1,6 @@
 import * as Result from 'effect/Result';
 import type { Alt, Marks, Mode, PollSettings, SlotSize } from './types';
-import { rolesFor, specsFor } from './classes';
+import { rolesFor, savedSpecsFor, specsFor } from './classes';
 import { WEEK_ORDER, slotKeys } from './slots';
 import { addDays, compareDates, dateKey, isValidTimeZone, parseDate, today, windowLength } from './time';
 
@@ -228,21 +228,24 @@ export function cleanNote(input: unknown): string {
   return cleanText(input, LIMITS.note);
 }
 
+const listOr = (xs: string[]) => xs.join(' or ');
+
 /**
  * A class and its specs as someone answers them: a class from the poll's list, and one or two of that
  * class's specs (any short name, for a class muster has no specs for). Both are required. The specs keep
  * the order given: the first is their main, which decides the role they're counted under on a team.
  */
-export function validateClass(cls: unknown, specs: unknown, pollClasses: string[]): Validation<{ cls: string; specs: string[] }> {
+export function validateClass(cls: unknown, specs: unknown, pollClasses: string[], kept: string[] = []): Validation<{ cls: string; specs: string[] }> {
   const c = cleanPersonClass(cls, pollClasses);
   if (!c) return fail('Pick your class.');
-  const known = specsFor(c);
+  // A retired spec (a druid's old "feral") stays only where it's already saved; nobody picks it anew.
+  const known = [...specsFor(c), ...savedSpecsFor(c).filter((s) => kept.includes(s))];
   const list = Array.isArray(specs) ? specs : [];
   const out: string[] = [];
   for (const raw of list) {
     const s = cleanLine(raw, LIMITS.spec).toLocaleLowerCase('en-US');
     if (!s || out.includes(s)) continue;
-    if (known.length && !known.includes(s)) return fail(`${s} isn’t a ${c} spec.`);
+    if (known.length && !known.includes(s)) return fail(savedSpecsFor(c).includes(s) ? `Pick ${listOr(specsFor(c).filter((x) => x.startsWith(s)))} instead of ${s}.` : `${s} isn’t a ${c} spec.`);
     out.push(s);
   }
   if (out.length === 0) return fail('Pick your spec.');
@@ -279,7 +282,8 @@ export function validateAlts(input: unknown, poll: Pick<PollSettings, 'classes' 
     const name = validateName(r.name);
     if (Result.isFailure(name)) return fail('Give each alt a name.');
     if (out.some((a) => nameKey(a.name) === nameKey(name.success))) return fail(`${name.success} is there twice.`);
-    const picked = validateClass(r.cls, r.specs, poll.classes);
+    const was = before.find((a) => a.id === r.id);
+    const picked = validateClass(r.cls, r.specs, poll.classes, was?.specs);
     if (Result.isFailure(picked)) return fail(`${name.success}: ${picked.failure.charAt(0).toLowerCase()}${picked.failure.slice(1)}`);
     // An id sent twice keeps it once; the other is a new alt.
     const id = typeof r.id === 'string' && before.some((a) => a.id === r.id) && !out.some((a) => a.id === r.id) ? r.id : '';

@@ -27,7 +27,7 @@ export function primaryRole(p: Pick<Person, 'cls' | 'specs' | 'roles'>): string 
 
 /**
  * Their specs with one that plays `role` moved to the front, which makes it their main and `role` the one
- * they're counted under. Null when no spec of theirs leads there (a feral druid's one spec is counted as a tank).
+ * they're counted under. Null when no spec of theirs leads there (a balance druid has none that heals).
  */
 export function specsLeading(p: Pick<Person, 'cls' | 'specs'>, role: string): string[] | null {
   if (!p.cls) return null;

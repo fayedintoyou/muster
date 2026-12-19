@@ -51,7 +51,7 @@ const OUT = [
   ['Quillon', 'rogue', 'subtlety', {}, { status: 'out', note: 'visiting family all weekend' }],
   ['Rowan Underbough', 'mage', 'arcane', {}, { status: 'out', note: 'closing shift until midnight, sorry' }],
   ['Sable Thorn', 'warrior', 'arms', {}, { status: 'out', note: 'computer is in the shop, back next week' }],
-  ['Umber Hollow', 'druid', 'feral', { levelling: true }, { status: 'out', note: 'exam first thing the next morning' }],
+  ['Umber Hollow', 'druid', 'feral tank', { levelling: true }, { status: 'out', note: 'exam first thing the next morning' }],
 ];
 // Not answered, with what their weekly times say (2 free, 1 if needed, nothing busy).
 const OTHERS = [
