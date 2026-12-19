@@ -18,6 +18,7 @@ import {
   entryValue,
   eventPanel,
   featuredNight,
+  regulars,
   fingerprint,
   inBoardWindow,
   jumpUrl,
@@ -233,6 +234,16 @@ describe('the board', () => {
     expect(nextRefresh(entries, NY, NOW)).toBe(at(13, 23));
     expect(nextRefresh([], NY, NOW)).toBe(at(14, 0));
   });
+});
+
+it('keeps complete names and counts omitted people when a single role fills the directory', () => {
+  const members = Array.from({ length: 150 }, (_, i) => person('raider' + String(i).padStart(26, '0'), 'warlock', [], ['dps']));
+  const team = { id: 'team', name: 'Ember', size: 0, closed: false, makeup: {}, raid: null, members: members.map(p => p.id) };
+  const text = regulars([team], [team], members);
+  expect(text.length).toBeLessThanOrEqual(2000);
+  const shown = members.filter(p => text.includes(p.name)).length;
+  expect(shown).toBeGreaterThan(30);
+  expect(text).toContain(`…and ${150 - shown} more on muster`);
 });
 
 describe('the private panel', () => {

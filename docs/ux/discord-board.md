@@ -10,7 +10,7 @@ first connection puts there. Every other channel still gets a card per night (`r
 
 ## Featured team raids
 
-In **Organizer → Discord → Channels**, select **one schedule** for the main signup channel,
+In **Organizer → Discord → settings → This channel shows**, select **one schedule** for the main signup channel,
 then **show next raid per team**. This is opt-in because names become visible to everyone
 who can read the channel. Turning off the main schedule also clears the setting.
 
@@ -22,7 +22,7 @@ who can read the channel. Turning off the main schedule also clears the setting.
   The public card shows seated characters, classes, lateness and counts for other responses.
   Its four attendance buttons and **Details** open private replies. Personal answers and
   notes stay off the public card.
-- Assign each team a dedicated signup channel under **Per raid**. Leave chat channels unassigned. While
+- Assign each team a dedicated signup channel under **Team channels**. Leave chat channels unassigned. While
   featured raids are enabled, a newly assigned channel starts with **one schedule**.
   For an existing channel, explicitly choose **one schedule**. The bot tries to pin that
   schedule with regular members grouped by primary role, recruiting status and the named

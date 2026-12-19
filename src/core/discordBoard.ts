@@ -718,7 +718,9 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
 
 export function regulars(assigned: Team[], teams: Team[], people: Person[]): string {
   const byId = new Map(people.map(p => [p.id, p]));
-  const lines = assigned.flatMap(t => {
+  // Each chunk ends at a member boundary, even when one role exceeds Discord's entire limit.
+  const chunks: { text: string; member: boolean }[] = [];
+  for (const t of assigned) {
     const members = teamMembers(t, teams).flatMap(id => byId.get(id) ?? []);
     const r = t.recruit;
     const contact = r?.contact && byId.get(r.contact);
@@ -729,13 +731,26 @@ export function regulars(assigned: Team[], teams: Team[], people: Person[]): str
       names.push(plain(p.name) + (p.cls ? ' · ' + plain(p.cls) : ''));
       groups.set(role, names);
     }
-    return [
+    const header = [
       `**${plain(t.name)} · Regulars (${members.length})**`,
       ...(r ? [[r.status, ...r.roles, ...(contact ? ['Ask ' + plain(contact.name)] : [])].join(' · ')] : []),
-      ...Array.from(groups, ([role, names]) => `**${ROLE_LABEL[role] ?? plain(role)} (${names.length})**  ${names.join('  •  ')}`),
-    ];
-  });
-  return lines.length ? fitLines(lines, LIMITS.content) : '';
+    ].join('\n');
+    chunks.push({ text: (chunks.length ? '\n' : '') + header, member: false });
+    for (const [role, names] of groups) {
+      const label = `\n**${ROLE_LABEL[role] ?? plain(role)} (${names.length})**  `;
+      names.forEach((name, i) => chunks.push({ text: (i ? '  •  ' : label) + name, member: true }));
+    }
+  }
+  let length = chunks.reduce((n, c) => n + c.text.length, 0);
+  let omitted = 0;
+  let tail = '';
+  while (length + tail.length > LIMITS.content && chunks.length) {
+    const removed = chunks.pop()!;
+    length -= removed.text.length;
+    if (removed.member) omitted++;
+    tail = omitted ? `\n…and ${omitted} more on muster` : '\n…more teams on muster';
+  }
+  return chunks.map(c => c.text).join('') + tail;
 }
 
 export function goneNightPanel(_url: string): DiscordMessage {
