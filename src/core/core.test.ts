@@ -627,6 +627,14 @@ describe('discord cards and bot settings', () => {
       expect(check({ boards: [] }, old)).toEqual(Result.succeed(old));
     });
 
+    it('shares names only by explicit opt-in and clears consent when the main schedule goes away', () => {
+      const optedIn = { ...stored, boards: [MAIN, TEAM], featured: true };
+      expect(check({ boards: [MAIN, TEAM], featured: true })).toEqual(Result.succeed(optedIn));
+      expect(check({}, optedIn)).toEqual(Result.succeed(optedIn));
+      expect(check({ boards: [TEAM] }, optedIn)).toEqual(Result.succeed({ ...stored, boards: [TEAM] }));
+      expect(Result.isFailure(check({ featured: 'true' }))).toBe(true);
+    });
+
     it('takes the main channel and team channels, once each', () => {
       expect(check({ boards: [MAIN, TEAM, MAIN] })).toMatchObject({ _tag: 'Success', success: { boards: [MAIN, TEAM] } });
       // A team channel can be named in the same change that sets it.

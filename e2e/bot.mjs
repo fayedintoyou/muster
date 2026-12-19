@@ -261,7 +261,7 @@ for (let attempt = 1; ; attempt++) {
     BOT_TEST_CLOCK: '1', // lets a test set the clock the weekly heads-up goes by (settings `digestClock`, in milliseconds): the date can't be moved here
   };
   logs = '';
-  const entry = inPart('board') || inPart('notices') ? ['e2e/clock-worker.ts'] : [];
+  const entry = inPart('board') || inPart('boards') || inPart('notices') ? ['e2e/clock-worker.ts'] : [];
   server = spawn(
     'npx',
     ['wrangler', 'dev', ...entry, '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
@@ -2288,6 +2288,59 @@ try {
     await wait(1500);
     assert.equal(sent.slice(mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(2)}/messages`).length, 0, 'nothing is posted in the main channel for it');
     assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 1, 'one edit of the main board');
+    // Featured cards only appear after opt-in.
+    mark = sent.length;
+    await settings(guild2, { featured: true });
+    const shared = await cardPost(chan(2), 'Ember pug', mark);
+    const local = await cardPost(chan(3), 'Ember pug', mark);
+    assert.match(boardText(shared), /Ash/);
+    assert.equal(shared.body.flags, undefined);
+    assert.equal(shared.body.components.length, 1);
+    assert.equal(shared.body.components[0].components.length, 5);
+    await until("both schedules updated", () => boardEdits(chan(3), teamBoard.id, mark).length > 0 && boardEdits(chan(2), mainBoard.id, mark).length > 0);
+    assert.match(boardEdits(chan(3), teamBoard.id, mark).at(-1).body.content, /Regulars.*\n.*Ash/s);
+    const combined = boardEdits(chan(2), mainBoard.id, mark).at(-1);
+    assert.match(boardText(combined), /Ember pug/);
+    assert.match(JSON.stringify(combined.body.components), /raider-signups/);
+    for (const action of ['mine', 'signups']) {
+      const view = await interact({ type: 3, guild_id: GUILD, channel_id: chan(2), member: { user: { id: '100000000000000111' } },
+        data: { component_type: 2, custom_id: 'raider-' + action } });
+      assert.equal(view.body.type, 4);
+      assert.equal(view.body.data.flags, 64);
+      assert.match(view.body.data.content, /Ember pug/);
+      assert.equal(view.body.data.content.includes('Guild night'), action === 'mine');
+    }
+    const details = await press('100000000000000111', shared.body.components[0].components[4].custom_id);
+    assert.equal(details.body.type, 4);
+    assert.equal(details.body.data.flags, 64);
+    assert.match(JSON.stringify(details.body.data), /Your answer/);
+    mark = sent.length;
+    const changed = await press('100000000000000111', shared.body.components[0].components[2].custom_id);
+    assert.equal(changed.body.type, 4);
+    assert.equal(changed.body.data.flags, 64);
+    for (const card of [shared, local]) {
+      const updated = await waitFor('both cards follow one signup', m => m.method === 'PATCH' && m.path.endsWith('/' + card.id) && /Maybe 1/.test(embedText(m)), mark);
+      assert.doesNotMatch(JSON.stringify(updated.body), /Your answer|Ash/);
+    }
+    await addEvent(guild2, 'Earlier run', flo + 6 * HOUR, { team: team.id });
+    const earlier = await cardPost(chan(3), 'Earlier run', mark);
+    assert.notEqual(earlier.id, local.id);
+    assert.doesNotMatch(titleOf(earlier), /Next up/);
+    assert.doesNotMatch(titleOf(local), /Next up/);
+    await waitFor('earlier raid takes the shared slot', m => m.method === 'PATCH' && m.path.endsWith('/' + shared.id) && /Earlier run/.test(titleOf(m)), mark);
+    assert.equal(cardPosts(chan(2), 'Earlier run', mark).length, 0);
+    assert.equal(deletes(chan(3), mark).some(m => m.path.endsWith('/' + local.id)), false);
+    mark = sent.length;
+    await moveClock(guild2, flo + 9 * HOUR);
+    await waitFor('roll over the main card in place', m => m.method === 'PATCH' && m.path.endsWith('/' + shared.id) && /Ember pug/.test(titleOf(m)), mark);
+    await waitFor('remove the expired team card', m => m.method === 'DELETE' && m.path.endsWith('/' + earlier.id), mark);
+    assert.equal(cardPosts(chan(3), 'Ember pug', mark).length, 0);
+    mark = sent.length;
+    await settings(guild2, { featured: false });
+    for (const card of [shared, local]) {
+      await waitFor('retire featured night', m => m.method === 'DELETE' && m.path.endsWith('/' + card.id), mark);
+    }
+    await waitFor('restore compact schedule', m => m.method === 'PATCH' && m.path.endsWith('/' + mainBoard.id) && !JSON.stringify(m.body.components).includes('raider-signups'), mark);
     // Removing the override removes that channel’s board; its night moves to the main board.
     mark = sent.length;
     await settings(guild2, { channels: { [team.id]: 'default' } });
@@ -3177,7 +3230,7 @@ try {
     const boardsOf = async () => (await api('GET', `/api/polls/${pollId}/bot`, undefined, adminHeaders)).link.settings.boards;
     const mainChoice = page.getByRole('radiogroup', { name: '#raids' });
     const altChoice = page.getByRole('radiogroup', { name: '#alt-raids' });
-    const channelNote = page.locator('.org-settings .org-bot-group', { hasText: 'This channel shows' }).locator('.hint');
+    const channelNote = page.locator('.org-settings .org-bot-group', { hasText: 'This channel shows' }).locator('.hint').filter({ hasText: 'direct message' });
     const rolesNote = page.locator('.org-settings .org-bot-group', { has: page.locator('legend', { hasText: 'Roles' }) }).locator('.hint');
     const noPing = (raid) => roleSelect(raid).locator('option[value=members]');
     assert.equal(await mainChoice.getByRole('radio', { name: 'a card per raid' }).getAttribute('aria-checked'), 'true', 'cards unless a schedule is chosen');
@@ -3197,11 +3250,19 @@ try {
     await page.locator('.org-discord').scrollIntoViewIfNeeded();
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-schedule-${name}.png` });
     await typeCheck(page, `bot-schedule-${name}`);
-    // A team's channel changed in this panel: the channels to choose for follow.
+    const feature = page.getByRole('button', { name: /show next raid per team/ });
+    await feature.click();
+    await page.locator('.org-settings button[aria-pressed=true]', { hasText: 'show next raid per team' }).waitFor();
+    // A new destination should get a schedule immediately, without a legacy card in between.
     await altCh.selectOption('default');
     await altChoice.waitFor({ state: 'detached' });
     await altCh.selectOption(ALT_CHANNEL);
     await altChoice.waitFor();
+    assert.deepEqual(await boardsOf(), [CHANNEL, ALT_CHANNEL]);
+    await feature.click();
+    await page.locator('.org-settings button[aria-pressed=false]', { hasText: 'show next raid per team' }).waitFor();
+    await altChoice.getByRole('radio', { name: 'a card per raid' }).click();
+    await altChoice.locator('button[aria-checked=true]:text("a card per raid")').waitFor();
     await mainChoice.getByRole('radio', { name: 'a card per raid' }).click();
     await mainChoice.locator('button[aria-checked=true]:text("a card per raid")').waitFor();
     assert.equal(await boardsOf(), undefined, 'switched back, nothing stored');

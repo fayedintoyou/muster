@@ -48,6 +48,8 @@ import {
   boardTitle,
   entryFrom,
   eventPanel,
+  featuredNight,
+  regulars,
   fingerprint,
   goneNightPanel,
   inBoardWindow,
@@ -2030,7 +2032,7 @@ export class PollObject extends DurableObject<Env> {
    * when that has a board (it lists every night). Without its raid (gone), a night is answered as its owner's channel's.
    */
   private opensFrom(link: BotLink, owner: string, r: RaidOf | undefined, channel: string): boolean {
-    return channel === (r ? this.channelFor(link, r) : channelOf(link, owner)) || (channel === link.channel && this.boardChannels(link).has(channel));
+    return channel === (r ? this.channelFor(link, r) : channelOf(link, owner)) || (r ? this.boardsOf(link, r, this.boardChannels(link)).includes(channel) : channel === link.channel && this.boardChannels(link).has(channel));
   }
 
   /** One night's card as it stands, or null when that night isn't one of a raid's. */
@@ -2441,11 +2443,7 @@ export class PollObject extends DurableObject<Env> {
     const gen = this.gen();
     const conn = this.conn();
     this.moveOldOutbox(link.channel);
-    // Which channels show a board, and a board record for any that doesn't (switched off, its team's override
-    // removed or changed, its team deleted) is dropped with its message put on the list to take down: all in
-    // this one step, with no await since the link was read.
     const boards = this.boardChannels(link);
-    this.reconcileBoards(boards);
     // A board that was switched off leaves pointer cards of nights that ended, which nothing would edit back: they come down.
     this.retireEndedPointers(boards, poll, this.now());
     // A board whose week isn't known (it was on before there were heads-ups) counts this week as announced.
@@ -2856,7 +2854,8 @@ export class PollObject extends DurableObject<Env> {
    * and nudges stay with `channelFor`.
    */
   private boardsOf(link: Pick<BotLink, 'channel' | 'settings'>, r: RaidOf, boards: ReadonlySet<string>): string[] {
-    return [...new Set([this.channelFor(link, r), link.channel])].filter((ch) => boards.has(ch));
+    const extra = link.settings.featured ? (r.teams ?? []).map(t => channelOf(link, t.id)) : [];
+    return [...new Set([this.channelFor(link, r), link.channel, ...extra])].filter((ch) => boards.has(ch));
   }
 
 
@@ -3153,14 +3152,14 @@ export class PollObject extends DurableObject<Env> {
    */
   private reconcileBoards(boards: ReadonlySet<string>): void {
     for (const [k, b] of this.kv.list<StoredBoard>({ prefix: 'b:' })) {
-      if (boards.has(b.channel)) continue;
+      if (boards.has(k.slice(2))) continue;
       this.retire(b.channel, b.message);
       this.kv.delete(k);
     }
     // A post that may have reached Discord without its answer is still found by its nonce, so it goes on the list too.
     for (const [k, h] of this.kv.list<BoardHold>({ prefix: 'bh:' })) {
       if (boards.has(k.slice(3))) continue;
-      this.retireNonce(k.slice(3), h);
+      this.retireNonce(k.slice(3).split(':')[0], h);
       this.kv.delete(k);
     }
     for (const [k] of this.kv.list({ prefix: 'bw:' })) if (!boards.has(k.slice(3))) this.kv.delete(k);
@@ -3173,7 +3172,7 @@ export class PollObject extends DurableObject<Env> {
       this.kv.delete(k);
     }
     for (const [k, h] of this.kv.list<BoardHold>({ prefix: 'bh:' })) {
-      this.retireNonce(k.slice(3), h);
+      this.retireNonce(k.slice(3).split(':')[0], h);
       this.kv.delete(k);
     }
     for (const [k] of this.kv.list({ prefix: 'bw:' })) this.kv.delete(k);
@@ -3214,16 +3213,62 @@ export class PollObject extends DurableObject<Env> {
     return out;
   }
 
+  /** The main channel rotates one post per team. A team channel keeps a post per dated night. */
+  private featuredPosts(link: BotLink, poll: Poll, boards: ReadonlySet<string>, entries: Map<string, BoardEntry[]>, now: number) {
+    const posts = new Map<string, { channel: string; message: DiscordMessage }>();
+    if (!link.settings.featured || !boards.has(link.channel)) return posts;
+    const state = this.state();
+    if (!state) return posts;
+    const raids = new Map(this.raids().map(r => [r.owner, r]));
+    const all = [...(entries.get(link.channel) ?? [])];
+    const seen = new Set<string>();
+    const emojis = discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis') ?? undefined;
+    for (const entry of all.sort((a, b) => a.start - b.start)) {
+      const r = raids.get(entry.owner);
+      if (!r || !r.teams?.length) continue;
+      // A joint raid belongs on every participating team's schedule, once per destination.
+      const destinations = new Set(r.teams.map(t => channelOf(link, t.id)));
+      destinations.delete(link.channel);
+      if (entry.state === 'off' || !inBoardWindow(entry, poll.tz, now)) continue;
+      const next = r.teams.filter(t => !seen.has(t.id));
+      const key = eventKey(entry.owner, entry.night);
+      const input = {
+        entry, poll, people: state.people, team: r.seats, raid: r.raid,
+        event: state.signups[key], emojis, url: this.raidUrl(entry.owner, entry.night),
+      };
+      if (next.length) {
+        for (const t of next) seen.add(t.id);
+        posts.set(`${link.channel}:next:${next[0].id}`, {
+          channel: link.channel,
+          message: featuredNight(input, next.map(t => t.name).join(' & ')),
+        });
+      }
+      for (const channel of destinations) {
+        if (!boards.has(channel)) continue;
+        posts.set(`${channel}:night:${key}`, {
+          channel,
+          message: featuredNight(input, teamNamesOf(r, ' & '), 'dated'),
+        });
+      }
+    }
+    return posts;
+  }
+
   private boardMessage(link: BotLink, poll: Poll, channel: string, entries: BoardEntry[], now: number): DiscordMessage {
-    return board({
+    const teams = this.teams();
+    const assigned = link.settings.featured && channel !== link.channel
+      ? teams.filter(t => link.settings.channels?.[t.id] === channel) : [];
+    const message = board({
+      shortcuts: link.settings.featured,
       channel,
       tz: poll.tz,
       realm: poll.realm,
-      title: boardTitle({ channel, main: link.channel, overrides: link.settings.channels, teams: this.teams(), pollTitle: poll.title }),
+      title: boardTitle({ channel, main: link.channel, overrides: link.settings.channels, teams, pollTitle: poll.title }),
       url: this.url(),
       entries,
       now,
     });
+    return assigned.length ? { ...message, content: regulars(assigned, teams, this.people().map(publicPerson)) } : message;
   }
 
   private failureOf(e: unknown): { status?: number; code?: number } {
@@ -3236,11 +3281,12 @@ export class PollObject extends DurableObject<Env> {
    * A refused permission or a missing channel keeps the record, so when access returns the old message is
    * edited and no second board is posted. Returns when to try again.
    */
-  private boardFailed(run: BoardRun, channel: string, e: unknown, hold: BoardHold | undefined): number {
+  private boardFailed(run: BoardRun, slot: string, e: unknown, hold: BoardHold | undefined): number {
     if (!run.here()) throw new Unlinked();
     const outcome = boardOutcome(this.failureOf(e));
     const tries = (hold?.tries ?? 0) + 1;
     const until = this.now() + boardBackoff(tries, this.speed());
+    const channel = slot.split(':')[0];
     const name = channel === run.link.channel ? `#${run.link.channelName}` : `the channel with id ${channel}`;
     const why = e instanceof Error ? e.message : String(e);
     const problem =
@@ -3251,7 +3297,7 @@ export class PollObject extends DurableObject<Env> {
           : `The schedule in ${name} couldn’t be updated (${why}). muster tries again soon.`;
     // A post that Discord may have taken without the answer getting back keeps its nonce, so a second try can't double it.
     const ambiguous = !(e instanceof DiscordError) || e.status >= 500;
-    this.kv.put(`bh:${channel}`, { ...(ambiguous && hold?.nonce ? { nonce: hold.nonce, nonceAt: hold.nonceAt } : {}), tries, until, ...(problem ? { problem } : {}) } satisfies BoardHold);
+    this.kv.put(`bh:${slot}`, { ...(ambiguous && hold?.nonce ? { nonce: hold.nonce, nonceAt: hold.nonceAt } : {}), tries, until, ...(problem ? { problem } : {}) } satisfies BoardHold);
     return until;
   }
 
@@ -3376,29 +3422,35 @@ export class PollObject extends DurableObject<Env> {
     };
     const held = this.kv.get<number>('bot-board-hold') ?? 0;
     if (held > this.now()) return { short, wake: held };
+    const snapshot = this.now();
+    const entriesOf = this.boardEntries(link, poll, boards, snapshot);
+    const featured = this.featuredPosts(link, poll, boards, entriesOf, snapshot);
+    const slots = new Set([...boards, ...featured.keys()]);
+    this.reconcileBoards(slots);
     const down = await this.takeDown(calls, start);
     short = down.short;
     at(down.wake);
     const heldNow = this.kv.get<number>('bot-board-hold') ?? 0;
     if (heldNow > this.now()) return { short, wake: Math.min(wake, heldNow) };
-    const entriesOf = this.boardEntries(link, poll, boards, this.now());
-    for (const channel of boards) {
+    for (const slot of slots) {
+      const post = featured.get(slot);
+      const channel = post?.channel ?? slot;
       if (!live()) throw new Unlinked();
       const now = this.now();
       const entries = entriesOf.get(channel) ?? [];
       // The next time it changes by itself: a night ends and drops off, or the guild's day turns over.
-      at(nextRefresh(entries, poll.tz, now) + 1_000);
-      const hold = this.kv.get<BoardHold>(`bh:${channel}`);
+      if (!post) at(nextRefresh(entries, poll.tz, snapshot) + 1_000);
+      const hold = this.kv.get<BoardHold>(`bh:${slot}`);
       if (hold?.until && hold.until > now) {
         at(hold.until);
         continue;
       }
-      let record = this.kv.get<StoredBoard>(`b:${channel}`);
-      const message = this.boardMessage(link, poll, channel, entries, now);
+      let record = this.kv.get<StoredBoard>(`b:${slot}`);
+      const message = post?.message ?? this.boardMessage(link, poll, channel, entries, now);
       let action = boardSync(record, message);
       if (action === 'skip') {
-        if (hold && !hold.nonce) this.kv.delete(`bh:${channel}`);
-        await this.pinBoard(run, channel, start);
+        if (hold && !hold.nonce) this.kv.delete(`bh:${slot}`);
+        if (!post) await this.pinBoard(run, channel, start);
         continue;
       }
       if (action === 'edit' && record) {
@@ -3412,25 +3464,26 @@ export class PollObject extends DurableObject<Env> {
           break;
         }
         try {
-          await calls.edit('here', channel, record.message, message);
+          // Clear the previous roster text when an organizer turns off public names.
+          await calls.edit('here', channel, record.message, { content: '', ...message });
         } catch (e) {
           if (e instanceof Unlinked) throw e;
           const outcome = boardOutcome(this.failureOf(e));
           if (outcome === 'halt') throw new BadToken(e instanceof Error ? e.message : String(e));
           if (outcome === 'wait') return { short, wake: this.holdBoards(e) };
           if (outcome !== 'gone') {
-            at(this.boardFailed(run, channel, e, hold));
+            at(this.boardFailed(run, slot, e, hold));
             continue;
           }
           // Only "unknown message" means the board was deleted: it is posted again, once.
           if (!here()) throw new Unlinked();
           record = { ...record, lost: true };
-          this.kv.put(`b:${channel}`, record);
+          this.kv.put(`b:${slot}`, record);
           action = 'post';
         }
         if (action === 'edit') {
-          this.kv.put(`b:${channel}`, { ...record, fingerprint: fingerprint(message), at: this.now() } satisfies StoredBoard);
-          this.kv.delete(`bh:${channel}`);
+          this.kv.put(`b:${slot}`, { ...record, fingerprint: fingerprint(message), at: this.now() } satisfies StoredBoard);
+          this.kv.delete(`bh:${slot}`);
         }
       }
       if (action === 'post') {
@@ -3445,7 +3498,7 @@ export class PollObject extends DurableObject<Env> {
         const reused = Boolean(hold?.nonce);
         const nonce = hold?.nonce ?? crypto.randomUUID().replaceAll('-', '').slice(0, 20);
         const nonceAt = hold?.nonceAt ?? this.now();
-        if (!reused) this.kv.put(`bh:${channel}`, { ...(hold ?? {}), nonce, nonceAt } satisfies BoardHold);
+        if (!reused) this.kv.put(`bh:${slot}`, { ...(hold ?? {}), nonce, nonceAt } satisfies BoardHold);
         let sent: { id: string };
         try {
           // Discord has it. After a disconnect the message is taken down, not recorded; after a settings save
@@ -3456,20 +3509,20 @@ export class PollObject extends DurableObject<Env> {
           const outcome = boardOutcome(this.failureOf(e));
           if (outcome === 'halt') throw new BadToken(e instanceof Error ? e.message : String(e));
           if (outcome === 'wait') {
-            if (here()) this.kv.put(`bh:${channel}`, { ...(hold ?? {}) } satisfies BoardHold);
+            if (here()) this.kv.put(`bh:${slot}`, { ...(hold ?? {}) } satisfies BoardHold);
             return { short, wake: this.holdBoards(e) };
           }
-          at(this.boardFailed(run, channel, e, { ...(hold ?? {}), nonce, nonceAt }));
+          at(this.boardFailed(run, slot, e, { ...(hold ?? {}), nonce, nonceAt }));
           continue;
         }
         // A reused nonce may have returned a first, older message: its fingerprint is not trusted, so the next run edits it.
         this.kv.put(
-          `b:${channel}`,
+          `b:${slot}`,
           { channel, message: sent.id, fingerprint: reused ? '' : fingerprint(message), at: this.now(), ...(record?.pin === 'refused' ? { pin: 'refused' as const } : {}) } satisfies StoredBoard,
         );
-        this.kv.delete(`bh:${channel}`);
+        this.kv.delete(`bh:${slot}`);
       }
-      await this.pinBoard(run, channel, start);
+      if (!post) await this.pinBoard(run, channel, start);
     }
     return { short, wake };
   }
