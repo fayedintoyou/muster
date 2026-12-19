@@ -2293,12 +2293,15 @@ try {
     await settings(guild2, { featured: true });
     const shared = await cardPost(chan(2), 'Ember pug', mark);
     const local = await cardPost(chan(3), 'Ember pug', mark);
-    assert.match(boardText(shared), /Ash/);
+    assert.match(embedText(shared), /Ash/);
     assert.equal(shared.body.flags, undefined);
     assert.equal(shared.body.components.length, 1);
     assert.equal(shared.body.components[0].components.length, 5);
     await until("both schedules updated", () => boardEdits(chan(3), teamBoard.id, mark).length > 0 && boardEdits(chan(2), mainBoard.id, mark).length > 0);
-    assert.match(boardEdits(chan(3), teamBoard.id, mark).at(-1).body.content, /Regulars.*\n.*Ash/s);
+    const pinned = boardEdits(chan(3), teamBoard.id, mark).at(-1).body;
+    assert.equal(pinned.content, '');
+    assert.equal(pinned.embeds[1].title, 'Regular roster');
+    assert.match(pinned.embeds[1].description, /Ash/);
     const combined = boardEdits(chan(2), mainBoard.id, mark).at(-1);
     assert.match(boardText(combined), /Ember pug/);
     assert.match(JSON.stringify(combined.body.components), /raider-signups/);
@@ -2335,9 +2338,16 @@ try {
     await waitFor('roll over the main card in place', m => m.method === 'PATCH' && m.path.endsWith('/' + shared.id) && /Ember pug/.test(titleOf(m)), mark);
     await waitFor('remove the expired team card', m => m.method === 'DELETE' && m.path.endsWith('/' + earlier.id), mark);
     assert.equal(cardPosts(chan(3), 'Ember pug', mark).length, 0);
+    // Appending a later raid keeps the nearest at the bottom, with its own controls.
+    mark = sent.length;
+    const later = await addEvent(guild2, 'Later run', flo + 76 * HOUR, { team: team.id });
+    const bottom = await cardPost(chan(3), 'Ember pug', mark);
+    const top = await waitFor('older position becomes the later raid', m => m.method === 'PATCH' && m.path.endsWith('/' + local.id) && /Later run/.test(titleOf(m)), mark);
+    assert.equal(bottom.body.components[0].components[0].custom_id, `f:${guild2.id}:${teamEv}:${teamNight}:in`);
+    assert.equal(top.body.components[0].components[0].custom_id, `f:${guild2.id}:${later}:${nightOf(flo + 76 * HOUR)}:in`);
     mark = sent.length;
     await settings(guild2, { featured: false });
-    for (const card of [shared, local]) {
+    for (const card of [shared, local, bottom]) {
       await waitFor('retire featured night', m => m.method === 'DELETE' && m.path.endsWith('/' + card.id), mark);
     }
     await waitFor('restore compact schedule', m => m.method === 'PATCH' && m.path.endsWith('/' + mainBoard.id) && !JSON.stringify(m.body.components).includes('raider-signups'), mark);

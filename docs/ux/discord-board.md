@@ -25,11 +25,15 @@ who can read the channel. Turning off the main schedule also clears the setting.
 - Assign each team a dedicated signup channel under **Team channels**. Leave chat channels unassigned. While
   featured raids are enabled, a newly assigned channel starts with **one schedule**.
   For an existing channel, explicitly choose **one schedule**. The bot tries to pin that
-  schedule with regular members grouped by primary role, recruiting status and the named
+  schedule with a separate regular roster embed grouped by primary role, recruiting status and the named
   recruiting contact if supplied. Regular membership does not guarantee attendance.
   Each active night in the next 14 days gets its own dated card in that channel.
   Joint raids appear once in each participating team signup channel. The same signup record
-  feeds all copies. Each dated card is removed after the raid ends or is called off.
+  feeds all copies. Ended and called-off raids leave the lineup.
+- Both channels show the nearest raid at the bottom. Public cards use class icons, compact role
+  rows and local times. A raid switches to **In progress** at the start. Message positions
+  are reused, so a copied message link can show another raid later. Each button identifies
+  the specific night shown when the card was rendered.
 - Only schedules are pinned. If Discord refuses, the posts still work. The alarm edits
   each main-channel featured message in place as the next night changes, retiring it when there is
   no eligible night or the setting is turned off. Normal reminder and weekly notice

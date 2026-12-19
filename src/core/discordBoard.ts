@@ -177,9 +177,9 @@ export function needsText(entry: BoardEntry): string {
 }
 
 /** One line on the board: local time for each viewer, server time, name, count and need. */
-export function entryLine(entry: BoardEntry, realm: string): string {
+export function entryLine(entry: BoardEntry, realm: string, compact = false): string {
   const s = Math.floor(entry.start / 1000);
-  const server = realm ? ` (${formatRange(entry.start, entry.end, realm, true)} server)` : '';
+  const server = realm && !compact ? ` (${formatRange(entry.start, entry.end, realm, true)} server)` : '';
   const name = `**${plain(entry.name)}**`;
   if (entry.state === 'off') return `~~<t:${s}:t> ${plain(entry.name)}~~ · called off`;
   const parts = [`<t:${s}:t>${server} ${name}`];
@@ -191,8 +191,8 @@ export function entryLine(entry: BoardEntry, realm: string): string {
   } else if (entry.size) {
     parts.push(`${entry.seated}/${entry.size}`);
   }
-  parts.push(needsText(entry));
-  if (entry.maybe) parts.push(`${entry.maybe} maybe`);
+  if (!compact || !entry.size || (entry.selection === 'curated' && !entry.published)) parts.push(needsText(entry));
+  if (!compact && entry.maybe) parts.push(`${entry.maybe} maybe`);
   return parts.join(' · ');
 }
 
@@ -262,9 +262,9 @@ function clip(text: string, max: number): string {
  * count in "…and N more on muster" always equal the number of lines given. It is the only place a field is
  * cut: callers keep every line until they know the final size.
  */
-function fitLines(lines: string[], max: number): string {
+function fitLines(lines: string[], max: number, separator = '\n'): string {
   if (!lines.length) return '—';
-  const all = lines.join('\n');
+  const all = lines.join(separator);
   if (all.length <= max) return all;
   const more = (shown: number) => `…and ${lines.length - shown} more on muster`;
   let best = 0;
@@ -273,10 +273,10 @@ function fitLines(lines: string[], max: number): string {
     // k lines shown, so far `used` characters (with their newlines).
     // The count line sits under them on a line of its own, which costs a newline.
     if (used + (k ? 1 : 0) + more(k).length <= max) best = k;
-    used += (k ? 1 : 0) + lines[k].length;
+    used += (k ? separator.length : 0) + lines[k].length;
     if (used > max) break;
   }
-  return best ? `${lines.slice(0, best).join('\n')}\n${more(best)}` : more(0);
+  return best ? `${lines.slice(0, best).join(separator)}\n${more(best)}` : more(0);
 }
 
 // Custom ids. The board's menu carries the channel; each option's value names one night. Buttons on the
@@ -340,6 +340,7 @@ export function parsePanelId(id: string): { poll: string; owner: string; night: 
 
 export interface BoardInput {
   shortcuts?: boolean;
+  directory?: { team?: string; text: string };
   channel: string;
   /** The guild's zone: days are grouped by its calendar. */
   tz: string;
@@ -361,7 +362,12 @@ export function board(input: BoardInput): DiscordMessage {
   const days = boardDays(input.entries, tz, now, input.days ?? BOARD_DAYS);
   // Discord caps a whole embed at 6000 characters: days fill in order, and whatever doesn't fit is counted.
   const title = clip(plain(input.title ?? 'Raids and events'), 256);
-  let budget = LIMITS.embed - title.length - RAIDER_WELCOME.length - 40;
+  const welcome = input.shortcuts ? '' : RAIDER_WELCOME;
+  const directory = input.directory;
+  const color = directory?.team ? teamColor(directory.team) : LAMP;
+  const rosterTitle = 'Regular roster';
+  let budget = LIMITS.embed - title.length - welcome.length - 40
+    - (directory ? rosterTitle.length + directory.text.length : 0);
   let hidden = 0;
   const fields: { name: string; value: string }[] = [];
   for (const d of days) {
@@ -370,7 +376,7 @@ export function board(input: BoardInput): DiscordMessage {
     const lines: string[] = [];
     let used = 0;
     for (const e of d.entries) {
-      const line = entryLine(e, realm);
+      const line = entryLine(e, realm, input.shortcuts);
       if (fields.length >= LIMITS.fields || used + line.length + 1 > room) break;
       lines.push(line);
       used += line.length + 1;
@@ -430,11 +436,12 @@ export function board(input: BoardInput): DiscordMessage {
     embeds: [
       {
         title,
-        color: LAMP,
-        description: summary ? `${RAIDER_WELCOME}\n\n${summary}` : RAIDER_WELCOME,
+        color,
+        description: [welcome, summary].filter(Boolean).join('\n\n') || undefined,
         fields,
-        timestamp: new Date(now).toISOString(),
+        ...(input.shortcuts ? {} : { timestamp: new Date(now).toISOString() }),
       },
+      ...(directory ? [{ title: rosterTitle, description: directory.text, color }] : []),
     ],
     components,
     allowed_mentions: { parse: [] },
@@ -509,13 +516,13 @@ export function boardSync(record: BoardRecord | undefined, next: DiscordMessage)
 
 /**
  * When a board next needs editing even if nobody answers: a night ending (it drops off), a night starting
- * ("starts in" text ages, but Discord renders that itself, so starts don't count), or the guild's midnight
+ * (featured cards switch to in progress), or the guild’s midnight
  * (today / tomorrow headings move, and day 14 comes into view).
  */
-export function nextRefresh(entries: BoardEntry[], tz: string, now: number): number {
+export function nextRefresh(entries: BoardEntry[], tz: string, now: number, featured = false): number {
   const midnight = zonedInstant(addDays(today(tz, now), 1), 0, tz);
-  const ends = entries.map((e) => e.end).filter((t) => t > now);
-  return Math.min(midnight, ...ends);
+  const transitions = entries.flatMap(e => featured && e.state !== 'off' ? [e.start, e.end] : [e.end]).filter((t) => t > now);
+  return Math.min(midnight, ...transitions);
 }
 
 // The private panel.
@@ -575,17 +582,36 @@ export function eventPanel(input: PanelInput): DiscordMessage {
   return renderNight(input);
 }
 
-/** A public night has no viewer, officer privileges, notes or private panel controls. */
-export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, kind: 'next' | 'dated' = 'next'): DiscordMessage {
-  return renderNight({ ...input, viewer: null, officer: false, ask: false, detail: undefined }, { team, kind });
+// Stable across restarts and independent of which teams happen to have a raid this week.
+function teamColor(team: string): number {
+  const colors = [0x74dbc7, 0x99afff, 0xe59ad0, 0xffbf6a];
+  let hash = 0;
+  for (const ch of team.toLowerCase()) hash = (hash * 33 + ch.charCodeAt(0)) >>> 0;
+  return colors[hash % colors.length];
 }
 
-function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' | 'dated' }): DiscordMessage {
+/** A public night has no viewer, officer privileges, notes or private panel controls. */
+export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, now: number): DiscordMessage {
+  return renderNight({ ...input, viewer: null, officer: false, ask: false, detail: undefined }, { team, now });
+}
+
+function renderNight(input: PanelInput, featured?: { team: string; now: number }): DiscordMessage {
   const { entry, poll, people, event, viewer, officer } = input;
   const s = Math.floor(entry.start / 1000);
   const e = Math.floor(entry.end / 1000);
   const server = poll.realm ? ` · ${formatRange(entry.start, entry.end, poll.realm, true)} server time` : '';
   const lines = [`<t:${s}:F> – <t:${e}:t> (<t:${s}:R>)${server}`, ...(input.detail ?? []).map(plain).filter((d) => d !== '?')];
+  let footer = '';
+  if (featured) {
+    const live = entry.start <= featured.now && featured.now < entry.end;
+    const restricted = entry.only ? plain(entry.only) + ' only' : '';
+    const needs = needsText(entry);
+    const seats = entry.size ? `${entry.seated}/${entry.size}` : '';
+    const status = entry.selection === 'curated' ? (entry.published ? 'Roster posted' : needs)
+      : needs === 'full' ? 'Full' : seats ? seats + ' signed up' : needs;
+    lines[0] = [`<t:${s}:f> – <t:${e}:t>`, live ? '🟢 **In progress**' : '', live && seats && entry.selection === 'open' ? seats : `**${status}**`, restricted].filter(Boolean).join(' · ');
+    if (needs.startsWith('needs ')) lines.push('**Needed**  ' + needs.slice(6).replaceAll(', ', ' · ').replaceAll('dps', 'DPS'));
+  }
   const byId = new Map(people.map((p) => [p.id, p]));
   const signups = event?.people ?? {};
   const name = (id: string) => {
@@ -597,6 +623,7 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
     const late = signups[id]?.status === 'late' ? ` (${signups[id].late}m late)` : '';
     // Notes are private to the person and the officers: the panel is ephemeral, but members see each other's.
     const note = signups[id]?.note && (officer || id === viewer) ? ` — *${plain(signups[id].note!)}*` : '';
+    if (featured) return classIcon(input.emojis, now.cls) + label + late;
     return `${classIcon(input.emojis, now.cls)}${label}${cls ? ` · ${cls}` : ''}${late}${note}`;
   };
   // Each field keeps its raw lines until the embed's final size is known, then is cut once (see fitLines).
@@ -617,14 +644,12 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
       fields.push({
         name: `${roleIcon(input.emojis, role)}${ROLE_LABEL[role] ?? (role || 'Coming')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
         lines: seated.map((x) => name(x.id)),
-        inline: true,
+        inline: !featured,
       });
     }
     if (featured !== undefined) {
       const counts = [r.standby.length && `Standby ${r.standby.length}`, r.tentative.length && `Maybe ${r.tentative.length}`, r.out.length && `Out ${r.out.length}`];
-      const seats = entry.size ? `${entry.seated}/${entry.size}` : '';
-      const restriction = entry.only ? `${plain(entry.only)} only` : '';
-      lines.push([restriction, seats, needsText(entry), ...counts].filter(Boolean).join(' · '));
+      footer = counts.filter(Boolean).join(' · ');
     } else {
       if (r.standby.length) fields.push({ name: `🪑 Standby ${r.standby.length}`, lines: r.standby.map(name) });
       if (r.tentative.length) fields.push({ name: `❓ Maybe ${r.tentative.length}`, lines: r.tentative.map(name) });
@@ -635,7 +660,7 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
       const heading = entry.published ? 'Roster' : 'Picked so far (only officers see this)';
       fields.push({ name: `${heading} ${c.picked.length}${entry.size ? `/${entry.size}` : ''}`, lines: c.picked.map((p) => name(p.id)) });
       if (c.standby.length) {
-        if (featured !== undefined) lines.push(`Standby ${c.standby.length}`);
+        if (featured !== undefined) footer = `Standby ${c.standby.length}`;
         else fields.push({ name: `Standby ${c.standby.length}`, lines: c.standby.map(name) });
       }
     }
@@ -658,6 +683,12 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
   };
   const on = (status: SignupStatus) => (own?.status === status ? STYLE.success : status === 'out' ? STYLE.secondary : STYLE.primary);
   const curated = entry.selection === 'curated';
+  const answer = (press: SignupStatus, label: string, emoji: string) => ({
+    type: BUTTON, custom_id: id(press),
+    ...(featured
+      ? { style: press === 'in' ? STYLE.success : STYLE.secondary, label: label[0].toUpperCase() + label.slice(1) }
+      : { style: on(press), label, emoji: { name: emoji } }),
+  });
   const components: object[] =
     entry.state === 'off'
       ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' }] }]
@@ -665,10 +696,10 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
           {
             type: ROW,
             components: [
-              { type: BUTTON, style: on('in'), label: curated ? 'available' : 'in', emoji: { name: '✅' }, custom_id: id('in') },
-              { type: BUTTON, style: on('late'), label: 'late', emoji: { name: '⏰' }, custom_id: id('late') },
-              { type: BUTTON, style: on('tentative'), label: 'maybe', emoji: { name: '❓' }, custom_id: id('tentative') },
-              { type: BUTTON, style: on('out'), label: curated ? 'can’t' : 'out', emoji: { name: '❌' }, custom_id: id('out') },
+              answer('in', curated ? 'available' : 'in', '✅'),
+              answer('late', 'late', '⏰'),
+              answer('tentative', 'maybe', '❓'),
+              answer('out', curated ? 'can’t' : 'out', '❌'),
               ...(featured !== undefined ? [{ type: BUTTON, style: STYLE.secondary, label: 'Details', custom_id: id('refresh') }] : []),
             ],
           },
@@ -685,19 +716,31 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
           ...(officer && input.ask ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'ask for people', custom_id: id('ask') }] }] : []),
         ];
   // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
-  const heading = featured && featured.team !== entry.name ? `${plain(featured.team)} · ` : '';
-  const prefix = featured ? (featured.kind === 'next' ? `Next up · ${heading}` : heading) : entry.state === 'off' ? 'Called off: ' : '';
-  const title = clip(prefix + plain(entry.name), 256);
-  const description = clip(entry.state === 'off' ? `~~${lines[0]}~~` : lines.join('\n'), 2000);
+  const team = featured && plain(featured.team);
+  const nameText = plain(entry.name);
+  const prefix = team && !nameText.toLowerCase().startsWith(team.toLowerCase() + ' ') && nameText.toLowerCase() !== team.toLowerCase() ? team + ' · ' : '';
+  const title = clip((entry.state === 'off' ? 'Called off: ' : prefix) + nameText, 256);
+  const separator = featured ? '　' : '\n';
+  let description = clip(entry.state === 'off' ? `~~${lines[0]}~~` : lines.join('\n'), 2000);
+  // Short public rosters fit on one flowing line per role. Long ones keep the
+  // per-field budget and whole-name overflow counts used by the private panel.
+  if (featured && entry.selection === 'open' && entry.state !== 'off') {
+    const rows = fields.map(f => `**${f.name}**　${f.lines?.join(separator) || '—'}`);
+    const compact = [description, ...rows].join('\n');
+    if (compact.length <= 4096) {
+      description = compact;
+      fields.length = 0;
+    }
+  }
   // What is left for the cut fields once the title, description, field names and fixed values are counted,
   // shared out smallest first so a short field keeps all of its lines and the long ones split the rest.
   let left =
-    LIMITS.embed - title.length - description.length - fields.reduce((n, f) => n + f.name.length + (f.text?.length ?? 0), 0);
-  const cut = fields.flatMap((f, i) => (f.lines ? [{ i, lines: f.lines, natural: Math.min(LIMITS.field, f.lines.join('\n').length || 1) }] : []));
+    LIMITS.embed - title.length - description.length - footer.length - fields.reduce((n, f) => n + f.name.length + (f.text?.length ?? 0), 0);
+  const cut = fields.flatMap((f, i) => (f.lines ? [{ i, lines: f.lines, natural: Math.min(LIMITS.field, f.lines.join(separator).length || 1) }] : []));
   cut.sort((a, b) => a.natural - b.natural);
   const values = new Map<number, string>();
   cut.forEach((f, n) => {
-    const value = fitLines(f.lines, Math.max(60, Math.min(LIMITS.field, Math.floor(left / (cut.length - n)))));
+    const value = fitLines(f.lines, Math.max(60, Math.min(LIMITS.field, Math.floor(left / (cut.length - n)))), separator);
     values.set(f.i, value);
     left -= value.length;
   });
@@ -707,7 +750,8 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
       {
         title,
         description,
-        color: LAMP,
+        color: featured ? teamColor(featured.team) : LAMP,
+        ...(footer ? { footer: { text: footer } } : {}),
         fields: fields.map((f, i) => ({ name: f.name, value: f.text ?? values.get(i)!, ...(f.inline ? { inline: true } : {}) })),
       },
     ],
@@ -716,7 +760,7 @@ function renderNight(input: PanelInput, featured?: { team: string; kind: 'next' 
   };
 }
 
-export function regulars(assigned: Team[], teams: Team[], people: Person[]): string {
+export function regulars(assigned: Team[], teams: Team[], people: Person[], emojis?: EmojiMap): string {
   const byId = new Map(people.map(p => [p.id, p]));
   // Each chunk ends at a member boundary, even when one role exceeds Discord's entire limit.
   const chunks: { text: string; member: boolean }[] = [];
@@ -728,17 +772,19 @@ export function regulars(assigned: Team[], teams: Team[], people: Person[]): str
     for (const p of members) {
       const role = primaryRole(p);
       const names = groups.get(role) ?? [];
-      names.push(plain(p.name) + (p.cls ? ' · ' + plain(p.cls) : ''));
+      names.push(classIcon(emojis, p.cls) + plain(p.name));
       groups.set(role, names);
     }
     const header = [
-      `**${plain(t.name)} · Regulars (${members.length})**`,
+      `**${plain(t.name)} · ${members.length} members**`,
       ...(r ? [[r.status, ...r.roles, ...(contact ? ['Ask ' + plain(contact.name)] : [])].join(' · ')] : []),
     ].join('\n');
     chunks.push({ text: (chunks.length ? '\n' : '') + header, member: false });
-    for (const [role, names] of groups) {
-      const label = `\n**${ROLE_LABEL[role] ?? plain(role)} (${names.length})**  `;
-      names.forEach((name, i) => chunks.push({ text: (i ? '  •  ' : label) + name, member: true }));
+    for (const role of new Set([...Object.keys(ROLE_LABEL), ...groups.keys()])) {
+      const names = groups.get(role);
+      if (!names) continue;
+      const label = `\n**${roleIcon(emojis, role)}${ROLE_LABEL[role] ?? plain(role)} (${names.length})**  `;
+      names.forEach((name, i) => chunks.push({ text: (i ? '　' : label) + name, member: true }));
     }
   }
   let length = chunks.reduce((n, c) => n + c.text.length, 0);
