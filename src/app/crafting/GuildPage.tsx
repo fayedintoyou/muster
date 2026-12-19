@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import { call } from '../api';
 import { watch } from '../runtime';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { Character, ProfessionId, Recipe, Roster } from '../../core/crafting/types';
+import type { PageCharacter, PageRoster, ProfessionId, Recipe } from '../../core/crafting/types';
 import { MAX_SKILL, PROFESSIONS } from '../../core/crafting/types';
 import {
   RECIPES,
@@ -23,10 +23,10 @@ import { Wordmark } from '../App';
 import { LEARNED, ago } from './shared';
 
 export function GuildPage({ id, pageKey }: { id: string; pageKey: string }) {
-  const [roster, setRoster] = useState<Roster | null>(null);
+  const [roster, setRoster] = useState<PageRoster | null>(null);
   const [error, setError] = useState('');
 
-  useEffect(() => watch(() => Effect.match(call<Roster>(`/api/craft/g/${id}/${pageKey}`), {
+  useEffect(() => watch(() => Effect.match(call<PageRoster>(`/api/craft/g/${id}/${pageKey}`), {
     onSuccess(data) {
       setRoster(data);
       setError('');
@@ -86,7 +86,7 @@ export function GuildPage({ id, pageKey }: { id: string; pageKey: string }) {
   );
 }
 
-function Search({ characters }: { characters: Character[] }) {
+function Search({ characters }: { characters: PageCharacter[] }) {
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Recipe | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -172,7 +172,7 @@ function Search({ characters }: { characters: Character[] }) {
   );
 }
 
-function Professions({ characters }: { characters: Character[] }) {
+function Professions({ characters }: { characters: PageCharacter[] }) {
   const covered = useMemo(() => coverage(characters), [characters]);
   return (
     <section className="craft-section" aria-label="Professions">
@@ -219,7 +219,7 @@ function Professions({ characters }: { characters: Character[] }) {
 }
 
 /** Recipes nobody can make: what to farm, buy or train toward next. */
-function Missing({ characters }: { characters: Character[] }) {
+function Missing({ characters }: { characters: PageCharacter[] }) {
   const titleId = useId();
   const byProf = useMemo(() => {
     const out = new Map<ProfessionId, Recipe[]>();

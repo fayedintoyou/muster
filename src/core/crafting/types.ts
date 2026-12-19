@@ -58,3 +58,11 @@ export interface Roster {
   guildName: string;
   characters: Character[];
 }
+
+/** A character as the crafting page is sent it: without its owner's Discord id, which nothing there reads. */
+export type PageCharacter = Omit<Character, 'owner'>;
+
+export interface PageRoster {
+  guildName: string;
+  characters: PageCharacter[];
+}
