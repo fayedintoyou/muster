@@ -146,8 +146,9 @@ export interface Playing {
 export function playing(person: Person, signup: Pick<Signup, 'as' | 'specs'> | undefined, pollRoles: string[]): Playing {
   const alt = signup?.as ? person.alts.find((a) => a.id === signup.as) : undefined;
   const base = alt ?? person;
-  // A night's specs from before a class change are dropped: they'd be another class's.
-  const night = signup?.specs?.filter((x) => savedSpecsFor(base.cls).includes(x)) ?? [];
+  // A night's specs from before a class change are dropped: they'd be another class's. So is a retired spec
+  // (a druid's old "feral") once the character has moved off it.
+  const night = signup?.specs?.filter((x) => specsFor(base.cls).includes(x) || (savedSpecsFor(base.cls).includes(x) && base.specs.includes(x))) ?? [];
   const specs = night.length ? night : base.specs;
   // Both of their specs, in either order, is their usual.
   const changed = night.length > 0 && [...specs].sort().join() !== [...base.specs].sort().join();
