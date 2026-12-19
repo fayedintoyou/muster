@@ -10,7 +10,7 @@ import { cleanMarks, validateClass, validateSettings } from './validate';
 import { seat } from './seating';
 import { raidCalendar, raidNights, validateRaid } from './raid';
 import { type Team, memberSubTeams, orderedTeams, raidsClash, teamClashes, teamMembers, validateTeam } from './team';
-import { checkPlaying, nextSignup, roster, usuallyFree, validateSignup } from './signup';
+import { checkPlaying, nextSignup, playing, roster, usuallyFree, validateSignup } from './signup';
 import { awayOn, currentAbsences, spanDays, validateAbsences } from './absence';
 import { arrange, groupCount, groupHints, moveInGroups, validateGroupMove } from './groups';
 import { ANNOUNCE_NIGHTS, DEFAULT_SETTINGS, MAX_BOARDS, channelOf, firstSettings, movedSettings, postsTo, validateAnnouncement, validateBotSettings, validateLayout, withKnownBoards } from './bot';
@@ -441,6 +441,9 @@ describe('validation', () => {
     const druid = { cls: 'druid', specs: ['feral', 'restoration'], alts: [] };
     expect(Result.isSuccess(checkPlaying(druid, { status: 'in', specs: ['feral'] }, undefined))).toBe(true);
     expect(Result.isSuccess(checkPlaying({ ...druid, specs: ['restoration'] }, { status: 'in', specs: ['feral'] }, undefined))).toBe(false);
+    // A night picked as "feral" before the split gives way once they've picked feral dps (or tank) on their character.
+    const cat = { id: 'm', name: 'Mahawt', roles: ['dps'], cls: 'druid', specs: ['feral dps'], spec: '', note: '', level60: true, marks: {}, hasPassword: false, discord: true, alts: [], updated: 0 };
+    expect(playing(cat, { specs: ['feral'] }, ['tank', 'healer', 'dps'])).toMatchObject({ specs: ['feral dps'], roles: ['dps'], changed: false });
   });
 
   it('keeps only marks for the poll’s slots', () => {
