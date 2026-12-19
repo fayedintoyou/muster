@@ -1,8 +1,10 @@
+import { Consumables } from './Consumables';
+import { preparationReview } from '../../core/logs/preparation';
 import { FightNav, NightNav } from './Navigation';
 import { Targets } from './Targets';
 import { Equipment } from './Equipment';
 import { moments } from '../../core/logs/moments';
-import { preparationReading, readAbility } from './reading';
+import { readAbility } from './reading';
 import { FightTimeline } from './FightTimeline';
 import { Presses } from './Presses';
 import { moveChoice } from '../moveChoice';
@@ -10,8 +12,8 @@ import { longestGap, EVIDENCE_VERSION, describeLull, describeSample, type Detail
 import { clock, type Windfury } from '../../core/logs/windfury';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { copyText } from '../copy';
-import { whole, prepStatus, uses } from '../../core/logs/words';
-import type { ComparedRow, Comparison as Result, ConsumableSlot, RotationItem } from '../../core/logs/types';
+import { whole, uses } from '../../core/logs/words';
+import type { ComparedRow, Comparison as Result, RotationItem } from '../../core/logs/types';
 import { COPY } from './copy';
 import { Cue, go } from './shared';
 import type { ComparisonReady, NightView, Other } from './types';
@@ -334,30 +336,6 @@ const sections = [
   ['timeline', 'Timeline'],
 ] as const;
 
-const SLOT_ORDER: Record<ConsumableSlot, number> = {
-  flask: 0,
-  elixir: 1,
-  food: 2,
-  prep: 3,
-  scroll: 4,
-  imbue: 5,
-  potion: 6,
-  conjured: 7,
-  explosive: 8,
-};
-
-const SLOT_LABEL: Record<ConsumableSlot, string> = {
-  flask: 'flask',
-  elixir: 'elixir',
-  food: 'food',
-  prep: 'prep',
-  scroll: 'scroll',
-  imbue: 'weapon buff',
-  potion: 'potion',
-  conjured: 'rune / conjured',
-  explosive: 'explosive',
-};
-
 function rotationMeta(item: RotationItem, metric: 'damage' | 'healing', groupSize: number, picked: string | null): string {
   const unit = metric === 'healing' ? 'HPS' : 'DPS';
   const parts: string[] = [];
@@ -451,15 +429,9 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
     }));
     open('timeline');
   }
-  const consumables = c.findings.filter((f) => f.kind === 'consumable');
-  const food = c.damage.filter((d) => d.kind === 'consumable' && d.gap > 0);
-  const preparation = consumables.length + food.length > 0;
+  const prep = preparationReview(c, current ? answer.evidence : undefined);
+  const preparation = !!prep.summary;
   const groupEffects = [...c.damage.filter((d) => d.kind === 'group' && d.gap > 0), ...c.notYoursAlone];
-  const prep = preparationReading(
-    names.player,
-    consumables,
-    food.map((d) => d.name),
-  );
   const ref = picked ?? 'the group median';
   const showWind = current && answer.windfury;
   const wind = c.damage.find((d) => d.name === 'Windfury Totem');
@@ -512,20 +484,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
       />
     );
   };
-  const isUseSupply = (r: ComparedRow) => r.mode === 'use' || (r.mode === undefined && r.type === 'cast');
-  const supplies = c.rows
-    .filter((r) => r.kind === 'consumable')
-    .sort((a, b) => (SLOT_ORDER[a.slot ?? 'prep'] ?? 9) - (SLOT_ORDER[b.slot ?? 'prep'] ?? 9) || b.had - a.had || a.name.localeCompare(b.name));
-  // Deduplicate combat potions/bombs that have both a buff and cast row: keep the cast row (whole uses) for `mode === 'use'`.
-  const useCastNames = new Set(supplies.filter((r) => r.type === 'cast' && isUseSupply(r)).map((r) => r.name));
-  const dedupedSupplies = supplies.filter((r) => !(r.type === 'buff' && isUseSupply(r) && useCastNames.has(r.name)));
-  const persistentSupplies = dedupedSupplies.filter((r) => !isUseSupply(r));
-  const useSupplies = dedupedSupplies.filter((r) => isUseSupply(r));
-  const standardThreshold = Math.ceil(c.groupSize * 0.5);
-  const standardPrep = persistentSupplies.filter((r) => r.had >= standardThreshold || r.player > 0);
-  const optionalPrep = persistentSupplies.filter((r) => r.had < standardThreshold && r.player === 0);
-
-  // Only praise active in-combat buffs here — never "100% uptime" on a 2-hour flask or Well Fed.
+  // Personal combat buffs use a separate threshold from full-fight preparation.
   const strong = c.rows
     .filter(
       (r) =>
@@ -540,12 +499,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
   const standout = c.damage.find(
     (d) => !c.restricted && d.kind === 'own' && d.median > 0 && d.player > d.median && d.player >= c.perSecond * 0.1,
   );
-  const fullPrep =
-    !preparation &&
-    standardPrep.length >= 2 &&
-    standardPrep.every((r) => r.player >= 0.95)
-      ? standardPrep
-      : [];
+  const fullPrep = preparation ? [] : prep.full.map(check => check.row);
 
   const totalScale = Math.max(c.perSecond, c.medianPerSecond);
   const output = c.metric === 'healing' ? 'HPS' : 'DPS';
@@ -561,12 +515,6 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
     ...(otherEffects.length ? [['effects', 'Raid buffs']] : []),
   ];
   const raidSection = raidSections.find(([key]) => key === item)?.[0] ?? '';
-  const missingOnly = item === 'unseen';
-  const visibleStandard = standardPrep.filter((f) => !missingOnly || f.player < 0.95);
-  const visibleUses = useSupplies.filter((f) => !missingOnly || !f.player);
-  const visibleOptional = optionalPrep.filter((f) => !missingOnly || !f.player);
-  const visibleFood = food.filter((d) => !missingOnly || !d.player);
-  const anyVisibleSupply = visibleStandard.length + visibleUses.length + visibleOptional.length + visibleFood.length > 0;
   const selected = options.includes(item) ? item : options[0];
   const sources = c.damage
     .filter((d) => d.kind === 'own' && all.includes(d.name))
@@ -574,7 +522,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
     .slice(0, 5);
   const sourceScale = Math.max(1, ...sources.map((d) => Math.max(d.player, d.median)));
   const tasks = [
-    ...(preparation ? [{ name: 'Check consumables', text: prep.observation, run: () => open('consumables') }] : []),
+    ...(preparation ? [{ name: 'Check consumables', text: prep.summary, run: () => open('consumables') }] : []),
     ...(tank && c.largestGaps.length
       ? [{ name: 'Compare time on the boss', text: 'Review tank swaps before comparing damage.', run: () => open('abilities') }]
       : []),
@@ -605,53 +553,6 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
       {ref}
     </p>
   );
-  const renderPrepRow = (f: ComparedRow) => {
-    const status = prepStatus(f.player);
-    const slotText = f.slot ? SLOT_LABEL[f.slot] : 'prep';
-    return (
-      <li key={f.type + f.name} className={status === 'missing' ? 'supply-missing' : status.startsWith('fell off') ? 'supply-warn' : ''}>
-        <span>
-          {f.name} <span className="logs-meta">· {slotText}</span>
-        </span>
-        <span>{status}</span>
-        <span className="logs-meta">
-          {picked
-            ? COPY.pickedHadPrep(picked, prepStatus(f.median))
-            : COPY.hadItOf(f.had, c.groupSize) + ' · ' + pct(f.had / c.groupSize)}
-          {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(f.had / c.groupSize) }} />}
-        </span>
-      </li>
-    );
-  };
-  const renderUseRow = (f: ComparedRow) => {
-    const myUses = f.playerCount !== undefined ? (f.playerCount === 0 ? COPY.notUsed : uses(f.playerCount)) : !f.player ? COPY.notUsed : COPY.aMinute(rate(f.player));
-    const theirUses =
-      f.medianCount !== undefined
-        ? f.medianCount === 0
-          ? COPY.notUsed
-          : uses(f.medianCount)
-        : COPY.aMinute(rate(f.median));
-    const tag = f.prof ?? (f.slot ? SLOT_LABEL[f.slot] : 'use');
-    return (
-      <li key={f.type + f.name}>
-        <span>
-          {f.name} <span className="logs-meta">· {tag}</span>
-        </span>
-        <span>{myUses}</span>
-        <span className="logs-meta">
-          {picked
-            ? !f.had
-              ? picked + ' · ' + COPY.notUsed
-              : COPY.pickedUsed(picked, theirUses)
-            : COPY.usedItOf(f.had, c.groupSize) +
-              ' · ' +
-              pct(f.had / c.groupSize) +
-              (f.medianCount !== undefined && f.medianCount >= 1 ? ` · median ${uses(f.medianCount)}` : '')}
-          {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(f.had / c.groupSize) }} />}
-        </span>
-      </li>
-    );
-  };
   const rotationGroups: { key: string; title: string; subtitle?: string; items: RotationItem[]; gearLink?: boolean }[] = [
     { key: 'core', title: 'Core rotation', items: rotation.core.filter((r) => matches(r.name)) },
     {
@@ -752,7 +653,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
                         ? 'Steady combat uptime'
                         : standout
                           ? 'Strong ' + standout.name + ' damage'
-                          : 'Full raid prep'}
+                          : 'Full fight coverage'}
                     </h3>
                     {strong.length > 0 && (
                       <p>
@@ -768,7 +669,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
                     )}
                     {!strong.length && !standout && fullPrep.length > 0 && (
                       <p>
-                        All standard pre-pull consumables were active ({new Intl.ListFormat('en').format(fullPrep.slice(0, 4).map((r) => r.name))}).
+                        {new Intl.ListFormat('en').format(fullPrep.map(r => r.name))} covered the full fight.
                       </p>
                     )}
                   </article>
@@ -829,72 +730,8 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
         )}
         {view === 'consumables' && (
           <div className="logs-main review-detail">
-            {(preparation || dedupedSupplies.length > 0 || food.length > 0) && (
-              <article className="logs-advice logs-prep">
-                <span className="logs-category">Preparation</span>
-                <h3>{preparation ? 'Check consumables' : 'Consumables'}</h3>
-                {preparation && (
-                  <>
-                    <p>{prep.observation}</p>
-                    <p className="logs-next">{prep.action}</p>
-                  </>
-                )}
-                {dedupedSupplies.length > 0 && (
-                  <div className="review-choices">
-                    <button className="toggle quiet" aria-pressed={!missingOnly} onClick={() => open('consumables')}>
-                      all
-                    </button>
-                    <button className="toggle quiet" aria-pressed={missingOnly} onClick={() => open('consumables', 'unseen')}>
-                      missing on {names.player}
-                    </button>
-                  </div>
-                )}
-                {missingOnly && !anyVisibleSupply ? (
-                  <p>All standard pre-pull consumables were active for {names.player}.</p>
-                ) : (
-                  <p className="logs-meta">
-                    Recorded for {names.player} · compared with {picked ?? c.groupSize + ' ranked kills'}
-                  </p>
-                )}
-                {(visibleStandard.length > 0 || visibleFood.length > 0) && (
-                  <section className="prep-section">
-                    <h4>Pre-pull prep</h4>
-                    <ul className="logs-states">
-                      {visibleStandard.map(renderPrepRow)}
-                      {visibleFood.map((d) => (
-                        <li key={d.name} className={!d.player ? 'supply-missing' : ''}>
-                          <span>
-                            {d.name} <span className="logs-meta">· food proc</span>
-                          </span>
-                          <span>{d.player ? `${rate(d.player)} ${output}` : 'not seen'}</span>
-                          <span className="logs-meta">
-                            {picked
-                              ? `${picked} · ${rate(d.median)} ${output}`
-                              : `${COPY.hadItOf(d.had, c.groupSize)} · ${pct(d.had / c.groupSize)} · median ${rate(d.median)} ${output}`}
-                            {!picked && <i aria-hidden="true" className="supply-share" style={{ width: pct(d.had / c.groupSize) }} />}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-                {visibleUses.length > 0 && (
-                  <section className="prep-section">
-                    <h4>Combat uses</h4>
-                    <ul className="logs-states">{visibleUses.map(renderUseRow)}</ul>
-                  </section>
-                )}
-                {visibleOptional.length > 0 && (
-                  <section className="prep-section">
-                    <h4>Optional prep</h4>
-                    <p className="logs-meta">Used by fewer than half of the ranked kills.</p>
-                    <ul className="logs-states">{visibleOptional.map(renderPrepRow)}</ul>
-                  </section>
-                )}
-              </article>
-            )}
-
-            {!preparation && !dedupedSupplies.length && !food.length && <p>No comparable consumables recorded.</p>}
+            <Consumables review={prep} player={names.player} picked={picked} size={c.groupSize} output={output}
+              gapsOnly={item === 'unseen'} filter={gaps => open('consumables', gaps ? 'unseen' : '')} jump={jump} />
           </div>
         )}
         {view === 'gear' && (

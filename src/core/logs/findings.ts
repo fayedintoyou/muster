@@ -1,3 +1,6 @@
+import { preparationReview } from './preparation.ts';
+import { gate } from './threshold.ts';
+export { gate, GATE_SHARE_PERCENT } from './threshold.ts';
 import { consumableMeta, gearMeta, isExternalBuff, isRaidBuff, isSpecOwn, specGuide, type SpecGuide } from './catalog.ts';
 import { joinSpans, spanTotal } from './facts.ts';
 import { buildRotation } from './rotation.ts';
@@ -15,8 +18,6 @@ export const MIN_CAST_GAP_PER_MINUTE = 0.5;
 export const CAST_MORE_FACTOR = 2;
 /** ...and at least this many more casts a minute. */
 export const CAST_MORE_ABS = 1;
-/** A rule needs this share of the group (rounded up) to have the row. */
-export const GATE_SHARE_PERCENT = 70;
 /** A damage source is named among the largest gaps when it is this share of the group's median total. */
 export const LEAD_GAP_SHARE = 0.05;
 /** At most this many sources are named in the lead. */
@@ -29,9 +30,6 @@ const EPS = 1e-9;
 
 export const TAGS: Tags = tagsData as Tags;
 keyer(TAGS); // a name in two name groups throws when this module loads
-
-/** How many of a group of n must have a row: 70%, rounded up. With one picked player, that player. */
-export const gate = (n: number) => Math.ceil((n * GATE_SHARE_PERCENT) / 100);
 
 export function median(values: readonly number[]): number {
   if (values.length === 0) return 0;
@@ -248,6 +246,7 @@ export function compare(
     },
   ];
 
+  const prepUsers = new Map<ConsumableSlot, Set<number>>();
   const found: (Finding & { bucket: number })[] = [];
   for (const side of sides) {
     const keys = new Set<string>(side.mine.keys());
@@ -279,6 +278,13 @@ export function compare(
       };
       result.rows.push({ type: side.type, name, kind, player: value, median: med, had, ...meta });
 
+      if (side.type === 'buff' && cls.mode === 'persistent' && cls.slot) {
+        const users = prepUsers.get(cls.slot) ?? new Set<number>();
+        others.forEach((r, index) => {
+          if (r && r.value > 0) users.add(index);
+        });
+        prepUsers.set(cls.slot, users);
+      }
       if (had === 0) {
         if (mine && value > 0) {
           result.notCompared.push({
@@ -385,7 +391,8 @@ export function compare(
   const order = (a: Finding, b: Finding) => b.gap - a.gap || byName(a, b);
   found.sort((a, b) => a.bucket - b.bucket || order(a, b));
   result.findings = found.map(({ bucket: _b, ...f }) => f);
-  result.consumablesShort = result.findings.filter((f) => f.type === 'buff' && f.kind === 'consumable').length;
+  result.prepCounts = Object.fromEntries([...prepUsers].map(([slot, users]) => [slot, users.size]));
+  result.consumablesShort = preparationReview(result).issues.length;
   result.notYoursAlone.sort(order);
   result.notCompared.sort((a, b) => byName(a, b) || (a.type < b.type ? -1 : 1));
   result.rows.sort((a, b) => (a.type === b.type ? byName(a, b) : a.type < b.type ? -1 : 1));

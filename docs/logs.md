@@ -382,7 +382,7 @@ casts without a matching spell. The gap is a replay prompt. Neither idle time no
 
 ## What matched and what ranked players equipped
 
-The comparison highlights up to three personal or consumable buffs at 95% uptime or better
+The comparison highlights up to three personal combat buffs at 95% uptime or better
 when at least half the comparison had them, the median is at least 80%, and the player
 matches or exceeds it. A damage dealer can also see a source ahead of the comparison
 that accounts for at least a tenth of their output. The preparation disclosure includes
@@ -435,11 +435,15 @@ It supplies Forever consumables (split into persistent pre-pull buffs vs. combat
 procs, raid buffs, incoming healer HoTs/absorbs (`external`), and per-spec rotation references from
 WoWSims Forever APLs.
 
-- **Consumables** split into *Pre-pull prep* (flasks, elixirs, food, scrolls, Jujus/Firewater), *Combat
-  uses* (potions, runes, Engineering explosives), and *Optional prep* (used by fewer than half of the
-  ranked sample). Persistent prep reads as `active`, `missing`, or `fell off (N%)` — never `100% uptime`
-  — and combat uses show counts per kill (`1 use`, `2 uses`), never fractions per minute. The Overview
-  "Keep it up" card praises active in-combat buffs (`own`), not pre-pull flasks or food.
+- **Consumables** shows persistent buffs in three groups. A buff is *not seen* when the log
+  has no coverage and at least 70% of the comparison kills recorded it. When comparing with
+  one player, that player is the entire sample. If different items meet that threshold together,
+  count unique kills with a flask, elixir or food buff and call out the category once. A different
+  flask counts as an alternative. Less common options stay visible outside the checklist.
+  *Partial* includes every observed interruption, even if rounding would show 100%. *Full fight*
+  requires continuous coverage. The longest gap links to the timeline when the named aura matches
+  the measured coverage. A nearby death provides context. The log cannot establish why a buff ended.
+  Combat uses count casts once per kill. Proc damage alone says nothing conclusive about preparation.
 - **Rotation** (`#abilities`) pairs the spec's WoWSims Forever rotation summary with the ranked sample,
   grouping entries into *Core rotation* (ordered by APL priority and output impact), *Off-rotation casts*
   (class spells the player spent fight time on that ranked kills rarely use), *Cooldowns & active buffs*,

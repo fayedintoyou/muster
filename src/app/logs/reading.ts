@@ -1,6 +1,6 @@
 import { clock } from '../../core/logs/windfury';
 import { longestGap, type Detail } from '../../core/logs/evidence';
-import type { Comparison, Finding } from '../../core/logs/types';
+import type { Comparison } from '../../core/logs/types';
 
 export function readAbility(name: string, c: Comparison, player: string, picked: string | null, detail?: Detail, times: number[] = []) {
   const output = c.damage.find((d) => d.name === name);
@@ -106,30 +106,4 @@ export function readAbility(name: string, c: Comparison, player: string, picked:
         : 'The recorded output matches the comparison.';
   }
   return { category, observation, action };
-}
-
-export function preparationReading(player: string, items: Finding[], food: string[]) {
-  const missing = items.filter((item) => !item.player);
-  const partial = items.filter((item) => item.type === 'buff' && item.player > 0);
-  const lines = [];
-  if (missing.length) {
-    const names = missing.slice(0, 2).map((m) => m.name);
-    const joined = names.length === 2 ? `${names[0]} and ${names[1]}` : names[0];
-    lines.push(`${joined} ${names.length === 2 ? 'were' : 'was'} missing for ${player}.`);
-  }
-  if (partial.length) {
-    lines.push(`${partial[0].name} fell off during the fight (${Math.round(partial[0].player * 100)}% of the fight).`);
-  }
-  if (!lines.length && items.length) {
-    lines.push(`${player} used ${items[0].name} ${items[0].type === 'cast-more' ? 'more' : 'less'} often than the comparison players.`);
-  }
-  if (!lines.length && food.length) {
-    lines.push(`${food[0]} contributed less damage. A damage total alone can’t tell us whether the food was active.`);
-  }
-  const action = missing.length
-    ? 'Pop missing pre-pull flasks, elixirs and food before the pull.'
-    : partial.length
-      ? 'Top off expiring elixirs or food before the pull so they last through the kill.'
-      : 'Check which combat potions or explosives the group uses on this boss.';
-  return { observation: lines.join(' '), action };
 }

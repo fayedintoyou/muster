@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildFacts } from '../../core/logs/facts';
 import { compare } from '../../core/logs/findings';
 import { describeSources } from '../../core/logs/evidence';
-import { preparationReading, readAbility } from './reading';
+import { readAbility } from './reading';
 
 const player = (hits: number, role: 'dps' | 'healer' = 'dps') =>
   buildFacts(
@@ -39,8 +39,5 @@ describe('reader-facing comparisons', () => {
   it('keeps healing output in the context of assignments', () => {
     const result = readAbility('Melee', compare(player(4, 'healer'), [player(10, 'healer')], { picked: true }), 'Ana', 'Dev');
     expect(result.action).toContain('assignments');
-  });
-  it('does not infer a missing food buff from damage alone', () => {
-    expect(preparationReading('Ana', [], ['Chili']).observation).toContain('can’t tell');
   });
 });

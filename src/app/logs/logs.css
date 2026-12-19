@@ -291,7 +291,6 @@
  .review-page .logs-gear .gear-group li > span:nth-child(2) {color:var(--muted);}
  .review-page .logs-gear .gear-group li i {display:block;flex-shrink:0;align-self:flex-end;}
 }
-.supply-share { display:block; background:var(--moon); height:5px; margin-top:.5rem; border-radius:1rem; }
 
 /* WoW-native consumables sections and structured rotation groups. */
 .prep-section { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--line); }
@@ -332,3 +331,11 @@
   grid-template-columns: 1rem 1fr 1fr;
 }
 .encounter-list button > span:last-child { text-align: right; }
+
+.prep-counts { display:grid; grid-template-columns:repeat(3, 1fr); margin:1rem 0; padding:.8rem 0; border-block:1px solid var(--line); }
+.prep-counts span { color:var(--muted); font-size:var(--text-s); }
+.prep-counts strong { display:block; color:var(--moon); font-size:var(--head-s); font-weight:400; }
+.prep-detail { grid-column:1/-1; }
+.prep-track { position:relative; margin:.8rem 0; height:.55rem; background:var(--wall-3); border-radius:.5rem; overflow:hidden; }
+.prep-track i { position:absolute; inset-block:0; background:var(--lamp); }
+.logs-prep .prep-detail p { margin:.4rem 0; }

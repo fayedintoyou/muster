@@ -1,3 +1,4 @@
+import { preparationReview } from './preparation.ts';
 import { investigate, windText } from './windfury.ts';
 import { describe, expect, it } from 'vitest';
 import { buildFacts, FACTS_VERSION } from './facts.ts';
@@ -234,10 +235,10 @@ describe('findings', () => {
     const c = compare(me, group, { class: 'Paladin', spec: 'Retribution' });
     // Pre-pull consumable wording never says "100% uptime"
     const mongoose = c.findings.find((f) => f.name === 'Elixir of the Mongoose')!;
-    expect(describeFinding(mongoose)).toBe('Elixir of the Mongoose was missing; all 10 had it.');
-    expect(prepStatus(1)).toBe('active');
-    expect(prepStatus(0.2)).toBe('fell off (20%)');
-    expect(prepStatus(0)).toBe('missing');
+    expect(describeFinding(mongoose)).toBe('Elixir of the Mongoose was not seen; all 10 had it.');
+    expect(prepStatus(1)).toBe('active throughout');
+    expect(prepStatus(0.2)).toBe('active for 20%');
+    expect(prepStatus(0)).toBe('not seen');
     expect(uses(1)).toBe('1 use');
     expect(uses(2)).toBe('2 uses');
     // Echo of Command is Ret's own mechanic, never dumped into Raid buffs; Destiny & Renew stay out of Raid buffs too
@@ -306,5 +307,63 @@ describe('Windfury evidence', () => {
     }
     expect(investigate(sheet(), fight, 1, page(), melee)).toBeNull();
     expect(investigate(sheet(), fight, 1, wind, page())).toBeNull();
+  });
+});
+
+describe('consumable checklist', () => {
+  const food = up('Well Fed', 1, 1249520);
+  const flask = up('Supreme Power', 1, 17628);
+  const tank = up('Flask of the Titans', 1, 17626);
+  const elixir = up('Greater Arcane Elixir', 1, 17539);
+  const sample = ten(() => sheet([], [food]));
+  const review = (...bands: Aura['bands']) => {
+    const p = sheet([], [{ ...food, bands }]);
+    return preparationReview(compare(p, sample), {
+      buffs: p.buffs, markers: [{ time: 30000, label: 'death', selfDeath: true }],
+    });
+  };
+
+  it('separates missing prep from uncommon options and proc damage', () => {
+    const c = compare(sheet(), ten(i => sheet([], i < 6 ? [food, elixir] : [food], 'dps', [cast('Dragonbreath Chili', 100, 15852)])));
+    const r = preparationReview(c);
+    expect(r.missing.map(x => x.row.name)).toEqual(['Well Fed']);
+    expect(r.other.map(x => x.row.name)).toEqual(['Greater Arcane Elixir']);
+    expect(r.effects[0].name).toBe('Dragonbreath Chili');
+    expect(r.summary).not.toContain('Chili');
+  });
+
+  it('counts distinct kills across flask choices without flagging a different flask', () => {
+    const group = ten(i => sheet([], [i < 5 ? flask : tank]));
+    expect(preparationReview(compare(sheet(), group)).missing[0].row).toMatchObject({ name: 'flask', had: 10 });
+    const c = compare(sheet([], [tank]), ten(() => sheet([], [flask])));
+    expect(c.consumablesShort).toBe(0);
+    expect(preparationReview(c).missing).toEqual([]);
+    const mixed = ten(i => sheet([], i < 5 ? [elixir, up('Elixir of the Mongoose', 1, 17538)] : []));
+    expect(compare(sheet(), mixed).prepCounts?.elixir).toBe(5);
+  });
+
+  it('distinguishes pull, mid-fight, death and end gaps even at very high coverage', () => {
+    expect(review(band(0, 60000)).full).toHaveLength(1);
+    expect(review(band(1000, 60000)).summary).toContain('First seen at 0:01');
+    expect(review(band(0, 30000), band(40000, 60000)).summary).toContain('0:30 to 0:40 (0:10). Death recorded at 0:30');
+    expect(review(band(0, 59900)).summary).toContain('>99%');
+    const gap = review(band(0, 5000), band(7000, 20000), band(35000, 60000)).partial[0].timing;
+    expect(gap?.at).toBe(20000);
+    expect(gap?.detail).toContain('2 gaps');
+    expect(gap?.detail).not.toContain('Death');
+    expect(preparationReview(compare(sheet([], [up('Well Fed', .5, 1249520)]), sample)).summary).not.toContain('Last seen');
+  });
+
+  it('counts combat uses once and keeps temporary effects out of prep', () => {
+    const p = sheet([cast('Healing Potion', 1, 4042)], [up('Healing Potion', .1, 4042)]);
+    const r = preparationReview(compare(p, [p]));
+    const group = ten(() => p);
+    expect(preparationReview(compare(sheet(), group)).summary).toContain('10 of 10 comparison players used Healing Potion');
+    const effectOnly = preparationReview(compare(sheet([], [up('Healing Potion', .1, 4042)]), group));
+    expect(effectOnly.summary).toBe('');
+    expect(effectOnly.combat).toMatchObject([{ effectSeen: true, playerCount: 0 }]);
+    expect(r.combat).toHaveLength(1);
+    expect(r.combat[0].playerCount).toBe(1);
+    expect(r.issues).toHaveLength(0);
   });
 });

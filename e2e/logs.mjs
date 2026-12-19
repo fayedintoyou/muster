@@ -543,7 +543,7 @@ try {
   await waitUntil(async () => ((ready = await comparison(NIGHT_ONE, ANA)).body.status === 'ready'), 'the comparison to be ready');
   assert.equal(ready.status, 200);
   assert.equal(ready.body.comparison.findings[0].name, 'Greater Arcane Elixir');
-  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir fell off \(20% of the fight\); all 10 had it\.$/);
+  assert.match(ready.body.words.findings[0], /^Greater Arcane Elixir was active for 20%; all 10 had it\.$/);
   assert.equal(ready.body.group.length, 10, 'a ranked player who could not be matched was replaced by the next');
   assert.equal(ready.body.player.name, 'Ana Brightwell', 'the answer carries the player’s name, for the page to show');
   assert.equal(ready.body.player.spec, 'Fire');
@@ -742,16 +742,21 @@ try {
   await page.waitForSelector('.review-score');
   assert.equal(await page.locator('.logs-advice details[open]').count(),0);
   await shot(page,'logs-summary-phone');
-  assert.match(await page.locator('.logs-main').innerText(),/Greater Arcane Elixir fell off/);
+  assert.match(await page.locator('.logs-main').innerText(),/Greater Arcane Elixir covered 20%/);
   await page.locator('.review-tasks button').first().click();
   assert.match(page.url(),/#consumables$/);
   await firstRow(page).waitFor();
   const elixir = await firstRow(page).innerText();
-  assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('fell off (20%)') && elixir.includes('all 10 had it'), 'the first row before the pull is the elixir');
-  assert.match(await page.locator('.logs-prep .logs-states').innerText(), /Well Fed[\s\S]*active/);
-  await page.getByRole('button', { name: 'missing on Ana' }).click();
-  assert.match(await page.locator('.logs-prep .logs-states').innerText(), /Greater Arcane Elixir/);
-  assert.doesNotMatch(await page.locator('.logs-prep .logs-states').innerText(), /Well Fed/);
+  assert.ok(elixir.includes('Greater Arcane Elixir') && elixir.includes('Last seen at 0:40 with 2:40 left.') && elixir.includes('all 10 had it'), 'the first row before the pull is the elixir');
+  assert.match(await page.locator('.logs-prep').innerText(), /Well Fed[\s\S]*full fight/);
+  await shot(page, 'logs-consumables-phone');
+  await page.getByRole('button', { name: 'see timeline →' }).click();
+  await page.locator('.logs-events select').first().waitFor();
+  assert.ok(await page.locator('select').evaluateAll(nodes => nodes.some(n => n.value === 'Greater Arcane Elixir')));
+  await page.goBack();
+  await page.getByRole('button', { name: 'coverage gaps · 1' }).click();
+  assert.match(await page.locator('.logs-prep').innerText(), /Greater Arcane Elixir/);
+  assert.doesNotMatch(await page.locator('.logs-prep').innerText(), /Well Fed/);
   await page.goBack();
   await firstRow(page).waitFor();
   await openRanked(page);
@@ -857,7 +862,7 @@ try {
   await page.goBack();
   await page.waitForSelector('.logs-ranked button[aria-pressed=true]');
   await tab(page,'Consumables');
-  await page.waitForFunction(() => document.body.innerText.includes('Rival · active'));
+  await page.waitForFunction(() => document.body.innerText.includes('Rival · full fight'));
 
   const encounters = page.getByRole('button', { name: 'Test Boss, change encounter' });
   const encounterMenu = page.getByRole('group', { name: 'Encounters', exact: true });
