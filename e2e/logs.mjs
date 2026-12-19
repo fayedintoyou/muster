@@ -816,7 +816,7 @@ try {
   await shot(page, 'logs-review-phone');
   await page.click('.logs-wind button:has-text("show all other raiders")');
   assert.equal(await page.locator('.logs-wait').count(), 0, 'the cue goes when the answer comes');
-  assert.match(await page.locator('.logs-who').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
+  assert.match(await page.locator('.logs-roster .encounter-trigger').innerText(), /^Ana Brightwell, Fire Mage$/, 'the player’s name is shown');
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
   const menu = page.locator('.review-nav');
   assert.equal((await menu.boundingBox()).y, 0, 'the review menu stays in reach while scrolling');
@@ -883,6 +883,10 @@ try {
   await page.locator('.logs-list a:has-text("Dev Hollowmere")').waitFor();
   assert.match(page.url(), /&kill=4$/);
 
+  await page.getByRole('button', { name: /change raid date/ }).click();
+  await page.getByRole('group', { name: 'Raid dates' }).getByRole('button').nth(1).click();
+  assert.ok(page.url().endsWith('?night=' + NIGHT_TWO));
+
   // Press order, on a phone: the casts view opened cold from its own address. Until now (the windows view and every
   // jump to it) nothing asked for the ranked kills' casts.
   assert.equal(castReads(), castsAfter, 'the windows view reads no casts');
@@ -915,9 +919,9 @@ try {
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}`);
   await wide.waitForSelector('.review-score');
   await wide.getByRole('button', { name: 'Test Boss, change encounter' }).click();
-  await wide.locator('.encounter-list').waitFor();
-  await wide.locator('.logs-back').click();
-  assert.equal(await wide.locator('.encounter-list').isVisible(), false);
+  await wide.getByRole('group', { name: 'Encounters', exact: true }).waitFor();
+  await wide.locator('.topbar').click({ position: { x: 5, y: 5 } });
+  assert.equal(await wide.getByRole('group', { name: 'Encounters', exact: true }).isVisible(), false);
   await shot(wide,'logs-summary-desk');
   await tab(wide,'Consumables');
   await firstRow(wide).waitFor();
@@ -962,6 +966,13 @@ try {
   await wide.goto(raidUrl);
   await wide.waitForSelector('.raid-standing');
   await shot(wide, 'logs-raid-desk');
+  await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}?pick=1#consumables`);
+  await wide.getByRole('button', { name: /Ana Brightwell.*change character/ }).click();
+  await wide.getByRole('group', { name: 'Characters', exact: true }).getByRole('button', { name: /Dev Hollowmere/ }).click();
+  assert.ok(wide.url().endsWith(`/${NIGHT_ONE}/1/${DEV}#consumables`));
+  await wide.getByRole('link', { name: 'all nights' }).click();
+  await wide.locator('.logs-list a').first().waitFor();
+  assert.ok(wide.url().endsWith(base));
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();
   typeReport('logs');

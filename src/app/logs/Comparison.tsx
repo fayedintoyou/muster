@@ -1,3 +1,4 @@
+import { FightNav, NightNav } from './Navigation';
 import { Targets } from './Targets';
 import { Equipment } from './Equipment';
 import { moments } from '../../core/logs/moments';
@@ -12,7 +13,7 @@ import { copyText } from '../copy';
 import { whole, prepStatus, uses } from '../../core/logs/words';
 import type { ComparedRow, Comparison as Result, ConsumableSlot, RotationItem } from '../../core/logs/types';
 import { COPY } from './copy';
-import { Cue, Heading, Link, day, go } from './shared';
+import { Cue, go } from './shared';
 import type { ComparisonReady, NightView, Other } from './types';
 import { useAnswer } from './useAnswer';
 
@@ -30,18 +31,17 @@ interface Props {
 }
 
 export function Comparison({ base, api, report, fight, actor, pick }: Props) {
+  const { answer: roster } = useAnswer<{ status: 'ready'; night: NightView }>(`${api}/${report}`);
+  const night = roster?.status === 'ready' ? roster.night : undefined;
   const own = `${base}/${report}/${fight}/${actor}`;
   const { answer } = useAnswer<ComparisonReady>(`${api}/${report}/${fight}/${actor}${pick === null ? '' : `?pick=${pick}`}`);
   // Picking someone else's kill reads kept sheets and answers at once: the page before it stays until then.
   const ready = answer?.status === 'ready' ? answer : null;
   return (
     <>
-      <p className="logs-back">
-        <Link to={`${base}?night=${report}&kill=${fight}`} title={ready?.fight.name}>
-          {ready ? day(ready.night.start) : COPY.backToPlayers}
-        </Link>
-      </p>
-      <EncounterPicker base={base} api={api} report={report} fight={fight} actor={actor} title={ready?.fight.name} />
+      <NightNav base={base} api={api} report={report} start={night?.start ?? ready?.night.start} />
+      <FightNav base={base} report={report} night={night} fight={Number(fight)} actor={Number(actor)} title={ready?.fight.name}
+        character={ready ? `${ready.player.name}, ${ready.player.spec} ${ready.player.class}` : undefined} />
       {ready ? (
         <Ready key={own} report={report} answer={ready} own={own} pick={pick} source={`${api}/${report}/${fight}/${actor}`} />
       ) : (
@@ -50,94 +50,6 @@ export function Comparison({ base, api, report, fight, actor, pick }: Props) {
         </div>
       )}
     </>
-  );
-}
-
-function EncounterPicker({ base, api, report, fight, actor, title }: Omit<Props, 'pick'> & { title: string | undefined }) {
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!expanded) return;
-    const outside = (event: Event) => {
-      if (!root.current?.contains(event.target as Node)) setExpanded(false);
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('focusin', outside);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('focusin', outside);
-    };
-  }, [expanded]);
-
-  function close() {
-    setExpanded(false);
-    trigger.current?.focus({ preventScroll: true });
-  }
-
-  // Keep the picker available even while a new comparison is loading or has no ranked sample.
-  const { answer: night } = useAnswer<{ status: 'ready'; night: NightView }>(`${api}/${report}`);
-  const kills = night?.status === 'ready' ? night.night.fights.filter((f) => f.kill && f.encounterID > 0) : [];
-  const current = kills.find((f) => f.id === Number(fight));
-  const choices = kills.map((f) => {
-    const playing = f.players.some((p) => p.id === Number(actor));
-    const repeated = kills.some((other) => other.id !== f.id && other.name === f.name);
-    const label = repeated ? `${f.name} (fight ${f.id})` : f.name;
-    return { ...f, playing, label };
-  });
-  function changeEncounter(next: (typeof choices)[number]) {
-    close();
-    if (next.id === current?.id) return;
-    // A ranked pick is an index into the old encounter's group.
-    const path = next.playing
-      ? `${base}/${report}/${next.id}/${actor}${location.hash}`
-      : `${base}?night=${report}&kill=${next.id}`;
-    go(path, next.name);
-  }
-
-  if (!current || choices.length < 2) return <Heading text={title ?? current?.name} />;
-  return (
-    <div className="logs-encounter" ref={root} onKeyDown={(e) => {
-      if (e.key === 'Escape' && expanded) {
-        e.preventDefault();
-        close();
-      }
-      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-      e.preventDefault();
-      setExpanded(true);
-      const buttons = Array.from(list.current?.querySelectorAll('button') ?? []);
-      const index = buttons.indexOf(e.target as HTMLButtonElement);
-      const last = buttons.length - 1;
-      const next = e.key === 'Home' ? 0 : e.key === 'End' ? last
-        : e.key === 'ArrowDown' ? (index + 1) % buttons.length : index <= 0 ? last : index - 1;
-      if (expanded) buttons[next]?.focus();
-      else requestAnimationFrame(() => buttons[next]?.focus());
-    }}>
-      <Heading text={current.name}>
-        <button type="button" ref={trigger} className="encounter-trigger" aria-expanded={expanded} aria-controls={id}
-          aria-label={current.name + ', change encounter'} onClick={() => setExpanded(!expanded)}>
-          <span>{current.name}</span>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </button>
-      </Heading>
-      <div className="encounter-list" id={id} ref={list} hidden={!expanded} role="group" aria-label="Encounters">
-        <div className="encounter-caption">
-          <span>{night?.status === 'ready' && night.night.zoneName}</span>
-          <span>kill time</span>
-        </div>
-        {choices.map((f) => (
-          <button type="button" key={f.id} aria-current={f.id === current.id ? 'true' : undefined} onClick={() => changeEncounter(f)}>
-            <span aria-hidden="true">{f.id === current.id ? '✓' : ''}</span>
-            <span>{f.label}{!f.playing && <small>choose a player</small>}</span>
-            <span>{clock(f.end - f.start)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -766,9 +678,6 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
   return (
     <div className="logs-body review-page">
       <header className="review-player">
-        <p className="logs-who">
-          {answer.player.name}, {answer.player.spec} {answer.player.class}
-        </p>
         <button className="text-button" onClick={() => open('compare')} aria-pressed={view === 'compare'}>
           compare with · {picked ?? group.length + ' ranked kills'} ⇄
         </button>

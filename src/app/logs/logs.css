@@ -74,7 +74,7 @@
 /* One comparison. */
 .logs-who { font-size: var(--text-l); margin: 0 0 0.5rem; }
 .logs-part { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
-.logs-who + p, .logs-body > p { margin-bottom: 0.5rem; }
+.logs-body > p { margin-bottom: 0.5rem; }
 .logs-findings { list-style: none; margin: 0 0 0.75rem; padding: 0; }
 .logs-findings li { padding: 0.65rem 0; border-top: 1px solid var(--line); }
 .logs-findings li:first-child { border-top: 0; padding-top: 0; }
@@ -318,3 +318,17 @@
 .rot-flag { font-size: var(--text-s); color: var(--lamp); }
 .rot-note { color: var(--moon); }
 .rot-raw { margin-top: 1.25rem; }
+
+.logs-back, .logs-roster {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.1rem; position: relative;
+}
+.logs-roster a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.logs-roster { font-size: var(--text); }
+.logs-roster a { font-size: var(--text-m); }
+.logs-roster + .review-page { margin-top: .25rem; }
+.logs-back .logs-encounter, .logs-roster .logs-encounter { position: static; min-width: 0; }
+.logs-back .encounter-trigger svg, .logs-roster .encounter-trigger svg { width: 1.35rem; height: 1.35rem; }
+.logs-back .encounter-list button, .logs-encounter:has([aria-label="Raid dates"]) .encounter-list button {
+  grid-template-columns: 1rem 1fr 1fr;
+}
+.encounter-list button > span:last-child { text-align: right; }
