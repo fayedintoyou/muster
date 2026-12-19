@@ -1,7 +1,8 @@
+import { NightNav } from './Navigation';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { uptimeText, type RaidView as View } from '../../core/logs/raid';
 import { copyText } from '../copy';
-import { Cue, Heading, Link, day } from './shared';
+import { Cue, Heading, Link } from './shared';
 import { KIND, RAID, clock, group } from './raidCopy';
 import type { Other } from './types';
 import { useAnswer } from './useAnswer';
@@ -24,9 +25,7 @@ export function RaidView({ base, api, report, fight }: { base: string; api: stri
   }, [v === null]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <p className="logs-back">
-        <Link to={`${base}?night=${report}`}>{v ? day(v.night.start) : RAID.night}</Link>
-      </p>
+      <NightNav base={base} api={api} report={report} start={v?.night.start} />
       <Heading text={v?.fight.name} />
       <div className="logs-slot raid">
         {v ? (

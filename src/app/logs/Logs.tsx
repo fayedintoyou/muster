@@ -1,3 +1,4 @@
+import { FightNav, NightNav } from './Navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Wordmark } from '../App';
 import { Comparison } from './Comparison';
@@ -89,13 +90,10 @@ function NightPage({ base, api, code, kill }: { base: string; api: string; code:
   const { answer } = useAnswer<Extract<NightAnswer, { status: 'ready' }>>(`${api}/${code}`);
   const ready = answer?.status === 'ready' ? answer.night : null;
   const fight = ready && kill ? ready.fights.find((f) => f.id === kill && f.kill) : undefined;
-  const date = ready ? day(ready.start) : undefined;
   return (
     <>
-      <p className="logs-back">
-        {fight ? <Link to={`${base}?night=${code}`}>{date}</Link> : <Link to={base}>{COPY.backToNights}</Link>}
-      </p>
-      <Heading text={fight ? fight.name : date} />
+      <NightNav base={base} api={api} report={code} start={ready?.start} heading={!fight} />
+      {fight && <FightNav base={base} report={code} night={ready ?? undefined} fight={fight.id} title={fight.name} />}
       <div className="logs-slot">
         {!ready ? (
           <Cue answer={answer as Other | null} />
