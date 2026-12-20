@@ -1,3 +1,4 @@
+import { coverage, preparationReview } from './preparation.ts';
 import { gate } from './findings.ts';
 import type { Comparison, ComparedRow, FactSheet, Finding, NotCompared } from './types.ts';
 
@@ -14,11 +15,9 @@ export const uses = (n: number) => {
 export const whole = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const secs = (n: number) => `${Math.round(n)}\u00a0s`;
 
-/** Persistent pre-pull consumable status in WoW terms: never "100% uptime" for a flask or food. */
 export function prepStatus(share: number): string {
-  if (share <= 0) return 'missing';
-  if (share >= 0.95) return 'active';
-  return `fell off (${pct(share)})`;
+  const status = coverage(share);
+  return status === 'full fight' ? 'active throughout' : status === 'not seen' ? status : 'active for ' + status;
 }
 
 /** The first word of a character's name; the full name when the player and the picked player would share it. */
@@ -39,18 +38,9 @@ export function describeFinding(f: Finding, picked: string | null = null): strin
   switch (f.type) {
     case 'buff': {
       if (isPrep) {
-        const mine =
-          f.player === 0
-            ? `${f.name} was missing`
-            : f.player >= 0.95
-              ? `${f.name} was active`
-              : `${f.name} fell off (${pct(f.player)} of the fight)`;
-        if (picked !== null) {
-          return f.median >= 0.95 ? `${mine}; ${picked} had it active.` : `${mine}; ${picked} had it for ${pct(f.median)}.`;
-        }
-        return f.median >= 0.95
-          ? `${mine}; ${whomOf(f.had, f.of, 'had it')}.`
-          : `${mine}; median ${pct(f.median)} (${whomOf(f.had, f.of, 'had it')}).`;
+        const mine = `${f.name} was ${prepStatus(f.player)}`;
+        if (picked !== null) return `${mine}; ${picked} · ${prepStatus(f.median)}.`;
+        return `${mine}; ${whomOf(f.had, f.of, 'had it')}.`;
       }
       const mine = f.player === 0 ? `${f.name} wasn’t up` : `${f.name} was up ${pct(f.player)}`;
       return picked !== null
@@ -182,6 +172,7 @@ export function copyBundle(player: FactSheet, c: Comparison, info: BundleInfo): 
   const picked = info.picked ?? null;
   const names = { player: info.player, picked: picked?.short ?? null };
   const what = `${info.playerFull}, ${info.spec} ${info.class} (${player.role}) on ${info.boss}`;
+  const prep = preparationReview(c, { buffs: player.buffs, markers: [] });
   const rotLines: string[] = [];
   if (c.rotation?.summary) {
     rotLines.push('', `Rotation reference (${c.rotation.source?.label ?? 'WoWSims Forever'}): ${c.rotation.summary}`);
@@ -219,6 +210,8 @@ export function copyBundle(player: FactSheet, c: Comparison, info: BundleInfo): 
     ...(describeLead(c) ? [describeLead(c)] : []),
     describeLengths(c, names.picked),
     ...(c.restricted ? [describeRestriction(c)] : []),
+    ...prep.issues.map(({ row, timing }) =>
+      `  ${row.name} · ${prepStatus(row.player)}. ${timing?.detail ?? whomOf(row.had, c.groupSize, 'had it') + '.'}`),
     ...rotLines,
     '',
     `${c.metric === 'healing' ? 'Healing' : 'Damage'} per second by source, against the group:`,

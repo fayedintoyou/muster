@@ -102,6 +102,12 @@ export function FightTimeline({ evidence: e, initial }: { evidence: Evidence; in
             <div className="logs-meta">
               {w.movement == null ? '—' : Math.round(w.movement)} yd moved {w.mana != null && `· lowest sampled mana ${w.mana}%`}
             </div>
+            {e.power && (['rage', 'energy', 'mana'] as const).map(kind => {
+              const samples = e.power![kind].filter(([t]) => t >= w.start && (t < w.end || (index === rows.length - 1 && t === w.end)));
+              return samples.length > 0 && <div key={kind} className="logs-meta">
+                {kind} · {samples.map(([t, value]) => clock(t) + ' ' + value + '%').join(' · ')}
+              </div>;
+            })}
             {w.raidHits != null && (
               <div className="logs-meta">
                 Raid · {w.raidHits} melee hits · {w.wind ?? '—'} Windfury

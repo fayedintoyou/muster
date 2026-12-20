@@ -28,6 +28,8 @@ interface Slice {
   deaths: string[];
 }
 export interface Evidence {
+  /** Source-owned readings at casts and landed white swings. Percentage, never inferred between events. */
+  power?: { mana: Span[]; rage: Span[]; energy: Span[] };
   windows: Slice[];
   actions: { name: string; times: number[] }[];
   buffs: { name: string; spans: Span[] }[];
@@ -144,7 +146,7 @@ function sharedLull(swings: Event[], wind: Event[], start: number) {
   return best;
 }
 
-export const EVIDENCE_VERSION = 1;
+export const EVIDENCE_VERSION = 2;
 export function describeLull(w: NonNullable<Evidence['lull']>) {
   const facts = [
     `${range(w.start, w.end)} · ${w.players} raiders landed ${w.melee} normal melee hits on one target. The raid recorded ${w.wind === 1 ? 'only one Windfury hit' : 'no Windfury hits'} inside that interval.`,
@@ -202,6 +204,23 @@ export function buildEvidence(
     unavailable,
   };
   if (!windows.length || end - start > 21600000) return { ...result, windows: [], unavailable: ['fight timeline'] };
+  const power: NonNullable<Evidence['power']> = { mana: [], rage: [], energy: [] };
+  result.power = power;
+  const readings = [...(actions ?? []), ...(swings ?? []).filter(e => e.sourceID === actor)]
+    .sort((a, b) => a.timestamp - b.timestamp);
+  for (const e of readings) {
+    if (e.resourceActor !== 1 || !Array.isArray(e.classResources)) continue;
+    for (const r of e.classResources) {
+      const points = r?.type === 0 ? power.mana : r?.type === 1 ? power.rage : r?.type === 3 ? power.energy : undefined;
+      if (!points || !Number.isFinite(r.amount) || !Number.isFinite(r.max) || r.max <= 0 || r.amount < 0 || r.amount > r.max) continue;
+      const time = e.timestamp - start;
+      const last = points.at(-1);
+      // A swing and cast at one timestamp are a single sample. Require both to agree on a cap.
+      const value = Math.floor(100 * r.amount / r.max);
+      if (last?.[0] === time) points[points.length - 1] = [time, Math.min(last[1], value)];
+      else points.push([time, value]);
+    }
+  }
   const bin = (e: Event) => windows[Math.min(windows.length - 1, Math.floor((e.timestamp - start) / 30000))];
   const byId = new Map(sheet.casts.flatMap((c) => c.ids.map((id) => [id, c.name] as const)));
   const skills = new Map<string, number[]>();

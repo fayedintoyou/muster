@@ -46,7 +46,8 @@ export interface ComparisonReady {
   status: 'ready';
   fight: { id: number; name: string; seconds: number };
   specNote?: string;
-  player: { name: string; class: string; spec: string };
+  player: { name: string; class: string; spec: string; role: import('../../core/logs/types').Role };
+  resources?: Omit<import('../../core/logs/resources').ResourceReport, 'points'>;
   names: { player: string; picked: string | null };
   night: { start: number };
   group: { index: number; name: string; report: string; fight: number; seconds: number }[];

@@ -149,6 +149,8 @@ export interface NotCompared {
 
 /** Every row compared, finding or not, for the plain-text bundle and structured review tabs. */
 export interface ComparedRow {
+  /** Kills with a higher cast rate, including zeros in the comparison population. */
+  faster?: number;
   type: 'buff' | 'cast';
   name: string;
   kind: Kind;
@@ -220,7 +222,9 @@ export interface Comparison {
   damage: DamageRow[];
   /** The names of up to three largest gaps among the player's own sources, each at least 5% of the group's median total. */
   largestGaps: string[];
-  /** Consumable findings: missing or short prep/uses. */
+  /** Distinct kills with any buff in a slot, including kills that used several elixirs. */
+  prepCounts?: Partial<Record<ConsumableSlot, number>>;
+  /** Persistent buffs missing or only active for part of this fight. */
   consumablesShort: number;
   /** Compared with one picked player, not the group's median. */
   picked: boolean;

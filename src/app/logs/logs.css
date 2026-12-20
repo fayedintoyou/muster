@@ -291,7 +291,6 @@
  .review-page .logs-gear .gear-group li > span:nth-child(2) {color:var(--muted);}
  .review-page .logs-gear .gear-group li i {display:block;flex-shrink:0;align-self:flex-end;}
 }
-.supply-share { display:block; background:var(--moon); height:5px; margin-top:.5rem; border-radius:1rem; }
 
 /* WoW-native consumables sections and structured rotation groups. */
 .prep-section { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--line); }
@@ -332,3 +331,41 @@
   grid-template-columns: 1rem 1fr 1fr;
 }
 .encounter-list button > span:last-child { text-align: right; }
+
+.prep-counts { display:grid; grid-template-columns:repeat(3, 1fr); margin:1rem 0; padding:.8rem 0; border-block:1px solid var(--line); }
+.prep-counts span { color:var(--muted); font-size:var(--text-s); }
+.prep-counts strong { display:block; color:var(--moon); font-size:var(--head-s); font-weight:400; }
+.prep-detail { grid-column:1/-1; }
+.prep-track { position:relative; margin:.8rem 0; height:.55rem; background:var(--wall-3); border-radius:.5rem; overflow:hidden; }
+.prep-track i { position:absolute; inset-block:0; background:var(--lamp); }
+.logs-prep .prep-detail p { margin:.4rem 0; }
+
+.play-review { margin: 1.25rem 0 2rem; }
+.play-review .panel-title { margin-bottom: .25rem; }
+.play-review > p { margin: 0 0 1rem; }
+.play-review details { border-top: 1px solid var(--line-strong); }
+.play-review details:last-child { border-bottom: 1px solid var(--line-strong); }
+.play-review summary { cursor: pointer; display:flex; align-items:center; gap:.7rem; padding:1rem 0; }
+.play-review summary::-webkit-details-marker { display:none; }
+.play-review summary::after { content:'+'; color:var(--lamp); font-size:var(--head-s); }
+.play-review details[open] summary::after { content:'−'; }
+.play-review summary strong { flex:1; overflow-wrap:anywhere; font-size:var(--text-l); font-weight:500; }
+.play-review summary span { color:var(--lamp-hot); font-size:var(--text-m); }
+.play-reading { display:grid; grid-template-columns:minmax(0, .9fr) minmax(0, 1.3fr); gap:1rem 2rem; padding-bottom:1.2rem; }
+.play-reading p { margin:0 0 .6rem; line-height:1.45; }
+.play-reading .play-moment { color:var(--moon); font-size:var(--text-m); }
+.play-reading .logs-next { color:var(--muted); font-size:var(--text-m); }
+.play-line { display:grid; grid-template-columns:minmax(4rem, .8fr) 1.5fr 3.5rem; align-items:center; gap:.5rem; font-size:var(--text-m); overflow-wrap:anywhere; margin:.5rem 0; }
+.play-line strong { text-align:right; font-weight:500; font-variant-numeric:tabular-nums; }
+.play-track { height:.55rem; background:var(--wall-3); border-radius:1rem; overflow:hidden; }
+.play-track i { display:block; height:100%; background:var(--lamp); border-radius:inherit; }
+.play-line + .play-line i { background:var(--moon); }
+@media(max-width:740px) { .play-reading { grid-template-columns:minmax(0,1fr); } }
+
+.power-review, .night-practice { margin: 1.5rem 0; border-top: 1px solid var(--line-strong); padding-top: 1.2rem; }
+.power-review svg { display:block; width:100%; height:7rem; }
+.power-axis { display:flex; justify-content:space-between; gap:.5rem; font-variant-numeric:tabular-nums; }
+.power-review > p, .night-practice p { margin:.5rem 0 .85rem; }
+.night-practice button, .practice-kill a { display:inline-flex; align-items:center; min-height:2.75rem; }
+.practice-kill { border-top:1px solid var(--line); margin-top:.65rem; padding-top:.5rem; overflow-wrap:anywhere; }
+.practice-kill p { font-size:var(--text-m); margin:.25rem 0; }

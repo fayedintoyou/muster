@@ -382,7 +382,7 @@ casts without a matching spell. The gap is a replay prompt. Neither idle time no
 
 ## What matched and what ranked players equipped
 
-The comparison highlights up to three personal or consumable buffs at 95% uptime or better
+The comparison highlights up to three personal combat buffs at 95% uptime or better
 when at least half the comparison had them, the median is at least 80%, and the player
 matches or exceeds it. A damage dealer can also see a source ahead of the comparison
 that accounts for at least a tenth of their output. The preparation disclosure includes
@@ -435,14 +435,60 @@ It supplies Forever consumables (split into persistent pre-pull buffs vs. combat
 procs, raid buffs, incoming healer HoTs/absorbs (`external`), and per-spec rotation references from
 WoWSims Forever APLs.
 
-- **Consumables** split into *Pre-pull prep* (flasks, elixirs, food, scrolls, Jujus/Firewater), *Combat
-  uses* (potions, runes, Engineering explosives), and *Optional prep* (used by fewer than half of the
-  ranked sample). Persistent prep reads as `active`, `missing`, or `fell off (N%)` — never `100% uptime`
-  — and combat uses show counts per kill (`1 use`, `2 uses`), never fractions per minute. The Overview
-  "Keep it up" card praises active in-combat buffs (`own`), not pre-pull flasks or food.
+- **Consumables** shows persistent buffs in three groups. A buff is *not seen* when the log
+  has no coverage and at least 70% of the comparison kills recorded it. When comparing with
+  one player, that player is the entire sample. If different items meet that threshold together,
+  count unique kills with a flask, elixir or food buff and call out the category once. A different
+  flask counts as an alternative. Less common options stay visible outside the checklist.
+  *Partial* includes every observed interruption, even if rounding would show 100%. *Full fight*
+  requires continuous coverage. The longest gap links to the timeline when the named aura matches
+  the measured coverage. A nearby death provides context. The log cannot establish why a buff ended.
+  Combat uses count casts once per kill. Proc damage alone says nothing conclusive about preparation.
 - **Rotation** (`#abilities`) pairs the spec's WoWSims Forever rotation summary with the ranked sample,
   grouping entries into *Core rotation* (ordered by APL priority and output impact), *Off-rotation casts*
   (class spells the player spent fight time on that ranked kills rarely use), *Cooldowns & active buffs*,
   *Optional extras* (such as Manual Crowd Pummeler openers or melee weaving, clearly badged as optional),
   and *Gear & enchant procs* (kept out of rotation findings and linked to Gear). Healer HoTs and full raw
   cast/buff tables stay behind a collapsible *Full raw log* disclosure (auto-opened while searching).
+
+### Class review
+
+The Rotation tab compares core abilities and cooldowns for the same boss and spec. Overview links
+open the matching explanation. The rates include zeroes. A pace check requires a rate at least
+15% lower than the median, a difference of at least one cast at this kill length, and at least 70%
+of the comparison kills casting faster. The projected count illustrates pace. It cannot establish
+how many casts were possible. The longest break needs at least four casts and a matching event count.
+
+Cooldown counts include fight lengths. Personal buff checks require a 15 percentage point difference.
+Healer and tank reviews skip cast pace. Overhealing needs a ten percentage point difference. Hit
+size needs at least a 10% difference and a source gap of at least 2% of median total output. Hit
+statistics only include recorded samples. Each check reports one primary difference per ability.
+The spec guide informs questions about priorities. Movement, assignments, talents and availability
+still need player judgment.
+
+### Resource timing and repeated patterns
+
+Guild evidence v2 adds source-owned mana, rage and energy readings on recorded casts and
+landed normal melee hits. Store time from pull and percentage only. A simultaneous cast and
+swing contribute one reading, using the lower value. An incomplete event page supplies no
+points. A resource graph shows discrete readings without interpolating them.
+
+A cap review requires three full readings spanning at least three seconds, with no gap
+above four seconds. A warrior must also have a landed normal swing in the interval, complete
+Heroic Strike and Cleave timings, and neither cast within a second of the interval or inside
+it. A death or incomplete death track suppresses the warning. This cannot measure lost rage,
+queued attacks, active tank time or safe cleave targets. Check the tank assignment first.
+
+For an Arcane Mage, compare Blast and Missiles counts between Wrath casts, including the
+opener. The table marks Clearcasting overlaps, Arcane Power and mana samples at Wrath.
+Missile Barrage intervals are joined aura bands. A window flagged for review has a Blast,
+no recorded Missiles inside it, at least three seconds of coverage and no death. Skip
+pull and kill boundaries. Counts cannot establish stacks, proc counts or completed channels.
+Two mana samples at or below 10% within six seconds prompt a review only when the first
+was more than fifteen seconds before the kill.
+
+Overview → Across fights runs on demand, one eligible kill at a time. It uses the actor ID
+within this report, excludes wipes and absences, and counts repeats only for the same spec
+and role. The first pass (`?practice=1`) reads the player's sheet and any cached ranked group.
+A separate click (`?practice=ranked`) requests missing comparisons via the same metered jobs.
+Pausing stops the next request. A job already queued can finish.
