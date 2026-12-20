@@ -1,3 +1,7 @@
+import { consumableMeta, specGuide } from '../../src/core/logs/catalog';
+import { resourceReview, type PracticeSummary, type ResourceReport } from '../../src/core/logs/resources';
+import { playChecks } from '../../src/core/logs/coaching';
+import { preparationReview } from '../../src/core/logs/preparation';
 import type { TargetAnswer } from '../../src/core/logs/targets';
 import type { GearAnswer, GearPage, Choices } from '../../src/core/logs/gear';
 import { EVIDENCE_VERSION, describeSources, evidenceText, type Evidence, type Detail } from '../../src/core/logs/evidence';
@@ -81,6 +85,7 @@ interface Kept extends ListedReport {
 export type NightAnswer = { status: 'ready'; night: NightView } | Other;
 
 export interface ComparisonView {
+  resources?: Omit<ResourceReport, 'points'>;
   specNote?: string;
   fight: { id: number; name: string; seconds: number };
   /** The player's full character name, and the first words the page and the words use ("Ana"; the full name when it clashes with the picked player's). */
@@ -467,7 +472,8 @@ export class LogsObject extends DurableObject<Env> {
     gear = false,
     targets = false,
     presses = false,
-  ): Promise<ComparisonAnswer | GearAnswer | TargetAnswer | PressesAnswer> {
+    practice?: 'cached' | 'ranked',
+  ): Promise<ComparisonAnswer | GearAnswer | TargetAnswer | PressesAnswer | PracticeSummary> {
     const now = Date.now();
     this.setSetting('guild', guild);
     const pending: Wanted[] = [];
@@ -531,6 +537,31 @@ export class LogsObject extends DurableObject<Env> {
     const groupKey = `group3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
     const group = this.keptGroup(groupKey, now);
     const members = group?.members;
+    // Inspect one kill per request. A second, explicit pass can request missing groups.
+    if (practice && (members || practice === 'cached')) {
+      const resources = resourceReview(player.class, spec, sheet, sheet.evidence!);
+      const topics = resources?.notes.filter(note => note.review).map(note => note.title) ?? [];
+      const core = specGuide(player.class, spec)?.core ?? [];
+      const pace = sheet.casts.filter(c => core.includes(c.name)).sort((a,b) => b.casts - a.casts).slice(0, 2)
+        .map(c => c.name + ' ' + c.perMinute.toFixed(1) + '/min');
+      for (const buff of sheet.buffs) {
+        if (buff.uptime < 1 - 1e-9 && consumableMeta(buff.ids, buff.name)?.mode === 'persistent')
+          topics.push(buff.name + ' · partial coverage');
+      }
+      const ranked = !!members && members.length >= MIN_GROUP;
+      if (ranked) {
+        const peers = members.map(m => m.sheet);
+        const comparison = compare(sheet, peers, { class: player.class, spec });
+        for (const check of playChecks(comparison, describeSources(sheet, peers), sheet.evidence)) {
+          topics.push(check.name + ' · ' + check.label);
+        }
+        for (const issue of preparationReview(comparison).issues) {
+          topics.push(issue.row.name + (issue.state === 'partial' ? ' · partial coverage' : ' · not seen'));
+        }
+      }
+      return { status: 'ready', spec, role: sheet.role, seconds: sheet.fightSeconds, ranked,
+        stats: [...pace, ...(resources?.stats ?? [])], topics: [...new Set(topics)] };
+    }
     if (!group || !members) {
       const failure = this.ask('group', groupKey, { encounter: fight.encounterID, class: player.class, spec: player.spec, role: player.role }, now, pending);
       return this.finish(pending, failure, now);
@@ -543,6 +574,7 @@ export class LogsObject extends DurableObject<Env> {
     if (presses) return this.pressesAnswer({ groupKey, fetched: group.fetched, members, sheet, player, fight, pick, now, pending });
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const evidence = sheet.evidence!;
+    const resources = resourceReview(player.class, spec, sheet, evidence);
     const details = describeSources(sheet, against);
     const result = compare(sheet, against, { picked: pick !== null, class: player.class, spec: player.spec });
     const pickedMember = pick === null ? null : members[pick]!;
@@ -558,6 +590,7 @@ export class LogsObject extends DurableObject<Env> {
       picked: pick,
       comparison: result,
       evidence, details,
+      ...(resources ? { resources: { kind: resources.kind, stats: resources.stats, notes: resources.notes, cycles: resources.cycles } } : {}),
       windfury: sheet.windfury,
       words: {
         headline: describeHeadline(result, names.picked),
@@ -576,7 +609,8 @@ export class LogsObject extends DurableObject<Env> {
           boss: fight.name,
           ...(pickedMember ? { picked: { full: pickedMember.name, short: names.picked! } } : {}),
           rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
-        }) + (specNote ? '\n' + specNote : '') + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : '') + '\n\n' + evidenceText(evidence, details),
+        }) + (specNote ? '\n' + specNote : '') + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : '') + '\n\n' + evidenceText(evidence, details)
+          + (resources ? ['','Resource review', ...resources.stats, ...resources.notes.map(n => n.title + ' · ' + n.detail)].join('\n') : ''),
       },
     };
   }

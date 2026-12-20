@@ -1,3 +1,4 @@
+import { NightPractice, ResourceReview } from './ResourceReview';
 import { PlayReview } from './PlayReview';
 import { playChecks } from '../../core/logs/coaching';
 import { Consumables } from './Consumables';
@@ -47,7 +48,7 @@ export function Comparison({ base, api, report, fight, actor, pick }: Props) {
       <FightNav base={base} report={report} night={night} fight={Number(fight)} actor={Number(actor)} title={ready?.fight.name}
         character={ready ? `${ready.player.name}, ${ready.player.spec} ${ready.player.class}` : undefined} />
       {ready ? (
-        <Ready key={own} report={report} answer={ready} own={own} pick={pick} source={`${api}/${report}/${fight}/${actor}`} />
+        <Ready key={own} night={night} report={report} answer={ready} own={own} pick={pick} source={`${api}/${report}/${fight}/${actor}`} />
       ) : (
         <div className="logs-slot">
           <Cue answer={answer as Other | null} />
@@ -363,7 +364,7 @@ function rotationMeta(item: RotationItem, metric: 'damage' | 'healing', groupSiz
   return parts.join(' · ');
 }
 
-function Ready({ answer, report, own, pick, source }: { report: string; answer: ComparisonReady; own: string; pick: number | null; source: string }) {
+function Ready({ answer, report, own, pick, source, night }: { night?: NightView; report: string; answer: ComparisonReady; own: string; pick: number | null; source: string }) {
   const { words, comparison: c, group, names } = answer;
   // Assets and the guild object can roll out at different times. Keep the base comparison usable.
   const current = answer.evidence?.version === EVIDENCE_VERSION;
@@ -458,9 +459,10 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
     ]),
   ];
   const checks = playChecks(c, answer.details, current ? answer.evidence : undefined);
+  const resource = current && answer.resources?.notes.find(n => n.review);
   const priority = [
     ...new Set([...checks.map(check => check.name), ...(tank ? [] : c.largestGaps), ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)]),
-  ].slice(0, 3 - Number(preparation) - Number(!!pause) - Number(tank && !!c.largestGaps.length));
+  ].slice(0, Math.max(0, 3 - Number(preparation) - Number(!!resource) - Number(!!pause) - Number(tank && !!c.largestGaps.length)));
   const remaining = [
     ...new Set([
       ...rotationNames,
@@ -525,6 +527,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
     .slice(0, 5);
   const sourceScale = Math.max(1, ...sources.map((d) => Math.max(d.player, d.median)));
   const tasks = [
+    ...(resource ? [{ name: resource.title, text: resource.detail, run: () => open('abilities', 'resources') }] : []),
     ...(preparation ? [{ name: 'Check consumables', text: prep.summary, run: () => open('consumables') }] : []),
     ...(tank && c.largestGaps.length
       ? [{ name: 'Compare time on the boss', text: 'Review tank swaps before comparing damage.', run: () => open('abilities') }]
@@ -705,6 +708,7 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
                     </button>
                   </>
                 )}
+                {night && <NightPractice own={own} fights={night.fights} player={answer.player} />}
                 <h2 className="panel-title review-explore">Explore this kill</h2>
                 <div className="review-shortcuts">
                   <button onClick={() => open('timeline', 'casts')}>
@@ -758,10 +762,12 @@ function Ready({ answer, report, own, pick, source }: { report: string; answer: 
               Find an ability, buff or proc
               <input type="search" value={filter} placeholder="Search by name" onChange={(e) => setFilter(e.target.value)} />
             </label>
+            {!query && current && item === 'resources' && <ResourceReview answer={answer} jump={jump} />}
             {!query && (
               <PlayReview key={item + ':' + picked} checks={checks} spec={answer.player.spec + ' ' + answer.player.class}
                 player={names.player} peer={picked} size={c.groupSize} jump={jump} selected={item} />
             )}
+            {!query && current && item !== 'resources' && <ResourceReview answer={answer} jump={jump} />}
             {rotation.summary && !query && (
               <div className="rot-summary">
                 <span className="logs-category">

@@ -68,6 +68,7 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
         url.searchParams.get('gear') === '1',
         url.searchParams.get('targets') === '1',
         url.searchParams.get('presses') === '1',
+        url.searchParams.get('practice') === 'ranked' ? 'ranked' : url.searchParams.get('practice') === '1' ? 'cached' : undefined,
       ),
     ),
   );

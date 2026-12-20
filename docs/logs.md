@@ -465,3 +465,30 @@ size needs at least a 10% difference and a source gap of at least 2% of median t
 statistics only include recorded samples. Each check reports one primary difference per ability.
 The spec guide informs questions about priorities. Movement, assignments, talents and availability
 still need player judgment.
+
+### Resource timing and repeated patterns
+
+Guild evidence v2 adds source-owned mana, rage and energy readings on recorded casts and
+landed normal melee hits. Store time from pull and percentage only. A simultaneous cast and
+swing contribute one reading, using the lower value. An incomplete event page supplies no
+points. A resource graph shows discrete readings without interpolating them.
+
+A cap review requires three full readings spanning at least three seconds, with no gap
+above four seconds. A warrior must also have a landed normal swing in the interval, complete
+Heroic Strike and Cleave timings, and neither cast within a second of the interval or inside
+it. A death or incomplete death track suppresses the warning. This cannot measure lost rage,
+queued attacks, active tank time or safe cleave targets. Check the tank assignment first.
+
+For an Arcane Mage, compare Blast and Missiles counts between Wrath casts, including the
+opener. The table marks Clearcasting overlaps, Arcane Power and mana samples at Wrath.
+Missile Barrage intervals are joined aura bands. A window flagged for review has a Blast,
+no recorded Missiles inside it, at least three seconds of coverage and no death. Skip
+pull and kill boundaries. Counts cannot establish stacks, proc counts or completed channels.
+Two mana samples at or below 10% within six seconds prompt a review only when the first
+was more than fifteen seconds before the kill.
+
+Overview → Across fights runs on demand, one eligible kill at a time. It uses the actor ID
+within this report, excludes wipes and absences, and counts repeats only for the same spec
+and role. The first pass (`?practice=1`) reads the player's sheet and any cached ranked group.
+A separate click (`?practice=ranked`) requests missing comparisons via the same metered jobs.
+Pausing stops the next request. A job already queued can finish.
