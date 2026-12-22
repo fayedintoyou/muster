@@ -22,7 +22,9 @@ The new shell and roster around the panels that work today. Nothing stored chang
 **Tabs.** `raids`, `roster` (was teams), `logs` (the guild's page, when it has one), `guild` (was organizer).
 Your own times, class, alts, absences and sign-in move behind your name at the top right (`view=you`), and
 everyone's grid and best times stay with them. Old addresses keep working: `?view=teams` opens roster,
-`?view=organizer` guild, `?view=availability` you, and `?raid=…` the raid.
+`?view=organizer` guild, `?view=availability` you with its `chart=group|best`, and `?raid=…&night=…` the raid.
+Someone signed out joins on `you`, and comes back there from Discord. The bot's replies that say "organizer tab"
+say "guild tab".
 
 **Roster.** One board for a team and its sub-groups: a column per 10 and one for people in neither, and a second
 view of the whole 20 by role. It is one list of people seen two ways.
@@ -34,28 +36,55 @@ view of the whole 20 by role. It is one list of people seen two ways.
 - A visitor or member sees the board without the controls, and still gets the role, hours and recruiting
   filters, which matter when choosing a team.
 
-**Saving moves.** `PATCH /api/polls/:id/roster` takes `{ family, moves: [{ person, team, spec? }], teams? }`:
-- `family` is the top team. `team` is that team or one inside it, or null to take the person off all of them.
-- In one write, the person leaves the direct members of every team in the family and joins `team`. `spec`
-  leads for them there; an ancestor's own choice of spec for them stays as it is.
-- Moves are relative, so two officers moving different people don't undo each other. A rebalance moves many
-  people from a picture of the teams, so it sends `teams`, the version it saw, and gets a 409 if it moved on.
+**Saving moves.** `PATCH /api/polls/:id/roster` takes `{ family, was, now, spots? }` (`src/core/roster.ts`):
+- `family` is the top team. `was` and `now` map a person's id to their placement in it:
+  `{ teams: string[], specs: Record<teamId, spec> }`, the family's teams they're directly on, and the spec that
+  leads for them on any of the family's teams.
+- In one write with no `await`: every person's stored placement must equal their `was`, else 409 with the
+  current state and nothing saved. Then `now` is applied. Two officers moving different people never clash.
+- Undo is the same request with `was` and `now` swapped, so it restores someone who was on both 10s, or on a
+  10 and directly on the 20, with their specs.
+- A person or team that's gone is a 409. A spec must be one the person has, on a team they'd be on. At most 80
+  people a request. Order: someone new to a team goes at the end; anyone already there keeps their place.
+- `spots`, `{ [teamId]: { was: Spot[], now: Spot[] } }`, takes the held seat someone fills, in the same write
+  and under the same comparison.
 
-**Seating follows the team's roles.** `Team.specByMember` already says who plays what on each team, but a
-night's seats ignore it. `Seats` gains `specs`, filled by `raidsOf` from the team (for an event with several
-teams, the first that has the person). In `roster()` a member with one leads with that spec, keeping the
-others as a flex, unless they signed up on an alt or picked a spec for the night.
+**Other saves leave the roster alone.** `PUT /teams/:id` keeps the stored `members` and `spots` when they're left
+out (today that empties them), so a rename can't put back an old roster. Making a team still takes both.
 
-**Regular times.** A team's weekly times are its locked-in raid (`Team.raid`) and the weekly events made for
-it, shown as one list. Adding one makes a weekly event for the team; changing or stopping one writes to
-whichever it is. No migration. The picker shows the team's free hours as the street, the best three times,
-and which roles each is short of.
+**Seating follows the team's roles.** `Team.specByMember` says who plays what on each team, but a night's seats
+ignore it, and `seat()` tries tank, healer, dps in that order whatever someone's main is.
+- `Seats` gains `specs`, filled by `raidsOf` from the team (for an event with several teams, the first that has
+  the person). `playing()` takes an optional lead spec and returns that spec first and its role first in
+  `roles`; the others follow as a flex.
+- A team's member leads with `specs[id]`, or their main spec when the team has no other choice for them, so a
+  night agrees with the roster board. An alt, or specs picked for that night, win over it. Guests are as today.
+- Someone who signs up later can still push a flex player to their other role, which is how a raid fills.
+- Every reader passes it: `roster()`, `curatedPicks` and names in `discordBoard.ts`, `card.ts`, `readiness.ts`,
+  `raider.ts`, the two in `poll-object.ts`, `Signups.tsx`, `EventsPanel.tsx`.
+- On Discord, the same people stay seated; which role column they're in, and "needs a healer", can change the
+  next time a card is redrawn.
+
+**Regular times.** A team's weekly times are its locked-in raid (`Team.raid`, in a weekly hub) and the weekly
+events made for it, shown as one list. Adding one makes a weekly event for the team, named after the raid;
+changing or stopping one writes to whichever it is. No migration. The picker shows the team's free hours as the
+street, the best three times, and which roles each is short of.
+- When a team's size, tanks or healers change, weekly events for that team alone that still had the old ones follow.
+- Another weekday asks first, with how many sign-ups that leaves behind. The page says when a new time posts to
+  Discord at once.
+- Deleting a team asks, and offers to stop its own weekly raids; left, they become the guild's, as today.
+- The hub's limit of 30 events and overlapping raids are said in the picker.
+- Changing an event resends its name, note, called-off nights and who can sign up.
+
+**Taking someone off a team** who has answered one of its team-only nights says so in the message with the undo.
 
 **New sub-groups** start with the usual tanks and healers for their size. Today they start with none, so
-everyone in them shows as over.
+everyone in them shows as over. A sub-group already saved that way gets an offer to use the usual ones; nothing
+changes by itself.
 
 **Raids.** The street of the coming lockout on top (how much of the guild is free, with raids outlined), then
-nights grouped by lockout, Tuesday to Monday for a US realm. Each night opens the card there is today. New
+nights grouped by lockout, Tuesday to Monday for a US realm, by
+the raid's start instant against the reset (Tuesday 15:00 UTC), so one after midnight is in the right week. Each night opens the card there is today. New
 raid keeps every field it has, filled in from the team picked.
 
 ## Stage 2
@@ -78,5 +107,12 @@ are for officers. No model.
 ## Tests
 
 The full browser run is about 12 minutes and must not grow by more than one. Existing teams and organizer
-steps move to the new screens; one new step covers a move, an undo and a refused rebalance. Core gets cases for
+steps move to the new screens; `e2e/bot.mjs` too; one new step covers a move, an undo and a
+refused save. Core gets cases for
 the two rules above in the existing files.
+
+## Reviews
+
+- Plan, 2026-12-22, a fresh Claude Opus 5.5 by reading only: not ready, 3 blockers (seating order ignored the lead
+  spec; the rebalance's version didn't exist; undo couldn't restore every placement) and 7 majors. All are answered
+  above; the comparison of `was` and `now` replaced the version and the one-way moves.
