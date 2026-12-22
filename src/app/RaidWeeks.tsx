@@ -46,7 +46,7 @@ export function RaidStreet({
 }) {
   const marked = useMemo(() => people.filter((p) => Object.keys(p.marks).length > 0), [people]);
   const e = useMemo(() => evenings(grid, marked), [grid, marked]);
-  const first = localTime(lockoutStart(now, poll.realm || zone), zone);
+  const first = localTime(lockoutStart(now, poll.realm || poll.tz), zone);
   const days = Array.from({ length: 7 }, (_, i) => addDays(first, i));
   const raids = nights
     .filter((n) => !n.night.off)
@@ -119,7 +119,7 @@ export function RaidWeeks({
   onQuiet: () => void;
 }) {
   const absences = useContext(AbsencesContext);
-  const realm = poll.realm || zone;
+  const realm = poll.realm || poll.tz;
   const weeks = new Map<number, WeekNight[]>();
   for (const n of [...nights].sort((a, b) => a.night.start - b.night.start)) {
     const w = lockoutOf(n.night.start, now, realm);

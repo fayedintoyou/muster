@@ -256,7 +256,16 @@ export function Roster({
     },
     leave: (p, id) => {
       const parent = teams.find((t) => t.id === id)?.parent;
-      if (parent && teams.some((t) => t.id === parent)) return board.put(p, parent);
+      if (parent && teams.some((t) => t.id === parent)) {
+        // Off this group only: another they're also in stays, and with none left they're on the team in no group.
+        const fam = topOf(id);
+        const real = byId.get(p.id) ?? p;
+        const had = placementOf(p.id, fam, teams);
+        const gone = new Set(familyOf(id, teams));
+        const rest = had.teams.filter((t) => !gone.has(t));
+        const on = rest.length > 0 ? rest : [parent];
+        return change(fam, { [p.id]: { teams: on, specs: specsOn(real, on, had.specs) } }, `${p.name} is off ${teamName(id)}`);
+      }
       const nights = coming(p, id);
       return change(id, { [p.id]: { teams: [], specs: {} } }, `${p.name} is off ${teamName(id)}${nights ? `, and off ${plural(nights, 'night')} they’d answered for` : ''}`);
     },

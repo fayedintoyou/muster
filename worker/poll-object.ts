@@ -1116,7 +1116,10 @@ export class PollObject extends DurableObject<Env> {
     const was = team && { size: team.size, makeup: team.makeup };
     // A quick flex switch must not overwrite a roster another officer has edited.
     if (raw.specOnly !== true) {
-      const given = team && raw === input && raw.members === undefined ? { ...raw, members: team.members } : input;
+      // A change says only what it changes: everything left out stays as stored, so an old copy of the page
+      // can't put back a size or a name another officer has changed since.
+      const kept = team && { name: team.name, size: team.size, makeup: team.makeup, closed: team.closed, parent: team.parent ?? null, members: team.members };
+      const given = kept && raw === input ? { ...kept, ...Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined)) } : input;
       const checked = validateTeam(given, new Set(people.keys()), teams, teamId, poll, () => randomId());
       if (Result.isFailure(checked)) return fail(400, checked.failure);
       if (!team) {

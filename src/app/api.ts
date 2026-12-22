@@ -62,7 +62,8 @@ export const api = {
   unlockRaid(id: string, admin: string) {
     return call<PollState>(`/api/polls/${id}/raid`, { method: 'DELETE', admin });
   },
-  saveTeam(id: string, admin: string, team: Pick<Team, 'name' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'> & Partial<Pick<Team, 'members'>> & { specChanges?: Record<string, string> } | { specOnly: true; specChanges: Record<string, string> }, teamId?: string) {
+  /** Makes a team, or changes one: a change sends only what it changes, and the rest stays as stored. */
+  saveTeam(id: string, admin: string, team: Partial<Pick<Team, 'name' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots' | 'members'>> & { specChanges?: Record<string, string> } | { specOnly: true; specChanges: Record<string, string> }, teamId?: string) {
     return call<PollState>(teamId ? `/api/polls/${id}/teams/${teamId}` : `/api/polls/${id}/teams`, {
       method: teamId ? 'PUT' : 'POST',
       admin,

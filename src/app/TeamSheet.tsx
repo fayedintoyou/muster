@@ -27,15 +27,13 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const RAIDS: Record<number, string[]> = { 10: ['Barrow Deeps'], 20: ['Hyjal Summit'], 40: ['Onyxia’s Lair'] };
 const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-type SaveTeam = Parameters<typeof api.saveTeam>[2];
-
 /** One team: when it raids, how big it is, what it's looking for. An officer changes any of it here. */
 export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; onClose: () => void }) {
   const { state, poll, zone, admin } = board;
   const say = useSay();
   const [time, setTime] = useState<TeamRun | 'new' | null>(null);
   const [asking, setAsking] = useState(false);
-  const [stopToo, setStopToo] = useState(true);
+  const [stopToo, setStopToo] = useState(false);
   const [name, setName] = useState(team.name);
   const [adding, setAdding] = useState(false);
   const runs = board.runs(team.id);
@@ -49,14 +47,14 @@ export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; 
       say(err instanceof Error ? err.message : String(err));
     }
   };
-  // Leaves the roster out, so a rename never puts back who was on it a minute ago.
+  // Only what's being changed, so this page's copy never puts back what another officer has changed since.
   const save = (patch: Partial<Pick<Team, 'name' | 'size' | 'makeup' | 'closed' | 'parent'>>, said: string) =>
     attempt(async () => {
-      const next = { name: team.name, size: team.size, makeup: team.makeup, closed: team.closed, parent: team.parent ?? null, ...patch };
-      board.onState(await Effect.runPromise(api.saveTeam(poll.id, admin!, next as SaveTeam, team.id)));
+      board.onState(await Effect.runPromise(api.saveTeam(poll.id, admin!, patch, team.id)));
       say(said);
     });
   const own = state.events.filter((o) => o.repeat === 'weekly' && eventTeamIds(o).length === 1 && eventTeamIds(o)[0] === team.id);
+  const ownAnswers = Object.keys(state.signups).filter((k) => own.some((o) => k.startsWith(`${o.id}/`))).reduce((n, k) => n + Object.keys(state.signups[k].people).length, 0);
   const want = team.size ? seatsFor(team.size, team.makeup) : null;
   const rc = team.recruit;
   const contact = rc?.contact ? state.people.find((p) => p.id === rc.contact)?.name : undefined;
@@ -191,7 +189,9 @@ export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; 
               {own.length > 0 && (
                 <label className="check">
                   <input type="checkbox" checked={stopToo} onChange={(e) => setStopToo(e.target.checked)} />
-                  <span>Stop {listed(own.map((o) => o.name))} too. Otherwise the whole guild gets it.</span>
+                  <span>
+                    Stop {listed(own.map((o) => o.name))} too{ownAnswers > 0 && `, with ${plural(ownAnswers, 'answer')}`}. Otherwise it’s for the whole guild.
+                  </span>
                 </label>
               )}
               <button
@@ -288,7 +288,9 @@ function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; r
       if (run && !event) {
         const t = localTime(at, poll.tz);
         const raid = run.run.raid;
-        const start = `w${t.weekday}/${t.minutes < poll.start ? t.minutes + 1440 : t.minutes}`;
+        // Before the hub's evening starts, it's the small hours of the night before.
+        const late = t.minutes < poll.start;
+        const start = `w${late ? (t.weekday + 6) % 7 : t.weekday}/${late ? t.minutes + 1440 : t.minutes}`;
         board.onState(await Effect.runPromise(api.lockTeamRaid(poll.id, admin!, team.id, { start, minutes, skips: samePlace(at, run.next?.start ?? at) ? raid.skips : [] })));
       } else {
         const body: Omit<OneOff, 'id' | 'version'> = {
@@ -303,7 +305,7 @@ function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; r
           repeat: 'weekly',
           skips: event?.skips ?? [],
           note: event?.note ?? '',
-          off: false,
+          off: event?.off ?? false,
         };
         board.onState(await Effect.runPromise(api.saveEvent(poll.id, admin!, body, event?.id)));
       }

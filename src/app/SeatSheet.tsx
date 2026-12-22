@@ -1,4 +1,3 @@
-import * as Effect from 'effect/Effect';
 import { useState } from 'react';
 import type { Person } from '../core/types';
 import { rolesFor } from '../core/classes';
@@ -6,16 +5,13 @@ import { weekdayName } from '../core/format';
 import { teamMembers } from '../core/team';
 import { hoursFit, primaryRole } from '../core/teamview';
 import { localTime } from '../core/time';
-import { api } from './api';
 import { ClassPicker } from './ClassPicker';
 import { type Board, Who, aRole } from './Roster';
 import { Fold, Sheet } from './Sheet';
-import { useSay } from './Toast';
 
 /** Who could take an open seat on a team: free on its night first, then whoever would have to switch or move. */
 export function SeatSheet({ board, team: teamId, role, onClose }: { board: Board; team: string; role: string; onClose: () => void }) {
-  const { state, poll, zone, admin } = board;
-  const say = useSay();
+  const { state, poll, zone } = board;
   const team = state.teams.find((t) => t.id === teamId)!;
   const family = board.top(teamId);
   const run = board.runs(teamId)[0];
@@ -37,13 +33,8 @@ export function SeatSheet({ board, team: teamId, role, onClose }: { board: Board
   const [cls, setCls] = useState('');
   const [specs, setSpecs] = useState<string[]>([]);
   const held = (team.spots ?? []).filter((s) => s.role === role);
-  const saveSpots = (spots: typeof held, said: string) =>
-    Effect.runPromise(api.saveTeam(poll.id, admin!, { name: team.name, size: team.size, makeup: team.makeup, closed: team.closed, parent: team.parent, spots } as Parameters<typeof api.saveTeam>[2], team.id))
-      .then((s) => {
-        board.onState(s);
-        say(said);
-      })
-      .catch((err) => say(err instanceof Error ? err.message : String(err)));
+  // Compared with the held seats this page saw, so another officer's aren't lost.
+  const saveSpots = (spots: typeof held, said: string) => board.change(family, {}, said, { [teamId]: { was: team.spots ?? [], now: spots } });
   return (
     <Sheet title={`Add ${aRole(role)}`} sub={`${team.name}${night && `, ${night}`}`} onClose={onClose}>
       {groups.filter((g) => g[1].length > 0).map(([label, list, word]) => (
@@ -73,7 +64,7 @@ export function SeatSheet({ board, team: teamId, role, onClose }: { board: Board
       <Fold label="Hold it for someone who isn’t here yet" value={held.length ? `${held.length} held` : ''}>
         <ClassPicker classes={poll.classes} cls={cls} specs={specs} role={role} idPrefix={`hold-${teamId}`} onChange={(c, s) => { setCls(c); setSpecs(s); }} />
         <div className="button-row">
-          <button type="button" className="button small" onClick={() => void saveSpots([...(team.spots ?? []), { id: '', role, cls, specs }], `Holding a seat for ${aRole(role)}`).then(onClose)}>
+          <button type="button" className="button small" onClick={() => void saveSpots([...(team.spots ?? []), { id: Math.random().toString(36).slice(2, 10), role, cls, specs }], `Holding a seat for ${aRole(role)}`).then(onClose)}>
             hold the seat
           </button>
           {held.length > 0 && (

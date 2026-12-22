@@ -325,7 +325,7 @@ export function EventsPanel({
       {quiet && (
         <Sheet title="Still to answer" sub="This lockout" onClose={() => setQuiet(false)}>
           <ul className="lines">
-            {unanswered(nights.filter((n) => lockoutOf(n.night.start, now, poll.realm || zone) === 0), state, absences).map(({ person, nights: owed }) => (
+            {unanswered(nights.filter((n) => lockoutOf(n.night.start, now, poll.realm || poll.tz) === 0), state, absences).map(({ person, nights: owed }) => (
               <li key={person.id}>
                 <Who p={person} />
                 <span className="muted">{owed.map((n) => `${weekdayName(localTime(n.night.start, zone).weekday, 'short')} ${n.title}`).join(', ')}</span>
