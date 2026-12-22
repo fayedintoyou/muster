@@ -122,3 +122,8 @@ the two rules above in the existing files.
 - Plan, 2026-12-22, a fresh Claude Opus 5.5 by reading only: not ready, 3 blockers (seating order ignored the lead
   spec; the rebalance's version didn't exist; undo couldn't restore every placement) and 7 majors. All are answered
   above; the comparison of `was` and `now` replaced the version and the one-way moves.
+- Output, 2026-12-22, a fresh Claude Opus 5.5 at 677be10: ready with deferrals. 200,000 random cases seat the same
+  people as before, in roles the README describes. Fixed: a small-hours raid saved a day late, an old page putting back
+  a team's settings, one group's removal taking someone off another, a called-off raid coming back on, lockout weeks
+  read from the reader's zone, and raids stopped by default with their team. Deferred: undo puts someone at the end of
+  their team's order; held seats can be added past a team's room.
