@@ -5,6 +5,8 @@
 .hub-name { display: inline-flex; align-items: center; gap: 0.6rem; min-width: 0; min-height: 3.75rem; font-size: var(--head-s); text-decoration: none; }
 .hub-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark { width: 1.1rem; height: 1.1rem; flex: none; }
+/* The bar's height, for whatever sticks under it. */
+.poll-page { --bar-h: calc(3.75rem + 1px + max(0px, env(safe-area-inset-top, 0px))); }
 .hub-nav { display: flex; align-items: stretch; flex: 1; min-width: 0; gap: 1.5rem; }
 .hub-tabs { display: flex; flex: 1; gap: 1.5rem; min-width: 0; }
 .hub-tabs button, .hub-logs {
@@ -29,7 +31,10 @@
 
 @media (max-width: 800px) {
   .hub-bar { padding-inline: 1rem; gap: 0.75rem; justify-content: space-between; }
+  .poll-page { --bar-h: calc(3.25rem + 1px + max(0px, env(safe-area-inset-top, 0px))); }
   .hub-name { min-height: 3.25rem; }
+  /* A guild's name takes two lines beside the zone before it's cut. */
+  .hub-name > span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; overflow-wrap: break-word; }
   .hub-nav {
     position: fixed; inset: auto 0 0; z-index: 9; gap: 0; background: var(--wall); border-top: 1px solid var(--line-strong);
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -43,6 +48,18 @@
   .tab-you { display: inline; }
   .page.hub-page { padding-top: 1.25rem; padding-bottom: 7rem; }
   .hub-bar .zone-current { max-width: 6.5rem; }
+  /* A Discord session from elsewhere: its mark and the way out, so the guild's name keeps its room. */
+  .hub-bar .topbar-discord-name { display: none; }
+}
+/* Too narrow for the words: the icon says it, and the guild's name keeps room. */
+@media (max-width: 360px) {
+  .hub-bar { gap: 0.5rem; }
+  .hub-name { gap: 0.4rem; font-size: var(--text-m); }
+  .hub-bar .topbar-discord-btn span { display: none; }
+  /* Seven doors beside two columns of hours: the night's name still fits its door. */
+  .street.nights .street-row { column-gap: 2px; }
+  .street.nights .house-body { padding-inline: 1px; }
+  .street.nights .street-times { padding-right: 0.2rem; }
 }
 
 /* ---------- A sheet ---------- */
@@ -66,7 +83,7 @@
 .lines li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.4rem 0; }
 .lines li > :last-child:not(:first-child) { flex: none; max-width: 60%; text-align: right; }
 .person-team { display: grid; gap: 1.1rem; }
-.person-note { font-style: italic; }
+.sheet-note { font-style: italic; }
 .folds { border-bottom: 1px solid var(--line-strong); }
 .fold { border-top: 1px solid var(--line-strong); }
 .fold summary { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; min-height: 2.9rem; padding: 0.7rem 0; cursor: pointer; list-style: none; }
@@ -82,7 +99,7 @@
 .sheet-form input { flex: 1; min-width: 0; font-size: var(--text-field); padding-block: 0.45rem; }
 .sheet-stack { display: grid; gap: 1.1rem; }
 .line-field { display: grid; gap: 0.35rem; width: 100%; font-size: var(--text-m); }
-.two-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.two-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem; }
 .sheet-say { border-top: 1px solid var(--line-strong); padding-top: 1rem; font-size: var(--text-l); }
 .sheet-say .muted, .sheet-say .lamp { font-size: var(--text-m); }
 .sheet input { font-size: var(--text-field); }
@@ -135,4 +152,4 @@
 .street.nights .door[data-lit] { color: var(--ink); }
 .sheet .street .house-body, .sheet .street .house:nth-of-type(even) .house-body { background: #110e18; }
 .sheet .street .roof, .sheet .street .house::before { background: var(--wall-3); }
-.street-key { position: absolute; top: 1.1rem; left: 0; display: flex; gap: 0.5rem; margin: 0; color: var(--muted); font-size: var(--axis); font-family: var(--mono); }
+.street-key { position: absolute; top: 0.8rem; left: 0; display: flex; gap: 0.5rem; margin: 0; color: var(--muted); font-size: var(--text-s); line-height: 1.2; }

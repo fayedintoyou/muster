@@ -219,7 +219,7 @@ export function EventsPanel({
         <h1>Raids</h1>
         <div className="page-tools">
           {nights.length > 0 && (
-            <div className="segmented raid-view" role="radiogroup" onKeyDown={moveChoice} aria-label="Show raids as">
+            <div className="segmented raid-view" data-calendar={!preferList || undefined} role="radiogroup" onKeyDown={moveChoice} aria-label="Show raids as">
               <button type="button" role="radio" tabIndex={preferList ? 0 : -1} aria-checked={preferList} onClick={() => chooseList(true)}>list</button>
               <button type="button" role="radio" tabIndex={preferList ? -1 : 0} aria-checked={!preferList} onClick={() => chooseList(false)}>calendar</button>
             </div>
@@ -356,7 +356,7 @@ type NightPick = {
   sending: [boolean, (busy: boolean) => void];
 };
 
-/** One raid: a head that's always there (name, night, how many, your answer) and a body that opens. */
+/** One raid on its own page: its name, night, how many and your answer, then everything about it. */
 function RaidCard({
   of,
   title,
@@ -422,28 +422,9 @@ function RaidCard({
       data-off={of.event?.off || undefined}
     >
       <div className="raid-head">
-        {/* The arrow and the name are one button, so the keyboard opens the card from either. The night
-            under it opens it too for a mouse or a finger, as a larger target for the same button. */}
-        <div
-          className="raid-title"
-          onClick={(e) => {
-            if (!(e.target as Element).closest('button')) onOpen(!open);
-          }}
-        >
+        <div className="raid-title">
           <h3>
-            <button
-              type="button"
-              className="raid-toggle"
-              aria-label={`details for ${title}`}
-              aria-expanded={open}
-              aria-controls={bodyId}
-              onClick={() => onOpen(!open)}
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="m6 3.5 4.5 4.5L6 12.5" />
-              </svg>
-              <span className="raid-name">{title}</span>
-            </button>
+            <span className="raid-name">{title}</span>
           </h3>
           <p className="raid-summary">
             {nightWhen(night.start, night.end, false, zone)}

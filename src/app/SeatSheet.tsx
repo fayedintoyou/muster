@@ -26,7 +26,7 @@ export function SeatSheet({ board, team: teamId, role, onClose }: { board: Board
   const can = state.people.filter((p) => plays(p) && !(here.has(p.id) && primaryRole(here.get(p.id)!) === role));
   const fit = (p: Person) => (run ? hoursFit(p.marks, run.run.raid, run.next, poll).kind : 'free');
   const groups: [string, Person[], (p: Person) => string][] = [
-    [run ? `Free ${night}` : 'No team', can.filter((p) => !inFamily.has(p.id) && fit(p) === 'free'), () => 'add'],
+    [run ? `Free ${night}` : 'Not on this team', can.filter((p) => !inFamily.has(p.id) && fit(p) === 'free'), () => 'add'],
     ['Free if needed', can.filter((p) => !inFamily.has(p.id) && fit(p) === 'if needed'), () => 'add'],
     ['On the team, could switch', can.filter((p) => here.has(p.id)), (p) => `from ${primaryRole(here.get(p.id)!)}`],
     ['Elsewhere on the team', can.filter((p) => !here.has(p.id) && inFamily.has(p.id)), (p) => state.teams.find((t) => t.id === board.place(p.id, family))?.name ?? 'move'],

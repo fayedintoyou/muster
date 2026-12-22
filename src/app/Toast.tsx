@@ -12,12 +12,21 @@ interface Said {
 type Say = (text: string, undo?: () => Promise<void>) => void;
 const ToastContext = createContext<Say>(() => undefined);
 export const useSay = () => useContext(ToastContext);
+/** A sheet says when it has opened or shut, so the message moves with it. */
+export const SHEET_CHANGED = 'muster:sheet';
 
 export function Toasts({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   const n = useRef(0);
   const say = useCallback<Say>((text, undo) => setSaid({ text, undo, n: ++n.current }), []);
+  // Drawn inside a sheet that has since shut, the message and its undo would go with it.
+  const [, setSheets] = useState(0);
+  useEffect(() => {
+    const moved = () => setSheets((x) => x + 1);
+    window.addEventListener(SHEET_CHANGED, moved);
+    return () => window.removeEventListener(SHEET_CHANGED, moved);
+  }, []);
   useEffect(() => {
     if (!said || busy) return;
     // Longer when there's something to press.

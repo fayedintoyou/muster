@@ -76,7 +76,7 @@ export function PersonSheet({ board, person: p, onClose }: { board: Board; perso
 
   return (
     <Sheet title={<Who p={p} />} sub={[p.cls ? classLabel(p.cls, p.specs) : p.spec, officer && 'officer', p.level60 === false && 'levelling'].filter(Boolean).join(', ')} onClose={onClose}>
-      {p.note && <p className="person-note">“{p.note}”</p>}
+      {p.note && <p className="sheet-note">“{p.note}”</p>}
       {admin
         ? tops.map((top) => {
             const inside = childTeams(top.id, teams);

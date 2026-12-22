@@ -2,7 +2,7 @@
 // interactions with its own Ed25519 key, the way Discord does, and records every post, edit and private
 // message the bot sends. An organizer connects a channel with a code, raid nights post with sign-up buttons
 // and pings, taps sign people up, the web and the card stay in step, and changes are announced. The
-// organizer tab's Discord section is checked in Chrome. Screenshots go to e2e/shots/.
+// guild tab's Discord section is checked in Chrome. Screenshots go to e2e/shots/.
 
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -20,7 +20,7 @@ const POLL_RAID = 'raid';
 // Each part has its own Worker and Discord stand-in. Board and notices use the local
 // clock entry to cross raid boundaries. E2E_ONLY=<part> runs one part in isolation.
 const PARTS = {
-  cards: 'cards, taps and notices for the poll’s raids, then the organizer tab in Chrome (it reads what they left)',
+  cards: 'cards, taps and notices for the poll’s raids, then the guild tab in Chrome (it reads what they left)',
   queue: 'private messages, retries and the schedule board’s private panel',
   board: 'the schedule board from switching it on to switching it off',
   boards: 'a team’s board, what Discord says about a board, changes while one is posted, and many nights',
@@ -3193,8 +3193,8 @@ try {
 
   skipped4: {
   if (!inPart('cards')) break skipped4;
-  // ---- The organizer tab, connected and not, on a phone and a desktop ----
-  lap('The organizer tab, connected and not, on a phone and a desktop');
+  // ---- The guild tab, connected and not, on a phone and a desktop ----
+  lap('The guild tab, connected and not, on a phone and a desktop');
   // Two nights to announce, apart from the poll's own.
   for (const [i, eventName] of ['Announce one', 'Announce two'].entries()) {
     await api('POST', `/api/polls/${pollId}/events`, { name: eventName, at: Math.floor((Date.now() + (30 + 24 * i) * 3_600_000) / 60_000) * 60_000, minutes: 120, size: 10, makeup: { tank: 2, healer: 3 }, team: null, note: '' }, adminHeaders);
@@ -3210,13 +3210,13 @@ try {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${BASE}/e/${pollId}#admin=${admin}`);
-    await page.click('.tabs button:text("organizer")');
+    await page.click('#tab-organizer');
     await page.waitForSelector('.org-discord .org-post');
     const discordText = await page.locator('.org-discord').innerText();
     assert.match(discordText, /Posting in #raids in Lamplight/);
     assert.equal(await page.locator('#org-tab-discord').getAttribute('aria-selected'), 'true', 'the discord view first');
     assert.equal(await page.locator('details.org-settings').getAttribute('open'), null, 'the settings are closed until asked for');
-    assert.equal(await page.locator('#org-view-people').isHidden(), true, 'and the other views are put away, not gone');
+    assert.equal(await page.locator('#org-view-hub').isHidden(), true, 'and the other view is put away, not gone');
     await page.locator('.org-discord').scrollIntoViewIfNeeded();
     await page.locator('.org-discord').screenshot({ path: `${SHOTS}bot-announce-empty-${name}.png` });
     await typeCheck(page, `bot-announce-empty-${name}`);
@@ -3245,13 +3245,8 @@ try {
     page.on('request', (r) => r.method() === 'GET' && /^\/api\/polls\/[^/]+\/bot$/.test(new URL(r.url()).pathname) && botGets.push(r.url()));
     await page.focus('#org-tab-discord');
     await page.keyboard.press('ArrowRight');
-    await page.locator('#org-tab-people[aria-selected=true]').waitFor();
-    assert.equal(await page.locator('#org-view-discord').isHidden(), true);
-    await page.locator('#org-view-people .org-people li').first().waitFor();
-    await page.locator('#org-view-people').screenshot({ path: `${SHOTS}bot-view-people-${name}.png` });
-    await typeCheck(page, `bot-view-people-${name}`);
-    await page.keyboard.press('ArrowRight');
     await page.locator('#org-tab-hub[aria-selected=true]').waitFor();
+    assert.equal(await page.locator('#org-view-discord').isHidden(), true);
     await page.locator('#org-view-hub').screenshot({ path: `${SHOTS}bot-view-hub-${name}.png` });
     await typeCheck(page, `bot-view-hub-${name}`);
     await page.click('#org-tab-discord');
@@ -3327,7 +3322,7 @@ try {
 
     const { id: freshId, admin: freshAdmin } = await api('POST', '/api/polls', { title: 'Onyxia', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: TZ });
     await page.goto(`${BASE}/e/${freshId}#admin=${freshAdmin}`);
-    await page.click('.tabs button:text("organizer")');
+    await page.click('#tab-organizer');
     await page.click('.org-discord button:text("get a code to connect a channel")');
     const command = await page.locator('.org-command code').innerText();
     assert.match(command, new RegExp(`^/muster connect code:${freshId}-[\\w-]{12}$`), 'the command to send in Discord');

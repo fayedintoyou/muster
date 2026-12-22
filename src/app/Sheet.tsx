@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { SHEET_CHANGED } from './Toast';
 import './shell.css';
 
 // One thing opened over the page: up from the bottom on a phone, in from the side on a wider screen. The
@@ -14,8 +15,10 @@ export function Sheet({ title, sub, onClose, children }: { title: ReactNode; sub
     const from = document.activeElement as HTMLElement | null;
     dialog.showModal();
     dialog.scrollTop = 0;
+    window.dispatchEvent(new Event(SHEET_CHANGED));
     return () => {
       dialog.close();
+      window.dispatchEvent(new Event(SHEET_CHANGED));
       if (from?.isConnected) from.focus({ preventScroll: true });
     };
   }, []);

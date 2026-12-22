@@ -107,8 +107,14 @@ export function PaintGrid({
     apply(slots, d.value);
   };
 
+  // The hub's pages sit along the bottom of a phone, over the grid: the grid ends where they start.
+  const floor = () => {
+    const nav = document.querySelector('.hub-nav');
+    return nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : window.innerHeight;
+  };
+
   const cellAt = (x: number, y: number) => {
-    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-key]');
+    const el = document.elementFromPoint(x, Math.min(y, floor() - 1))?.closest<HTMLElement>('[data-key]');
     return el && wrap.current?.contains(el) ? el : null;
   };
 
@@ -134,7 +140,7 @@ export function PaintGrid({
       return;
     }
     const top = 88;
-    const bottom = window.innerHeight - 56;
+    const bottom = floor() - 56;
     const dy = p.y < top ? -Math.ceil((top - p.y) / 5) : p.y > bottom ? Math.ceil((p.y - bottom) / 5) : 0;
     if (dy !== 0) {
       const before = window.scrollY;

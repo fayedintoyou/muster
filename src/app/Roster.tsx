@@ -129,13 +129,18 @@ export function Roster({
   const tops = teams.filter((t) => !t.parent || !teams.some((x) => x.id === t.parent));
   const mineFirst = tops.find((t) => meId && teamMembers(t, teams).includes(meId)) ?? tops[0];
   const [family, setFamily] = useState<string | undefined>(mineFirst?.id);
-  const top = tops.find((t) => t.id === family) ?? mineFirst;
-  const inside = top ? childTeams(top.id, teams) : [];
   const [view, setView] = useState<'teams' | 'everyone'>(tops.length ? 'teams' : 'everyone');
   const [lens, setLens] = useState<Lens>('groups');
   const [column, setColumn] = useState<string>('');
   const [open, setOpen] = useState<Open>(null);
   const [filter, setFilter] = useState<TeamFilter>({ role: null, fits: false, recruiting: false });
+  // Choosing a team, for anyone without one: which could use you, and when. The board shows one of those.
+  const looking = !admin && teams.length > 1;
+  const shownTops = looking && (filter.role || filter.fits || filter.recruiting)
+    ? tops.filter((t) => [t, ...childTeams(t.id, teams)].some((x) => matchesFilter(teamSummary(state, x, { meId }), filter)))
+    : tops;
+  const top = shownTops.find((t) => t.id === family) ?? shownTops.find((t) => t === mineFirst) ?? shownTops[0] ?? mineFirst;
+  const inside = top ? childTeams(top.id, teams) : [];
   const [drag, setDrag] = useState<string | null>(null);
   const [armed, setArmed] = useState(false);
   const absences = useMemo(() => {
@@ -256,7 +261,7 @@ export function Roster({
     return away ? `away ${absenceRange(away)}` : '';
   };
 
-  const clashes = useMemo(() => teamClashes(teams), [teams]);
+  const clashes = teamClashes(teams, (t) => runs(t.id).map((r) => ({ owner: r.run.owner, start: r.run.raid.start, minutes: r.run.raid.minutes })));
   const canDrag = Boolean(admin) && typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
   const dropOn = (id: string | null, role?: string) =>
     !canDrag
@@ -266,6 +271,7 @@ export function Roster({
             if (!drag) return;
             e.preventDefault();
             e.stopPropagation();
+            e.currentTarget.parentElement?.closest('[data-landing]')?.removeAttribute('data-landing');
             e.currentTarget.setAttribute('data-landing', 'true');
           },
           onDragLeave: (e: DragEvent) => {
@@ -409,12 +415,7 @@ export function Roster({
     await change(top.id, next, `Dealt ${plural(list.length, 'person', 'people')} into ${plural(inside.length, 'team')}`);
   };
 
-  // Choosing a team, for anyone without one: which could use you, and when.
   const me = meId ? byId.get(meId) : undefined;
-  const looking = !admin && teams.length > 1;
-  const shownTops = looking && (filter.role || filter.fits || filter.recruiting)
-    ? tops.filter((t) => [t, ...childTeams(t.id, teams)].some((x) => matchesFilter(teamSummary(state, x, { meId }), filter)))
-    : tops;
 
   const columns = inside.length ? inside : top ? [top] : [];
   const shownColumn = columns.some((t) => t.id === column) || column === 'none' ? column : (columns.find((t) => meId && teamMembers(t, teams).includes(meId)) ?? columns[0])?.id ?? 'none';
@@ -470,7 +471,7 @@ export function Roster({
               )}
             </div>
           )}
-          {tops.length > 1 && (
+          {(tops.length > 1 || shownTops.length === 0) && (
             <div className="day-chips roster-tops">
               {shownTops.map((t) => (
                 <button key={t.id} type="button" className="chip" aria-pressed={t.id === top.id} onClick={() => setFamily(t.id)}>
@@ -480,6 +481,7 @@ export function Roster({
               {shownTops.length === 0 && <p className="empty">No team matches.</p>}
             </div>
           )}
+          {shownTops.length > 0 && (<>
           <div className="roster-bar">
             {inside.length > 0 && (
               <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Show the team as">
@@ -581,6 +583,7 @@ export function Roster({
               </div>
             </>
           )}
+          </>)}
         </>
       )}
 

@@ -368,6 +368,16 @@ describe('teams', () => {
     expect(nested.get('two')?.map(c => c.team.id)).toEqual(['sibling']);
     expect(nested.get('child')?.map(c => c.team.id)).toEqual(['sibling']);
   });
+
+  it('counts weekly times however they were made, and one raid for two teams once', () => {
+    const teams: Team[] = [
+      { id: 'one', name: 'One', members: ['bo'], size: 0, makeup: {}, closed: false, raid: null },
+      { id: 'two', name: 'Two', members: ['bo'], size: 0, makeup: {}, closed: false, raid: null },
+    ];
+    const at = (owner: string) => ({ owner, start: 'w4/1200', minutes: 180 });
+    expect(teamClashes(teams, (t) => [at(`event-${t.id}`)]).get('one')?.map((c) => c.team.id)).toEqual(['two']);
+    expect(teamClashes(teams, () => [at('event-both')]).get('one')).toEqual([]);
+  });
 });
 
 describe('occurrences', () => {

@@ -26,12 +26,13 @@
 .role [data-count='over'] { color: var(--accent); }
 .role ul, .everyone, .raid-week ul { list-style: none; margin: 0; padding: 0; }
 .seat-row {
-  display: flex; align-items: baseline; gap: 0.6rem; width: 100%; min-height: 2.75rem; padding: 0.6rem 0.25rem; border: 0; border-bottom: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; width: 100%; min-height: 2.75rem; padding: 0.6rem 0.25rem; border: 0; border-bottom: 1px solid var(--line);
   background: none; color: var(--ink); font-size: var(--text); text-align: left; cursor: pointer;
 }
 .seat-row:hover:not(:disabled) { background: var(--wall); }
 .seat-row[draggable='true'] { cursor: grab; }
 .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--class, var(--ink)); }
+.seat-row .who { flex: none; max-width: 60%; white-space: nowrap; }
 .seat-spec, .seat-you { font-size: var(--text-s); }
 .seat-spec { min-width: 0; }
 .seat-note { margin-left: auto; font-size: var(--text-s); color: var(--muted); text-align: right; flex: none; max-width: 55%; }
@@ -42,11 +43,17 @@
 
 @media (max-width: 800px) {
   .roster-pick { display: flex; flex-wrap: nowrap; margin-bottom: 1.1rem; overflow-x: auto; }
-  .roster-pick button { flex: 1 0 auto; justify-content: center; padding-inline: 0.7rem; white-space: nowrap; }
+  .roster-pick button { flex: 1 0 auto; justify-content: center; min-height: 2.75rem; padding-inline: 0.7rem; white-space: nowrap; }
   .roster-cols { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
   .roster-cols:not([data-stack]) .team-col:not([data-shown]) { display: none; }
   .roster-bar { margin-bottom: 1.1rem; }
 }
+
+/* An officer's recruiting word, in the team's sheet. */
+.recruit-form { gap: 0.85rem; }
+.recruit-form .field input, .recruit-form .field select { font-size: var(--text-field); }
+.recruit-form .segmented { justify-self: start; max-width: 100%; flex-wrap: wrap; }
+.recruit-roles { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 
 /* ---------- The raids list ---------- */
 
@@ -71,7 +78,6 @@
 .raid-row[data-off] .raid-row-name { text-decoration: line-through; color: var(--muted); }
 .raid-back, .events > .text-button { justify-self: start; }
 .raid-alone { gap: 0.6rem; }
-.raid-alone .raid-toggle svg { display: none; }
 .raid-alone .raid-card { border: 0; padding: 0; background: none; }
 .raid-alone .raid-name { font-size: 1.9rem; }
 .raid-alone .raid-title { cursor: default; }
@@ -79,6 +85,11 @@
   .raid-row { grid-template-columns: 3.1rem minmax(0, 1fr) auto; }
   .raid-full { grid-column: 2 / -1; grid-row: 2; }
   .raid-mine { grid-column: 3; grid-row: 1; max-width: 7rem; }
-  .raid-view { display: none; }
+  /* A phone has the list; the switch shows only to take someone off a calendar they chose earlier. */
+  .raid-view:not([data-calendar]) { display: none; }
 }
-.raid-alone :is(.raid-head, .raid-title, .raid-summary, .raid-toggle, .raid-body, .raid-answer) { padding-left: 0; margin-left: 0; }
+/* The narrowest phones: your answer goes under, and the raid's name keeps a line. */
+@media (max-width: 360px) {
+  .raid-row .raid-mine { grid-column: 2 / -1; grid-row: 3; max-width: none; text-align: left; }
+}
+.raid-alone :is(.raid-head, .raid-title, .raid-summary, .raid-body, .raid-answer) { padding-left: 0; margin-left: 0; }

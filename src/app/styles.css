@@ -704,7 +704,7 @@ option { background: var(--wall); color: var(--ink); }
   .panel-group > .empty { grid-column: 1 / -1; }
   /* Level with the legend, which sits under the one-line trace hint: that hint's height, less its pull up,
      plus its space below. Who's free takes the top of the column only while a time is pointed at or picked. */
-  .group-side { position: sticky; top: 1.5rem; margin-top: calc(var(--text-s) * 1.45 + 0.4rem); }
+  .group-side { position: sticky; top: calc(var(--bar-h, 0px) + 1.5rem); margin-top: calc(var(--text-s) * 1.45 + 0.4rem); }
   .group-side .sub-heading { margin-top: 0; }
   /* Pointing at a time shows who's free over the top of the column, so nothing under it moves. A picked
      time, which stays, takes room of its own and the people stay in reach below it. */
@@ -829,10 +829,10 @@ option { background: var(--wall); color: var(--ink); }
   .slot-grid[data-tall] { --cell-h: 1.6rem; }
 }
 .paint-wrap, .heat-wrap { overflow-x: auto; padding: 2px 2px 4px; margin: 0 -2px; }
-/* Freeze panes: the nights stick under the tabs while the page scrolls past a tall grid. A grid too wide
+/* Freeze panes: the nights stick under the hub's bar while the page scrolls past a tall grid. A grid too wide
    for the screen scrolls inside its own frame, nights along its top and times down its side. The night
    shadow covers the gaps cells slide under. */
-.heat-wrap, .paint-wrap { --heads-top: calc(3.7rem + 1px); }
+.heat-wrap, .paint-wrap { --heads-top: var(--bar-h, 0px); }
 .heat-wrap:not([data-wide]), .paint-wrap:not([data-wide]) { overflow: visible; }
 .heat-wrap[data-wide] { --heads-top: 0px; max-height: calc(100svh - 5rem); overflow: auto; overscroll-behavior-x: contain; }
 .heat .col-head, .heat .slot-grid-corner,
@@ -846,11 +846,11 @@ option { background: var(--wall); color: var(--ink); }
 }
 .heat-wrap[data-wide] .row-head { position: sticky; left: 0; z-index: 3; background: var(--night); box-shadow: 3px 0 0 var(--night); }
 .heat-wrap[data-wide] .slot-grid-corner { left: 0; }
-/* The glance: a small copy of the grid held under the tabs once the big one scrolls away, phones only. */
+/* The glance: a small copy of the grid held under the bar once the big one scrolls away, phones only. */
 .heat-glance {
   position: fixed;
   z-index: 4;
-  top: calc(3.7rem + 1px);
+  top: var(--bar-h, 0px);
   left: 0;
   right: 0;
   display: block;
@@ -885,21 +885,19 @@ option { background: var(--wall); color: var(--ink); }
 .heat-glance-grid > .heat-glance-day { height: auto; font-family: var(--mono); font-size: var(--axis); color: var(--ink); text-align: center; line-height: 1.4; }
 @media (max-width: 420px) { .heat-glance { padding-left: 1rem; padding-right: 1rem; } }
 
-/* Back up from the glance: land below the tabs, the trace line in sight. */
-.group-main { scroll-margin-top: calc(3.7rem + 1px); }
+/* Back up from the glance: land below the bar, the trace line in sight. */
+.group-main { scroll-margin-top: var(--bar-h, 0px); }
 /* On a phone a long people list scrolls in its own box, leaving room above it for the tabs and the glance:
    names go by without the page moving. */
 @media (max-width: 959px) {
   .people-list { max-height: calc(100svh - 19rem); min-height: 12rem; overflow-y: auto; border-bottom: 1px solid var(--line); }
 }
-/* On a desktop the tabs don't follow the page down. */
+/* On a desktop there's no glance: the people list scrolls beside the grid. */
 @media (min-width: 960px) {
-  .heat-wrap, .paint-wrap { --heads-top: 0px; }
   .heat-wrap[data-wide] { max-height: calc(100vh - 3rem); }
   .heat-glance { display: none; }
-  .group-main { scroll-margin-top: 0; }
   /* A long people list scrolls beside the grid, so the grid never leaves the screen. */
-  .group-side { max-height: calc(100vh - 3rem); overflow-y: auto; padding-right: 0.5rem; }
+  .group-side { max-height: calc(100vh - var(--bar-h, 0px) - 3rem); overflow-y: auto; padding-right: 0.5rem; }
 }
 .slot-grid-corner { min-height: 2.6rem; }
 
