@@ -403,7 +403,6 @@ async function boardChecks() {
   // The note can be changed after joining; it saves when the field loses focus.
   await unfold(p1, 'Note');
   await p1.fill('.my-note textarea', 'Fridays I’m 30 minutes late');
-  await unfold(p1, 'Note');
   await p1.locator('.my-note textarea').blur();
   await p1.waitForFunction(
     async (url) => (await (await fetch(url)).json()).people.some((p) => p.note === 'Fridays I’m 30 minutes late'),
@@ -484,14 +483,10 @@ async function boardChecks() {
         body: JSON.stringify({ note: 'not Bo' }),
       }).then((r) => r.status);
     assert.equal(await asImpostor(), 200, 'an unlocked name is anyone’s');
-    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("lock with a password")');
     await typeCheck(p2, 'password-form');
-    await unfold(p2, 'Sign-in');
     await p2.fill('.my-lock input[type="password"]', 'healz4days');
-    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("save password")');
-    await unfold(p2, 'Sign-in');
     await p2.waitForSelector('.my-lock :text("locked with a password")');
     assert.equal(await asImpostor(), 403, '…and locking it signs every other browser out');
     const claimBo = (password) =>
@@ -502,10 +497,8 @@ async function boardChecks() {
       });
     assert.equal((await claimBo('nope')).status, 403, 'a wrong password is refused');
 
-    await unfold(p2, 'Sign-in');
     await p2.locator('.my-lock').screenshot({ path: `${SHOTS}04b-desk-link-discord.png` });
     discordUser = { id: '208123456789012345', username: 'bo_heals', global_name: 'Bo the Holy' };
-    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("link discord")');
     await p2.waitForSelector('.notice');
     assert.match(await p2.locator('.notice').innerText(), /Linked to Discord as Bo the Holy/, 'back from Discord, linked');
@@ -513,9 +506,7 @@ async function boardChecks() {
     await unfold(p2, 'Sign-in');
     assert.match(await p2.locator('.my-lock').innerText(), /password, and linked to Discord/);
     await shot(p2, '04c-desk-locked');
-    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("remove password")');
-    await unfold(p2, 'Sign-in');
     await p2.waitForSelector('.my-lock :text("linked to Discord: sign in")');
     const byName = await claimBo(undefined);
     assert.equal(byName.status, 401, 'linked to Discord, a name alone no longer signs in');
@@ -537,7 +528,6 @@ async function boardChecks() {
     assert.match(await p7.locator('.me-line').innerText(), /Answering as Bo/, 'Discord signs a new device in as Bo');
     assert.match(await p7.locator('.notice').innerText(), /Signed in with Discord/);
     await shot(p7, '04d-phone-signed-in-with-discord');
-    await unfold(p7, 'Sign-in');
     await p7.click('.me-line button:text("not you?")');
     discordUser = { id: '308123456789012345', username: 'stranger' };
     await p7.click('.notice button:text("ok")');
@@ -698,7 +688,6 @@ async function boardChecks() {
   await goTab(p2, 'mine');
   await unfold(p2, 'Class and specs');
   assert.equal(await p2.locator('.my-level input').isChecked(), false);
-  await unfold(p2, 'Class and specs');
   await p2.check('.my-level input');
   await p2.waitForFunction(
     async (url) => (await (await fetch(url)).json()).people.some((p) => p.name === 'Bo' && p.level60 === true),
@@ -1288,43 +1277,26 @@ async function boardChecks() {
   await goTab(p2, 'mine');
   await unfold(p2, 'Dates away');
   await p2.click('.my-away button:text("add dates away")');
-  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=0', nyDate(0));
-  await unfold(p2, 'Dates away');
   assert.equal(await p2.locator('.my-away-form input[type="date"]').nth(1).inputValue(), nyDate(0), 'the last night follows the first');
-  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=1', nyDate(27));
-  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form .my-away-note input', 'family');
-  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("save")');
-  await unfold(p2, 'Dates away');
   await p2.waitForSelector('.my-away-list li:has-text("family")');
   // Changing one: the note.
-  await unfold(p2, 'Dates away');
   await p2.click('.my-away-list li button:text("change")');
-  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form .my-away-note input', 'holidays');
-  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("save")');
-  await unfold(p2, 'Dates away');
   await p2.waitForSelector('.my-away-list li:has-text("holidays")');
   assert.equal(await p2.locator('.my-away-list li').count(), 1, 'changing keeps one absence');
   // Longer than 60 days is two absences, and the page says so before the Worker does.
-  await unfold(p2, 'Dates away');
   await p2.click('.my-away button:text("add dates away")');
-  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=0', nyDate(30));
-  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=1', nyDate(100));
-  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("save")');
-  await unfold(p2, 'Dates away');
   assert.match(await p2.locator('.my-away .error').innerText(), /at most 60 days/);
-  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("cancel")');
   assert.equal(await p2.locator('.my-away .error').count(), 0, 'cancelling the form clears its error');
-  await unfold(p2, 'Dates away');
   await p2.locator('.my-away').screenshot({ path: `${SHOTS}06g-away-desk.png` });
   // The Worker holds the same rules: 61 days is refused, and the same dates twice are kept once.
   {
@@ -1435,15 +1407,12 @@ async function boardChecks() {
   await goTab(p1, 'mine');
   await unfold(p1, 'Dates away');
   await p1.click('.my-away button:text("add dates away")');
-  await unfold(p1, 'Dates away');
   await p1.locator('.my-away').screenshot({ path: `${SHOTS}06i-away-form-phone.png` });
-  await unfold(p1, 'Dates away');
   await p1.click('.my-away-form button:text("cancel")');
   // And taking it off.
   await goTab(p2, 'mine');
   await unfold(p2, 'Dates away');
   await p2.click('.my-away-list li button:text("remove")');
-  await unfold(p2, 'Dates away');
   await p2.waitForSelector('.my-away-list', { state: 'detached' });
 
   // ---- Alts, and a spec for the night: Bo adds a paladin alt and brings it to Thursday 10 ----
@@ -1455,7 +1424,6 @@ async function boardChecks() {
   await p2.click('.alt-form .class-chip:text-is("holy")');
   await p2.click('.alt-form button:text("add the alt")');
   await p2.locator('.alt-list li', { hasText: 'Bolt' }).waitFor();
-  await unfold(p2, 'Alts');
   await p2.locator('.my-alts').screenshot({ path: `${SHOTS}06g-alts-desk.png` });
   await openRaid(p2, 'Thursday 10');
   const playing = t10.locator('select[aria-label="Playing"]');

@@ -146,6 +146,8 @@ export function PollPage({ id }: { id: string }) {
   );
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
+  /** A line of your page (specs, note, roles) that didn't save, and how to send it again. */
+  const [lineError, setLineError] = useState<{ on: 'facts' | 'roles'; text: string; again: () => void } | null>(null);
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [required, setRequired] = useState<ReadonlySet<string>>(new Set());
   const [length, setLength] = useState<number | null>(null);
@@ -545,16 +547,25 @@ export function PollPage({ id }: { id: string }) {
     }
   };
 
+  const lineFailed = (on: 'facts' | 'roles') =>
+    lineError?.on === on && (
+      <p className="error line-error" role="alert">
+        Not saved: {lineError.text}{' '}
+        <button type="button" className="text-button" onClick={lineError.again}>
+          try again
+        </button>
+      </p>
+    );
   const saveRoles = async (roles: string[]) => {
     if (!me) return;
+    setLineError(null);
     try {
       const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { roles }));
       mine.current = { id: person.id, updated: person.updated };
       store.setLastRoles(roles);
       setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
-      setSaveState('error');
+      setLineError({ on: 'roles', text: err instanceof Error ? err.message : String(err), again: () => void saveRoles(roles) });
     }
   };
 
@@ -562,6 +573,7 @@ export function PollPage({ id }: { id: string }) {
     if (!me) return;
     if (details.note !== undefined && details.cls === undefined && details.note.trim() === me.note) return;
     if (details.spec !== undefined && details.spec.trim() === me.spec) return;
+    setLineError(null);
     try {
       const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, details));
       mine.current = { id: person.id, updated: person.updated };
@@ -572,8 +584,7 @@ export function PollPage({ id }: { id: string }) {
       }
       setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
-      setSaveState('error');
+      setLineError({ on: 'facts', text: err instanceof Error ? err.message : String(err), again: () => void saveDetail(details) });
     }
   };
 
@@ -907,6 +918,7 @@ export function PollPage({ id }: { id: string }) {
                   </button>
                 </div>
                   </Fold>
+                  {lineFailed('facts')}
                 </div>
                 <div className="mine-hours">
                 <h2>Hours</h2>
@@ -946,6 +958,7 @@ export function PollPage({ id }: { id: string }) {
                           {role}
                         </button>
                       ))}
+                      {lineFailed('roles')}
                     </div>
                   )}
                   {!nothingMarked && (

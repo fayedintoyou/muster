@@ -9,11 +9,17 @@ import { GridFrame, type GridSegment, columnLabel, rowLabel, slotLabel } from '.
 // While a finger is on the grid it paints rather than scrolls; the times down the side still scroll, and
 // holding a drag near the top or bottom of the screen scrolls the page so a tall grid paints in one go.
 
-/** On a hub open round the clock, the hours shown to begin with: from mid-afternoon on, and any already marked. */
+/**
+ * On a hub open most of the day, the hours shown to begin with: from mid-afternoon on where the guild raids
+ * (a slot's key counts in the hub's own time, wherever the reader is), and any already marked.
+ */
 const EVENING = 15 * 60;
 function firstShown(grid: Grid, marks: Marks): boolean[] {
-  const long = grid.rows.length * grid.slotMinutes >= 12 * 60;
-  return grid.rows.map((row, r) => !long || row.minute >= EVENING || grid.cells[r].some((s) => s && marks[s.key]));
+  const all = grid.rows.map(() => true);
+  if (grid.rows.length * grid.slotMinutes < 12 * 60) return all;
+  const evening = grid.cells.map((row) => row.some((s) => s && Number(s.key.split('/')[1]) >= EVENING));
+  if (evening.filter(Boolean).length * grid.slotMinutes < 3 * 60) return all;
+  return evening.map((on, r) => on || grid.cells[r].some((s) => s && marks[s.key]));
 }
 
 const MARK_NAME: Record<number, string> = { 0: 'not free', 1: 'if needed', 2: 'available' };

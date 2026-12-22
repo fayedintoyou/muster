@@ -65,7 +65,8 @@ export const api = {
   /** Makes a team, or changes one: a change sends only what it changes, and the rest stays as stored. */
   saveTeam(id: string, admin: string, team: Partial<Pick<Team, 'name' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots' | 'members'>> & { specChanges?: Record<string, string> } | { specOnly: true; specChanges: Record<string, string> }, teamId?: string) {
     return call<PollState>(teamId ? `/api/polls/${id}/teams/${teamId}` : `/api/polls/${id}/teams`, {
-      method: teamId ? 'PUT' : 'POST',
+      // Not PUT: a Worker from before this page takes a PUT as the whole team, and would empty the rest.
+      method: teamId ? 'PATCH' : 'POST',
       admin,
       body: JSON.stringify(team),
     });

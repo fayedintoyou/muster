@@ -56,7 +56,8 @@ today; another guild may have one 20, or just a 10). A size is a setting on a ro
 - `spots`, `{ [teamId]: { was: Spot[], now: Spot[] } }`, takes the held seat someone fills, in the same write
   and under the same comparison.
 
-**Other saves leave the roster alone.** `PUT /teams/:id` keeps the stored `members` and `spots` when they're left
+**Other saves leave the roster alone.** `PATCH /teams/:id` (PUT until the last review: the Worker before this one takes a PUT as the whole team, so a
+rollback under an open page would have emptied it) keeps the stored `members` and `spots` when they're left
 out (today that empties them), so a rename can't put back an old roster. Making a team still takes both.
 
 **Seating follows the team's roles.** `Team.specByMember` says who plays what on each team, but a night's seats
@@ -131,3 +132,7 @@ the two rules above in the existing files.
 - Against the live guild's own data, 2026-12-22, reading only and with every write blocked: 14 coming nights seat the
   same people as before, 3 of them in another role; every page opens without an error as an officer and as a member at
   1366 and 390.
+- Last review before shipping (Claude Opus, 566ed4b): one thing to fix first, renaming a team from an open page after a
+  rollback emptied it (now PATCH), and five small ones, all fixed: the hours grid opening empty overseas, a called-off
+  night coming back when a raid moved past midnight, a line shutting while in use, a failed save shown off screen, and
+  browser tests that reopened lines before every step.

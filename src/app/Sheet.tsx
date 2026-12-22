@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { SHEET_CHANGED } from './Toast';
 import './shell.css';
 
@@ -55,8 +55,10 @@ export function Sheet({ title, sub, onClose, children }: { title: ReactNode; sub
 
 /** A line in a sheet that says where things stand and opens to change them. */
 export function Fold({ label, value, children, open }: { label: string; value: ReactNode; children: ReactNode; open?: boolean }) {
+  // Only how it starts: a save that changes `open` mustn't shut the line someone is still using.
+  const [first] = useState(open);
   return (
-    <details className="fold" open={open}>
+    <details className="fold" open={first}>
       <summary>
         <span>{label}</span>
         <span className="fold-value">{value}</span>

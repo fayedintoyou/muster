@@ -10,7 +10,7 @@ import { nextOccurrence } from '../core/occurrence';
 import { RAID_SIZES, seatsFor, usualMakeup } from '../core/seating';
 import { type RecruitStatus, RECRUIT_LIMITS, TEAM_LIMITS, type Team, childTeams, orderedTeams, teamDescendants } from '../core/team';
 import { type TeamRun, primaryRole } from '../core/teamview';
-import { MINUTE, addDays, localTime, today, weekdayOf, zonedInstant } from '../core/time';
+import { MINUTE, addDays, localTime, parseDate, today, weekdayOf, zonedInstant } from '../core/time';
 import { api } from './api';
 import { moveChoice } from './moveChoice';
 import { RaidSize } from './RaidSize';
@@ -263,10 +263,19 @@ function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; r
     }
     return null;
   };
-  const samePlace = (a: number, b: number) => {
-    const x = localTime(a, poll.tz);
-    const y = localTime(b, poll.tz);
-    return x.weekday === y.weekday;
+  /** The slot a time falls in: before the hub's evening starts, it's the small hours of the night before. */
+  const slotAt = (start: number) => {
+    const t = localTime(start, poll.tz);
+    const late = t.minutes < poll.start;
+    return { weekday: late ? (t.weekday + 6) % 7 : t.weekday, minute: late ? t.minutes + 1440 : t.minutes };
+  };
+  /** Whether a new time keeps the raid's night, and so its called-off nights and its answers. */
+  const sameNight = (start: number) => {
+    if (!run) return true;
+    if (event) return localTime(start, poll.tz).weekday === localTime(event.at, poll.tz).weekday;
+    const day = run.run.raid.start.split('/')[0];
+    const date = parseDate(day);
+    return slotAt(start).weekday === (date ? weekdayOf(date) : Number(day.slice(1)));
   };
   const answers = run ? Object.keys(state.signups).filter((k) => k.startsWith(`${run.run.owner}/`) && (run.next ? k.slice(run.run.owner.length + 1) >= run.next.night : true)).reduce((n, k) => n + Object.keys(state.signups[k].people).length, 0) : 0;
   const overlaps = at === null ? [] : raidsOf(state, []).filter((r) => {
@@ -281,12 +290,9 @@ function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; r
     setBusy(true);
     try {
       if (run && !event) {
-        const t = localTime(at, poll.tz);
-        const raid = run.run.raid;
-        // Before the hub's evening starts, it's the small hours of the night before.
-        const late = t.minutes < poll.start;
-        const start = `w${late ? (t.weekday + 6) % 7 : t.weekday}/${late ? t.minutes + 1440 : t.minutes}`;
-        board.onState(await Effect.runPromise(api.lockTeamRaid(poll.id, admin!, team.id, { start, minutes, skips: samePlace(at, run.next?.start ?? at) ? raid.skips : [] })));
+        const slot = slotAt(at);
+        const start = `w${slot.weekday}/${slot.minute}`;
+        board.onState(await Effect.runPromise(api.lockTeamRaid(poll.id, admin!, team.id, { start, minutes, skips: sameNight(at) ? run.run.raid.skips : [] })));
       } else {
         const body: Omit<OneOff, 'id' | 'version'> = {
           name: name.trim(),
@@ -323,7 +329,7 @@ function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; r
       setBusy(false);
     }
   };
-  const moved = Boolean(run?.next && at !== null && !samePlace(at, run.next.start));
+  const moved = Boolean(run?.next && at !== null && !sameNight(at));
 
   return (
     <Sheet key="time" title={run ? 'Change the regular time' : 'Regular time'} sub={team.name} onClose={onBack}>
