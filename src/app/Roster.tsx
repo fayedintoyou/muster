@@ -630,16 +630,26 @@ export function Roster({
     const shown = picks.some(([k]) => k === column) ? column : showGroups ? ((inside.find((g) => meId && teamMembers(g, teams).includes(meId)) ?? inside[0]).id) : 'team';
     return (
       <>
-        <nav className="crumbs" aria-label="Rosters">
-          <button type="button" className="text-button" onClick={() => onAt('guild')}>
-            {poll.title}
+        {/* Every team, always in sight: the roster opens on your own, and the others are a tap away. */}
+        <nav className="team-nav" aria-label="Teams">
+          <button type="button" className="chip" onClick={() => onAt('guild')}>
+            all teams
           </button>
-          {path.slice(0, -1).map((x) => (
-            <button key={x.id} type="button" className="text-button" onClick={() => onAt(x.id)}>
+          {tops.map((x) => (
+            <button key={x.id} type="button" className="chip" aria-current={x.id === path[0].id ? 'true' : undefined} onClick={() => onAt(x.id)}>
               {x.name}
             </button>
           ))}
         </nav>
+        {path.length > 1 && (
+          <nav className="crumbs" aria-label="Part of">
+            {path.slice(0, -1).map((x) => (
+              <button key={x.id} type="button" className="text-button" onClick={() => onAt(x.id)}>
+                {x.name}
+              </button>
+            ))}
+          </nav>
+        )}
         <div className="page-head">
           <h1>{t.name}</h1>
           <div className="page-tools">

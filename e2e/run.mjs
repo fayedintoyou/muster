@@ -149,7 +149,7 @@ const heading = (page, name) => page.locator(`.roster h1:text-is("${name}")`);
 /** The guild's page, from whichever roster is open. */
 const showGuild = async (page) => {
   await page.locator('.roster h1').waitFor();
-  const up = page.locator('.crumbs button').first();
+  const up = page.locator('.team-nav button:text-is("all teams")');
   if (await up.count()) await up.click();
   await heading(page, 'Roster').waitFor();
 };
@@ -983,7 +983,12 @@ async function boardChecks() {
   await showAs(p1, 'groups');
   await column(p1, 'Murky five').locator('.team-open').click();
   await heading(p1, 'Murky five').waitFor();
-  assert.deepEqual(await p1.locator('.crumbs button').allInnerTexts(), ['Raid nights', 'Hyjal 20', 'Murky 10'], 'the trail leads back up');
+  assert.deepEqual(await p1.locator('.crumbs button').allInnerTexts(), ['Hyjal 20', 'Murky 10'], 'the trail leads back up');
+  assert.deepEqual(
+    await p1.locator('.team-nav button:not(:text-is("all teams"))').allInnerTexts(),
+    (await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json())).teams.filter((t) => !t.parent).map((t) => t.name),
+    'and every team is a tap away, whichever is open',
+  );
   assert.equal(address(p1).team, (await teamNamed('Murky five')).id);
   await p1.locator('.roster-pick button', { hasText: 'others' }).click();
   await p1.locator('.roster-cols > .others .seat-row', { has: named(p1, 'Cy') }).click();
