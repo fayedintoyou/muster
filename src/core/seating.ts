@@ -63,14 +63,16 @@ export function seat(
   // Kuhn's augmenting paths: seat this person, moving someone already seated to another of their roles
   // if that frees the seat. Anyone seated stays seated.
   const place = (id: string, tried: Set<string>): boolean => {
+    // An open seat in any role they play, first, so nobody is moved off their role without need.
+    for (const role of playable.get(id) ?? []) {
+      if (tried.has(role) || holders[role].length >= want[role]) continue;
+      holders[role].push(id);
+      roleOf.set(id, role);
+      return true;
+    }
     for (const role of playable.get(id) ?? []) {
       if (tried.has(role)) continue;
       tried.add(role);
-      if (holders[role].length < want[role]) {
-        holders[role].push(id);
-        roleOf.set(id, role);
-        return true;
-      }
       for (const [i, other] of holders[role].entries()) {
         if (place(other, tried)) {
           holders[role][i] = id;

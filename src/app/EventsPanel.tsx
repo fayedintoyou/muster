@@ -7,10 +7,15 @@ import { attendanceForWindow, bestWindows } from '../core/best';
 import { buildGrid } from '../core/grid';
 import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../core/event';
 import { RaidCalendar } from './RaidCalendar';
+import type { Grid } from '../core/grid';
+import { RaidStreet, RaidWeeks, unanswered } from './RaidWeeks';
+import { lockoutOf } from '../core/lockout';
+import { Who } from './Roster';
+import { Sheet } from './Sheet';
 import { orderedTeams, teamMembers } from '../core/team';
 import { type RaidNight, raidCalendar } from '../core/raid';
 import { POLL_RAID, eventKey, leadSpec, playing } from '../core/signup';
-import { type AgendaNight, agenda, nextFor, placeOf, readiness, standing } from '../core/readiness';
+import { type AgendaNight, nextFor, placeOf, readiness, standing } from '../core/readiness';
 import { classLabel } from '../core/classes';
 import { formatDate, formatDuration, formatMinute, formatRange, plural, serverTime, weekdayName, zonePlace } from '../core/format';
 import { MINUTE, addDays, dateKey, localTime, parseDate, today, zonedInstant } from '../core/time';
@@ -88,16 +93,6 @@ function downloadIcs(poll: Poll, title: string, of: RaidOf) {
   URL.revokeObjectURL(link.href);
 }
 
-/** Scrolls a raid's card into view, gently unless the viewer asked for less motion. */
-function jumpTo(owner: string) {
-  requestAnimationFrame(() => {
-    const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const target = document.getElementById(`raid-${owner}`);
-    target?.querySelector<HTMLButtonElement>('.raid-toggle')?.focus({ preventScroll: true });
-    target?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
-  });
-}
-
 /** "Thu Dec 17" in the viewer's zone. */
 function dayLabel(instant: number, zone: string): string {
   const t = localTime(instant, zone);
@@ -118,6 +113,8 @@ export function EventsPanel({
   onDraftConsumed,
   onSignIn,
   onGo,
+  grid,
+  onOpenRaid,
   onState,
 }: {
   poll: Poll;
@@ -132,6 +129,9 @@ export function EventsPanel({
   onSignIn?: (owner: string, night: string) => void;
   /** Another tab, for a guild with no raids yet or a member looking for a team. Left out, no links. */
   onGo?: (to: 'teams' | 'availability') => void;
+  grid: Grid;
+  /** One raid's page, or with nothing the list. */
+  onOpenRaid: (raid?: { owner: string; night?: string }) => void;
   onState: (state: PollState) => void;
 }) {
   const [making, setMaking] = useState(Boolean(initialDraft));
@@ -158,25 +158,14 @@ export function EventsPanel({
     .filter((x): x is { raid: RaidOf; at: number; next: RaidNight } => x !== null)
     .sort((a, b) => a.at - b.at);
 
-  // Which cards are open, by raid, for as long as the tab is. Untouched, only the soonest raid is: the one
-  // that was soonest when the tab opened, so calling a night off doesn't open or close anything.
-  const [opened, setOpened] = useState<Record<string, boolean>>(() => (focusRaid ? { [focusRaid.owner]: true } : {}));
-  const [pinned, setPinned] = useState(coming[0]?.raid.owner);
-  if (!pinned && coming[0]) setPinned(coming[0].raid.owner);
-  // If that raid is removed, the one now soonest takes its place, so the tab never shows every card shut.
-  const soonest = coming.some((c) => c.raid.owner === pinned) ? pinned : coming[0]?.raid.owner;
-  // A night picked from the list, the calendar or your next raid: its card opens on that night.
-  const [pick, setPick] = useState<{ owner: string; night: string; n: number } | null>(null);
-  const card = (owner: string) => ({
-    open: opened[owner] ?? owner === soonest,
-    onOpen: (open: boolean) => setOpened((o) => ({ ...o, [owner]: open })),
-    pick: pick?.owner === owner ? pick : undefined,
-  });
+  const card = (owner: string) => ({ open: true, onOpen: () => undefined, pick: focusRaid?.owner === owner && focusRaid.night ? { night: focusRaid.night, n: 0 } : undefined });
   const show = (owner: string, night: string) => {
-    setOpened((o) => ({ ...o, [owner]: true }));
-    setPick((p) => ({ owner, night, n: (p?.n ?? 0) + 1 }));
-    jumpTo(owner);
+    onOpenRaid({ owner, night });
+    window.scrollTo(0, 0);
   };
+  const [more, setMore] = useState(false);
+  const [quiet, setQuiet] = useState(false);
+  const absences = useContext(AbsencesContext);
 
   // Every coming night of every raid, with whether you can sign up for it and what you said.
   const nights: Coming[] = coming.flatMap(({ raid: r }) =>
@@ -193,41 +182,59 @@ export function EventsPanel({
   const [preferList, setPreferList] = useState(() => {
     try {
       const view = localStorage.getItem('muster:raid-view');
-      return view === 'list' || (!view && localStorage.getItem('muster:raid-calendar') === 'shut');
-    } catch { return false; }
+      return view !== 'month';
+    } catch { return true; }
   });
   const chooseList = (list: boolean) => {
     setPreferList(list);
-    try { localStorage.setItem('muster:raid-view', list ? 'list' : 'calendar'); }
+    try { localStorage.setItem('muster:raid-view', list ? 'list' : 'month'); }
     catch { /* Keep the choice for this visit. */ }
   };
-  const later = agenda(nights, now, { skip: next });
   const onTeam = Boolean(me && state.teams.some((t) => t.members.includes(me.id)));
-
-  useEffect(() => {
-    if (!focusRaid) return;
-    setOpened((o) => ({ ...o, [focusRaid.owner]: true }));
-    const { owner, night } = focusRaid;
-    if (night) setPick((p) => ({ owner, night, n: (p?.n ?? 0) + 1 }));
-    jumpTo(owner);
-  }, [focusRaid]);
 
   // The zone events are made in: the server's, which is how a guild says "8pm".
   const makeZone = poll.realm || zone;
 
-  return (
-    <div className="events">
-      <div className="teams-bar">
-        <h2 className="panel-heading">Raids</h2>
-        {admin && !making && (
-          <button type="button" className="button small" onClick={() => setMaking(true)}>
-            new event
-          </button>
+  const focused = focusRaid ? coming.find((c) => c.raid.owner === focusRaid.owner) : undefined;
+  if (focused) {
+    const { raid: r, next: first } = focused;
+    const common = { of: r, first, poll, state, zone, admin, me, token, initialNight: focusRaid?.night, onSignIn, onState, ...card(r.owner) };
+    return (
+      <div className="events raid-alone">
+        <button type="button" className="text-button raid-back" onClick={() => onOpenRaid()}>
+          all raids
+        </button>
+        {r.kind === 'event' ? (
+          <EventCard key={`${r.owner}/${focusRaid?.night}`} {...common} makeZone={makeZone} />
+        ) : (
+          <ScheduledRaidCard key={`${r.owner}/${focusRaid?.night}`} {...common} />
         )}
       </div>
+    );
+  }
+
+  return (
+    <div className="events">
+      <div className="page-head">
+        <h1>Raids</h1>
+        <div className="page-tools">
+          {nights.length > 0 && (
+            <div className="segmented raid-view" role="radiogroup" onKeyDown={moveChoice} aria-label="Show raids as">
+              <button type="button" role="radio" tabIndex={preferList ? 0 : -1} aria-checked={preferList} onClick={() => chooseList(true)}>list</button>
+              <button type="button" role="radio" tabIndex={preferList ? -1 : 0} aria-checked={!preferList} onClick={() => chooseList(false)}>calendar</button>
+            </div>
+          )}
+          {admin && (
+            <button type="button" className="button primary" onClick={() => setMaking(true)}>
+              new raid
+            </button>
+          )}
+        </div>
+      </div>
+      {poll.notes && <p className="poll-notes">{poll.notes}</p>}
 
       {admin && making && (
-        <section className="team">
+        <Sheet title="New raid" onClose={() => { setMaking(false); setSeed(null); }}>
           <EventForm
             key={seed ? `${seed.at}-${seed.minutes}` : 'new'}
             initial={{
@@ -250,7 +257,7 @@ export function EventsPanel({
             zone={makeZone}
             viewerZone={zone}
             mine={me ? state.teams.filter((t) => t.members.includes(me.id)).map((t) => t.id) : []}
-            submitLabel="make the event"
+            submitLabel="create raid"
             onCancel={() => {
               setMaking(false);
               setSeed(null);
@@ -261,12 +268,12 @@ export function EventsPanel({
               setSeed(null);
             }}
           />
-        </section>
+        </Sheet>
       )}
 
       {coming.length === 0 &&
         (admin ? (
-          <p className="hint">No raids scheduled yet. Add an event above, or lock a team’s time on the teams tab.</p>
+          <p className="hint">No raids yet. Give a team a regular time on the roster, or make one here.</p>
         ) : (
           <p className="empty">No raids scheduled yet.</p>
         ))}
@@ -283,6 +290,19 @@ export function EventsPanel({
         </p>
       )}
 
+      {coming.length + state.people.length > 0 && (
+        <RaidStreet
+          grid={grid}
+          poll={poll}
+          people={state.people}
+          nights={nights}
+          zone={zone}
+          now={now}
+          onOpen={show}
+          onMake={admin ? (at) => { setSeed({ at, minutes: poll.length }); setMaking(true); } : undefined}
+        />
+      )}
+
       {next && me && (
         <NextRaid
           key={`${next.owner}/${next.night.night}`}
@@ -297,34 +317,22 @@ export function EventsPanel({
         />
       )}
 
-      {later.length > 0 && (
-        <div className="segmented raid-view" role="radiogroup" onKeyDown={moveChoice} aria-label="Upcoming raids">
-          <button type="button" role="radio" tabIndex={preferList ? -1 : 0} aria-checked={!preferList} onClick={() => chooseList(false)}>calendar</button>
-          <button type="button" role="radio" tabIndex={preferList ? 0 : -1} aria-checked={preferList} onClick={() => chooseList(true)}>list</button>
-        </div>
+      {!preferList && nights.length > 0 ? (
+        <RaidCalendar poll={poll} state={state} raids={coming.map((c) => c.raid)} zone={zone} meId={meId} now={now} onPick={show} />
+      ) : (
+        <RaidWeeks nights={next ? nights.filter((n) => n !== next) : nights} poll={poll} state={state} zone={zone} me={me} officer={Boolean(admin)} now={now} more={more} onMore={() => setMore(true)} onOpen={show} onQuiet={() => setQuiet(true)} />
       )}
-      {(!preferList || !later.length) && (
-        <RaidCalendar
-          poll={poll}
-          state={state}
-          raids={coming.map((c) => c.raid)}
-          zone={zone}
-          meId={meId}
-          now={now}
-          onPick={show}
-        />
-      )}
-      {preferList && later.length > 0 && (
-        <Agenda
-          nights={later}
-          heading={next ? 'Also coming up' : 'Coming up'}
-          poll={poll}
-          state={state}
-          zone={zone}
-          me={me}
-          officer={Boolean(admin)}
-          onShow={show}
-        />
+      {quiet && (
+        <Sheet title="Still to answer" sub="This lockout" onClose={() => setQuiet(false)}>
+          <ul className="lines">
+            {unanswered(nights.filter((n) => lockoutOf(n.night.start, now, poll.realm || zone) === 0), state, absences).map(({ person, nights: owed }) => (
+              <li key={person.id}>
+                <Who p={person} />
+                <span className="muted">{owed.map((n) => `${weekdayName(localTime(n.night.start, zone).weekday, 'short')} ${n.title}`).join(', ')}</span>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
       )}
       {coming.length > 0 && me && !onTeam && state.teams.length > 0 && onGo && (
         <p className="raids-go">
@@ -335,42 +343,6 @@ export function EventsPanel({
         </p>
       )}
 
-      {coming.map(({ raid: r, next }) =>
-        r.kind === 'event' ? (
-          <EventCard
-            key={r.owner}
-            {...card(r.owner)}
-            of={r}
-            first={next}
-            poll={poll}
-            state={state}
-            zone={zone}
-            makeZone={makeZone}
-            admin={admin}
-            me={me}
-            token={token}
-            initialNight={focusRaid?.owner === r.owner ? focusRaid.night : undefined}
-            onSignIn={onSignIn}
-            onState={onState}
-          />
-        ) : (
-          <ScheduledRaidCard
-            key={r.owner}
-            {...card(r.owner)}
-            of={r}
-            first={next}
-            poll={poll}
-            state={state}
-            zone={zone}
-            admin={admin}
-            me={me}
-            token={token}
-            initialNight={focusRaid?.owner === r.owner ? focusRaid.night : undefined}
-            onSignIn={onSignIn}
-            onState={onState}
-          />
-        ),
-      )}
     </div>
   );
 }
@@ -952,90 +924,6 @@ function NextRaid({
   );
 }
 
-/**
- * The other coming nights, soonest first, one row each: when, how full and what it needs, and your answer.
- * A row opens its raid's card on that night, where an officer finds who could fill it.
- */
-function Agenda({
-  nights,
-  heading,
-  poll,
-  state,
-  zone,
-  me,
-  officer,
-  onShow,
-}: {
-  nights: Coming[];
-  heading: string;
-  poll: Poll;
-  state: PollState;
-  zone: string;
-  me?: PollState['people'][number];
-  officer: boolean;
-  onShow: (owner: string, night: string) => void;
-}) {
-  const absences = useContext(AbsencesContext);
-  const id = useId();
-  return (
-    <section className="agenda" aria-labelledby={id} data-officer={officer || undefined}>
-      <h2 className="agenda-head" id={id}>
-        {heading}
-      </h2>
-      <ul className="agenda-list">
-        {nights.map((n) => {
-          const r = rosterOf(state, n.of, n.night, absences);
-          const size = n.of.seats ? n.of.seats.size : poll.size;
-          const ready = readiness(r.seating);
-          const gap = shortWords(ready.short);
-          const mine = me ? state.signups[eventKey(n.owner, n.night.night)]?.people[me.id] : undefined;
-          const said = me ? standing(mine, placeOf(r, me.id), Boolean(!mine && awayOn(absences[me.id], n.night.night))) : null;
-          return (
-            <li key={`${n.owner}/${n.night.night}`}>
-              <button
-                type="button"
-                className="agenda-row"
-                data-off={n.night.off || undefined}
-                onClick={() => onShow(n.owner, n.night.night)}
-              >
-                <span className="agenda-day">{dayLabel(n.night.start, zone)}</span>
-                <span className="agenda-what">
-                  <span className="agenda-name">{n.title}</span>
-                  <span className="agenda-time">{formatRange(n.night.start, n.night.end, zone)}</span>
-                </span>
-                <span className="agenda-state">
-                  {n.night.off ? (
-                    <>
-                      <span className="agenda-off">called off</span>
-                      {/* Whoever had answered is told plainly, so nobody turns up to an empty night. */}
-                      {mine && mine.status !== 'out' && <span className="agenda-mine">{`you’d said ${said?.answer}`}</span>}
-                    </>
-                  ) : (
-                    <>
-                      <span className="agenda-count">
-                        {size ? `${ready.seated}/${size}` : `${ready.seated} coming`}
-                        {gap && <span className="agenda-needs">{` · ${gap}`}</span>}
-                      </span>
-                      {me &&
-                        (n.eligible ? (
-                          <span className="agenda-mine" data-answered={mine ? true : undefined} data-seat={said?.seat ? 'yes' : undefined}>
-                            {said?.seat ? `${said.answer} · ${said.seat}` : said?.answer}
-                          </span>
-                        ) : (
-                          <span className="agenda-mine">team only</span>
-                        ))}
-                    </>
-                  )}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
 const ROLE_SHORT: Record<string, string> = { tank: 'T', healer: 'H', dps: 'D' };
 function roleSummary(roles: Record<string, number>): string {
   const entries = Object.entries(roles);
@@ -1070,6 +958,8 @@ function EventForm({
 }) {
   const start = localTime(initial.at, zone);
   const [name, setName] = useState(initial.name);
+  const [named, setNamed] = useState(Boolean(initial.name));
+  const [sized, setSized] = useState(false);
   const [date, setDate] = useState(dateKey(start));
   const [minute, setMinute] = useState(start.minutes - (start.minutes % 15));
   const [minutes, setMinutes] = useState(initial.minutes);
@@ -1096,6 +986,13 @@ function EventForm({
     setError('');
     // Taking the last team off leaves nothing picked, not the whole guild.
     setChosen(next.length > 0);
+    // A new raid takes its size, seats and name from the first team picked, until they're changed by hand.
+    const team = mine && next.length === 1 ? state.teams.find((t) => t.id === next[0]) : undefined;
+    if (team && !sized) {
+      setSize(team.size);
+      setMakeup(team.makeup);
+    }
+    if (team && !named) setName(state.events.find((e) => eventTeamIds(e)[0] === team.id)?.name ?? (team.size === 10 ? 'Barrow Deeps' : team.size === 20 ? 'Hyjal Summit' : team.size === 40 ? 'Onyxia’s Lair' : ''));
   };
   const teamNames = teams.map((tid) => state.teams.find((t) => t.id === tid)?.name).filter((x): x is string => Boolean(x));
   const teamList = teamNames.length > 1 ? `${teamNames.slice(0, -1).join(', ')} & ${teamNames[teamNames.length - 1]}` : (teamNames[0] ?? '');
@@ -1130,7 +1027,7 @@ function EventForm({
       length: minutes,
       people: targetPeople,
       roles: poll.roles,
-      limit: 5,
+      limit: 3,
       raid: size ? { size, makeup } : undefined,
     });
     return res.candidates
@@ -1166,7 +1063,7 @@ function EventForm({
       onSubmit={async (e) => {
         e.preventDefault();
         if (pickedAt === null) return setError('Pick a date.');
-        if (!chosen && state.teams.length > 0) return setError('Pick who gets pinged: a team, or the whole guild.');
+        if (!chosen && state.teams.length > 0) return setError('Pick who it’s for: a team, or the whole guild.');
         setBusy(true);
         setError('');
         try {
@@ -1191,14 +1088,62 @@ function EventForm({
         }
       }}
     >
+      {state.teams.length > 0 && (
+        <fieldset className="field">
+          <legend>Who’s it for?</legend>
+          <div className="day-chips team-chips">
+            {orderedTeams(state.teams).map(({ team: t, depth }) => (
+              <button
+                key={t.id}
+                type="button"
+                className="chip small"
+                aria-pressed={teams.includes(t.id)}
+                onClick={() => toggleTeam(t.id)}
+              >
+                {depth > 0 ? `${'↳ '.repeat(depth)}${t.name}` : t.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="chip small"
+              aria-pressed={chosen && teams.length === 0}
+              onClick={() => {
+                setTeams([]);
+                setOnly(undefined);
+                setChosen(true);
+                setError('');
+              }}
+            >
+              the whole guild
+            </button>
+          </div>
+        </fieldset>
+      )}
+      {teams.length > 0 && (
+        <fieldset className="field">
+          <legend>Who can sign up?</legend>
+          <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Who can sign up">
+            <button type="button" role="radio" tabIndex={!closed ? 0 : -1} aria-checked={!closed} onClick={() => setOnly(false)}>
+              anyone
+            </button>
+            <button type="button" role="radio" tabIndex={closed ? 0 : -1} aria-checked={closed} onClick={() => setOnly(true)}>
+              only {teamList}
+            </button>
+          </div>
+          {!closed && <p className="hint">{teamList} {teamNames.length > 1 ? 'are' : 'is'} seated first.</p>}
+        </fieldset>
+      )}
       <div className="field">
         <label htmlFor={`event-name-${id}`}>Raid or event name</label>
         <input
           id={`event-name-${id}`}
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value);
+            setNamed(Boolean(e.target.value));
+          }}
           maxLength={40}
-          placeholder="Murky — Barrow Deeps, Guild — Hyjal Summit…"
+          placeholder="Barrow Deeps"
           autoComplete="off"
         />
       </div>
@@ -1307,56 +1252,12 @@ function EventForm({
           size={size}
           makeup={makeup}
           onChange={(n, m) => {
+            setSized(true);
             setSize(n);
             setMakeup(m);
           }}
         />
       </fieldset>
-      {state.teams.length > 0 && (
-        <fieldset className="field">
-          <legend>Who gets pinged?</legend>
-          <div className="day-chips team-chips">
-            {orderedTeams(state.teams).map(({ team: t, depth }) => (
-              <button
-                key={t.id}
-                type="button"
-                className="chip small"
-                aria-pressed={teams.includes(t.id)}
-                onClick={() => toggleTeam(t.id)}
-              >
-                {depth > 0 ? `${'↳ '.repeat(depth)}${t.name}` : t.name}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="chip small"
-              aria-pressed={chosen && teams.length === 0}
-              onClick={() => {
-                setTeams([]);
-                setOnly(undefined);
-                setChosen(true);
-                setError('');
-              }}
-            >
-              the whole guild
-            </button>
-          </div>
-        </fieldset>
-      )}
-      {teams.length > 0 && (
-        <fieldset className="field">
-          <legend>Who can sign up?</legend>
-          <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Who can sign up">
-            <button type="button" role="radio" tabIndex={!closed ? 0 : -1} aria-checked={!closed} onClick={() => setOnly(false)}>
-              anyone
-            </button>
-            <button type="button" role="radio" tabIndex={closed ? 0 : -1} aria-checked={closed} onClick={() => setOnly(true)}>
-              only {teamList}
-            </button>
-          </div>
-          {!closed && <p className="hint">{teamList} {teamNames.length > 1 ? 'are' : 'is'} seated first.</p>}
-        </fieldset>
-      )}
       <div className="field">
         <label htmlFor={`event-note-${id}`}>
           Note <span className="muted">optional</span>

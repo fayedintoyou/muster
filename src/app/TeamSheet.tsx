@@ -1,0 +1,645 @@
+import * as Effect from 'effect/Effect';
+import { useId, useMemo, useState } from 'react';
+import type { Person } from '../core/types';
+import { bestWindows } from '../core/best';
+import { ROLES } from '../core/classes';
+import { type OneOff, eventTeamIds, nightsOf, raidsOf } from '../core/event';
+import { evenings, eveningHours } from '../core/evenings';
+import { formatDate, formatDuration, formatMinute, formatRange, plural, serverTime, weekdayName } from '../core/format';
+import { nextOccurrence } from '../core/occurrence';
+import { seatsFor, usualMakeup } from '../core/seating';
+import { type RecruitStatus, RECRUIT_LIMITS, TEAM_LIMITS, type Team, childTeams, orderedTeams, teamDescendants } from '../core/team';
+import { type TeamRun, primaryRole } from '../core/teamview';
+import { MINUTE, addDays, localTime, today, weekdayOf, zonedInstant } from '../core/time';
+import { api } from './api';
+import { Composition } from './Composition';
+import { moveChoice } from './moveChoice';
+import { RaidSize } from './RaidSize';
+import { type Board, ROLE_WORDS, runWhen } from './Roster';
+import { Fold, Sheet } from './Sheet';
+import { Street } from './Street';
+import { useSay } from './Toast';
+
+const RECRUIT_LABELS: Record<RecruitStatus, string> = { recruiting: 'recruiting', subs: 'substitutes welcome', closed: 'closed' };
+
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+/** What raids of a size are usually for, offered as names. */
+const RAIDS: Record<number, string[]> = { 10: ['Barrow Deeps'], 20: ['Hyjal Summit'], 40: ['Onyxia’s Lair'] };
+const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+type SaveTeam = Parameters<typeof api.saveTeam>[2];
+
+/** One team: when it raids, how big it is, what it's looking for. An officer changes any of it here. */
+export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; onClose: () => void }) {
+  const { state, poll, zone, admin } = board;
+  const say = useSay();
+  const [time, setTime] = useState<TeamRun | 'new' | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [stopToo, setStopToo] = useState(true);
+  const [name, setName] = useState(team.name);
+  const [adding, setAdding] = useState(false);
+  const runs = board.runs(team.id);
+  const members = board.members(team.id);
+  const parent = state.teams.find((t) => t.id === team.parent);
+  const inside = childTeams(team.id, state.teams);
+  const attempt = async (work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err));
+    }
+  };
+  // Leaves the roster out, so a rename never puts back who was on it a minute ago.
+  const save = (patch: Partial<Pick<Team, 'name' | 'size' | 'makeup' | 'closed' | 'parent'>>, said: string) =>
+    attempt(async () => {
+      const next = { name: team.name, size: team.size, makeup: team.makeup, closed: team.closed, parent: team.parent ?? null, ...patch };
+      board.onState(await Effect.runPromise(api.saveTeam(poll.id, admin!, next as SaveTeam, team.id)));
+      say(said);
+    });
+  const own = state.events.filter((o) => o.repeat === 'weekly' && eventTeamIds(o).length === 1 && eventTeamIds(o)[0] === team.id);
+  const want = team.size ? seatsFor(team.size, team.makeup) : null;
+  const rc = team.recruit;
+  const contact = rc?.contact ? state.people.find((p) => p.id === rc.contact)?.name : undefined;
+  const empty = Boolean(admin) && team.size > 0 && !team.makeup.tank && !team.makeup.healer;
+
+  if (time) return <RegularTime board={board} team={team} run={time === 'new' ? undefined : time} onBack={() => setTime(null)} />;
+
+  return (
+    <Sheet
+      key="team"
+      title={team.name}
+      sub={[team.size ? `${team.size} players` : 'any size', parent && `part of ${parent.name}`, team.closed && 'team only'].filter(Boolean).join(', ')}
+      onClose={onClose}
+    >
+      <section className="pick">
+        <h3>Regular times</h3>
+        <ul className="lines">
+          {runs.map((r) => (
+            <li key={r.run.owner}>
+              <span>
+                {r.run.name}
+                <br />
+                <span className="muted">{runWhen(r, zone, poll.realm)}</span>
+              </span>
+              {admin && (
+                <button type="button" className="text-button" onClick={() => setTime(r)}>
+                  change
+                </button>
+              )}
+            </li>
+          ))}
+          {runs.length === 0 && <li className="muted">None yet</li>}
+        </ul>
+        {admin && (
+          <button type="button" className="button small" onClick={() => setTime('new')}>
+            add a regular time
+          </button>
+        )}
+      </section>
+      {empty && (
+        <p>
+          This team is set to no tanks and no healers.{' '}
+          <button type="button" className="text-button" onClick={() => void save({ makeup: usualMakeup(team.size) }, `${team.name} wants the usual ${team.size}`)}>
+            use the usual ones
+          </button>
+        </p>
+      )}
+      {!admin && rc && rc.status !== 'closed' && (
+        <p>
+          {rc.status === 'subs' ? 'Substitutes welcome' : `Recruiting ${listed(rc.roles.map((r) => ROLE_WORDS[r])) || 'any role'}`}
+          {rc.note && `. ${rc.note}`}
+          {contact && ` Ask ${contact}.`}
+        </p>
+      )}
+      <div className="folds">
+        {admin && (
+          <Fold label="Size, tanks and healers" value={want ? `${want.tank}, ${want.healer} and ${want.dps} dps` : 'any size'}>
+            <RaidSize size={team.size} makeup={team.makeup} onChange={(size, makeup) => void save({ size, makeup: size ? makeup : {} }, `Saved ${team.name}’s size`)} />
+          </Fold>
+        )}
+        <Fold label="Classes" value={members.length ? plural(new Set(members.map((p) => p.cls).filter(Boolean)).size, 'class', 'classes') : 'no one yet'}>
+          <Composition people={members} classes={poll.classes} />
+        </Fold>
+        {admin && (
+          <>
+            <Fold label="Recruiting" value={rc ? RECRUIT_LABELS[rc.status] : 'not said'}>
+              <RecruitForm
+                key={rc?.updated ?? 0}
+                team={team}
+                people={state.people}
+                onCancel={onClose}
+                onSubmit={async (recruit) => {
+                  board.onState(await Effect.runPromise(api.saveRecruit(poll.id, admin, team.id, recruit)));
+                  say('Saved recruiting');
+                }}
+              />
+            </Fold>
+            <Fold label="Who can sign up" value={team.closed ? 'only the team' : 'team first, then the guild'}>
+              <div className="day-chips">
+                <button type="button" className="chip" aria-pressed={!team.closed} onClick={() => team.closed && void save({ closed: false }, 'The guild can fill open seats')}>
+                  team first, then the guild
+                </button>
+                <button type="button" className="chip" aria-pressed={team.closed} onClick={() => !team.closed && void save({ closed: true }, 'Only the team can sign up')}>
+                  only the team
+                </button>
+              </div>
+            </Fold>
+            <Fold label="Name and place" value="change">
+              <form
+                className="sheet-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (name.trim() && name.trim() !== team.name) void save({ name: name.trim() }, `Renamed to ${name.trim()}`);
+                }}
+              >
+                <input aria-label="Team name" value={name} maxLength={TEAM_LIMITS.name} onChange={(e) => setName(e.target.value)} />
+                <button type="submit" className="button small" disabled={!name.trim() || name.trim() === team.name}>
+                  rename
+                </button>
+              </form>
+              <label className="line-field">
+                <span>Part of</span>
+                <select value={team.parent ?? ''} onChange={(e) => void save({ parent: e.target.value || null }, e.target.value ? 'Moved the team' : `${team.name} stands alone`)}>
+                  <option value="">no other team</option>
+                  {orderedTeams(state.teams)
+                    .filter(({ team: t }) => t.id !== team.id && !teamDescendants(team.id, state.teams).has(t.id))
+                    .map(({ team: t }) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <button type="button" className="button small" onClick={() => setAdding(true)}>
+                add a group inside it
+              </button>
+              {adding && <GroupInside board={board} parent={team} n={inside.length + 1} onDone={() => setAdding(false)} />}
+            </Fold>
+          </>
+        )}
+      </div>
+      {admin && (
+        <div className="sheet-foot">
+          <button type="button" className="text-button danger" onClick={() => setAsking((a) => !a)}>
+            delete team
+          </button>
+          {asking && (
+            <div className="sheet-ask">
+              <p>
+                Delete {team.name}?{inside.length > 0 && ' The teams inside it stay, on their own.'}
+              </p>
+              {own.length > 0 && (
+                <label className="check">
+                  <input type="checkbox" checked={stopToo} onChange={(e) => setStopToo(e.target.checked)} />
+                  <span>Stop {listed(own.map((o) => o.name))} too. Otherwise the whole guild gets it.</span>
+                </label>
+              )}
+              <button
+                type="button"
+                className="button small danger"
+                onClick={() =>
+                  void attempt(async () => {
+                    if (stopToo) for (const o of own) board.onState(await Effect.runPromise(api.deleteEvent(poll.id, admin, o.id)));
+                    const next = await Effect.runPromise(api.deleteTeam(poll.id, admin, team.id));
+                    onClose();
+                    board.onState(next);
+                    say(`Deleted ${team.name}`);
+                  })
+                }
+              >
+                delete it
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+/** A team's weekly time: which raid, and when, picked from the hours the team has marked. */
+function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; run?: TeamRun; onBack: () => void }) {
+  const { state, poll, zone, grid, admin } = board;
+  const say = useSay();
+  const event = run?.run.event ?? null;
+  const people = board.members(team.id);
+  const offered = RAIDS[team.size] ?? Object.values(RAIDS).flat();
+  const others = board.runs(team.id).filter((r) => r.run.owner !== run?.run.owner);
+  const [name, setName] = useState(event?.name ?? offered.find((n) => !others.some((o) => o.run.name === n)) ?? offered[0]);
+  const [minutes, setMinutes] = useState(run?.run.raid.minutes ?? poll.length);
+  const [at, setAt] = useState<number | null>(run?.next?.start ?? null);
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<'day' | 'stop' | null>(null);
+  const e = useMemo(() => evenings(grid, people), [grid, state.people, state.teams]);
+  const picked = at === null ? null : localTime(at, zone);
+  // The hour as the evening counts it: half past midnight is hour 24 of the night before.
+  const evening = picked && (picked.minutes < 6 * 60 ? { weekday: (picked.weekday + 6) % 7, minute: picked.minutes + 1440 } : { weekday: picked.weekday, minute: picked.minutes });
+  const hours = useMemo(() => eveningHours(e, 9, evening ? [Math.floor(evening.minute / 60)] : []), [e, evening?.minute]);
+  const best = useMemo(() => {
+    const some = people.filter((p) => Object.keys(p.marks).length > 0);
+    if (some.length < 2) return [];
+    return bestWindows(grid, { length: minutes, people: some, roles: poll.roles, limit: 3, raid: team.size ? { size: team.size, makeup: team.makeup } : undefined }).candidates.flatMap((c) => {
+      const start = nextOccurrence(poll, grid.columns[c.col].slots[c.first].key);
+      return start === null ? [] : [{ start, yes: c.yes.length, attend: c.attend }];
+    });
+  }, [grid, minutes, state.people, state.teams]);
+  const short = (ids: string[]) => {
+    if (!team.size) return [];
+    const want = seatsFor(team.size, team.makeup);
+    const there = people.filter((p) => ids.includes(p.id));
+    return ['tank', 'healer'].flatMap((r) => {
+      const gap = want[r] - there.filter((p) => primaryRole(p) === r).length;
+      return gap > 0 ? [plural(gap, r)] : [];
+    });
+  };
+  const when = (start: number) => {
+    const t = localTime(start, zone);
+    const server = serverTime(poll.realm, zone, start, start + minutes * MINUTE);
+    return `${weekdayName(t.weekday, 'long')}s, ${formatRange(start, start + minutes * MINUTE, zone)}${server ? ` (${server} server)` : ''}`;
+  };
+  /** The next time the clock reads this in the reader's zone on that evening. */
+  const next = (weekday: number, minute: number) => {
+    const now = Date.now();
+    for (let i = 0; i < 9; i++) {
+      const date = addDays(today(zone, now), i - 1);
+      if (weekdayOf(date) !== weekday) continue;
+      const start = zonedInstant(date, minute, zone);
+      if (start > now) return start;
+    }
+    return null;
+  };
+  const samePlace = (a: number, b: number) => {
+    const x = localTime(a, poll.tz);
+    const y = localTime(b, poll.tz);
+    return x.weekday === y.weekday;
+  };
+  const answers = run ? Object.keys(state.signups).filter((k) => k.startsWith(`${run.run.owner}/`) && (run.next ? k.slice(run.run.owner.length + 1) >= run.next.night : true)).reduce((n, k) => n + Object.keys(state.signups[k].people).length, 0) : 0;
+  const overlaps = at === null ? [] : raidsOf(state, []).filter((r) => {
+    if (r.owner === run?.run.owner || r.event?.off) return false;
+    const mine = new Set(people.map((p) => p.id));
+    if (r.seats && r.teams?.length && !r.seats.members.some((id) => mine.has(id))) return false;
+    return nightsOf(poll, r, at - 12 * 60 * MINUTE, 2).some((n) => n.start < at + minutes * MINUTE && n.end > at);
+  });
+
+  const save = async () => {
+    if (at === null) return say('Pick a time first');
+    setBusy(true);
+    try {
+      if (run && !event) {
+        const t = localTime(at, poll.tz);
+        const raid = run.run.raid;
+        const start = `w${t.weekday}/${t.minutes < poll.start ? t.minutes + 1440 : t.minutes}`;
+        board.onState(await Effect.runPromise(api.lockTeamRaid(poll.id, admin!, team.id, { start, minutes, skips: samePlace(at, run.next?.start ?? at) ? raid.skips : [] })));
+      } else {
+        const body: Omit<OneOff, 'id' | 'version'> = {
+          name: name.trim(),
+          at,
+          minutes,
+          size: event?.size ?? team.size,
+          makeup: event?.makeup ?? team.makeup,
+          team: event ? event.team : team.id,
+          teams: event ? eventTeamIds(event) : [team.id],
+          ...(event?.closed === undefined ? {} : { closed: event.closed }),
+          repeat: 'weekly',
+          skips: event?.skips ?? [],
+          note: event?.note ?? '',
+          off: false,
+        };
+        board.onState(await Effect.runPromise(api.saveEvent(poll.id, admin!, body, event?.id)));
+      }
+      say(`${team.name}: ${name.trim()}, ${when(at)}`);
+      onBack();
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const stop = async () => {
+    setBusy(true);
+    try {
+      board.onState(event ? await Effect.runPromise(api.deleteEvent(poll.id, admin!, event.id)) : await Effect.runPromise(api.lockTeamRaid(poll.id, admin!, team.id, null)));
+      say(`Stopped ${run!.run.name}`);
+      onBack();
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
+  const moved = Boolean(run?.next && at !== null && !samePlace(at, run.next.start));
+
+  return (
+    <Sheet key="time" title={run ? 'Change the regular time' : 'Regular time'} sub={team.name} onClose={onBack}>
+      {(!run || event) && (
+        <section className="pick">
+          <h3>Raid</h3>
+          <div className="day-chips">
+            {offered.map((n) => (
+              <button key={n} type="button" className="chip" aria-pressed={name === n} onClick={() => setName(n)}>
+                {n}
+              </button>
+            ))}
+          </div>
+          <input aria-label="Raid name" value={name} maxLength={40} onChange={(ev) => setName(ev.target.value)} />
+        </section>
+      )}
+      <section className="pick">
+        <h3>When {team.name} is free</h3>
+        {best.map((b) => {
+          const gap = short(b.attend);
+          return (
+            <button key={b.start} type="button" className="slot-pick" aria-pressed={at === b.start} onClick={() => setAt(b.start)}>
+              <span>
+                {when(b.start)}
+                {gap.length > 0 && <span className="lamp slot-short">short {listed(gap)}</span>}
+              </span>
+              <span className="muted">
+                {b.yes} of {people.length}
+              </span>
+            </button>
+          );
+        })}
+        {best.length === 0 && <p className="muted">Not enough of the team has marked hours to suggest one.</p>}
+        <Street
+          zone={zone}
+          realm={poll.realm}
+          hours={hours}
+          nights={WEEK.map((d) => ({ weekday: d, door: weekdayName(d, 'short').toLowerCase(), lit: evening?.weekday === d }))}
+          pane={(i, h) => ({
+            level: e.level(WEEK[i], h),
+            on: Boolean(evening && evening.weekday === WEEK[i] && h * 60 + 59 >= evening.minute && h * 60 < evening.minute + minutes),
+            label: `${weekdayName(WEEK[i], 'long')} ${formatMinute(h * 60)}, ${e.free(WEEK[i], h)} free`,
+            onPress: () => setAt(next(WEEK[i], h * 60)),
+          })}
+        />
+      </section>
+      <div className="two-fields">
+        <label className="line-field">
+          <span>Starts</span>
+          <select
+            value={evening ? evening.minute : ''}
+            disabled={!evening}
+            onChange={(ev) => evening && setAt(next(evening.weekday, Number(ev.target.value)))}
+          >
+            {!evening && <option value="">pick a night</option>}
+            {Array.from({ length: 72 }, (_, i) => 12 * 60 + i * 15).map((m) => (
+              <option key={m} value={m}>
+                {formatMinute(m)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="line-field">
+          <span>Runs</span>
+          <select value={minutes} onChange={(ev) => setMinutes(Number(ev.target.value))}>
+            {Array.from({ length: 16 }, (_, i) => (i + 1) * 30).map((m) => (
+              <option key={m} value={m}>
+                {formatDuration(m)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {at !== null && (
+        <div className="sheet-say">
+          <p>
+            {name.trim() || team.name}, {when(at)}
+          </p>
+          <p className="muted">
+            {run ? 'Next' : 'First'} on {weekdayName(localTime(at, zone).weekday, 'short')} {formatDate(localTime(at, zone), 'short')}
+          </p>
+          {overlaps.length > 0 && <p className="lamp">Overlaps {listed(overlaps.map((r) => r.name))}</p>}
+        </div>
+      )}
+      {asking === 'day' && (
+        <p className="sheet-ask">
+          {plural(answers, 'answer')} for the old night won’t carry over.{' '}
+          <button type="button" className="button small" disabled={busy} onClick={() => void save()}>
+            change it anyway
+          </button>
+        </p>
+      )}
+      {asking !== 'day' && (
+        <button type="button" className="button primary" disabled={busy || at === null || (!run && !name.trim())} onClick={() => (moved && answers > 0 ? setAsking('day') : void save())}>
+          {busy ? 'saving…' : 'save'}
+        </button>
+      )}
+      {run && (
+        <div className="sheet-foot">
+          <button type="button" className="text-button danger" onClick={() => setAsking(asking === 'stop' ? null : 'stop')}>
+            stop raiding this every week
+          </button>
+          {asking === 'stop' && (
+            <p className="sheet-ask">
+              {answers > 0 && `${plural(answers, 'answer')} will go with it. `}
+              <button type="button" className="button small danger" disabled={busy} onClick={() => void stop()}>
+                stop it
+              </button>
+            </p>
+          )}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function GroupInside({ board, parent, n, onDone }: { board: Board; parent: Team; n: number; onDone: () => void }) {
+  const say = useSay();
+  const [name, setName] = useState(`${parent.name} ${n}`);
+  const size = parent.size === 40 ? 20 : 10;
+  return (
+    <form
+      className="sheet-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          board.onState(await Effect.runPromise(api.saveTeam(board.poll.id, board.admin!, { name: name.trim(), parent: parent.id, members: [], size, makeup: usualMakeup(size), closed: parent.closed })));
+          say(`Made ${name.trim()}`);
+          onDone();
+        } catch (err) {
+          say(err instanceof Error ? err.message : String(err));
+        }
+      }}
+    >
+      <input aria-label="Group name" value={name} maxLength={TEAM_LIMITS.name} onChange={(e) => setName(e.target.value)} autoFocus />
+      <button type="submit" className="button small" disabled={!name.trim()}>
+        add
+      </button>
+    </form>
+  );
+}
+
+export function NewTeamSheet({ board, onClose, onMade }: { board: Board; onClose: () => void; onMade: (id: string) => void }) {
+  const { poll, admin, state } = board;
+  const say = useSay();
+  const [name, setName] = useState('');
+  const [size, setSize] = useState(poll.size || 10);
+  const [makeup, setMakeup] = useState(poll.size ? poll.makeup : usualMakeup(10));
+  const [split, setSplit] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const half = size === 20 ? 10 : size === 40 ? 20 : 0;
+  const make = async () => {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    try {
+      const before = new Set(state.teams.map((t) => t.id));
+      let next = await Effect.runPromise(api.saveTeam(poll.id, admin!, { name: name.trim(), members: [], size, makeup: size ? makeup : {}, closed: false }));
+      const made = next.teams.find((t) => !before.has(t.id))!;
+      if (half && split) {
+        for (const n of [1, 2]) {
+          next = await Effect.runPromise(api.saveTeam(poll.id, admin!, { name: `${name.trim()} ${n}`, parent: made.id, members: [], size: half, makeup: usualMakeup(half), closed: false }));
+        }
+      }
+      board.onState(next);
+      say(`Made ${name.trim()}`);
+      onMade(made.id);
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet title="New team" onClose={onClose}>
+      <form
+        className="sheet-stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void make();
+        }}
+      >
+        <label className="line-field">
+          <span>Name</span>
+          <input value={name} maxLength={TEAM_LIMITS.name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoFocus />
+        </label>
+        <RaidSize size={size} makeup={makeup} onChange={(s, m) => { setSize(s); setMakeup(m); }} />
+        {half > 0 && (
+          <div className="day-chips" role="radiogroup" onKeyDown={moveChoice} aria-label="Smaller groups">
+            <button type="button" role="radio" className="chip" aria-checked={split} aria-pressed={split} tabIndex={split ? 0 : -1} onClick={() => setSplit(true)}>
+              also runs as two {half}s
+            </button>
+            <button type="button" role="radio" className="chip" aria-checked={!split} aria-pressed={!split} tabIndex={split ? -1 : 0} onClick={() => setSplit(false)}>
+              stays together
+            </button>
+          </div>
+        )}
+        <button type="submit" className="button primary" disabled={busy || !name.trim()}>
+          {busy ? 'making it…' : 'make the team'}
+        </button>
+      </form>
+    </Sheet>
+  );
+}
+
+/**
+ * What an officer says about taking people on: nothing said (the default, which claims nothing),
+ * recruiting, substitutes welcome or closed; the roles wanted, a short note and someone to ask.
+ */
+export function RecruitForm({
+  team,
+  people,
+  onCancel,
+  onSubmit,
+}: {
+  team: Team;
+  people: Person[];
+  onCancel: () => void;
+  onSubmit: (recruit: { status: RecruitStatus; roles: string[]; note: string; contact: string | null } | null) => Promise<void>;
+}) {
+  const [status, setStatus] = useState<RecruitStatus | ''>(team.recruit?.status ?? '');
+  const [roles, setRoles] = useState<string[]>(team.recruit?.roles ?? []);
+  const [note, setNote] = useState(team.recruit?.note ?? '');
+  const [contact, setContact] = useState(team.recruit?.contact ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const baseId = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const noteId = `recruit-note-${baseId}`;
+  const contactId = `recruit-contact-${baseId}`;
+  const byName = [...people].sort((a, b) => a.name.localeCompare(b.name));
+  const wantsRoles = status === 'recruiting' || status === 'subs';
+
+  return (
+    <form
+      className="team-form recruit-form"
+      aria-label={`Recruiting for ${team.name}`}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+          await onSubmit(status ? { status, roles: wantsRoles ? roles : [], note: status === 'closed' ? '' : note, contact: wantsRoles && contact ? contact : null } : null);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <fieldset className="field">
+        <legend>Taking people on?</legend>
+        <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-label="Recruiting">
+          {(['', 'recruiting', 'subs', 'closed'] as const).map((k) => (
+            <button key={k || 'none'} type="button" role="radio" tabIndex={status === k ? 0 : -1} aria-checked={status === k} onClick={() => setStatus(k)}>
+              {k ? RECRUIT_LABELS[k] : 'not said'}
+            </button>
+          ))}
+        </div>
+        {!status && <p className="hint">Nothing is shown about recruiting until you say.</p>}
+      </fieldset>
+      {wantsRoles && (
+        <>
+          <fieldset className="field">
+            <legend>
+              Roles wanted <span className="muted">optional</span>
+            </legend>
+            <div className="recruit-roles">
+              {ROLES.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className="chip small"
+                  aria-pressed={roles.includes(r)}
+                  onClick={() => setRoles((list) => (list.includes(r) ? list.filter((x) => x !== r) : ROLES.filter((x) => x === r || list.includes(x))))}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <div className="field">
+            <p className="hint">Anyone with the hub link can see this note and contact.</p>
+            <label htmlFor={noteId}>
+              Note <span className="muted">optional</span>
+            </label>
+            <input id={noteId} value={note} maxLength={RECRUIT_LIMITS.note} autoComplete="off" onChange={(e) => setNote(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor={contactId}>
+              Who to ask <span className="muted">optional</span>
+            </label>
+            <select id={contactId} value={contact} onChange={(e) => setContact(e.target.value)}>
+              <option value="">No one named</option>
+              {byName.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="team-actions">
+        <button type="submit" className="button small primary" disabled={busy}>
+          {busy ? 'saving…' : 'save'}
+        </button>
+        <button type="button" className="text-button" onClick={onCancel}>
+          cancel
+        </button>
+      </div>
+    </form>
+  );
+}

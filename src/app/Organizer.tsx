@@ -9,10 +9,10 @@ import { raidsOf } from '../core/event';
 import { addDays, dateKey, today } from '../core/time';
 import { LIMITS } from '../core/validate';
 import { absenceRange, formatDay, plural } from '../core/format';
-import { AbsenceEditor, AbsencesContext } from './Absences';
+import { AbsencesContext } from './Absences';
 import { api } from './api';
 import { navigate } from './App';
-import { ClassName, ClassPicker } from './ClassPicker';
+import { ClassPicker } from './ClassPicker';
 import { DiscordPanel } from './DiscordPanel';
 import { GameCalendar } from './GameCalendar';
 import { PollForm } from './PollForm';
@@ -20,15 +20,14 @@ import { useCopied } from './copy';
 import { store } from './store';
 import './controls.css';
 
-// The organizer's tab, for a browser holding the poll's private link or an officer signed in with
-// Discord: who's answered and who hasn't, helping someone who's locked out, adding, changing or removing people,
-// closing the poll to new answers, sharing, and changing the poll. Only the maker's link picks officers
-// and deletes the poll.
+// The guild tab, for a browser holding the hub's private link or an officer signed in with Discord: what the
+// bot posts, the raids for the game's calendar, who's away, officers, sharing, and the hub's own settings.
+// People are on the roster. Only the maker's link picks officers and deletes the hub.
 
-type PeopleFilter = 'all' | 'quiet' | 'unlinked' | 'levelling';
 
-// The tab's three views. All three stay mounted, so a half-written post or a person being edited survives a switch.
-const VIEWS = ['discord', 'people', 'hub'] as const;
+// The tab's two views. Both stay mounted, so a half-written post or a person being edited survives a switch.
+const VIEWS = ['discord', 'hub'] as const;
+const VIEW_NAMES: Record<View, string> = { discord: 'discord', hub: 'settings' };
 type View = (typeof VIEWS)[number];
 
 /** The view last open for this poll in this browser tab, so a refresh stays put. */
@@ -46,11 +45,7 @@ export function Organizer({
   admin,
   maker,
   byLink,
-  meId,
   onState,
-  onPerson,
-  onRemove,
-  onAbsences,
 }: {
   state: PollState;
   admin: string;
@@ -58,11 +53,7 @@ export function Organizer({
   maker: boolean;
   /** This browser holds the private link itself, so it can copy it; an owner signed in elsewhere doesn't. */
   byLink: boolean;
-  meId?: string;
   onState: (s: PollState) => void;
-  onPerson: (person: Person) => void;
-  onRemove: (id: string) => Promise<void>;
-  onAbsences: (personId: string, list: Absence[]) => void;
 }) {
   const { poll, people } = state;
   const absences = useContext(AbsencesContext);
@@ -75,15 +66,9 @@ export function Organizer({
   const [title, setTitle] = useState(poll.title);
   const [savedTitle, setSavedTitle] = useState(false);
   const [copied, copy] = useCopied();
-  const [adding, setAdding] = useState(false);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<PeopleFilter>('all');
   const [view, setView] = useState<View>(() => savedView(poll.id));
-  const addButtonRef = useRef<HTMLButtonElement | null>(null);
   const savedTimer = useRef<(() => void) | undefined>(undefined);
   const quiet = people.filter((p) => Object.keys(p.marks).length === 0);
-  const unlinkedCount = people.filter((p) => !p.discord).length;
-  const levellingCount = people.filter((p) => p.level60 === false).length;
   const pollLink = `${location.origin}/e/${poll.id}`;
   const adminLink = `${pollLink}#admin=${admin}`;
 
@@ -93,27 +78,6 @@ export function Organizer({
     if (copied === 'link') setStatus('Guild link copied.');
     else if (copied === 'admin') setStatus('Private organizer link copied.');
   }, [copied]);
-
-  const filterOptions: { id: PeopleFilter; label: string }[] = [
-    { id: 'all', label: `all (${people.length})` },
-    ...(quiet.length > 0 ? [{ id: 'quiet' as const, label: `no times (${quiet.length})` }] : []),
-    ...(unlinkedCount > 0 ? [{ id: 'unlinked' as const, label: `no discord (${unlinkedCount})` }] : []),
-    ...(levellingCount > 0 ? [{ id: 'levelling' as const, label: `levelling (${levellingCount})` }] : []),
-  ];
-  const activeFilter: PeopleFilter = filterOptions.some((o) => o.id === filter) ? filter : 'all';
-  const showPeopleTools = people.length >= 6;
-  const query = search.trim().toLowerCase();
-  const shownPeople = showPeopleTools
-    ? people.filter((p) => {
-        if (activeFilter === 'quiet' && Object.keys(p.marks).length > 0) return false;
-        if (activeFilter === 'unlinked' && p.discord) return false;
-        if (activeFilter === 'levelling' && p.level60 !== false) return false;
-        if (!query) return true;
-        const haystack = [p.name, p.cls, ...p.specs, p.spec].join(' ').toLowerCase();
-        return haystack.includes(query);
-      })
-    : people;
-  const filtered = showPeopleTools && (activeFilter !== 'all' || query.length > 0);
 
   const openView = (next: View) => {
     setView(next);
@@ -138,7 +102,7 @@ export function Organizer({
 
   return (
     <div className="organizer">
-      <h2 className="panel-heading">Organizer</h2>
+      <h1>Guild</h1>
       <div className="segmented org-views" role="tablist" aria-label="Organizer sections" onKeyDown={moveChoice}>
         {VIEWS.map((v) => (
           <button
@@ -151,141 +115,23 @@ export function Organizer({
             tabIndex={view === v ? 0 : -1}
             onClick={() => openView(v)}
           >
-            {v}
+            {VIEW_NAMES[v]}
           </button>
         ))}
       </div>
       <div className="org-view" id="org-view-discord" role="tabpanel" aria-labelledby="org-tab-discord" hidden={view !== 'discord'}>
         <DiscordPanel state={state} admin={admin} />
       </div>
-      <div className="org-view" id="org-view-people" role="tabpanel" aria-labelledby="org-tab-people" hidden={view !== 'people'}>
-      <section className="org-section" aria-labelledby="org-people">
-        <h3 className="org-title" id="org-people">
-          People
-          {people.length > 0 && <span className="org-title-count"> ({people.length})</span>}
-        </h3>
-        {quiet.length > 0 && (
-          <p className="hint">
-            No times yet: {quiet.map((p) => p.name).join(', ')}.
-          </p>
-        )}
-        {adding ? (
-          <PersonForm
-            poll={poll}
-            submitLabel="add"
-            onCancel={() => {
-              setAdding(false);
-              window.requestAnimationFrame(() => addButtonRef.current?.focus());
-            }}
-            onSubmit={async (input) => {
-              const name = (input.name ?? '').trim();
-              onState((await Effect.runPromise(api.addPerson(poll.id, admin, { ...input, name }))).state);
-              setAdding(false);
-              setStatus(`Added ${name || 'person'}.`);
-              window.requestAnimationFrame(() => addButtonRef.current?.focus());
-            }}
-          />
-        ) : (
-          <p className="org-add">
-            <button ref={addButtonRef} type="button" className="button small" onClick={() => setAdding(true)}>
-              add someone
-            </button>
-            <span className="hint">For a raider who hasn’t answered. They take the name over when they sign in.</span>
-          </p>
-        )}
-        {showPeopleTools && (
-          <div className="org-people-tools">
-            <label className="visually-hidden" htmlFor="org-people-search">
-              Search people
-            </label>
-            <input
-              id="org-people-search"
-              type="search"
-              className="org-people-search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="search name, class, or spec"
-              autoComplete="off"
-            />
-            {filterOptions.length > 1 && (
-              <div className="org-people-filters" role="radiogroup" onKeyDown={moveChoice} aria-label="Filter people">
-                {filterOptions.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="radio"
-                    className="toggle org-filter-pill"
-                    aria-checked={activeFilter === option.id}
-                    tabIndex={activeFilter === option.id ? 0 : -1}
-                    onClick={() => setFilter(option.id)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {filtered && (
-              <p className="org-people-shown" aria-live="polite">
-                <span>
-                  Showing {shownPeople.length} of {people.length}.
-                </span>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => {
-                    setSearch('');
-                    setFilter('all');
-                  }}
-                >
-                  clear filter
-                </button>
-              </p>
-            )}
-          </div>
-        )}
-        {people.length === 0 ? (
-          <p className="hint">Share the link to invite people.</p>
-        ) : shownPeople.length === 0 ? (
-          <p className="hint">No one matches that filter.</p>
-        ) : (
-          <ul className="org-people">
-            {shownPeople.map((p) => (
-              <OrgPerson
-                key={p.id}
-                poll={poll}
-                admin={admin}
-                person={p}
-                isMe={p.id === meId}
-                officer={state.officers.includes(p.id)}
-                onPerson={onPerson}
-                onState={onState}
-                onRemove={onRemove}
-                onStatus={setStatus}
-                absences={current[p.id] ?? []}
-                onAbsences={(list) => onAbsences(p.id, list)}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
-
+      <div className="org-view" id="org-view-hub" role="tabpanel" aria-labelledby="org-tab-hub" hidden={view !== 'hub'}>
+      <GameCalendar state={state} admin={admin} />
       <AwayList
         state={state}
         current={current}
         window={awayWindow}
         onWindow={setAwayWindow}
-        onOpen={(id) => {
-          setSearch('');
-          setFilter('all');
-          window.requestAnimationFrame(() => document.getElementById(`org-person-${id}`)?.scrollIntoView({ block: 'center' }));
-        }}
       />
 
       {maker && <Officers state={state} admin={admin} onState={onState} onStatus={setStatus} />}
-
-      </div>
-      <div className="org-view" id="org-view-hub" role="tabpanel" aria-labelledby="org-tab-hub" hidden={view !== 'hub'}>
-      <GameCalendar state={state} admin={admin} />
       <section className="org-section" aria-labelledby="org-name">
         <h3 className="org-title" id="org-name">
           Guild hub name
@@ -398,216 +244,17 @@ export function Organizer({
   );
 }
 
-function OrgPerson({
-  poll,
-  admin,
-  person: p,
-  isMe,
-  officer,
-  onPerson,
-  onState,
-  onRemove,
-  onStatus,
-  absences,
-  onAbsences,
-}: {
-  poll: Poll;
-  admin: string;
-  person: Person;
-  isMe: boolean;
-  officer: boolean;
-  onPerson: (person: Person) => void;
-  onState: (s: PollState) => void;
-  onRemove: (id: string) => Promise<void>;
-  onStatus: (message: string) => void;
-  absences: Absence[];
-  onAbsences: (list: Absence[]) => void;
-}) {
-  const pollId = poll.id;
-  const [doing, setDoing] = useState<'change' | 'unlock' | 'remove' | 'away' | null>(null);
-  const awayButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const editButtonRef = useRef<HTMLButtonElement | null>(null);
-  const unlockButtonRef = useRef<HTMLButtonElement | null>(null);
-  const removeButtonRef = useRef<HTMLButtonElement | null>(null);
-  // Your own lock you change under your times; unlocking yourself here would sign you out.
-  const locked = (p.hasPassword || p.discord) && !isMe;
-
-  const closeAction = (focusTarget: 'edit' | 'unlock' | 'remove' | 'away') => {
-    setDoing(null);
-    window.requestAnimationFrame(() => {
-      if (focusTarget === 'unlock' && unlockButtonRef.current) unlockButtonRef.current.focus();
-      else if (focusTarget === 'away' && awayButtonRef.current) awayButtonRef.current.focus();
-      else if (focusTarget === 'remove' && removeButtonRef.current) removeButtonRef.current.focus();
-      else editButtonRef.current?.focus();
-    });
-  };
-
-  const run = async (work: () => Promise<void>, afterFocus?: 'edit' | 'unlock' | 'remove' | 'away') => {
-    setBusy(true);
-    setError('');
-    try {
-      await work();
-      if (afterFocus) closeAction(afterFocus);
-      else setDoing(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <li id={`org-person-${p.id}`}>
-      <span className="org-name">
-        {p.name}
-        {isMe && <span className="muted"> (you)</span>}
-        {absences.length > 0 && <span className="muted"> · away {absences.map(absenceRange).join(', ')}</span>}
-      </span>
-      <span className="person-meta org-meta">
-        <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
-        {officer && <span className="org-officer">officer</span>}
-        {p.level60 === false && <span className="levelling">levelling</span>}
-        {Object.keys(p.marks).length === 0 && <span>no times yet</span>}
-        {p.discord && <span>discord</span>}
-        {p.hasPassword && <span>password</span>}
-      </span>
-      {doing === 'change' ? (
-        <PersonForm
-          poll={poll}
-          person={p}
-          submitLabel="save"
-          onCancel={() => closeAction('edit')}
-          onSubmit={async (input) => {
-            const saved = (await Effect.runPromise(api.save(pollId, p.id, { admin }, input))).person;
-            onPerson(saved);
-            onStatus(`Saved changes to ${saved.name}.`);
-            closeAction('edit');
-          }}
-        />
-      ) : doing === 'away' ? (
-        <div className="org-away-edit">
-          <AbsenceEditor
-            poll={poll}
-            personId={p.id}
-            auth={{ admin }}
-            absences={absences}
-            onSaved={onAbsences}
-            intro={`${p.name} sees these too.`}
-            focusOnOpen
-          />
-          <button type="button" className="text-button" onClick={() => closeAction('away')}>
-            done
-          </button>
-        </div>
-      ) : doing === 'unlock' ? (
-        <p className="org-do">
-          Take off {p.name}’s {p.hasPassword && p.discord ? 'password and Discord link' : p.hasPassword ? 'password' : 'Discord link'}{' '}
-          and sign them out everywhere? Then they sign back in by typing their name.{' '}
-          <button
-            type="button"
-            className="button small"
-            disabled={busy}
-            aria-label={`confirm unlock ${p.name}`}
-            onClick={() =>
-              void run(async () => {
-                onState(await Effect.runPromise(api.unlock(pollId, p.id, admin)));
-                onStatus(`Unlocked ${p.name}.`);
-              }, 'edit')
-            }
-          >
-            unlock
-          </button>{' '}
-          <button type="button" className="text-button" aria-label={`cancel unlocking ${p.name}`} onClick={() => closeAction('unlock')}>
-            cancel
-          </button>
-        </p>
-      ) : doing === 'remove' ? (
-        <p className="org-do">
-          Remove {p.name} and their answers?{' '}
-          <button
-            type="button"
-            className="button small danger"
-            disabled={busy}
-            aria-label={`confirm remove ${p.name}`}
-            onClick={() =>
-              void run(async () => {
-                await onRemove(p.id);
-                onStatus(`Removed ${p.name}.`);
-              })
-            }
-          >
-            remove
-          </button>{' '}
-          <button type="button" className="text-button" aria-label={`keep ${p.name}`} onClick={() => closeAction('remove')}>
-            keep
-          </button>
-        </p>
-      ) : (
-        <span className="org-person-actions">
-          <button
-            ref={editButtonRef}
-            type="button"
-            className="text-button"
-            onClick={() => setDoing('change')}
-            aria-label={`edit ${p.name}`}
-          >
-            edit
-          </button>
-          <button
-            ref={awayButtonRef}
-            type="button"
-            className="text-button"
-            onClick={() => setDoing('away')}
-            aria-label={`dates away for ${p.name}`}
-          >
-            dates away
-          </button>
-          {locked && (
-            <button
-              ref={unlockButtonRef}
-              type="button"
-              className="text-button"
-              onClick={() => setDoing('unlock')}
-              aria-label={`unlock ${p.name}`}
-            >
-              unlock
-            </button>
-          )}
-          <button
-            ref={removeButtonRef}
-            type="button"
-            className="text-button danger"
-            onClick={() => setDoing('remove')}
-            aria-label={`remove ${p.name}`}
-          >
-            remove
-          </button>
-        </span>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </li>
-  );
-}
-
 /** Everyone with an absence not yet over, soonest first, with the raid nights it takes them out of. */
 function AwayList({
   state,
   current,
   window: view,
   onWindow,
-  onOpen,
 }: {
   state: PollState;
   current: Record<string, Absence[]>;
   window: 'soon' | 'all';
   onWindow: (w: 'soon' | 'all') => void;
-  onOpen: (personId: string) => void;
 }) {
   const { poll, people } = state;
   const rows = people
@@ -648,15 +295,7 @@ function AwayList({
           return (
             <li key={`${person.id}/${a.from}/${a.to}`}>
               <span>
-                <a
-                  href={`#org-person-${person.id}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onOpen(person.id);
-                  }}
-                >
-                  {person.name}
-                </a>{' '}
+                {person.name}{' '}
                 {absenceRange(a)}
                 {a.note && <span className="muted"> · {a.note}</span>}
               </span>

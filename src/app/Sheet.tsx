@@ -1,0 +1,62 @@
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import './shell.css';
+
+// One thing opened over the page: up from the bottom on a phone, in from the side on a wider screen. The
+// browser's own dialog holds focus, closes on Escape and gives focus back.
+export function Sheet({ title, sub, onClose, children }: { title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog || dialog.open) return;
+    const from = document.activeElement as HTMLElement | null;
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    return () => {
+      dialog.close();
+      if (from?.isConnected) from.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="sheet"
+      aria-labelledby={id}
+      onCancel={(e) => {
+        e.preventDefault();
+        close.current();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) close.current();
+      }}
+    >
+      <div className="sheet-in">
+        <header className="sheet-head">
+          <div>
+            <h2 id={id}>{title}</h2>
+            {sub && <p className="muted">{sub}</p>}
+          </div>
+          <button type="button" className="text-button" onClick={onClose}>
+            close
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+/** A line in a sheet that says where things stand and opens to change them. */
+export function Fold({ label, value, children, open }: { label: string; value: ReactNode; children: ReactNode; open?: boolean }) {
+  return (
+    <details className="fold" open={open}>
+      <summary>
+        <span>{label}</span>
+        <span className="fold-value">{value}</span>
+      </summary>
+      <div className="fold-in">{children}</div>
+    </details>
+  );
+}
