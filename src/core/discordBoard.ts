@@ -2,7 +2,7 @@ import { onTeam, primaryRole } from './teamview';
 import { teamMembers, type Team } from './team';
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
-import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, playing, roster } from './signup';
+import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, leadSpec, playing, roster } from './signup';
 import { type DiscordMessage, type EmojiMap, EPHEMERAL, RAIDER_WELCOME, type Press, classIcon, plain, roleIcon } from './card';
 import { SNOWFLAKE } from './bot';
 import { classLabel } from './classes';
@@ -100,7 +100,7 @@ function curatedPicks(input: Pick<EntryInput, 'event' | 'people' | 'team'> & { p
     .filter(([id, s]) => allowed.has(id) && byId.has(id) && coming(s))
     .sort((a, b) => a[1].at - b[1].at)
     .map(([id]) => id);
-  const roleOf = (id: string) => playing(byId.get(id)!, signups[id], input.poll.roles).roles[0] ?? '';
+  const roleOf = (id: string) => playing(byId.get(id)!, signups[id], input.poll.roles, leadSpec(input.team, byId.get(id)!)).roles[0] ?? '';
   return {
     picked: available.filter((id) => moves[id] === 'seat').map((id) => ({ id, role: roleOf(id) })),
     standby: available.filter((id) => moves[id] === 'bench'),
@@ -617,7 +617,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
   const name = (id: string) => {
     const p = byId.get(id);
     if (!p) return '?';
-    const now = playing(p, signups[id], poll.roles);
+    const now = playing(p, signups[id], poll.roles, leadSpec(input.team, p));
     const label = now.alt ? `${plain(now.name)} (${plain(p.name)})` : plain(p.name);
     const cls = now.changed ? classLabel(now.cls, now.specs) : now.cls;
     const late = signups[id]?.status === 'late' ? ` (${signups[id].late}m late)` : '';

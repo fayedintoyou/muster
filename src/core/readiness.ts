@@ -56,7 +56,7 @@ export function candidates(r: Roster, people: Person[], event: EventSignups | un
     const p = byId.get(id);
     if (!p) return;
     const s = event?.people[id];
-    const now = playing(p, s, pollRoles);
+    const now = playing(p, s, pollRoles, r.leads?.[id]);
     if (!now.roles.includes(role)) return;
     out.push({ id, reason, as: now.alt?.id, name: now.name, cls: now.cls, specs: now.specs, note: s?.note, seatable });
   };
@@ -70,7 +70,7 @@ export function candidates(r: Roster, people: Person[], event: EventSignups | un
       // Their main if it plays the role, else the first alt that does: alts share their main's hours.
       const alt = p.roles.includes(role) ? undefined : p.alts.find((a) => a.roles.includes(role));
       if (!alt && !p.roles.includes(role)) continue;
-      const c = alt ?? p;
+      const c = playing(p, alt && { as: alt.id }, pollRoles, r.leads?.[id]);
       out.push({ id, reason: USUALLY[reason], as: alt?.id, name: c.name, cls: c.cls, specs: c.specs, seatable: false });
     }
   }

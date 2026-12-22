@@ -208,6 +208,8 @@ export interface Roster {
   away: { id: string; note: string }[];
   /** The raid's people in or late on another raid night that overlaps this one, with no answer for it: not asked either. */
   elsewhere: string[];
+  /** The spec each of the raid's own people leads with, by person id (see `leadSpec`). */
+  leads?: Record<string, string>;
 }
 
 /**
@@ -257,11 +259,17 @@ export function roster(
   const signups = event?.people ?? {};
   const moves = event?.moves ?? {};
   const members = new Set(team?.members ?? []);
+  const leads = Object.fromEntries(
+    people.flatMap((p) => {
+      const lead = leadSpec(team, p);
+      return lead ? [[p.id, lead]] : [];
+    }),
+  );
   const byId = new Map(
     people
       .filter((p) => !team?.closed || members.has(p.id))
       .map((p) => {
-        const now = playing(p, signups[p.id], poll.roles, leadSpec(team, p));
+        const now = playing(p, signups[p.id], poll.roles, leads[p.id]);
         return [p.id, { ...p, cls: now.cls, specs: now.specs, roles: now.roles }];
       }),
   );
@@ -309,5 +317,6 @@ export function roster(
       .map((id) => ({ id, usually: usuallyFree(byId.get(id)!, raid, poll.slot, poll.mode) })),
     away: [...away].map(([id, a]) => ({ id, note: a.note })),
     elsewhere,
+    leads,
   };
 }

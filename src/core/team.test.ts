@@ -5,6 +5,8 @@ import type { OneOff } from './event';
 import type { EventSignups } from './signup';
 import type { Alt, Person, Poll, PollState } from './types';
 import { raidsOf } from './event';
+import { applyRosterChange, placementOf } from './roster';
+import { roster } from './signup';
 import { hoursFit, matchesFilter, nightShort, regularComposition, roleFit, runTimes, teamRuns, teamSummary } from './teamview';
 
 // The team summary members compare: composition, schedule in their own time, next night, and fit.
@@ -106,6 +108,64 @@ describe('regular composition', () => {
     const parent = team({ id: 'par123', members: ['t1'], size: 20, makeup: { tank: 2, healer: 5 } });
     const child = team({ id: 'chi123', parent: 'par123', members: ['t1', 'h1'], raid: null });
     expect(regularComposition(parent, [parent, child], regulars).members.map((p) => p.id)).toEqual(['t1', 'h1']);
+  });
+});
+
+describe('roster changes', () => {
+  const people = [person('c', 'warrior', ['fury', 'protection'], ['tank', 'dps']), dps('d')];
+  const teams = [
+    team({ id: 'main', size: 20, specByMember: { c: 'protection' } }),
+    team({ id: 'one', parent: 'main', members: ['c'], specByMember: { c: 'protection' } }),
+    team({ id: 'two', parent: 'main', members: ['c', 'd'] }),
+  ];
+  const at = (id: string, list: Team[]) => placementOf(id, 'main', list);
+
+  it('saves nothing when anyone it names has moved since', () => {
+    const before = structuredClone(teams);
+    const result = applyRosterChange(teams, people, {
+      family: 'main',
+      was: { c: at('c', teams), d: { teams: ['one'], specs: {} } },
+      now: { c: { teams: [], specs: {} }, d: { teams: ['two'], specs: {} } },
+    });
+    expect(result).toMatchObject({ ok: false, conflict: true });
+    expect(teams).toEqual(before);
+  });
+
+  it('is undone by swapping was and now, for someone on both tens with their roles', () => {
+    const was = { c: at('c', teams) };
+    // A role that's their main is never stored, and the undo still finds them where the change left them.
+    const now = { c: { teams: ['two'], specs: { two: 'fury' } } };
+    const moved = applyRosterChange(teams, people, { family: 'main', was, now });
+    if (!moved.ok) throw new Error(moved.error);
+    expect(at('c', moved.teams)).toEqual({ teams: ['two'], specs: {} });
+    const undone = applyRosterChange(moved.teams, people, { family: 'main', was: now, now: was });
+    if (!undone.ok) throw new Error(undone.error);
+    expect(at('c', undone.teams)).toEqual(was.c);
+    expect(at('d', undone.teams)).toEqual(at('d', teams));
+  });
+});
+
+describe('seating by the team’s roles', () => {
+  const alt: Alt = { id: 'alt1', name: 'Cee', cls: 'warrior', specs: ['protection', 'fury'], roles: ['tank', 'dps'] };
+  const c = person('c', 'warrior', ['protection', 'fury'], ['tank', 'dps'], {}, [alt]);
+  const teams = [
+    team({ id: 'main', size: 20, specByMember: { c: 'fury' } }),
+    team({ id: 'one', parent: 'main', members: ['c'] }),
+  ];
+  const seatOf = (owner: string, answer: Partial<EventSignups['people'][string]> = {}) => {
+    const of = raidsOf(state({ people: [c], teams }), ['c']).find((r) => r.owner === owner)!;
+    const event: EventSignups = { people: { c: { status: 'in', at: 1, ...answer } }, moves: {} };
+    return roster([c], event, of.raid, of.seats, poll, null).seating.seated[0].role;
+  };
+
+  it('seats someone as each team has them, their main where it says nothing', () => {
+    expect(seatOf('main')).toBe('dps');
+    expect(seatOf('one')).toBe('tank');
+  });
+
+  it('lets a night’s own spec or alt win over the team’s', () => {
+    expect(seatOf('main', { specs: ['protection'] })).toBe('tank');
+    expect(seatOf('main', { as: 'alt1' })).toBe('tank');
   });
 });
 

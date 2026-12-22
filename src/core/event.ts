@@ -147,6 +147,15 @@ export function eventRaid(o: OneOff, tz: string): Raid {
   return { start: `${night}/${t.minutes}`, minutes: o.minutes, skips: o.off ? [night] : [], version: o.version };
 }
 
+/** Each member's spec on an event's teams: what the first of them that has the person chose, if anything. */
+function teamSpecs(linked: Team[], teams: Team[]): Record<string, string> {
+  const chosen = new Map<string, string | undefined>();
+  for (const t of linked) {
+    for (const id of teamMembers(t, teams)) if (!chosen.has(id)) chosen.set(id, t.specByMember?.[id]);
+  }
+  return Object.fromEntries([...chosen].filter((entry): entry is [string, string] => Boolean(entry[1])));
+}
+
 /** Every raid with nights: the poll's own, then each team's, then the events, soonest first. */
 export function raidsOf(
   state: { poll: Pick<PollSettings, 'title' | 'mode' | 'tz'>; raid: Raid | null; teams: Team[]; events: OneOff[] },
@@ -157,7 +166,7 @@ export function raidsOf(
   if (state.raid) out.push({ owner: POLL_RAID, kind: 'raid', name: poll.title, raid: state.raid, mode: poll.mode, seats: null, team: null, event: null });
   for (const t of state.teams) {
     if (!t.raid) continue;
-    const seats = { ...t, members: teamMembers(t, state.teams) };
+    const seats = { ...t, members: teamMembers(t, state.teams), specs: t.specByMember ?? {} };
     out.push({ owner: t.id, kind: 'team', name: t.name, raid: t.raid, mode: poll.mode, seats, team: t, teams: [t], event: null });
   }
   for (const o of [...state.events].sort((a, b) => a.at - b.at)) {
@@ -167,6 +176,7 @@ export function raidsOf(
     const team = linked[0] ?? null;
     const members = linked.length > 0 ? [...new Set(linked.flatMap((t) => teamMembers(t, state.teams)))] : personIds;
     const closed = linked.length > 0 && (o.closed ?? linked.every((t) => t.closed));
+    const specs = linked.length > 0 ? teamSpecs(linked, state.teams) : undefined;
     out.push({
       owner: o.id,
       kind: 'event',
@@ -174,7 +184,7 @@ export function raidsOf(
       raid: eventRaid(o, poll.tz),
       mode: o.repeat === 'weekly' ? 'weekly' : 'dates',
       // The guild's own event seats everyone alike, first come; team events seat those team(s) first.
-      seats: { id: o.id, name: o.name, members, size: o.size, makeup: o.makeup, closed },
+      seats: { id: o.id, name: o.name, members, size: o.size, makeup: o.makeup, closed, ...(specs && { specs }) },
       team,
       teams: linked,
       event: o,

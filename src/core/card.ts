@@ -1,6 +1,6 @@
 import type { Alt, Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
-import { type EventSignups, type Roster, type Seats, type Signup, LATE_STEPS, SIGNUP_NOTE_MAX, playing, roster } from './signup';
+import { type EventSignups, type Roster, type Seats, type Signup, LATE_STEPS, SIGNUP_NOTE_MAX, leadSpec, playing, roster } from './signup';
 import { classLabel, rolesFor, specsFor } from './classes';
 import { MINUTE } from './time';
 import { formatRange } from './format';
@@ -185,9 +185,9 @@ const ROLE_LABEL: Record<string, string> = { tank: 'Tanks', healer: 'Healers', d
 const label = (role: string) => ROLE_LABEL[role] ?? role.charAt(0).toUpperCase() + role.slice(1);
 
 /** "🔨 Faye · paladin", "Alty (Faye) · holy paladin": class icon + name + class/spec. */
-function who(p: Person | undefined, signup: Signup | undefined, roles: string[], emojis?: EmojiMap, extra = ''): string {
+function who(p: Person | undefined, signup: Signup | undefined, roles: string[], team: Seats | null, emojis?: EmojiMap, extra = ''): string {
   if (!p) return '?';
-  const now = playing(p, signup, roles);
+  const now = playing(p, signup, roles, leadSpec(team, p));
   const name = now.alt ? `${plain(now.name)} (${plain(p.name)})` : plain(p.name);
   const cls = now.changed ? classLabel(now.cls, now.specs) : now.cls;
   const icon = now.cls ? emojiTag(emojis, now.cls, CLASS_FALLBACK[now.cls] ?? '') : '';
@@ -276,20 +276,20 @@ export function raidCard(input: CardInput): DiscordMessage {
     const rIcon = emojiTag(emojis, role, ROLE_FALLBACK[role] ?? '');
     fields.push({
       name: `${rIcon ? `${rIcon} ` : ''}${label(role || 'seated')} ${want !== undefined ? `${seated.length}/${want}` : seated.length}`,
-      value: list(seated.map((x) => who(byId.get(x.id), signups[x.id], poll.roles, emojis, extraOf(x.id)))),
+      value: list(seated.map((x) => who(byId.get(x.id), signups[x.id], poll.roles, team, emojis, extraOf(x.id)))),
       inline: true,
     });
   }
   if (r.standby.length) {
     fields.push({
       name: `🪑 Standby ${r.standby.length}`,
-      value: list(r.standby.map((id) => who(byId.get(id), signups[id], poll.roles, emojis, extraOf(id)))),
+      value: list(r.standby.map((id) => who(byId.get(id), signups[id], poll.roles, team, emojis, extraOf(id)))),
     });
   }
   if (r.tentative.length) {
     fields.push({
       name: `❓ Maybe ${r.tentative.length}`,
-      value: list(r.tentative.map((id) => who(byId.get(id), signups[id], poll.roles, emojis, extraOf(id, false)))),
+      value: list(r.tentative.map((id) => who(byId.get(id), signups[id], poll.roles, team, emojis, extraOf(id, false)))),
     });
   }
   if (r.out.length) {
