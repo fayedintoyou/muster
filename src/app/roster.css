@@ -88,8 +88,8 @@
   /* A phone has the list; the switch shows only to take someone off a calendar they chose earlier. */
   .raid-view:not([data-calendar]) { display: none; }
 }
-/* The narrowest phones: your answer goes under, and the raid's name keeps a line. */
-@media (max-width: 360px) {
+/* On a phone your answer goes under, and the raid's name keeps the width. */
+@media (max-width: 480px) {
   .raid-row .raid-mine { grid-column: 2 / -1; grid-row: 3; max-width: none; text-align: left; }
 }
 .raid-alone :is(.raid-head, .raid-title, .raid-summary, .raid-body, .raid-answer) { padding-left: 0; margin-left: 0; }

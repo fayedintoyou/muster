@@ -128,3 +128,6 @@ the two rules above in the existing files.
   a team's settings, one group's removal taking someone off another, a called-off raid coming back on, lockout weeks
   read from the reader's zone, and raids stopped by default with their team. Deferred: undo puts someone at the end of
   their team's order; held seats can be added past a team's room.
+- Against the live guild's own data, 2026-12-22, reading only and with every write blocked: 14 coming nights seat the
+  same people as before, 3 of them in another role; every page opens without an error as an officer and as a member at
+  1366 and 390.
