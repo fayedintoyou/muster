@@ -179,7 +179,7 @@ export function needsText(entry: BoardEntry): string {
 /** One line on the board: local time for each viewer, server time, name, count and need. */
 export function entryLine(entry: BoardEntry, realm: string, compact = false): string {
   const s = Math.floor(entry.start / 1000);
-  const server = realm && !compact ? ` (${formatRange(entry.start, entry.end, realm, true)} server)` : '';
+  const server = realm ? ` (${formatRange(entry.start, entry.end, realm, true)} server)` : '';
   const name = `**${plain(entry.name)}**`;
   if (entry.state === 'off') return `~~<t:${s}:t> ${plain(entry.name)}~~ · called off`;
   const parts = [`<t:${s}:t>${server} ${name}`];
@@ -609,7 +609,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
     const seats = entry.size ? `${entry.seated}/${entry.size}` : '';
     const status = entry.selection === 'curated' ? (entry.published ? 'Roster posted' : needs)
       : needs === 'full' ? 'Full' : seats ? seats + ' signed up' : needs;
-    lines[0] = [`<t:${s}:f> – <t:${e}:t>`, live ? '🟢 **In progress**' : '', live && seats && entry.selection === 'open' ? seats : `**${status}**`, restricted].filter(Boolean).join(' · ');
+    lines[0] = [`<t:${s}:f> – <t:${e}:t>${server}`, live ? '🟢 **In progress**' : '', live && seats && entry.selection === 'open' ? seats : `**${status}**`, restricted].filter(Boolean).join(' · ');
     if (needs.startsWith('needs ')) lines.push('**Needed**  ' + needs.slice(6).replaceAll(', ', ' · ').replaceAll('dps', 'DPS'));
   }
   const byId = new Map(people.map((p) => [p.id, p]));
