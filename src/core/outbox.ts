@@ -13,10 +13,10 @@
  * What a message is for; part of its key, so the same notice twice is one row. 'remind', 'off' and 'time' are the
  * notices of a night in a channel with a schedule board: the reminder to those coming, the call-off, and a new time.
  */
-export type NoticeKind = 'seat' | 'bench' | 'nudge' | 'old' | 'remind' | 'off' | 'time';
+export type NoticeKind = 'seat' | 'bench' | 'nudge' | 'old' | 'remind' | 'off' | 'time' | 'updates' | 'hour' | 'start';
 
 /** The kinds that go out before the rest (see `inOrder`): a call-off, a new time and a reminder can't wait behind a queue of nudges. */
-export const URGENT: readonly NoticeKind[] = ['off', 'time', 'remind'];
+export const URGENT: readonly NoticeKind[] = ['off', 'time', 'remind', 'hour', 'start'];
 
 /** One queued message to one person. */
 export interface Notice {
@@ -48,6 +48,8 @@ export function noticeKey(kind: NoticeKind, night: string, user: string, unique 
   const group = kind === 'seat' || kind === 'bench' ? 'move' : kind;
   return `q:${group}:${night}:${user}${unique ? `:${unique}` : ''}`;
 }
+
+export const START_GRACE = 5 * 60_000;
 
 // ---- The subrequest budget ----
 //
@@ -245,6 +247,9 @@ export function noteFresh(at: number, now: number): boolean {
  * as it is now, or none.
  */
 export function aboutOldNight(row: Pick<Notice, 'kind' | 'until'>, night: { off: boolean; start: number; end: number } | undefined): boolean {
+  if (row.kind === 'start') return !night || night.off || row.until !== night.start + START_GRACE;
+  if (row.kind === 'hour') return !night || night.off || row.until !== night.start;
+  if (row.kind === 'updates') return !night || night.off || row.until !== night.end;
   if (row.kind === 'off') return Boolean(night && !night.off);
   if (row.kind !== 'nudge' && row.kind !== 'seat' && row.kind !== 'bench' && row.kind !== 'remind' && row.kind !== 'time') return false;
   if (!night || night.off) return true;

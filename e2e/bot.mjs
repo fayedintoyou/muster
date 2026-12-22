@@ -317,7 +317,7 @@ const press = (user, customId, extra = {}) =>
   interact({
     type: 3,
     guild_id: GUILD,
-    channel_id: CHANNEL,
+    channel_id: extra.channel ?? CHANNEL,
     member: { nick: extra.nick, user: { id: user, username: extra.username ?? 'raider' } },
     data: { custom_id: customId, component_type: extra.values ? 3 : 2, ...(extra.values ? { values: extra.values } : {}) },
   });
@@ -2602,6 +2602,52 @@ try {
     await settings(late, { remind: 120 });
     await until('the first reminder to be refused', () => sent.slice(lateMark).some((m) => m.status === 429));
     const lateHoldEnds = Date.now() + lateHoldSeconds * 1000;
+
+    // A player's choices persist across menu opens and apply only to their own sign-ups.
+    const alerts = await makePoll('Personal notifications', chan(44));
+    const alice = person(911), bob = person(912);
+    const [aliceLink, bobLink] = await linkedPeople(alerts, [alice, bob], ['Alice', 'Bob']);
+    await settings(alerts, { boards: [alerts.channel] });
+    await firstBoard(alerts.channel);
+    const prefs = async (user, action = '') => {
+      const res = await press(user, 'r:alerts' + action, { channel: alerts.channel });
+      assert.equal(res.body.type, 7, JSON.stringify(res.body));
+      return res.body.data.components[0].components.map(b => b.label);
+    };
+    const defaults = ['Event updates · Off', '1 hour before · Off', 'Starting now · Off'];
+    assert.deepEqual(await prefs(alice), defaults);
+    for (const key of ['updates', 'hour', 'start']) await prefs(alice, ':' + key + ':on');
+    assert.deepEqual(await prefs(alice), defaults.map(label => label.replace('Off', 'On')));
+    assert.deepEqual(await prefs(bob), defaults);
+    await prefs(bob, ':start:on');
+    assert.deepEqual(await prefs(bob, ':start:off'), defaults);
+    const atAlerts = base() + 100 * MIN;
+    const alertId = await addEvent(alerts, 'Alert night', atAlerts);
+    for (const who of [aliceLink, bobLink]) await answerTo(alerts, alertId, nightOf(atAlerts), who, { status: 'in' });
+    const markAlerts = sent.length;
+    await moveClock(alerts, atAlerts - HOUR + 1000);
+    await until('personal hour reminder', () => delivered(alice, markAlerts, m => remindText.test(m.body.content)).length);
+    await api('PUT', `${alerts.api}/events/${alertId}`, eventBody('Alert night', atAlerts, { note: 'Meet outside' }), alerts.admin);
+    await until('edited event', () => delivered(alice, markAlerts, m => m.body.content.includes('was updated')).length);
+    await moveClock(alerts, atAlerts + 1000);
+    await until('personal start alert', () => delivered(alice, markAlerts, m => m.body.content.includes('starting now')).length);
+    await moveClock(alerts, atAlerts + MIN);
+    await wait(1800);
+    assert.equal(delivered(alice, markAlerts).length, 3);
+    assert.equal(delivered(bob, markAlerts).length, 0);
+
+    // The next event uses the same choices. A guild one-hour DM covers the personal one.
+    const nextAt = atAlerts + 3 * HOUR;
+    await settings(alerts, { remind: 60 });
+    const nextId = await addEvent(alerts, 'Second alert night', nextAt);
+    await answerTo(alerts, nextId, nightOf(nextAt), aliceLink, { status: 'tentative' });
+    const nextMark = sent.length;
+    await moveClock(alerts, nextAt - HOUR + 1000);
+    await until('shared hour reminder', () => delivered(alice, nextMark).length);
+    await answerTo(alerts, nextId, nightOf(nextAt), aliceLink, { status: 'out' });
+    await moveClock(alerts, nextAt + 1000);
+    await wait(1800);
+    assert.equal(delivered(alice, nextMark).length, 1, 'one hour DM and no start alert after answering out');
 
     // ---- (b) The reminder: a private message to each person coming, once, none in the channel; withdrawn when someone answers out ----
     lap('(b) The reminder: a private message to each person coming, once, none in the channel; withdrawn when someone answers out');

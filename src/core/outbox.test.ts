@@ -17,6 +17,7 @@ import {
   NONCE_WINDOW_MS,
   PIN_MESSAGES_PERMISSION,
   PIN_TRIES,
+  START_GRACE,
   SUBREQUEST_CAP,
   SUBREQUEST_LIMIT,
   URGENT,
@@ -269,6 +270,18 @@ describe('the notices of a night in a channel with a board', () => {
     expect(aboutOldNight(remind, undefined)).toBe(true);
     expect(aboutOldNight(remind, { ...night, start: 1500 })).toBe(true);
   });
+  it('withdraws personal alerts after a move, cancellation or removal', () => {
+    for (const row of [
+      { kind: 'hour', until: night.start },
+      { kind: 'start', until: night.start + START_GRACE },
+      { kind: 'updates', until: night.end },
+    ] as const) {
+      expect(aboutOldNight(row, night)).toBe(false);
+      expect(aboutOldNight(row, { ...night, start: 1500, end: 2500 })).toBe(true);
+      expect(aboutOldNight(row, called)).toBe(true);
+      expect(aboutOldNight(row, undefined)).toBe(true);
+    }
+  });
   it('take a new-time notice back when the night is called off or goes, but not when it moves again', () => {
     const time = { kind: 'time' as const, until: 2000 };
     expect(aboutOldNight(time, night)).toBe(false);
@@ -296,7 +309,7 @@ describe('the notices of a night in a channel with a board', () => {
     expect(order.slice(0, 4)).toEqual(['off1', 'off2', 'time', 'remind']);
     expect(order.slice(4, 6)).toEqual(['n00', 'n01']);
     expect(order.at(-1)).toBe('seat');
-    expect(URGENT).toEqual(['off', 'time', 'remind']);
+    expect(URGENT).toEqual(['off', 'time', 'remind', 'hour', 'start']);
   });
 });
 

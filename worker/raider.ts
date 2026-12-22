@@ -102,7 +102,7 @@ export function raider(
         `**${plain(poll.title)}** · ${me ? plain(me.name) : 'Welcome'}\nOnly you see this menu. Your signups and availability are shared with the guild.`,
       [
         me
-          ? row(button('My raids', 'mine', 1), button('Browse raids', 'raids'), button('Teams', 'teams'))
+          ? row(button('My raids', 'mine', 1), button('Browse raids', 'raids'), button('Teams', 'teams'), button('Notifications', 'alerts'))
           : row(
               ...(poll.closed ? [] : [button('Join', 'join', 1)]),
               button('Claim my character', 'claim'),
@@ -560,4 +560,19 @@ export function raider(
     );
   }
   return start();
+}
+
+export interface Alerts {
+  updates: boolean;
+  hour: boolean;
+  start: boolean;
+}
+
+export function alertMenu(prefs: Alerts): PressReply {
+  const toggle = (key: keyof Alerts, label: string) =>
+    button(label + (prefs[key] ? ' · On' : ' · Off'), 'alerts:' + key + (prefs[key] ? ':off' : ':on'), prefs[key] ? 3 : 2);
+  return privateView(
+    '**Notifications** · Personal DMs for this guild\nFor all raids you sign up for as in, late or maybe, including standby. Tap to change. Your choices save immediately.\nEvent updates include edits to the event details. Guild reminders and schedule notices still apply.',
+    [row(toggle('updates', 'Event updates'), toggle('hour', '1 hour before'), toggle('start', 'Starting now')), row(home)],
+  );
 }
