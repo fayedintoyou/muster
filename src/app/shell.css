@@ -8,7 +8,9 @@
 /* The bar's height, for whatever sticks under it. */
 .poll-page { --bar-h: calc(3.75rem + 1px + max(0px, env(safe-area-inset-top, 0px))); }
 .hub-nav { display: flex; align-items: stretch; flex: 1; min-width: 0; gap: 1.5rem; }
-.hub-tabs { display: flex; flex: 1; gap: 1.5rem; min-width: 0; }
+/* The pages and the logs, which are a page of their own, read as one row in one order. */
+.hub-tabs { display: contents; }
+#tab-raids { order: 1; } #tab-teams { order: 2; } .hub-logs { order: 3; } #tab-organizer { order: 4; } #tab-availability { order: 5; }
 .hub-tabs button, .hub-logs {
   display: inline-flex; align-items: center; min-height: 3.75rem; padding: 0 0.15rem; border: 0; border-block: 2px solid transparent;
   background: none; color: var(--ink); font-size: var(--text); text-decoration: none; cursor: pointer; white-space: nowrap;
@@ -19,7 +21,6 @@
 .hub-tabs #tab-availability { margin-left: auto; min-width: 0; }
 .tab-me { overflow: hidden; text-overflow: ellipsis; max-width: 11rem; }
 .tab-you { display: none; }
-.hub-logs { order: -1; }
 .hub-bar .topbar-right { margin: 0; flex-wrap: nowrap; flex: none; }
 .page.hub-page { padding-top: 1.75rem; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.25rem; margin-bottom: 1.25rem; }
@@ -39,11 +40,9 @@
     position: fixed; inset: auto 0 0; z-index: 9; gap: 0; background: var(--wall); border-top: 1px solid var(--line-strong);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  .hub-tabs { display: contents; }
   .hub-tabs button, .hub-logs { flex: 1 1 0; justify-content: center; min-width: 0; min-height: 3.4rem; font-size: var(--text-m); }
   .hub-tabs button[aria-selected='true'] { border-bottom-color: transparent; border-top-color: var(--lamp); }
-  .hub-tabs #tab-raids { order: 1; } .hub-tabs #tab-teams { order: 2; } .hub-logs { order: 3; }
-  .hub-tabs #tab-organizer { order: 4; } .hub-tabs #tab-availability { order: 5; margin: 0; }
+  .hub-tabs #tab-availability { margin: 0; }
   .tab-me { display: none; }
   .tab-you { display: inline; }
   .page.hub-page { padding-top: 1.25rem; padding-bottom: 7rem; }
