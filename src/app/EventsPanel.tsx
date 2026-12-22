@@ -9,7 +9,7 @@ import { type OneOff, type RaidOf, eventTeamIds, nightsOf, raidsOf } from '../co
 import { RaidCalendar } from './RaidCalendar';
 import { orderedTeams, teamMembers } from '../core/team';
 import { type RaidNight, raidCalendar } from '../core/raid';
-import { POLL_RAID, eventKey, playing } from '../core/signup';
+import { POLL_RAID, eventKey, leadSpec, playing } from '../core/signup';
 import { type AgendaNight, agenda, nextFor, placeOf, readiness, standing } from '../core/readiness';
 import { classLabel } from '../core/classes';
 import { formatDate, formatDuration, formatMinute, formatRange, plural, serverTime, weekdayName, zonePlace } from '../core/format';
@@ -893,7 +893,7 @@ function NextRaid({
   const mine = state.signups[eventKey(of.owner, night.night)]?.people[me.id];
   const place = placeOf(r, me.id);
   const { answer, seat } = standing(mine, place, Boolean(!mine && awayOn(absences[me.id], night.night)));
-  const as = mine && mine.status !== 'out' && me.cls ? playing(me, mine, poll.roles) : null;
+  const as = mine && mine.status !== 'out' && me.cls ? playing(me, mine, poll.roles, leadSpec(of.seats, me)) : null;
   const server = serverTime(poll.realm, zone, night.start, night.end);
   const size = of.seats ? of.seats.size : poll.size;
   const ready = readiness(r.seating);

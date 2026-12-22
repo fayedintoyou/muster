@@ -143,7 +143,21 @@ export interface Playing {
   changed: boolean;
 }
 
-export function playing(person: Person, signup: Pick<Signup, 'as' | 'specs'> | undefined, pollRoles: string[]): Playing {
+/**
+ * The spec a team's member leads with on its nights: the team's choice for them, else their main, so a night
+ * agrees with the team's roster. Nothing for guests, or on a raid that's no team's.
+ */
+export function leadSpec(seats: Pick<Seats, 'members' | 'specs'> | null | undefined, person: Pick<Person, 'id' | 'specs'>): string | undefined {
+  if (!seats?.specs || !seats.members.includes(person.id)) return undefined;
+  const chosen = seats.specs[person.id];
+  return chosen && person.specs.includes(chosen) ? chosen : person.specs[0];
+}
+
+/**
+ * Who someone is playing on a night. `lead` puts that spec first, and its role first in `roles`; the others
+ * stay, as a flex. An alt, or specs picked for the night, win over it.
+ */
+export function playing(person: Person, signup: Pick<Signup, 'as' | 'specs'> | undefined, pollRoles: string[], lead?: string): Playing {
   const alt = signup?.as ? person.alts.find((a) => a.id === signup.as) : undefined;
   const base = alt ?? person;
   // A night's specs from before a class change are dropped: they'd be another class's. So is a retired spec
@@ -152,14 +166,11 @@ export function playing(person: Person, signup: Pick<Signup, 'as' | 'specs'> | u
   const specs = night.length ? night : base.specs;
   // Both of their specs, in either order, is their usual.
   const changed = night.length > 0 && [...specs].sort().join() !== [...base.specs].sort().join();
-  return {
-    name: base.name,
-    cls: base.cls,
-    specs,
-    roles: changed ? rolesFor(base.cls, specs).filter((r) => pollRoles.includes(r)) : base.roles,
-    alt,
-    changed,
-  };
+  const roles = changed ? rolesFor(base.cls, specs).filter((r) => pollRoles.includes(r)) : base.roles;
+  const out: Playing = { name: base.name, cls: base.cls, specs, roles, alt, changed };
+  if (!lead || alt || night.length || !specs.includes(lead)) return out;
+  const first = rolesFor(base.cls, [lead]).filter((r) => roles.includes(r));
+  return { ...out, specs: [lead, ...specs.filter((x) => x !== lead)], roles: [...first, ...roles.filter((r) => !first.includes(r))] };
 }
 
 export type Usually = 'free' | 'if needed' | 'busy';
@@ -219,6 +230,11 @@ export interface Seats {
   makeup: Record<string, number>;
   /** Team only: no one else is seated or counted. */
   closed?: boolean;
+  /**
+   * For a team's raid or event: the spec the team has chosen for a member, by person id (see `leadSpec`).
+   * Left out for the guild's own, where everyone plays as they are.
+   */
+  specs?: Record<string, string>;
 }
 
 /**
@@ -245,7 +261,7 @@ export function roster(
     people
       .filter((p) => !team?.closed || members.has(p.id))
       .map((p) => {
-        const now = playing(p, signups[p.id], poll.roles);
+        const now = playing(p, signups[p.id], poll.roles, leadSpec(team, p));
         return [p.id, { ...p, cls: now.cls, specs: now.specs, roles: now.roles }];
       }),
   );
