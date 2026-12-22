@@ -46,7 +46,7 @@ type Drag = { id: string; from: 'pool' | 'roster' };
  * Who is on a team, and who could be added, as two separate lists. The roster is the team now, in role
  * columns; the pool is everyone else, most hours free first. A tap on a pool row adds that person, a tap on
  * "remove" takes one off; with a mouse a row can be dragged across instead. Someone who plays a second role
- * moves to its column by their "flex" button or by a drag onto it, which makes that spec their main. A role
+ * moves to its column by their "flex" button or by a drag onto it, which selects that spec for this team. A role
  * or a team over its count is allowed, and says so.
  */
 /** How many empty seats a short column draws; a 40's DPS column doesn't need twenty-six of them. */
@@ -93,7 +93,7 @@ export function RosterEditor({
   addPerson: (input: { name: string; cls?: string; specs?: string[]; note?: string; level60?: boolean }) => Promise<string>;
   /** The hub has linked Discord, so someone who hasn't is worth a tag. */
   usesDiscord: boolean;
-  /** Someone's specs in a new order, the first their main: they move to that role's column. */
+  /** Someone's specs in a new order, the first for this team: they move to that role's column. */
   onMain: (id: string, specs: string[]) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -191,7 +191,7 @@ export function RosterEditor({
   const main = (p: Person, role: string, specs: string[]) => {
     refocus.current = `${p.id}/flex`;
     onMain(p.id, specs);
-    setSaid(`${p.name} moved to ${ROLE_TITLES[role] ?? role}, ${specs[0]} their main spec`);
+    setSaid(`${p.name} moved to ${ROLE_TITLES[role] ?? role}, ${specs[0]} on this team`);
   };
   const dropsOn = (from: Drag['from'], act: (id: string) => void) => ({
     onDragOver: (e: DragEvent) => {
@@ -242,6 +242,9 @@ export function RosterEditor({
             {spots.length > 0 && ` + ${spots.length} open`}
           </span>
         </legend>
+        {roster.some((p) => p.specs.length > 1) && (
+          <p className="hint">Flex changes apply only to this team. Other teams and player profiles stay the same.</p>
+        )}
         {subgroupOnly.length > 0 && (
           <p className="hint">
             {roster.length - subgroupOnly.length} direct + {subgroupOnly.length} only in sub-groups. Each player counts once.
@@ -292,7 +295,7 @@ export function RosterEditor({
                                     type="button"
                                     className="flex-tag flex-swap"
                                     data-pick={`${p.id}/flex`}
-                                    aria-label={`make ${specs[0]} ${p.name}’s main spec`}
+                                    aria-label={`use ${specs[0]} for ${p.name} on this team`}
                                     onClick={() => main(p, r, specs)}
                                   >
                                     flex {r} ⇄

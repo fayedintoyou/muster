@@ -1,4 +1,4 @@
-import { primaryRole } from './teamview';
+import { onTeam, primaryRole } from './teamview';
 import { teamMembers, type Team } from './team';
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
@@ -770,7 +770,7 @@ export function regulars(assigned: Team[], teams: Team[], people: Person[], emoj
     const contact = r?.contact && byId.get(r.contact);
     const groups = new Map<string, string[]>();
     for (const p of members) {
-      const role = primaryRole(p);
+      const role = primaryRole(onTeam(p, t.specByMember?.[p.id]));
       const names = groups.get(role) ?? [];
       names.push(classIcon(emojis, p.cls) + plain(p.name));
       groups.set(role, names);

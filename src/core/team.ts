@@ -15,6 +15,8 @@ export interface Team {
   parent?: string | null;
   /** Direct person ids on this team, in the order they were added. */
   members: string[];
+  /** Spec to lead with on this roster only, including members from sub-groups. */
+  specByMember?: Record<string, string>;
   size: number;
   makeup: Record<string, number>;
   /** Team only: only its members can sign up for its raids and events. Otherwise the guild fills any seats left. */

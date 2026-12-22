@@ -14,6 +14,12 @@ import { type LocalTime, addDays, dateKey, localTime, parseDate, tzOffset, weekd
 // their hours and roles fit. Everything here comes from what's already saved. Recruiting comes only from
 // an officer's declaration (`Team.recruit`), never from a short roster or a Discord link.
 
+/** A team can use a flex spec without changing the player's profile or another team's roster. */
+export function onTeam(p: Person, spec?: string): Person {
+  if (!spec || p.specs[0] === spec || !p.specs.includes(spec)) return p;
+  return { ...p, specs: [spec, ...p.specs.filter((s) => s !== spec)] };
+}
+
 /** Primary role, so a roster splits into Tanks / Healers / DPS without counting a flex player twice. */
 export function primaryRole(p: Pick<Person, 'cls' | 'specs' | 'roles'>): string {
   if (p.cls && p.specs.length > 0) {
@@ -61,7 +67,8 @@ export function regularComposition(team: Team, teams: Team[], people: Person[]):
   const byId = new Map(people.map((p) => [p.id, p]));
   const members = teamMembers(team, teams)
     .map((id) => byId.get(id))
-    .filter((p): p is Person => Boolean(p));
+    .filter((p): p is Person => Boolean(p))
+    .map((p) => onTeam(p, team.specByMember?.[p.id]));
   const counts: Record<string, number> = Object.fromEntries(ROLES.map((r) => [r, 0]));
   const flex: RegularComposition['flex'] = [];
   for (const p of members) {

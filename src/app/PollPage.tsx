@@ -1285,9 +1285,6 @@ export function PollPage({ id }: { id: string }) {
                 openView('raids', availView, { owner, night });
               }}
               onState={applyState}
-              onPerson={(person) =>
-                setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) })
-              }
             />
           </section>
         )}
