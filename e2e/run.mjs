@@ -236,6 +236,15 @@ const newPhone = () => browser.newContext({
 });
 
 async function boardChecks() {
+  // A file from another version isn't there, and nothing keeps that answer; the page's own files are kept for a year.
+  {
+    const gone = await fetch(`${BASE}/assets/index-gone.css`);
+    assert.deepEqual([gone.status, gone.headers.get('cache-control')], [404, 'no-store'], 'a missing file is not the page');
+    const css = (await (await fetch(`${BASE}/`)).text()).match(/\/assets\/[^"]+\.css/)[0];
+    const kept = await fetch(BASE + css);
+    assert.match(kept.headers.get('content-type'), /text\/css/);
+    assert.match(kept.headers.get('cache-control'), /immutable/);
+  }
   // The private pages reuse the homepage shell, but must never run its analytics script.
   for (const path of ['/', '/?test=1', '/e/example', '/craft/edit/123/example', '/logs/123/example']) {
     const response = await fetch(BASE + path);
