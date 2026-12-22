@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { Person } from '../core/types';
 import { formatDuration } from '../core/format';
+import type { Crafter } from '../core/crafting/hub';
+import { PROFESSIONS } from '../core/crafting/types';
 import { ClassName } from './ClassPicker';
 
 // Who's answered. Untick someone to leave them out of the glow and the best times (a bench, an alt);
@@ -8,8 +10,26 @@ import { ClassName } from './ClassPicker';
 // Once you've answered, each person says how long they're free when you are, and "show" traces their
 // times on the grid (pointing at a row does the same on a desktop).
 
+const PROFESSION_NAME: Record<string, string> = Object.fromEntries(PROFESSIONS.map((p) => [p.id, p.name]));
+
+/** `Alchemy 300 · Tailoring 285 · Brakka: Enchanting 300`: a person's own, then each alt's or other character's under its name.
+ *  A line that wraps breaks after a dot, never before one, and never between a profession and its level (no-break spaces). */
+const DOT = '\u00a0· ';
+function craftersLine(person: Person, crafters: Crafter[]): string {
+  return crafters
+    .flatMap((c) => {
+      // An alt the hub has since lost has no name to show it under, until the next answer drops it.
+      const label = c.name ?? (c.alt === undefined ? undefined : person.alts.find((a) => a.id === c.alt)?.name);
+      if (c.alt !== undefined && label === undefined) return [];
+      const profs = c.profs.map(([id, skill]) => `${PROFESSION_NAME[id]}\u00a0${skill}`).join(DOT);
+      return [label === undefined ? profs : `${label}:\u00a0${profs}`];
+    })
+    .join(DOT);
+}
+
 export function People({
   people,
+  crafters,
   meId,
   excluded,
   required,
@@ -23,6 +43,8 @@ export function People({
   onRemove,
 }: {
   people: Person[];
+  /** Each person's primary professions, by their id, from the crafting of the server the hub is connected to. */
+  crafters?: Record<string, Crafter[]>;
   meId?: string;
   excluded: ReadonlySet<string>;
   required: ReadonlySet<string>;
@@ -50,6 +72,7 @@ export function People({
           const marked = Object.keys(p.marks).length;
           const out = excluded.has(p.id);
           const must = required.has(p.id);
+          const crafts = crafters?.[p.id] ? craftersLine(p, crafters[p.id]) : '';
           const shared = p.id === meId || marked === 0 ? undefined : withYou?.get(p.id);
           return (
             <li
@@ -68,6 +91,7 @@ export function People({
               <span className="person-meta">
                 {p.roles.length > 0 && <span className="person-roles">{p.roles.join(', ')}</span>}
                 <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
+                {crafts && <span className="person-crafts">{crafts}</span>}
                 {p.level60 === false && <span className="levelling">levelling</span>}
                 {marked === 0 && <span className="muted">no times yet</span>}
                 {shared !== undefined && (

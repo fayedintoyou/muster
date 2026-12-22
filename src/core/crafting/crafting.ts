@@ -1,4 +1,4 @@
-import type { Character, ProfessionId, Recipe } from './types';
+import type { PageCharacter, ProfessionId, Recipe } from './types';
 import { recipe as recipeById } from './recipes';
 import craftingData from './crafting.json';
 import wowhead from './wowhead.json';
@@ -114,7 +114,7 @@ export function cooldown(key: string): Cooldown | undefined {
 
 /** Whether a character can be waiting on this timer: they can make one of its recipes (trainer ones from
  *  skill, the rest logged), or for the Salt Shaker, have the leatherworking for it. */
-export function hasCooldown(c: Character, cd: Cooldown): boolean {
+export function hasCooldown(c: PageCharacter, cd: Cooldown): boolean {
   const skill = c.skills[cd.prof];
   if (skill === undefined) return false;
   if (!cd.recipes.length) return skill >= cd.skill;

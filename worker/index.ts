@@ -17,7 +17,7 @@ import { validateSettings } from '../src/core/validate';
 import { POLL_RAID } from '../src/core/signup';
 import { describePoll } from './describe';
 import { botApi, interactions } from './bot';
-import { craftApi, craftPage } from './crafting/routes';
+import { craftApi, craftPage, hubCrafting } from './crafting/routes';
 import { logsApi, logsPage } from './logs/routes';
 
 export { PollObject };
@@ -97,6 +97,11 @@ const api = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): 
       return result.ok ? json({ ok: true }) : fromFailure(result);
     }
     return error(405, 'Method not allowed.');
+  }
+
+  if (parts[3] === 'crafting' && parts.length === 4) {
+    if (method !== 'GET') return error(405, 'Method not allowed.');
+    return yield* hubCrafting(env, id);
   }
 
   if (parts[3] === 'bot') return yield* botApi(request, env, id, parts.slice(4), () => readJson(request));
