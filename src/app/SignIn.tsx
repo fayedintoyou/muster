@@ -139,6 +139,7 @@ export function DiscordAccountBar({
     <button
       type="button"
       className="topbar-discord-btn"
+      aria-label="sign in"
       disabled={busy}
       onClick={async () => {
         setBusy(true);

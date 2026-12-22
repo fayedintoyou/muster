@@ -7,7 +7,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
 import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
-import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
+import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, leadSpec, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
 import { elsewhere, overlappingNights, rosterFor } from '../src/core/clash';
 import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseDay, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
@@ -17,6 +17,7 @@ import { addDays, compareDates, dateKey, today, zonedInstant } from '../src/core
 import { absenceRange } from '../src/core/format';
 import { type Absence, currentAbsences, validateAbsences } from '../src/core/absence';
 import { TEAM_LIMITS, type Team, teamMembers, validateRecruit, validateTeam } from '../src/core/team';
+import { applyRosterChange, validateRosterChange } from '../src/core/roster';
 import { REALM_TIME, ROLES, WOW_CLASSES, rolesFor } from '../src/core/classes';
 import {
   LIMITS,
@@ -296,6 +297,8 @@ export type Failure = {
   discord?: boolean;
   discordOnly?: boolean;
   closed?: boolean;
+  /** On a roster change that conflicts: the hub as it is now. */
+  state?: PollState;
 };
 export type Outcome<T> = ({ ok: true } & T) | Failure;
 
@@ -343,6 +346,19 @@ const TRY_WINDOW = 15 * 60_000;
 
 function fail(status: number, error: string, extra: Partial<Failure> = {}): Failure {
   return { ok: false, status, error, ...extra };
+}
+
+/**
+ * A spec a team chose for someone who has since dropped it says nothing, so it isn't sent: a roster change
+ * built from what the page holds, and its undo, then only name specs people have.
+ */
+function withCurrentSpecs(teams: Team[], people: Person[]): Team[] {
+  const specs = new Map(people.map((p) => [p.id, p.specs]));
+  return teams.map((t) => {
+    if (!t.specByMember) return t;
+    const kept = Object.entries(t.specByMember).filter(([id, spec]) => specs.get(id)?.includes(spec));
+    return { ...t, specByMember: Object.fromEntries(kept) };
+  });
 }
 
 function publicPerson(p: StoredPerson): Person {
@@ -474,12 +490,13 @@ export class PollObject extends DurableObject<Env> {
   private state(): PollState | null {
     const poll = this.poll();
     if (!poll) return null;
+    const people = this.people().map(publicPerson);
     return {
       poll,
       logsPath: hubLogs(this.env, poll.id),
-      people: this.people().map(publicPerson),
+      people,
       raid: this.kv.get<Raid>('raid') ?? null,
-      teams: this.teams(),
+      teams: withCurrentSpecs(this.teams(), people),
       events: this.events(),
       signups: this.signups(poll.tz),
       groups: this.groups(poll.tz),
@@ -1050,7 +1067,43 @@ export class PollObject extends DurableObject<Env> {
     }
   }
 
-  /** Makes a team (no `teamId`) or changes one: its name, optional parent, members, size and make-up. */
+  /**
+   * An organizer moves people around a team and its sub-groups, saved only if everyone it names is still where
+   * the change says they were (see `applyRosterChange`).
+   */
+  async changeRoster(admin: string | undefined, input: unknown): Promise<Outcome<{ state: PollState }>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
+    const checked = validateRosterChange(input, poll);
+    if (Result.isFailure(checked)) return fail(400, checked.failure);
+    // No await from this read to the write, so nothing moves between the comparison and the change.
+    const changed = applyRosterChange(this.teams(), this.people(), checked.success);
+    if (!changed.ok) return changed.conflict ? fail(409, changed.error, { state: this.state()! }) : fail(400, changed.error);
+    this.kv.put('teams', changed.teams);
+    this.bump();
+    this.touch();
+    return { ok: true, state: this.state()! };
+  }
+
+  /** Weekly events for this team alone that still had its old size, tanks and healers take the new ones. */
+  private followTeam(team: Team, was: Pick<Team, 'size' | 'makeup'>): void {
+    const same = (a: Pick<Team, 'size' | 'makeup'>, b: Pick<Team, 'size' | 'makeup'>) =>
+      a.size === b.size && ['tank', 'healer'].every((role) => (a.makeup[role] ?? 0) === (b.makeup[role] ?? 0));
+    if (same(team, was)) return;
+    const events = this.events();
+    const follows = (o: OneOff) => o.repeat === 'weekly' && eventTeamIds(o).join() === team.id && same(o, was);
+    if (!events.some(follows)) return;
+    this.kv.put(
+      'events',
+      events.map((o) => (follows(o) ? { ...o, size: team.size, makeup: { ...team.makeup }, version: o.version + 1 } : o)),
+    );
+  }
+
+  /**
+   * Makes a team (no `teamId`) or changes one: its name, optional parent, members, size and make-up. A change
+   * that leaves out `members` or `spots` keeps the stored ones, so a rename can't put back an old roster.
+   */
   async saveTeam(admin: string | undefined, teamId: string | undefined, input: unknown): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
     const poll = this.poll();
@@ -1060,9 +1113,14 @@ export class PollObject extends DurableObject<Env> {
     const raw = input && typeof input === 'object' ? input as Record<string, unknown> : {};
     let team = teams.find((t) => t.id === teamId);
     if (teamId && !team) return fail(404, 'That team doesn’t exist any more.');
+    const was = team && { size: team.size, makeup: team.makeup };
     // A quick flex switch must not overwrite a roster another officer has edited.
     if (raw.specOnly !== true) {
-      const checked = validateTeam(input, new Set(people.keys()), teams, teamId, poll, () => randomId());
+      // A change says only what it changes: everything left out stays as stored, so an old copy of the page
+      // can't put back a size or a name another officer has changed since.
+      const kept = team && { name: team.name, size: team.size, makeup: team.makeup, closed: team.closed, parent: team.parent ?? null, members: team.members };
+      const given = kept && raw === input ? { ...kept, ...Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined)) } : input;
+      const checked = validateTeam(given, new Set(people.keys()), teams, teamId, poll, () => randomId());
       if (Result.isFailure(checked)) return fail(400, checked.failure);
       if (!team) {
         if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A hub can have at most ${TEAM_LIMITS.teams} teams.`);
@@ -1073,7 +1131,7 @@ export class PollObject extends DurableObject<Env> {
       } else {
         Object.assign(team, checked.success);
         if (!checked.success.parent) delete team.parent;
-        if (!checked.success.spots) delete team.spots;
+        if (!checked.success.spots && raw.spots !== undefined) delete team.spots;
       }
     }
     if (!team) return fail(400, 'Choose a team first.');
@@ -1093,6 +1151,7 @@ export class PollObject extends DurableObject<Env> {
     }
     this.cleanTeamSpecs(teams);
     this.kv.put('teams', teams);
+    if (was) this.followTeam(team, was);
     this.bump();
     this.touch();
     return { ok: true, state: this.state()! };
@@ -1847,7 +1906,7 @@ export class PollObject extends DurableObject<Env> {
     if (!poll) return fail(404, 'That poll doesn’t exist any more.');
     const code = this.kv.get<{ hash: string; exp: number; layout?: BotLayout }>('bot-code');
     if (!code || code.exp < this.now() || !sameHash(code.hash, hash)) {
-      return fail(403, 'That code has expired or was already used. Get a new one from the organizer tab.');
+      return fail(403, 'That code has expired or was already used. Get a new one from the guild tab.');
     }
     this.kv.delete('bot-code');
     const before = this.bot();
@@ -1874,7 +1933,7 @@ export class PollObject extends DurableObject<Env> {
     return { ok: true, title: poll.title, layout: settings.boards?.includes(where.channel) ? 'board' : 'cards' };
   }
 
-  /** For the organizer tab: where posts go and the guild's choices, and the last thing that went wrong. */
+  /** For the guild tab: where posts go and the guild's choices, and the last thing that went wrong. */
   async botInfo(admin: string | undefined): Promise<Outcome<{ link: BotLink | null; problem: string | null }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can see the Discord settings.');
     // What the last run found wrong, else a message that wasn't delivered (kept until something clears it, or a day).
@@ -1977,7 +2036,7 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /**
-   * An officer's announcement from the organizer tab: raid nights, words and a role, for one channel. The nights are checked
+   * An officer's announcement from the guild tab: raid nights, words and a role, for one channel. The nights are checked
    * against `announceable` (the list the page offers) and the message is queued in one step; the alarm posts it, with a
    * button for each night that still can be opened then. It puts up no raid's next night: that is post-now's.
    */
@@ -2210,7 +2269,7 @@ export class PollObject extends DurableObject<Env> {
     if (shut) return say(shut.error);
     const key = eventKey(owner, night);
     const before = this.kv.get<EventSignups>(`s:${key}`)?.people[person.id];
-    const now = playing(person, before, poll.roles);
+    const now = playing(person, before, poll.roles, leadSpec(raid.seats, person));
 
     // Questions first: how late, which spec, which character, or a short note.
     if (press === 'late') return ask(lateAsk(poll.id, owner, night, prefix));
@@ -2273,7 +2332,7 @@ export class PollObject extends DurableObject<Env> {
     }
     // Pressed on their own row: the card itself is edited by the alarm.
     this.touch([key]);
-    const as = playing(person, next, poll.roles);
+    const as = playing(person, next, poll.roles, leadSpec(raid.seats, person));
     const who = `${as.alt ? as.name : 'your main'}, ${as.specs.join(' / ') || 'usual spec'}${as.cls ? ` ${as.cls}` : ''}`;
     const text = press.startsWith('late')
       ? `Got it: ${next.late} minutes late. See you there.`

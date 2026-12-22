@@ -5,7 +5,7 @@ import { type RaidOf, teamNamesOf } from '../core/event';
 import type { RaidNight } from '../core/raid';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
-import { LATE_STEPS, SIGNUP_NOTE_MAX, type EventSignups, type Move, type Roster, type Signup, type SignupStatus, type Usually, eventKey, playing } from '../core/signup';
+import { LATE_STEPS, SIGNUP_NOTE_MAX, type EventSignups, type Move, type Roster, type Signup, type SignupStatus, type Usually, eventKey, leadSpec, playing } from '../core/signup';
 import { rosterFor } from '../core/clash';
 import type { Seating } from '../core/seating';
 import { type Absence, awayOn } from '../core/absence';
@@ -415,7 +415,7 @@ export function EventPanel({
   const name = (id: string) => {
     const p = byId.get(id);
     const s = signup(id);
-    const now = p && playing(p, s, poll.roles);
+    const now = p && playing(p, s, poll.roles, leadSpec(team, p));
     return (
       <span className="roster-name" style={classStyle(now?.cls ?? '')}>
         {now?.alt ? now.name : (p?.name ?? 'someone')}

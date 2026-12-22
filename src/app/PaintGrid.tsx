@@ -1,12 +1,26 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { Grid, GridSlot } from '../core/grid';
 import type { Mark, Marks } from '../core/types';
-import { GridFrame, columnLabel, rowLabel, slotLabel } from './GridFrame';
+import { formatMinute } from '../core/format';
+import { GridFrame, type GridSegment, columnLabel, rowLabel, slotLabel } from './GridFrame';
 
 // Your own answers. Press and drag to fill a rectangle of slots (starting on a slot already in the
 // current mark clears instead), tap one slot, or tap a night or a time to fill that whole column or row.
 // While a finger is on the grid it paints rather than scrolls; the times down the side still scroll, and
 // holding a drag near the top or bottom of the screen scrolls the page so a tall grid paints in one go.
+
+/**
+ * On a hub open most of the day, the hours shown to begin with: from mid-afternoon on where the guild raids
+ * (a slot's key counts in the hub's own time, wherever the reader is), and any already marked.
+ */
+const EVENING = 15 * 60;
+function firstShown(grid: Grid, marks: Marks): boolean[] {
+  const all = grid.rows.map(() => true);
+  if (grid.rows.length * grid.slotMinutes < 12 * 60) return all;
+  const evening = grid.cells.map((row) => row.some((s) => s && Number(s.key.split('/')[1]) >= EVENING));
+  if (evening.filter(Boolean).length * grid.slotMinutes < 3 * 60) return all;
+  return evening.map((on, r) => on || grid.cells[r].some((s) => s && marks[s.key]));
+}
 
 const MARK_NAME: Record<number, string> = { 0: 'not free', 1: 'if needed', 2: 'available' };
 
@@ -33,9 +47,16 @@ export function PaintGrid({
   const wrap = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
   const drag = useRef<Drag | null>(null);
+  // Which rows are out. It only ever grows, so nothing folds away under a finger as hours are cleared.
+  const [shown, setShown] = useState(() => firstShown(grid, marks));
+  const [shownFor, setShownFor] = useState(grid);
+  if (shownFor !== grid) {
+    setShownFor(grid);
+    setShown(firstShown(grid, marks));
+  }
   const marksRef = useRef(marks);
   marksRef.current = marks;
-  const [focusKey, setFocusKey] = useState(() => grid.columns[0]?.slots[0]?.key ?? '');
+  const [focusKey, setFocusKey] = useState('');
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const frame = useRef(0);
 
@@ -100,15 +121,21 @@ export function PaintGrid({
     const slots: GridSlot[] = [];
     for (let r = rA; r <= rB; r++) {
       for (let c = cA; c <= cB; c++) {
-        const s = grid.cells[r][c];
+        const s = shown[r] ? grid.cells[r][c] : null;
         if (s) slots.push(s);
       }
     }
     apply(slots, d.value);
   };
 
+  // The hub's pages sit along the bottom of a phone, over the grid: the grid ends where they start.
+  const floor = () => {
+    const nav = document.querySelector('.hub-nav');
+    return nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : window.innerHeight;
+  };
+
   const cellAt = (x: number, y: number) => {
-    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-key]');
+    const el = document.elementFromPoint(x, Math.min(y, floor() - 1))?.closest<HTMLElement>('[data-key]');
     return el && wrap.current?.contains(el) ? el : null;
   };
 
@@ -134,7 +161,7 @@ export function PaintGrid({
       return;
     }
     const top = 88;
-    const bottom = window.innerHeight - 56;
+    const bottom = floor() - 56;
     const dy = p.y < top ? -Math.ceil((top - p.y) / 5) : p.y > bottom ? Math.ceil((p.y - bottom) / 5) : 0;
     if (dy !== 0) {
       const before = window.scrollY;
@@ -207,7 +234,7 @@ export function PaintGrid({
       r += move[0];
       c += move[1];
       if (r < 0 || c < 0 || r >= grid.rows.length || c >= grid.columns.length) return;
-      const s = grid.cells[r][c];
+      const s = shown[r] ? grid.cells[r][c] : null;
       if (s) {
         setFocusKey(s.key);
         wrap.current?.querySelector<HTMLElement>(`[data-key="${s.key}"]`)?.focus();
@@ -223,7 +250,31 @@ export function PaintGrid({
 
   const toolName = MARK_NAME[tool];
   // After the poll's maker changes its nights or times, the remembered slot may be gone.
-  const tabKey = grid.byKey.has(focusKey) ? focusKey : (grid.columns[0]?.slots[0]?.key ?? '');
+  const at = grid.byKey.get(focusKey);
+  const firstRow = shown.indexOf(true);
+  const tabKey = at && shown[at.row] ? focusKey : (grid.cells[firstRow]?.find((s) => s)?.key ?? '');
+  const segments: GridSegment[] = [];
+  for (let r = 0; r < shown.length; ) {
+    let end = r;
+    while (end < shown.length && shown[end] === shown[r]) end++;
+    if (shown[r]) segments.push({ kind: 'rows', start: r, end });
+    else {
+      const from = r;
+      const to = end;
+      segments.push({
+        kind: 'band',
+        key: `fold${from}`,
+        content: (
+          <div key={`fold${from}`} className="paint-fold">
+            <button type="button" className="text-button" onClick={() => setShown((s) => s.map((x, i) => x || (i >= from && i < to)))}>
+              show {formatMinute(grid.rows[from].minute)} to {formatMinute(grid.rows[to - 1].minute + grid.slotMinutes)}
+            </button>
+          </div>
+        ),
+      });
+    }
+    r = end;
+  }
 
   return (
     <div
@@ -241,7 +292,8 @@ export function PaintGrid({
       <GridFrame
         grid={grid}
         className="paint"
-        onColumn={(col) => toggleAll(grid.columns[col].slots)}
+        segments={segments}
+        onColumn={(col) => toggleAll(grid.columns[col].slots.filter((s) => shown[s.row]))}
         onRow={(row) => toggleAll(grid.cells[row].filter((s): s is GridSlot => s !== null))}
         columnTitle={(col) => `Mark all of ${columnLabel(grid, col).weekday} as ${toolName}`}
         rowTitle={(row) => `Mark ${rowLabel(grid, row).text} on every night as ${toolName}`}

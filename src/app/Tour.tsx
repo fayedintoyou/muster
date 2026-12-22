@@ -53,10 +53,11 @@ export function Tour({ steps, onClose }: { steps: TourStep[]; onClose: () => voi
     if (!el) return;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
     if (window.innerWidth < 560) {
-      // On a phone the card sits along the bottom, so the lit part goes near the top, under the sticky tabs.
-      const tabs = document.querySelector('.tabs')?.getBoundingClientRect().height ?? 0;
-      const top = el.getBoundingClientRect().top + window.scrollY - tabs - 16;
-      window.scrollTo({ top: el.matches('.tabs') ? Math.max(0, top - 80) : Math.max(0, top), behavior });
+      // On a phone the card sits along the bottom, so the lit part goes near the top, under the sticky bar.
+      const bar = document.querySelector('.hub-bar')?.getBoundingClientRect().height ?? 0;
+      const top = el.getBoundingClientRect().top + window.scrollY - bar - 16;
+      // What's in the bar itself is already in view.
+      if (!el.closest('.hub-bar')) window.scrollTo({ top: Math.max(0, top), behavior });
     } else {
       el.scrollIntoView({ block: 'center', behavior });
     }

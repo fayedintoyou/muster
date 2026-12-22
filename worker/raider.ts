@@ -4,7 +4,7 @@ import { buildGrid } from '../src/core/grid';
 import { slotKey, slotMinutes } from '../src/core/slots';
 import { EPHEMERAL, plain, type DiscordMessage } from '../src/core/card';
 import { classLabel } from '../src/core/classes';
-import { eventKey, playing, roster } from '../src/core/signup';
+import { eventKey, leadSpec, playing, roster } from '../src/core/signup';
 import { awayOn, type Absence } from '../src/core/absence';
 import { matchesFilter, teamSummary } from '../src/core/teamview';
 import { nightsOf, type RaidOf } from '../src/core/event';
@@ -526,7 +526,7 @@ export function raider(
     const lines = shown.map(({ r, n, key }, j) => {
       const event = state.signups[key];
       const signup = me && event?.people[me.id];
-      const who = me && signup && playing(me, signup, poll.roles);
+      const who = me && signup && playing(me, signup, poll.roles, leadSpec(r.seats, me));
       const seats = me && signup && roster(people, event, r.raid, r.seats, poll, null);
       const seat =
         me && seats?.seating.seated.some((x) => x.id === me.id)

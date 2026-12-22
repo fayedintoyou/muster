@@ -224,7 +224,7 @@ export interface Announcement {
 const NIGHT_REF = /^[a-z0-9]{4,8}$/;
 
 /**
- * Checks an announcement from the organizer tab: the words as `validateWords` cleans them (but they may be empty when a night
+ * Checks an announcement from the guild tab: the words as `validateWords` cleans them (but they may be empty when a night
  * is named), at most `ANNOUNCE_NIGHTS` nights with duplicates dropped, a channel this poll posts to, and a role or no one.
  * Whether the nights are still coming up is the Worker's check, with `announceable`.
  */

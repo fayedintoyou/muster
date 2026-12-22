@@ -2,6 +2,7 @@ import * as Effect from 'effect/Effect';
 import type { Alt, Marks, Person, PollSettings, PollState } from '../core/types';
 import type { Raid } from '../core/raid';
 import type { Recruit, Team } from '../core/team';
+import type { RosterChange } from '../core/roster';
 import type { OneOff } from '../core/event';
 import type { Move, SignupStatus } from '../core/signup';
 import type { Absence } from '../core/absence';
@@ -12,7 +13,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly extra: { exists?: boolean; hasPassword?: boolean; discord?: boolean; discordOnly?: boolean; closed?: boolean } = {},
+    /** `state` comes with a roster change that conflicts (409): the hub as it is now. */
+    readonly extra: { exists?: boolean; hasPassword?: boolean; discord?: boolean; discordOnly?: boolean; closed?: boolean; state?: PollState } = {},
   ) {
     super(message);
   }
@@ -60,12 +62,18 @@ export const api = {
   unlockRaid(id: string, admin: string) {
     return call<PollState>(`/api/polls/${id}/raid`, { method: 'DELETE', admin });
   },
-  saveTeam(id: string, admin: string, team: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'> & { specChanges?: Record<string, string> } | { specOnly: true; specChanges: Record<string, string> }, teamId?: string) {
+  /** Makes a team, or changes one: a change sends only what it changes, and the rest stays as stored. */
+  saveTeam(id: string, admin: string, team: Partial<Pick<Team, 'name' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots' | 'members'>> & { specChanges?: Record<string, string> } | { specOnly: true; specChanges: Record<string, string> }, teamId?: string) {
     return call<PollState>(teamId ? `/api/polls/${id}/teams/${teamId}` : `/api/polls/${id}/teams`, {
-      method: teamId ? 'PUT' : 'POST',
+      // Not PUT: a Worker from before this page takes a PUT as the whole team, and would empty the rest.
+      method: teamId ? 'PATCH' : 'POST',
       admin,
       body: JSON.stringify(team),
     });
+  },
+  /** Moves people around a team and its sub-groups. A 409 saves nothing and carries the hub as it is in `extra.state`. */
+  changeRoster(id: string, admin: string, change: RosterChange) {
+    return call<PollState>(`/api/polls/${id}/roster`, { method: 'PATCH', admin, body: JSON.stringify(change) });
   },
   /** An officer's recruiting declaration for a team; null takes it back. */
   saveRecruit(id: string, admin: string, teamId: string, recruit: Pick<Recruit, 'status' | 'roles' | 'note' | 'contact'> | null) {

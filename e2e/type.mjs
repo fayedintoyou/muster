@@ -1,8 +1,10 @@
 // Checks that what's on screen can be read, at the page's own width and then at each of WIDTHS: Fraunces
 // everywhere but the grids' day and time labels and the share link, nothing under 14px (12px on those
 // labels), no transformed case, 4.5:1 contrast against what's painted behind (3:1 for something switched
-// off), nothing sideways or cut off, and the rows that must stay on one line staying on one. At phone
-// widths, everything tapped in a raid card, and the pills in the people list, is at least 44px tall.
+// off), nothing sideways or cut off, and the rows that must stay on one line staying on one. While a sheet is
+// open it's the sheet that's read, and it mustn't scroll sideways. At phone widths, the hub's pages, the rows
+// of the roster and the raid list, everything tapped in a raid card and the pills in the people list are at
+// least 44px tall.
 // `renderedContrast` reads a piece of text's contrast off the screen's own pixels.
 // run.mjs and bot.mjs call `typeCheck` wherever they take a screenshot; `typeReport` fails the run on
 // anything found. With TYPE_REPORT=<file.json> it writes what it found there instead of failing.
@@ -75,6 +77,9 @@ function inPage() {
   };
   const shown = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   const tour = document.querySelector('.tour-card');
+  // An open sheet is modal: the page behind it is dimmed and inert, so the sheet is what's being read.
+  const sheet = document.querySelector('dialog:modal');
+  const front = tour ?? sheet;
   // elementsFromPoint skips what ignores the pointer (the map's labels), so nothing does while measuring.
   const solid = document.head.appendChild(document.createElement('style'));
   solid.textContent = '*, *::before, *::after { pointer-events: auto !important; }';
@@ -113,8 +118,8 @@ function inPage() {
   }
 
   for (const { el, text, range, pseudo } of items) {
-    // While the tour is up it dims the page on purpose; its card is what's being read.
-    if (tour && !tour.contains(el)) continue;
+    // While the tour or a sheet is up it dims the page on purpose; its card is what's being read.
+    if (front && !front.contains(el)) continue;
     const s = getComputedStyle(el, pseudo);
     const axis = Boolean(el.closest(AXIS));
     const family = s.fontFamily.split(',')[0].replace(/["']/g, '');
@@ -145,6 +150,8 @@ function inPage() {
   if (document.documentElement.scrollWidth > innerWidth) {
     add('sideways', document.body, 'page', `${document.documentElement.scrollWidth} > ${innerWidth}`);
   }
+  // A sheet scrolls down, never across.
+  if (sheet && sheet.scrollWidth > sheet.clientWidth + 1) add('sideways', sheet, 'sheet', `${sheet.scrollWidth} > ${sheet.clientWidth}`);
   const scrolls = (el) => {
     for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
       if (getComputedStyle(e).overflowX !== 'visible') return e;
@@ -205,8 +212,8 @@ function inPage() {
   // Text from two different places printed over each other. The checklist's save bar floats over its list on
   // purpose, on a background that hides what's under it.
   const boxes = items
-    .filter((i) => !i.pseudo && !(i.el instanceof SVGElement) && !i.el.closest('.tour-card, .zone-panel, .heat-glance, .craft-save'))
-    .filter(() => !tour && !document.querySelector('.zone-panel'))
+    .filter((i) => !i.pseudo && !(i.el instanceof SVGElement) && !i.el.closest('.tour-card, .zone-panel, .heat-glance, .craft-save, .toast'))
+    .filter(({ el }) => !tour && !document.querySelector('.zone-panel') && (!sheet || sheet.contains(el)))
     .flatMap((i) => [...(i.range?.getClientRects() ?? [])].map((r) => ({ ...i, r })))
     // Anything scrolled out of its own frame isn't printed.
     .filter(({ el, r }) => {
@@ -216,16 +223,18 @@ function inPage() {
   for (let a = 0; a < boxes.length; a++) {
     for (let b = a + 1; b < boxes.length; b++) {
       const [p, q] = [boxes[a], boxes[b]];
-      if (p.el === q.el || p.el.closest('.tabs, .col-head') || q.el.closest('.tabs, .col-head')) continue;
+      if (p.el === q.el || p.el.closest('.hub-bar, .col-head') || q.el.closest('.hub-bar, .col-head')) continue;
       const w = Math.min(p.r.right, q.r.right) - Math.max(p.r.left, q.r.left);
       // Lines of type overlap a little by their line boxes; half a line is a collision.
       const h = Math.min(p.r.bottom, q.r.bottom) - Math.max(p.r.top, q.r.top);
       if (w > 1.5 && h > Math.min(p.r.height, q.r.height) / 2) add('overlap', p.el, `${p.text} / ${q.text}`, describe(q.el));
     }
   }
-  for (const row of document.querySelectorAll('.tabs, .signup .segmented, .tool, .avail-switch, .week-chips')) {
-    if (row.matches(".tabs") && row.scrollWidth > row.clientWidth + 1) add("cut", row, row.textContent, "tabs overflow");
-    const tops = new Set([...row.children].filter(shown).map((c) => c.offsetTop));
+  for (const row of document.querySelectorAll('.hub-nav, .signup .segmented, .tool, .avail-switch, .week-chips')) {
+    const nav = row.matches('.hub-nav');
+    if (nav && row.scrollWidth > row.clientWidth + 1) add("cut", row, row.textContent, "tabs overflow");
+    // The hub's pages are links and buttons nested a level down.
+    const tops = new Set([...(nav ? row.querySelectorAll('button, a') : row.children)].filter(shown).map((c) => c.offsetTop));
     if (tops.size > 1) add('wrapped', row, row.textContent, `${tops.size} lines`);
   }
 
@@ -239,9 +248,7 @@ function inPage() {
     taps[key] = Math.min(taps[key] ?? Infinity, Math.round(r.height * 10) / 10);
   }
   if (innerWidth <= 390) {
-    // A raid's title opens its card too: the title block where it is one, its name where the block is unboxed.
-    const titles = [...document.querySelectorAll('.raid-title')].map((t) => (t.getBoundingClientRect().height ? t : t.querySelector('h3')));
-    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle, .tabs button, .avail-switch button, .team-pick-roles button, .team-pool button'), ...titles]) {
+    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle, .hub-nav :is(button, a), .avail-switch button, .seat-row, .team-row, .roster-pick button, .raid-row')]) {
       const r = el.getBoundingClientRect();
       if (shown(el) && r.height && r.height < 43.95) add('tap', el, el.textContent || el.tagName, `${r.height.toFixed(1)}px tall`);
     }

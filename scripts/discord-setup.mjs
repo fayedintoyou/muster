@@ -78,7 +78,7 @@ await discord('PUT', `applications/${app.id}/commands`, [
         type: 1,
         name: 'connect',
         description: 'Connect your guild’s availability chart to this channel',
-        options: [{ type: 3, name: 'code', description: 'The code from your chart’s organizer tab', required: true }],
+        options: [{ type: 3, name: 'code', description: 'The code from your chart’s guild tab', required: true }],
       },
       {
         type: 1,

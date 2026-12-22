@@ -1,19 +1,23 @@
 import { after, watch } from './runtime';
 import * as Effect from 'effect/Effect';
-import { GuildLights } from './GuildLights';
 import { moveChoice } from './moveChoice';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Mark, Marks, Person, PollState } from '../core/types';
 import { buildGrid } from '../core/grid';
 import { sharedSlots, tallySlots } from '../core/best';
-import { formatDuration, formatRange, plural, serverTime, zonePlace } from '../core/format';
-import { DAY_MINUTES, MINUTE, windowLength } from '../core/time';
+import { absenceRange, formatDuration, serverTime, zonePlace } from '../core/format';
+import { classLabel } from '../core/classes';
+import { currentAbsences } from '../core/absence';
+import { MINUTE, today } from '../core/time';
 import { nextOccurrence } from '../core/occurrence';
 import { LIMITS } from '../core/validate';
 import { ApiError, api } from './api';
 import { Wordmark, navigate } from './App';
+import { Mark as HubMark } from './Mark';
 import { BestTimes } from './BestTimes';
-import { TeamsPanel } from './TeamsPanel';
+import { Roster } from './Roster';
+import { Toasts } from './Toast';
+import './shell.css';
 import { EventsPanel } from './EventsPanel';
 import { DiscordAccountBar, MySignIn, discordMessage, discordReturn } from './SignIn';
 import { AbsenceEditor, AbsencesContext, useAbsences } from './Absences';
@@ -30,6 +34,7 @@ import { Alts } from './Alts';
 import { Composition } from './Composition';
 import { RoleIcon } from './icons';
 import { useCopied } from './copy';
+import { Fold } from './Sheet';
 import { GLOW_GRADIENT } from './glow';
 import { type Membership, detectedZone, store } from './store';
 
@@ -39,18 +44,22 @@ type SaveState = 'idle' | 'waiting' | 'saving' | 'saved' | 'error';
 
 function requestedView() {
   const params = new URLSearchParams(location.search);
-  const view = params.get('view');
+  // Shorter names people might type; the links already out in Discord keep the ones they have.
+  const named = params.get('view');
+  const view = named === 'roster' ? 'teams' : named === 'guild' ? 'organizer' : named === 'you' ? 'availability' : named;
   const chart = params.get('chart');
   const owner = params.get('raid');
   const tab: Tab | null = owner ? 'raids' :
     view === 'teams' || view === 'raids' || view === 'organizer' || view === 'availability' ? view : null;
   const avail: AvailView = chart === 'group' || chart === 'best' ? chart : 'mine';
-  return { tab, avail, focus: owner ? { owner, night: params.get('night') ?? undefined } : null };
+  return { tab, avail, team: params.get('team') ?? undefined, focus: owner ? { owner, night: params.get('night') ?? undefined } : null };
 }
 
 const REFRESH_MS = 15_000;
 /** After this long without a touch, click or key, refresh every fourth tick instead. */
 const IDLE_MS = 5 * 60_000;
+
+const LINE_NAME: Record<string, string> = { level60: 'level' };
 
 export function PollPage({ id }: { id: string }) {
   const [state, setState] = useState<PollState | null>(null);
@@ -110,6 +119,8 @@ export function PollPage({ id }: { id: string }) {
   const [focusRaid, setFocusRaid] = useState<{ owner: string; night?: string } | null>(
     () => requestedView().focus ?? (fromDiscord?.outcome === 'signedin' ? joinTarget : null),
   );
+  // Which roster is open: a team's id, or the guild. Left out, your own team.
+  const [rosterAt, setRosterAt] = useState<string | undefined>(() => requestedView().team);
   // A class just switched to, waiting for its spec before it can save (a class needs one).
   const [classDraft, setClassDraft] = useState<{ cls: string; specs: string[] } | null>(null);
   const [tool, setTool] = useState<Mark>(2);
@@ -137,6 +148,12 @@ export function PollPage({ id }: { id: string }) {
   );
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
+  /** What of your page (specs, note, roles) didn't save, by field, and how to send each again. */
+  const [lineErrors, setLineErrors] = useState<Record<string, { text: string; again: () => void }>>({});
+  // Whoever answers next on this browser must not see, or send again, the last person's.
+  useEffect(() => setLineErrors({}), [membership.personId]);
+  const lineSaved = (on: string) => setLineErrors(({ [on]: _, ...rest }) => rest);
+  const lineLost = (on: string, err: unknown, again: () => void) => setLineErrors((all) => ({ ...all, [on]: { text: err instanceof Error ? err.message : String(err), again } }));
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [required, setRequired] = useState<ReadonlySet<string>>(new Set());
   const [length, setLength] = useState<number | null>(null);
@@ -148,9 +165,6 @@ export function PollPage({ id }: { id: string }) {
   const [withMe, setWithMe] = useState(false);
   const heatRef = useRef<HTMLDivElement>(null);
   const [copied, copy] = useCopied();
-  const [renaming, setRenaming] = useState(false);
-  const [titleDraft, setTitleDraft] = useState('');
-  const [titleBusy, setTitleBusy] = useState(false);
   // The guided tour, offered once to someone who hasn't answered yet.
   const [touring, setTouring] = useState(false);
   const tourOffered = useRef(false);
@@ -200,6 +214,7 @@ export function PollPage({ id }: { id: string }) {
   const poll = state?.poll;
   const me = state?.people.find((p) => p.id === membership.personId);
   const [absences, setAbsencesFor] = useAbsences(id, membership, state?.version);
+  const myAway = me && poll ? currentAbsences(absences[me.id], today(poll.tz)) : [];
 
   // Apply the browser's app-wide Discord session to this hub: sign in automatically, auto-link an existing
   // unlinked row on this hub, or pre-attach Discord for joining without a second OAuth redirect.
@@ -294,6 +309,7 @@ export function PollPage({ id }: { id: string }) {
       if (location.pathname.replace(/\/$/, '') !== `/e/${id}`) return;
       const view = requestedView();
       setFocusRaid(view.focus);
+      setRosterAt(view.team);
       setTab(view.tab);
       setAvailView(view.avail);
     };
@@ -315,7 +331,7 @@ export function PollPage({ id }: { id: string }) {
     // Deep link from a Discord raid card (?raid=...) opens Raids straight away, even when signed out.
     if (focusRaid) {
       setTab('raids');
-      setAvailView(me && Object.keys(me.marks).length > 0 ? 'group' : 'mine');
+      setAvailView('mine');
       return;
     }
     // Back from linking Discord, you land where you started it.
@@ -337,9 +353,9 @@ export function PollPage({ id }: { id: string }) {
       state.teams.some((t) => Boolean(t.raid)) ||
       state.events.some((e) => e.repeat === 'weekly' || e.at + e.minutes * MINUTE >= now);
     const hasMarks = Boolean(me && Object.keys(me.marks).length > 0);
-    if (me && hasScheduled) {
+    if ((me || membership.admin) && hasScheduled) {
       setTab('raids');
-      setAvailView(hasMarks ? 'group' : 'mine');
+      setAvailView('mine');
     } else if (!me && !fromDiscord && !membership.admin && !Object.keys(unsaved).length && state.teams.length > 0) {
       // Let visitors compare teams before asking for a character or availability.
       setTab('teams');
@@ -353,10 +369,10 @@ export function PollPage({ id }: { id: string }) {
   }, [state, me, tab, fromDiscord, focusRaid, membership.admin, unsaved]);
 
   useEffect(() => {
-    if (!state || me || tab !== 'availability' || availView !== 'mine' || tourOffered.current) return;
+    if (!state || me || membership.admin || tab !== 'availability' || availView !== 'mine' || tourOffered.current) return;
     tourOffered.current = true;
     if (!tourSeen()) setTouring(true);
-  }, [state, me, tab, availView]);
+  }, [state, me, membership.admin, tab, availView]);
 
   // Saving: answers save themselves half a second after the last change.
   const pending = useRef<Marks | null>(null);
@@ -482,16 +498,6 @@ export function PollPage({ id }: { id: string }) {
   const nowMs = Date.now();
   const comingEventCount = state.events.filter((e) => e.repeat === 'weekly' || e.at + e.minutes * MINUTE >= nowMs).length;
   const scheduledCount = (state.raid ? 1 : 0) + state.teams.filter((t) => Boolean(t.raid)).length + comingEventCount;
-  const firstSlot = grid.columns[0]?.slots[0];
-  const allDay = windowLength(poll.start, poll.end) === DAY_MINUTES;
-  const nightEnd = firstSlot ? firstSlot.instant + grid.columns[0].slots.length * poll.slot * MINUTE : 0;
-  const nightRange = allDay ? 'all 24 hours' : firstSlot ? formatRange(firstSlot.instant, nightEnd, zone) : '';
-  const serverRange = !allDay && firstSlot ? serverTime(poll.realm, zone, firstSlot.instant, nightEnd) : null;
-  const onServerTime = Boolean(!allDay && poll.realm && firstSlot && !serverRange);
-  const when =
-    poll.mode === 'weekly'
-      ? `Every week, ${plural(poll.days.length, allDay ? 'day' : 'night')}`
-      : `${plural(poll.days.length, 'date')}`;
   const activeTab = (tab === 'organizer' && !membership.admin) ||
     (tab === 'teams' && !state.teams.length && !membership.admin) ||
     (tab === 'raids' && !scheduledCount && !membership.admin)
@@ -504,13 +510,15 @@ export function PollPage({ id }: { id: string }) {
       params.set('raid', raid.owner);
       if (raid.night) params.set('night', raid.night);
     }
-    if (next !== activeTab || chart !== availView || raid || focusRaid) {
+    // The roster tab, pressed on one roster's page, goes back to where the roster opens.
+    if (next !== activeTab || chart !== availView || raid || focusRaid || rosterAt !== undefined) {
       history.pushState(null, '', `${location.pathname}?${params}`);
     }
     if (next !== activeTab && !raid) {
       document.getElementById(`tab-${next}`)?.focus({ preventScroll: true });
     }
     setFocusRaid(raid ?? null);
+    setRosterAt(undefined);
     setTab(next);
     setAvailView(chart);
   }
@@ -545,21 +553,38 @@ export function PollPage({ id }: { id: string }) {
     }
   };
 
+  const lineFailed = (roles: boolean) => {
+    const lost = Object.entries(lineErrors).filter(([on]) => (on === 'roles') === roles);
+    return lost.length > 0 && (
+      <div className="line-error" role="alert">
+        {lost.map(([on, e]) => (
+          <p key={on} className="error">
+            Your {LINE_NAME[on] ?? on} didn’t save: {e.text}{' '}
+            <button type="button" className="text-button" onClick={e.again}>
+              try again
+            </button>
+          </p>
+        ))}
+      </div>
+    );
+  };
   const saveRoles = async (roles: string[]) => {
     if (!me) return;
+    lineSaved('roles');
     try {
       const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { roles }));
       mine.current = { id: person.id, updated: person.updated };
       store.setLastRoles(roles);
       setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
-      setSaveState('error');
+      lineLost('roles', err, () => void saveRoles(roles));
     }
   };
 
   const saveDetail = async (details: { cls?: string; specs?: string[]; spec?: string; note?: string; level60?: boolean }) => {
     if (!me) return;
+    const on = details.note !== undefined ? 'note' : details.level60 !== undefined ? 'level60' : 'specs';
+    lineSaved(on);
     if (details.note !== undefined && details.cls === undefined && details.note.trim() === me.note) return;
     if (details.spec !== undefined && details.spec.trim() === me.spec) return;
     try {
@@ -572,8 +597,7 @@ export function PollPage({ id }: { id: string }) {
       }
       setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
-      setSaveState('error');
+      lineLost(on, err, () => void saveDetail(details));
     }
   };
 
@@ -624,179 +648,124 @@ export function PollPage({ id }: { id: string }) {
 
   return (
     <AbsencesContext.Provider value={absences}>
+    <Toasts>
     <div className="poll-page">
       <button type="button" className="button primary visually-hidden guild-skip" onClick={() => {
         const panel = document.getElementById(`panel-${activeTab}`);
         panel?.focus({ preventScroll: true });
         panel?.scrollIntoView();
       }}>skip to content</button>
-      <header className="topbar">
-        <Wordmark />
-        <a className="made-by" href="https://fayelore.com">
-          by faye
+      <header className="topbar hub-bar">
+        <a className="hub-name" href="/" onClick={(e) => (e.preventDefault(), navigate('/'))} aria-label={`${poll.title}, on muster`}>
+          <HubMark />
+          <span>{poll.title}</span>
         </a>
-        <div className="topbar-right">
-          <DiscordAccountBar
-            user={appDiscord}
-            ready={discordReady}
-            returnTo={`/e/${id}`}
-            link={me && !me.discord ? { person: me.id, token: membership.token } : undefined}
-            onSignedOut={() => {
-              setAppDiscord(null);
-              setDiscordJoin(undefined);
-            }}
-          />
+        <div className="hub-nav">
+          <div className="hub-tabs" role="tablist" onKeyDown={moveChoice} aria-label="Guild pages">
+            {(
+              [
+                ...(scheduledCount > 0 || membership.admin ? ([['raids', 'raids']] as const) : []),
+                ...(state.teams.length > 0 || membership.admin ? ([['teams', 'roster']] as const) : []),
+                ...(membership.admin ? ([['organizer', 'guild']] as const) : []),
+                ['availability', 'you'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                id={`tab-${key}`}
+                aria-controls={`panel-${key}`}
+                aria-selected={activeTab === key}
+                tabIndex={activeTab === key ? 0 : -1}
+                onClick={() => {
+                  // Raids is also the way back to the list from one raid.
+                  openView(key, key === 'availability' ? 'mine' : availView);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                {key === 'availability' && me ? (
+                  <>
+                    <span className="tab-me">{me.name}</span>
+                    <span className="tab-you">you</span>
+                  </>
+                ) : (
+                  label
+                )}
+              </button>
+            ))}
+          </div>
+          {state.logsPath && (
+            <a className="hub-logs" href={state.logsPath} referrerPolicy="no-referrer">
+              logs
+            </a>
+          )}
+        </div>
+        <div className="topbar-right" data-me={me?.discord || undefined}>
+          {!me?.discord && (
+            <DiscordAccountBar
+              user={appDiscord}
+              ready={discordReady}
+              returnTo={`/e/${id}`}
+              link={me && !me.discord ? { person: me.id, token: membership.token } : undefined}
+              onSignedOut={() => {
+                setAppDiscord(null);
+                setDiscordJoin(undefined);
+              }}
+            />
+          )}
           <ZonePicker value={zone} onChange={setZone} detected={detectedZone()} label="Show times in" align="end" />
         </div>
       </header>
 
-      <main className="page wide">
-        <section className="poll-head">
-          <GuildLights />
-          {renaming && membership.admin ? (
-            <form
-              className="title-edit"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const next = titleDraft.trim();
-                if (!next || next === poll.title) {
-                  setRenaming(false);
-                  return;
-                }
-                setTitleBusy(true);
-                try {
-                  applyState(await Effect.runPromise(api.update(id, membership.admin!, { title: next })));
-                  setRenaming(false);
-                } finally {
-                  setTitleBusy(false);
-                }
-              }}
-            >
-              <input
-                aria-label="Guild or schedule name"
-                value={titleDraft}
-                maxLength={LIMITS.title}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                autoFocus
-              />
-              <button type="submit" className="button small primary" disabled={titleBusy || !titleDraft.trim()}>
-                save
-              </button>
-              <button type="button" className="text-button" onClick={() => setRenaming(false)}>
-                cancel
-              </button>
-            </form>
-          ) : (
-            <div className="title-row">
-              <h1 className="title">{poll.title}</h1>
-              {membership.admin && (
-                <button
-                  type="button"
-                  className="text-button title-rename"
-                  onClick={() => {
-                    setTitleDraft(poll.title);
-                    setRenaming(true);
-                  }}
-                >
-                  rename
-                </button>
-              )}
-            </div>
-          )}
-          {poll.mode === 'weekly' && allDay ? (
-            <p className="poll-when">
-              {people.length === 0 ? 'No one on the roster yet' : plural(people.length, 'person', 'people')}
-              {state.teams.length > 0 && <> · {plural(state.teams.length, 'team')}</>}
-              <span className="muted">
-                {' '}
-                · {zonePlace(zone)} time
-                {poll.realm && zonePlace(poll.realm) !== zonePlace(zone) ? ` (${zonePlace(poll.realm)} server)` : ''}
-              </span>
-            </p>
-          ) : (
-            <p className="poll-when">
-              {when}, {nightRange} in {zonePlace(zone)} time
-              {serverRange ? ` (${serverRange} server time)` : onServerTime ? ', the same as the server' : ''}.{' '}
-              <span className="muted">
-                {answeredCount === 0 ? 'No one on the chart yet.' : `${plural(answeredCount, 'person', 'people')} on the chart.`}
-              </span>
-            </p>
-          )}
-          {poll.notes && <p className="poll-notes">{poll.notes}</p>}
-          {discordNote && (
-            <p className="notice" role="status">
-              {discordNote}{' '}
-              <button type="button" className="text-button" onClick={() => setDiscordNote('')}>
-                ok
-              </button>
-            </p>
-          )}
-          {justMade ? (
-            <div className="share-panel" role="status">
-              <p>
-                Mark your own times first, then share the link with your guild.
-              </p>
-              <div className="share-row">
-                <code className="share-link">{link}</code>
-                <button type="button" className="button primary small" onClick={() => copy('link', link)}>
-                  {copied === 'link' ? 'copied' : 'copy link'}
-                </button>
-              </div>
-              <p className="hint">
-                To manage this schedule from another device, copy the private link from the organizer tab.
-              </p>
-            </div>
-          ) : (
-            <div className="hub-actions">
-              {state.logsPath && (
-                <a className="button small" href={state.logsPath} referrerPolicy="no-referrer">
-                  raid logs
-                </a>
-              )}
-              <button type="button" className="button small" onClick={share}>
-                {copied === 'link' ? 'link copied' : canShare ? 'share link' : 'copy link'}
-              </button>
-            </div>
-          )}
-        </section>
-
-        <div className="tabs" role="tablist" onKeyDown={moveChoice} aria-label="Schedule views">
-          {(
-            [
-              ...(scheduledCount > 0 || membership.admin
-                ? ([['raids', 'raids']] as const)
-                : []),
-              ['availability', 'availability'],
-              ...(state.teams.length > 0 || membership.admin
-                ? ([['teams', 'teams']] as const)
-                : []),
-              ...(membership.admin ? ([['organizer', 'organizer']] as const) : []),
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              id={`tab-${key}`}
-              aria-controls={`panel-${key}`}
-              aria-selected={activeTab === key}
-              tabIndex={activeTab === key ? 0 : -1}
-              onClick={() => openView(key)}
-            >
-              {label}
-              {key === 'raids' && scheduledCount > 0 && <span className="nav-count"> ({scheduledCount})</span>}
-              {key === 'teams' && state.teams.length > 0 && <span className="nav-count"> ({state.teams.length})</span>}
+      <main className="page wide hub-page">
+        {discordNote && (
+          <p className="notice" role="status">
+            {discordNote}{' '}
+            <button type="button" className="text-button" onClick={() => setDiscordNote('')}>
+              ok
             </button>
-          ))}
-        </div>
+          </p>
+        )}
+        {justMade && (
+          <div className="share-panel" role="status">
+            <p>Mark your own times first, then share the link with your guild.</p>
+            <div className="share-row">
+              <code className="share-link">{link}</code>
+              <button type="button" className="button primary small" onClick={() => copy('link', link)}>
+                {copied === 'link' ? 'copied' : 'copy link'}
+              </button>
+            </div>
+            <p className="hint">To manage this guild from another device, copy the private link from the guild tab.</p>
+          </div>
+        )}
 
         {activeTab === 'availability' && (
           <div className="avail-section" id="panel-availability" role="tabpanel" tabIndex={-1} aria-labelledby="tab-availability">
+            <div className="page-head">
+              <h1>{me ? me.name : 'Your hours'}</h1>
+              <div className="page-tools">
+                {me?.discord && (
+                  <DiscordAccountBar
+                    user={appDiscord}
+                    ready={discordReady}
+                    returnTo={`/e/${id}`}
+                    onSignedOut={() => {
+                      setAppDiscord(null);
+                      setDiscordJoin(undefined);
+                    }}
+                  />
+                )}
+                <button type="button" className="button small" onClick={share}>
+                  {copied === 'link' ? 'link copied' : canShare ? 'share the guild' : 'copy guild link'}
+                </button>
+              </div>
+            </div>
             <div className="avail-bar">
               <div className="segmented avail-switch" role="tablist" onKeyDown={moveChoice} aria-label="Availability chart views">
                 {(
                   [
-                    ['mine', 'your times'],
+                    ['mine', 'you'],
                     ['group', `everyone (${answeredCount})`],
                     ['best', 'best times'],
                   ] as const
@@ -828,6 +797,121 @@ export function PollPage({ id }: { id: string }) {
             <h2 className="panel-heading">Your times</h2>
             {me ? (
               <>
+                <div className="mine">
+                <div className="folds mine-facts">
+                  <Fold label="Class and specs" value={me.cls ? classLabel(me.cls, me.specs) : me.spec || 'not said yet'} open={!me.cls && !me.spec}>
+                {poll.classes.length > 0 ? (
+                  <div className="my-class">
+                    <ClassPicker
+                      classes={poll.classes}
+                      cls={classDraft?.cls ?? me.cls}
+                      specs={classDraft?.specs ?? me.specs}
+                      idPrefix="mine"
+                      missing={classDraft ? 'spec' : null}
+                      onChange={(cls, specs) => {
+                        if (specs.length === 0) {
+                          setClassDraft({ cls, specs });
+                          return;
+                        }
+                        setClassDraft(null);
+                        void saveDetail({ cls, specs });
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <label className="my-spec">
+                    <span className="muted">Class and spec</span>
+                    <input
+                      key={me.spec}
+                      defaultValue={me.spec}
+                      maxLength={LIMITS.spec}
+                      placeholder="optional"
+                      autoComplete="off"
+                      onBlur={(e) => void saveDetail({ spec: e.target.value })}
+                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                    />
+                  </label>
+                )}
+                <label className="check my-level">
+                  <input
+                    type="checkbox"
+                    key={String(me.level60)}
+                    defaultChecked={me.level60 === true}
+                    onChange={(e) => void saveDetail({ level60: e.target.checked })}
+                  />
+                  <span>I’m level 60</span>
+                </label>
+                  </Fold>
+                  {poll.classes.length > 0 && me.cls && (
+                    <Fold label="Alts" value={me.alts.length ? me.alts.map((a) => a.name).join(', ') : 'none'}>
+                    {me.cls && (
+                      <Alts
+                        me={me}
+                        classes={poll.classes}
+                        onSave={async (alts) => {
+                          const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { alts }));
+                          mine.current = { id: person.id, updated: person.updated };
+                          setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
+                        }}
+                      />
+                    )}
+                    </Fold>
+                  )}
+                  <Fold label="Dates away" value={myAway.length ? myAway.map(absenceRange).join(', ') : 'none'}>
+                <AbsenceEditor
+                  poll={poll}
+                  personId={me.id}
+                  auth={{ token: membership.token }}
+                  absences={absences[me.id] ?? []}
+                  onSaved={(list) => setAbsencesFor(me.id, list)}
+                  intro="Away for a while? Every raid night in those dates counts you out, for every team. Only organizers see this."
+                />
+                  </Fold>
+                  <Fold label="Note" value={me.note || 'none'}>
+                <label className="my-note">
+                  <span className="muted">A note visible to anyone with the guild link</span>
+                  <textarea
+                    key={me.note}
+                    defaultValue={me.note}
+                    maxLength={LIMITS.note}
+                    rows={2}
+                    placeholder="optional, like “Fridays I might be 30 minutes late”"
+                    onBlur={(e) => void saveDetail({ note: e.target.value })}
+                  />
+                </label>
+                  </Fold>
+                  <Fold label="Sign-in" value={me.discord ? 'Discord' : me.hasPassword ? 'password' : <span className="lamp">not locked</span>}>
+                <MySignIn
+                  pollId={id}
+                  me={me}
+                  token={membership.token}
+                  discordOnly={poll.discordOnly}
+                  appDiscord={appDiscord}
+                  onPerson={(person) => {
+                    mine.current = { id: person.id, updated: person.updated };
+                    setState(
+                      (prev) =>
+                        prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) },
+                    );
+                  }}
+                  onLinked={async () => {
+                    try {
+                      localStorage.removeItem(`muster:unlinked:${id}`);
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                    const fresh = await Effect.runPromise(api.read(id));
+                    if (fresh) applyState(fresh);
+                    if (appDiscord) setDiscordNote(`Linked to Discord as ${appDiscord.name}.`);
+                  }}
+                  onUnlinked={() => {
+                    try {
+                      localStorage.setItem(`muster:unlinked:${id}`, '1');
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                  }}
+                />
                 <div className="me-line">
                   <span>
                     Answering as <strong>{me.name}</strong>
@@ -846,6 +930,11 @@ export function PollPage({ id }: { id: string }) {
                     not you?
                   </button>
                 </div>
+                  </Fold>
+                  {lineFailed(false)}
+                </div>
+                <div className="mine-hours">
+                <h2>Hours</h2>
                 {toolbar}
                 {howTo}
                 <PaintGrid grid={grid} marks={myMarks} tool={tool} onChange={paint} />
@@ -882,6 +971,7 @@ export function PollPage({ id }: { id: string }) {
                           {role}
                         </button>
                       ))}
+                      {lineFailed(true)}
                     </div>
                   )}
                   {!nothingMarked && (
@@ -890,108 +980,8 @@ export function PollPage({ id }: { id: string }) {
                     </button>
                   )}
                 </div>
-                {poll.classes.length > 0 ? (
-                  <div className="my-class">
-                    <ClassPicker
-                      classes={poll.classes}
-                      cls={classDraft?.cls ?? me.cls}
-                      specs={classDraft?.specs ?? me.specs}
-                      idPrefix="mine"
-                      missing={classDraft ? 'spec' : null}
-                      onChange={(cls, specs) => {
-                        if (specs.length === 0) {
-                          setClassDraft({ cls, specs });
-                          return;
-                        }
-                        setClassDraft(null);
-                        void saveDetail({ cls, specs });
-                      }}
-                    />
-                    {me.cls && (
-                      <Alts
-                        me={me}
-                        classes={poll.classes}
-                        onSave={async (alts) => {
-                          const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { alts }));
-                          mine.current = { id: person.id, updated: person.updated };
-                          setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
-                        }}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <label className="my-spec">
-                    <span className="muted">Class and spec</span>
-                    <input
-                      key={me.spec}
-                      defaultValue={me.spec}
-                      maxLength={LIMITS.spec}
-                      placeholder="optional"
-                      autoComplete="off"
-                      onBlur={(e) => void saveDetail({ spec: e.target.value })}
-                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                    />
-                  </label>
-                )}
-                <label className="check my-level">
-                  <input
-                    type="checkbox"
-                    key={String(me.level60)}
-                    defaultChecked={me.level60 === true}
-                    onChange={(e) => void saveDetail({ level60: e.target.checked })}
-                  />
-                  <span>I’m level 60</span>
-                </label>
-                <label className="my-note">
-                  <span className="muted">A note visible to anyone with the guild link</span>
-                  <textarea
-                    key={me.note}
-                    defaultValue={me.note}
-                    maxLength={LIMITS.note}
-                    rows={2}
-                    placeholder="optional, like “Fridays I might be 30 minutes late”"
-                    onBlur={(e) => void saveDetail({ note: e.target.value })}
-                  />
-                </label>
-                <AbsenceEditor
-                  poll={poll}
-                  personId={me.id}
-                  auth={{ token: membership.token }}
-                  absences={absences[me.id] ?? []}
-                  onSaved={(list) => setAbsencesFor(me.id, list)}
-                  intro="Away for a while? Every raid night in those dates counts you out, for every team. Only organizers see this."
-                />
-                <MySignIn
-                  pollId={id}
-                  me={me}
-                  token={membership.token}
-                  discordOnly={poll.discordOnly}
-                  appDiscord={appDiscord}
-                  onPerson={(person) => {
-                    mine.current = { id: person.id, updated: person.updated };
-                    setState(
-                      (prev) =>
-                        prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) },
-                    );
-                  }}
-                  onLinked={async () => {
-                    try {
-                      localStorage.removeItem(`muster:unlinked:${id}`);
-                    } catch {
-                      // Ignore storage errors.
-                    }
-                    const fresh = await Effect.runPromise(api.read(id));
-                    if (fresh) applyState(fresh);
-                    if (appDiscord) setDiscordNote(`Linked to Discord as ${appDiscord.name}.`);
-                  }}
-                  onUnlinked={() => {
-                    try {
-                      localStorage.setItem(`muster:unlinked:${id}`, '1');
-                    } catch {
-                      // Ignore storage errors.
-                    }
-                  }}
-                />
+                </div>
+                </div>
                 {!nothingMarked && (
                   <div className="next-step">
                     <button
@@ -1245,9 +1235,11 @@ export function PollPage({ id }: { id: string }) {
               meId={me?.id}
               token={membership.token}
               focusRaid={focusRaid}
+              grid={grid}
+              onOpenRaid={(raid) => openView('raids', availView, raid)}
               onGo={(to) => {
                 openView(to, to === 'availability' ? 'mine' : availView);
-                document.querySelector('.tabs')?.scrollIntoView();
+                window.scrollTo(0, 0);
               }}
               initialDraft={draftEvent}
               onDraftConsumed={() => setDraftEvent(null)}
@@ -1269,22 +1261,34 @@ export function PollPage({ id }: { id: string }) {
 
         {activeTab === 'teams' && (
           <section className="panel panel-teams" id="panel-teams" role="tabpanel" tabIndex={-1} aria-labelledby="tab-teams">
-            <TeamsPanel
+            <Roster
               poll={poll}
               state={{ ...state, people }}
               grid={grid}
               zone={zone}
               admin={membership.admin}
+              maker={!membership.officer}
               meId={me?.id}
-              nameOf={nameOf}
+              at={rosterAt}
+              onAt={(to) => {
+                history.pushState(null, '', `${location.pathname}?${new URLSearchParams({ view: 'teams', team: to })}`);
+                setRosterAt(to);
+                window.scrollTo(0, 0);
+              }}
               onHours={() => {
                 openView('availability', 'mine');
-                document.getElementById('tab-availability')?.scrollIntoView({ block: 'start' });
+                window.scrollTo(0, 0);
               }}
               onOpenRaid={(owner, night) => {
                 openView('raids', availView, { owner, night });
+                window.scrollTo(0, 0);
               }}
               onState={applyState}
+              onPerson={(person) =>
+                setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) })
+              }
+              onRemove={removePerson}
+              onAbsences={setAbsencesFor}
             />
           </section>
         )}
@@ -1296,16 +1300,7 @@ export function PollPage({ id }: { id: string }) {
               admin={membership.admin}
               maker={!membership.officer}
               byLink={!membership.officer && !membership.owner}
-              meId={me?.id}
               onState={applyState}
-              onPerson={(person) =>
-                setState(
-                  (prev) =>
-                    prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) },
-                )
-              }
-              onRemove={removePerson}
-              onAbsences={setAbsencesFor}
             />
           </section>
         )}
@@ -1315,8 +1310,9 @@ export function PollPage({ id }: { id: string }) {
           muster is a small thing made at <a href="https://fayelore.com">fayelore.com</a>. <a href="/terms">terms</a> · <a href="/privacy">privacy</a>
         </span>
       </footer>
-      {touring && <Tour steps={ANSWER_TOUR} onClose={() => setTouring(false)} />}
+      {touring && activeTab === 'availability' && <Tour steps={ANSWER_TOUR} onClose={() => setTouring(false)} />}
     </div>
+    </Toasts>
     </AbsencesContext.Provider>
   );
 }

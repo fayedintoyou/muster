@@ -176,11 +176,11 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
     if (!guildId || !channelId) return say('Use this in the server channel where raid posts should go.');
     const option = (name: string) => sub?.options?.find((o) => o.name === name)?.value;
     if (sub?.name === 'event') return yield* makeEvent(env, guildId, channelId, option);
-    if (sub?.name !== 'connect') return say('Try `/muster connect` with the code from your guild chart’s organizer tab.');
+    if (sub?.name !== 'connect') return say('Try `/muster connect` with the code from your guild chart’s guild tab.');
     const code = String(option('code') ?? '').trim();
     const m = code.match(/^([a-z0-9]{8})-([\w-]{12})$/);
-    if (!m || !ID_PATTERN.test(m[1])) return say('That doesn’t look like a muster code. Copy it again from the organizer tab.');
-    // Names for the organizer tab. A channel the bot can't see means it can't post there either.
+    if (!m || !ID_PATTERN.test(m[1])) return say('That doesn’t look like a muster code. Copy it again from the guild tab.');
+    // Names for the guild tab. A channel the bot can't see means it can't post there either.
     const lookup = yield* Effect.result(Effect.all([
       Effect.tryPromise(() => discord.guild(env, guildId)),
       Effect.tryPromise(() => discord.channel(env, channelId)),
@@ -204,7 +204,7 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
         content:
           result.layout === 'board'
             ? `Connected. The schedule goes up here in a moment, and it keeps itself up to date.`
-            : `Connected: raid posts for **${title}** go here. Each night’s post goes up ahead of time with sign-up buttons; change timing, channels, reminders and pings on the organizer tab.`,
+            : `Connected: raid posts for **${title}** go here. Each night’s post goes up ahead of time with sign-up buttons; change timing, channels, reminders and pings on the guild tab.`,
         allowed_mentions: { parse: [] },
       },
     });
@@ -283,7 +283,7 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
 /** `/muster event`: a one-off event for the poll this server's channel posts for. Its post follows in a moment. */
 const makeEvent = Effect.fnUntraced(function* (env: Env, guild: string, channel: string, option: (name: string) => string | number | undefined): Effect.fn.Return<Response> {
   const pollId = yield* rpc(() => env.GUILDS.getByName(guild).pollFor(channel));
-  if (!pollId) return say('This server isn’t connected to a guild availability chart yet. Use `/muster connect` with the code from the organizer tab first.');
+  if (!pollId) return say('This server isn’t connected to a guild availability chart yet. Use `/muster connect` with the code from the guild tab first.');
   const text = (name: string) => (option(name) === undefined ? undefined : String(option(name)));
   const number = (name: string) => (option(name) === undefined ? undefined : Number(option(name)));
   const result = yield* rpc(() => env.POLLS.getByName(pollId).botEvent(guild, {

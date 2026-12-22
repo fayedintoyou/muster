@@ -1,0 +1,625 @@
+<title>Muster, rebuilt around the roster</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,300..600,0..100,0..1&display=swap">
+<style>
+/* Layout: raids, roster, logs, guild. Teams own regular times, regular times make the nights, weeks are lockouts.
+   Muster's own night look, on purpose dark only. Seats are drawn as lit windows. */
+:root {
+  --night:#07060b; --wall:#121019; --wall-2:#1a1622; --wall-3:#262030;
+  --ink:#e9e2d6; --muted:#a39aae; --line:rgba(233,226,214,.1); --line-strong:rgba(233,226,214,.2);
+  --brass:rgba(236,196,150,.62); --lamp:#ffb35c; --lamp-soft:rgba(255,179,92,.14); --moon:#c9d4ff; --accent:#ee8089;
+  --serif:'Fraunces','Iowan Old Style',Georgia,serif;
+  --s:.875rem; --m:.9375rem; --t:1.0625rem; --l:1.3125rem; --xl:1.9rem;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--night);color:var(--ink);font-family:var(--serif);font-variation-settings:'SOFT' 100,'WONK' 0;font-size:var(--t);line-height:1.45;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--night)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+h1,h2,h3,p,ul{margin:0;padding:0;font-weight:400}
+ul{list-style:none}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+.wrap{max-width:72rem;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.muted{color:var(--muted)} .warn{color:var(--lamp)} .bad{color:var(--accent)}
+
+header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--night);border-bottom:1px solid var(--line)}
+header.top .wrap{display:flex;align-items:center;gap:1.75rem;min-height:3.75rem}
+.brand{display:flex;align-items:center;gap:.6rem;font-size:var(--l);white-space:nowrap}
+.brand svg{width:1.1rem;height:1.1rem;flex:none}
+nav button{background:none;border:0;padding:1rem .2rem;margin-right:1.4rem;border-bottom:2px solid transparent}
+nav button[aria-current]{color:var(--lamp);border-color:var(--lamp)}
+main{padding-block:1.75rem 7rem}
+.head{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem}
+h1{font-size:var(--xl);line-height:1.15;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:var(--l)}
+
+.button{background:var(--wall-3);border:1px solid var(--line-strong);border-radius:4px;padding:.55rem .95rem;min-height:2.75rem;font-size:var(--m)}
+.button:hover{border-color:var(--lamp)}
+.button.primary{background:var(--lamp);color:#1a1008;border-color:var(--lamp)}
+.button:disabled{opacity:.45;cursor:default}
+.text{background:none;border:0;padding:.5rem 0;font-size:var(--m);text-decoration:underline;text-decoration-color:var(--brass);text-underline-offset:3px}
+.text:hover{color:var(--lamp)} .text.danger{color:var(--accent)}
+.pills{display:flex;flex-wrap:wrap;gap:.5rem}
+.pill{background:none;border:1px solid var(--line-strong);border-radius:99px;padding:.45rem .95rem;min-height:2.6rem;font-size:var(--m)}
+.pill[aria-pressed=true]{background:var(--lamp-soft);border-color:var(--lamp);color:var(--lamp)}
+.seg{display:inline-flex;background:var(--wall);border:1px solid var(--line-strong);border-radius:99px;padding:3px;max-width:100%}
+.seg button{background:none;border:1px solid transparent;border-radius:99px;padding:.35rem .95rem;min-height:2.4rem;font-size:var(--m);white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--wall-3);border-color:var(--brass)}
+.seg.answer button[aria-pressed=true]{background:var(--lamp);color:#1a1008;border-color:var(--lamp)}
+.field{background:var(--wall);border:1px solid var(--line-strong);border-radius:4px;padding:.55rem .75rem;min-height:2.75rem;font-size:1rem;width:100%;max-width:100%}
+
+/* seats as windows */
+.win{display:inline-flex;gap:.55rem;align-items:center;flex-wrap:wrap}
+.win span{display:inline-flex;flex-wrap:wrap;gap:3px}
+.win i{width:9px;height:13px;border-radius:1px;background:var(--lamp);box-shadow:0 0 6px rgba(255,179,92,.35)}
+.win i.no{background:none;box-shadow:inset 0 0 0 1px rgba(233,226,214,.32)}
+.win i.over{background:var(--accent);box-shadow:none}
+
+/* raids */
+.week{margin-bottom:2.25rem}
+.week h2{margin-bottom:.35rem;color:var(--muted);font-size:var(--t)}
+.night{display:grid;grid-template-columns:4rem minmax(0,1.3fr) minmax(0,1fr) auto;gap:.3rem 1.25rem;align-items:center;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:1rem .25rem}
+.night:hover{background:var(--wall)}
+.night .d{line-height:1.1} .night .d b{display:block;font-weight:400;font-size:1.6rem}
+.night .n{font-size:var(--l);line-height:1.2} .night small,.small{font-size:var(--s)}
+.night .st{display:flex;flex-direction:column;gap:.35rem;font-size:var(--m)}
+.night .me{font-size:var(--m);min-width:4.5rem;text-align:right}
+.past{display:flex;justify-content:space-between;align-items:center;gap:1rem;border-top:1px solid var(--line);padding:.6rem .25rem}
+
+/* people rows */
+.row{display:flex;align-items:baseline;gap:.6rem;width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:.6rem .25rem;min-height:2.75rem;text-align:left}
+.row:hover{background:var(--wall-2)}
+.row .who{white-space:nowrap}
+.row .x{margin-left:auto;font-size:var(--s);text-align:right}
+.row.empty{color:var(--lamp);border-bottom-style:dashed;border-color:var(--brass)}
+.row.drag{opacity:.4}
+.role{padding-top:1rem}
+.role>h3{display:flex;justify-content:space-between;font-size:var(--m);color:var(--muted);padding:0 .25rem .3rem;border-bottom:1px solid var(--line-strong)}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2rem;align-items:start}
+.col{min-width:0;border-radius:4px}
+.col header{display:grid;gap:.35rem;padding:0 .25rem}
+.col header p{font-size:var(--s)}
+.hot{background:var(--lamp-soft);outline:1px dashed var(--brass);outline-offset:4px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:.75rem 1.5rem;flex-wrap:wrap;margin-bottom:1.75rem}
+.bar .pick{display:none}
+.lists{margin-top:2rem;display:grid;gap:.2rem}
+.lists>div{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:.5rem 1rem;border-top:1px solid var(--line);padding:.75rem .25rem;align-items:start}
+.names{display:flex;flex-wrap:wrap;gap:.1rem 1.1rem}
+.names button{background:none;border:0;padding:.25rem 0;text-align:left}
+.names em{font-size:var(--s);color:var(--muted)}
+.meta{display:flex;gap:.3rem 1.25rem;flex-wrap:wrap;align-items:center;margin:.4rem 0 1.25rem}
+
+/* guild */
+.set{border-top:1px solid var(--line);padding:1.4rem 0;display:grid;grid-template-columns:12rem minmax(0,1fr);gap:.75rem 2rem}
+.grid{display:grid;grid-template-columns:7rem repeat(3,minmax(0,1fr));gap:.6rem .75rem;align-items:center}
+.grid .h{font-size:var(--s);color:var(--muted)}
+.line{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.25rem 0}
+.line .field{width:12rem;flex:none}
+
+/* sheet */
+dialog{background:var(--wall-2);color:var(--ink);border:1px solid var(--line-strong);padding:0;width:min(27rem,100vw);max-width:100vw;margin:0 0 0 auto;height:100%;max-height:100%;overflow:auto;border-width:0 0 0 1px}
+dialog::backdrop{background:rgba(4,3,8,.6)}
+.sheet{padding:calc(1.25rem + env(safe-area-inset-top,0px)) max(20px,env(safe-area-inset-right,0px)) calc(1.5rem + env(safe-area-inset-bottom,0px)) 20px;display:grid;gap:1.35rem}
+.sheet .st{display:flex;justify-content:space-between;align-items:start;gap:1rem}
+.sheet h2{font-size:1.55rem;line-height:1.2}
+.block{display:grid;gap:.5rem;min-width:0} .block>.lab{font-size:var(--m);color:var(--muted)}
+.opt{display:flex;justify-content:space-between;gap:1rem;align-items:center;width:100%;text-align:left;background:none;border:1px solid var(--line-strong);border-radius:99px;padding:.55rem 1.1rem;min-height:2.9rem}
+.opt[aria-pressed=true]{background:var(--lamp-soft);border-color:var(--lamp)}
+.say{font-size:var(--l);line-height:1.35;border-top:1px solid var(--line-strong);padding-top:1.1rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+details summary{cursor:pointer;font-size:var(--m);padding:.5rem 0}
+
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(1.5rem + env(safe-area-inset-bottom,0px));z-index:20;background:var(--ink);color:#17131d;border-radius:4px;padding:.35rem 1.1rem;display:flex;gap:1.1rem;align-items:center;width:max-content;max-width:calc(100vw - 32px);font-size:var(--m);min-height:2.9rem}
+.toast .text{color:inherit;text-decoration-color:currentColor;white-space:nowrap}
+footer{font-size:var(--s);color:var(--muted);border-top:1px solid var(--line);margin-top:3rem;padding-top:1rem}
+
+@media (max-width:800px){
+  header.top nav{position:fixed;inset:auto 0 0;background:var(--wall);border-top:1px solid var(--line-strong);display:flex;padding-bottom:env(safe-area-inset-bottom,0px);z-index:6}
+  header.top nav button{flex:1;margin:0;border-bottom:0;border-top:2px solid transparent;padding:.95rem 0}
+  header.top nav button[aria-current]{border-color:var(--lamp)}
+  .toast{bottom:calc(4.6rem + env(safe-area-inset-bottom,0px))}
+  .night{grid-template-columns:3.1rem minmax(0,1fr) auto}
+  .night .st{grid-column:2/-1;grid-row:2} .night .me{grid-column:3;grid-row:1;min-width:0}
+  .cols.one{display:block} .cols.one>.col{display:none} .cols.one>.col.on{display:block}
+  .cols.stack{gap:.5rem}
+  .bar .pick{display:flex;width:100%} .bar .pick button{flex:1;padding-inline:.4rem}
+  .lists>div,.set{grid-template-columns:minmax(0,1fr);gap:.3rem}
+  .grid{grid-template-columns:1fr 1fr} .grid .h{display:none} .grid .tm{grid-column:1/-1;padding-top:.5rem} select[id^=g-only]{grid-column:1/-1}
+  .past small{display:block} .past>span:last-child{white-space:nowrap}
+  .line .field{width:10.5rem}
+  dialog{margin:auto 0 0;width:100vw;height:auto;max-height:88%;border-width:1px 0 0;border-radius:12px 12px 0 0}
+  .sheet{padding-top:1.25rem}
+}
+@media (prefers-reduced-motion:no-preference){dialog[open]{animation:up .18s ease-out}@keyframes up{from{opacity:0;translate:0 12px}}}
+
+.top .you{margin-left:auto;background:none;border:0;padding:.6rem 0;font-size:var(--m)}
+.count4 button{flex:1}
+.wk{display:flex;justify-content:space-between;align-items:baseline;gap:.25rem 1rem;flex-wrap:wrap;margin-bottom:.35rem}
+.wk h2{margin:0;color:var(--ink);font-size:var(--l)}
+.night.off .n{text-decoration:line-through;color:var(--muted)}
+.cols{grid-template-columns:repeat(var(--n,3),minmax(0,1fr))}
+.col header .name{background:none;border:0;padding:0;text-align:left;font-size:var(--l);text-decoration:underline;text-decoration-color:var(--brass);text-underline-offset:4px;justify-self:start}
+.hrs{display:grid;grid-template-columns:2.6rem repeat(7,minmax(0,1fr));gap:3px;font-size:var(--s)}
+.opt>:last-child{white-space:nowrap} .two:has(#ns){grid-template-columns:1fr 1.3fr} .two:has(#ns) .field{padding-inline:.6rem} @media (max-width:800px){.night .srv{display:block}} .hrs.two-z{grid-template-columns:2.4rem 2.9rem repeat(7,minmax(0,1fr))} .hrs span{color:var(--muted);align-self:center} .hrs span.z{color:var(--ink)} .srv{color:var(--muted);font-size:var(--s);white-space:nowrap} .hrs .dh{text-align:center}
+.hrs button{border:1px solid var(--line);border-radius:3px;background:rgba(255,179,92,var(--a,0));min-height:2rem;padding:0;font-size:var(--s);color:var(--ink)}
+.hrs button.dark{color:#1a1008}
+.hrs button.sel{outline:2px solid var(--moon);outline-offset:-1px}
+.fold{border-top:1px solid var(--line-strong)} .fold+.fold{margin-top:-1.35rem}
+.fold summary{display:flex;justify-content:space-between;gap:1rem;font-size:var(--t);padding:.8rem 0;list-style:none}
+.fold summary::-webkit-details-marker{display:none}
+.fold summary span:last-child{color:var(--muted);font-size:var(--m);text-align:right;text-decoration:underline;text-decoration-color:var(--brass);text-underline-offset:3px}
+.fold>div{display:grid;gap:.75rem;padding-bottom:1.1rem}
+.step{display:flex;align-items:center;gap:.6rem} .step .button{min-width:2.75rem;padding-inline:0} .step b{font-weight:400;min-width:1.4rem;text-align:center}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-left:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:2rem}
+.cal>*{border-right:1px solid var(--line);border-top:1px solid var(--line);padding:.45rem .55rem;min-width:0}
+.cal .c{min-height:6rem} .cal .dh{font-size:var(--s);color:var(--muted)}
+.cal button{display:block;width:100%;text-align:left;background:none;border:0;padding:.35rem 0;font-size:var(--m);line-height:1.25} .cal button:hover{color:var(--lamp)}
+.grp{display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:1.5rem 2rem}
+.row.sel{background:var(--lamp-soft)}
+.acts{display:flex;flex-wrap:wrap;gap:.25rem 1.4rem;border-top:1px solid var(--line);margin-top:2rem;padding-top:.6rem}
+.answer-more{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin:-.9rem 0 1.5rem} .answer-more .field{width:auto}
+.latest{border-block:1px solid var(--line-strong);padding:1.1rem .25rem;margin-bottom:1.75rem;display:grid;gap:.5rem;width:100%;text-align:left;background:none;border-inline:0}
+.latest:hover{background:var(--wall)}
+.filters{display:flex;gap:.6rem 1rem;flex-wrap:wrap;align-items:center;margin-bottom:1.5rem} .filters .field{width:auto}
+.lrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:.2rem 1rem;align-items:center;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:.8rem .25rem;min-height:3rem}
+.lrow:hover{background:var(--wall)} .lrow>:last-child{text-align:right;font-size:var(--m)}
+.pn{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.only-desk{}
+@media (max-width:800px){
+  .cols.one,.cols.stack{--n:1}
+  .only-desk{display:none!important}
+  .lrow{grid-template-columns:minmax(0,1fr) auto} .lrow .mid{grid-column:1/-1;grid-row:2}
+  .night .me{white-space:nowrap}
+  .answer-more .field{width:100%}
+}
+
+/* The street, from muster's first home page: a house a night, a window an hour, brighter the more people are free. */
+.street{position:relative;padding-top:2.1rem;--w:clamp(1.05rem,4.2vw,1.35rem);min-width:0}
+.street::before{content:"";position:absolute;top:0;right:7%;width:1.3rem;height:1.3rem;border-radius:50%;box-shadow:inset .4rem -.13rem 0 0 var(--moon)}
+.street-row{display:grid;grid-template-columns:auto repeat(7,minmax(0,1fr));gap:clamp(4px,1.1vw,9px);align-items:end;border-bottom:1px solid var(--line-strong)}
+.street-t{display:grid;grid-auto-columns:auto;grid-auto-flow:column;gap:.5rem;font-size:var(--s);color:var(--muted);padding-bottom:calc(1.75rem + 6px);text-align:right}
+.street-t>span{display:grid;gap:4px} .street-t i{font-style:normal;height:var(--w);line-height:var(--w);white-space:nowrap} .street-t>span:first-child i{color:var(--ink)}
+.house{position:relative;min-width:0}
+.roof{display:block;height:1rem;margin:0 -3px;background:var(--wall-2);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.house[data-roof=steep] .roof{height:1.7rem}.house[data-roof=flat] .roof{height:.3rem;margin:0 -1px;clip-path:none}
+.house[data-roof=chimney]::before{content:"";position:absolute;top:-.3rem;right:18%;width:5px;height:.8rem;background:var(--wall-2)}
+.house-b{display:grid;gap:4px;padding:6px clamp(3px,.6vw,6px) 0;background:var(--wall)} dialog .house-b{background:#110e18} dialog .roof{background:var(--wall-3)}
+.wn{display:block;width:100%;height:var(--w);border:0;border-radius:1px;padding:0;background:linear-gradient(rgba(12,10,16,.55),rgba(12,10,16,.55)) center/2px 100% no-repeat,linear-gradient(rgba(12,10,16,.55),rgba(12,10,16,.55)) center/100% 2px no-repeat,var(--g)}
+.wn.lit{box-shadow:0 0 12px rgba(255,179,92,.45)} .wn.sel{outline:2px solid var(--moon);outline-offset:1px} .wn.maybe{background:repeating-linear-gradient(135deg,rgba(12,10,16,.6) 0 3px,transparent 3px 7px),var(--g)}
+span.wn{cursor:default}
+.door{display:block;width:100%;background:var(--night);border:0;margin-top:2px;height:1.75rem;line-height:1.75rem;text-align:center;font-size:var(--s);color:var(--muted);padding:0;border-radius:2px 2px 0 0;white-space:nowrap} .door b{font-weight:400;color:var(--ink)}
+button.door:hover{color:var(--lamp)} .paint{touch-action:none;user-select:none;-webkit-user-select:none}
+.home-street{max-width:44rem;margin-bottom:2rem}
+.links{display:flex;flex-wrap:wrap;gap:0 1.4rem}
+.roll{display:flex;align-items:center;gap:.75rem;border-bottom:1px solid var(--line);padding:.35rem .25rem} .roll .who{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row .who{overflow:hidden;text-overflow:ellipsis;min-width:0} .row{min-width:0} .seg.pick{overflow:auto} h1,h2,.name{overflow-wrap:anywhere}
+.ansrow{display:grid;gap:.35rem;border-top:1px solid var(--line);padding:.7rem 0}
+.raider .off,.raider [data-a=new],.raider [data-a=split],.raider [data-a=newteam],.raider [data-a=add],.raider [data-a=seat],.raider [data-a=fill],.raider [data-a=cover],.raider [data-a=who],.raider [data-a=reg]{display:none}
+[data-armed]{color:var(--accent)!important}
+@media (max-width:800px){.home-street{--w:1rem} dialog .toast{bottom:auto;top:calc(1rem + env(safe-area-inset-top,0px))}}
+</style>
+
+<header class="top"><div class="wrap">
+  <div class="brand"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#8a5a2b" d="M0 0h7v7H0z"/><path fill="#ffb35c" d="M9 0h7v7H9zM0 9h7v7H0z"/><path fill="#262030" d="M9 9h7v7H9z"/></svg><span id="gname">Lantern Company</span></div>
+  <nav id="nav" aria-label="Main"></nav>
+  <button class="you" data-a="person" data-v="bramble" style="color:#c69b6d">Bramble</button>
+</div></header>
+<main class="wrap"><div id="view"></div><footer>A prototype with made-up people and logs. Changes last until you reload.</footer></main>
+<dialog id="dlg" aria-labelledby="dlg-title"><div class="sheet" id="sheet"></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script>
+const C={warrior:'#c69b6d',paladin:'#f48cba',hunter:'#aad372',rogue:'#fff468',priest:'#ffffff',shaman:'#4a9bff',mage:'#3fc7eb',warlock:'#a3a4ff',druid:'#ff8a2b'};
+const SP={warrior:{protection:'tank',fury:'dps',arms:'dps'},paladin:{holy:'healer',protection:'tank',retribution:'dps'},hunter:{marksmanship:'dps',survival:'dps'},rogue:{combat:'dps',assassination:'dps'},priest:{holy:'healer',discipline:'healer',shadow:'dps'},shaman:{restoration:'healer',elemental:'dps',enhancement:'dps'},mage:{frost:'dps',fire:'dps'},warlock:{affliction:'dps',destruction:'dps'},druid:{restoration:'healer','feral tank':'tank','feral dps':'dps',balance:'dps'}};
+const ROLES=['tank','healer','dps'],RN={tank:'tanks',healer:'healers',dps:'dps'},WANT={10:{tank:2,healer:3,dps:5},20:{tank:2,healer:5,dps:13},40:{tank:4,healer:10,dps:26}};
+const DAY=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],HOURS=[17,18,19,20,21,22,23,24,25,26],EVE=[19,20,21,22,23,24],WK=[2,3,4,5,6,0,1];
+const BOSS={'Barrow Deeps':['Chillhowl','Elder Tangleclaw','Khalith the Dreadspinner','Well of Sorrow','Amethrax','Del’lynar Songwood','Ravus and Darlissa','Sonya Darkhallow'],'Hyjal Summit':['Bandalar','Ancient of Decay','Time-Lost Battalion','Sylvestris Dusksong','Old Gloomlurker','Gharalis the Abyssal','Kathris the Haunted','Anara Chillwind','Elder Minderel','Tracker Stillwind','Council of Thorns','Nythus the Dreambound','The Wild King'],'Onyxia’s Lair':['Onyxia']};
+
+/* ---- made-up guild. d counts days from Tue Dec 22, a reset day; week = lockout ---- */
+const hours=(days,from,to)=>{const o={};(days||[]).forEach(d=>{for(let h=from;h<to;h++)o[d+'-'+h]=2;});return o;};
+const mk=(name,cls,specs,days,from,to,x={})=>({id:name.split(' ')[0].toLowerCase(),name,cls,specs:specs.split('/'),hrs:hours(days,from,to),alts:[],away:[],note:'',discord:true,officer:false,amulet:true,dm:{changes:true,hour:true,start:false},...x});
+const seed=[
+ ['ember','tank','tank',mk('Bramble Oakhart','warrior','protection/fury',[0,1,2,4,5,6],19,24,{officer:true,alts:[{name:'Bracken',cls:'druid',specs:['restoration']}]})],
+ ['ember','tank','dps',mk('Corvane','paladin','protection/retribution',[0,2,4],20,24)],
+ ['ember','healer','healer',mk('Isolde Marsh','priest','holy/shadow',[0,1,2,4],19,23)],
+ ['ember','healer','healer',mk('Thistlewick','shaman','restoration/elemental',[0,1,2,4,6],19,24,{alts:[{name:'Thistledown',cls:'priest',specs:['holy']}]})],
+ ['ember','healer','healer',mk('Alder Quill','paladin','holy',[0,4],19,23,{away:[{from:1,to:4,note:'visiting family'}]})],
+ ['ember','dps','dps',mk('Fenwick','mage','frost',[0,1,2,4,6],19,24)],
+ ['ember','dps','dps',mk('Hollis Brightwater','warlock','destruction',[0,1,2,4,5],20,24)],
+ ['ember','dps','dps',mk('Garrow Ashdown','rogue','combat',[0,2,3,4],19,23)],
+ ['ember','dps','dps',mk('Dunmara Vale','hunter','marksmanship',[0,1,4],20,24)],
+ ['ember','dps','dps',mk('Juniper','priest','shadow/discipline',[0,1,2,4,6],19,24)],
+ ['wick','tank','dps',mk('Mossback','warrior','fury/protection',[0,1,3,5,6],19,24)],
+ ['wick','tank','tank',mk('Umber Hollow','druid','feral tank/feral dps',[0,1,2,3,6],20,24,{officer:true})],
+ ['wick','healer','healer',mk('Vesper','priest','discipline',[0,1,3,6],19,23)],
+ ['wick','healer','healer',mk('Wren Holloway','druid','restoration/balance',[0,6],19,24)],
+ ['wick','dps','dps',mk('Cinder Voss','warlock','affliction',[0,1,3,5,6],19,24)],
+ ['wick','dps','dps',mk('Tansy Brook','mage','frost',[0,1,3,6],19,23)],
+ ['wick','dps','dps',mk('Zephyr Dunn','rogue','assassination',[0,2,4],19,24,{note:'Saturdays only after New Year'})],
+ ['wick','dps','dps',mk('Yarrow Pike','hunter','marksmanship',[0,1,6],20,24)],
+ ['wick','dps','dps',mk('Kestrel','shaman','enhancement/restoration',[0,1,3,6],19,24)],
+ [null,'','',mk('Maple Fern','shaman','elemental/restoration',[0,3,4,6],19,24)],
+ [null,'','',mk('Nettle Crow','druid','balance/restoration',[0,3,4],19,24,{amulet:false})],
+ [null,'','',mk('Larkspur','warrior','fury/protection',[0,1,3,5,6],19,24)],
+ [null,'','',mk('Lumen Reed','mage','fire',[0,2,3,6],19,24)],
+ [null,'','',mk('Peregrin','hunter','survival',[1,3],19,23,{amulet:false})],
+ [null,'','',mk('Sorrel Windmere','paladin','retribution/holy',null,0,0,{discord:false,amulet:false})],
+];
+const team=(name,size,parent,regular,channel,x={})=>({name,size,parent,want:{...WANT[size]},regular,channel,ping:'@'+name,only:false,recruit:{status:'closed',roles:[],note:''},m:{},as:{},...x});
+let S={srv:'Central',guild:'Lantern Company',inst:{'Barrow Deeps':{size:10,len:2},'Hyjal Summit':{size:20,len:3},'Onyxia’s Lair':{size:40,len:1,amulet:true}},people:seed.map(x=>x[3]),
+ teams:{hyjal:team('Hyjal 20',20,null,[{id:'hy',inst:'Hyjal Summit',day:0,start:20,len:3}],'#raids'),
+  ember:team('Ember',10,'hyjal',[{id:'em',inst:'Barrow Deeps',day:4,start:21,len:2}],'#ember-raids'),
+  wick:team('Wick',10,'hyjal',[{id:'wi',inst:'Barrow Deeps',day:6,start:20,len:2}],'#wick-raids',{recruit:{status:'recruiting',roles:['healer'],note:'Saturday regular'}}),
+  guild:team('Whole guild',40,null,[{id:'on',inst:'Onyxia’s Lair',day:1,start:21,len:1}],'#raids',{ping:'@Raiders'})},
+ extra:[],nights:{},tmpl:{}};
+seed.forEach(([t,a,b,p])=>{if(t){S.teams[t].m[p.id]=a;if(a!==b)S.teams.hyjal.as[p.id]=b;}});
+const blank=all=>({all,ans:{},roles:{},guests:{},bench:[],off:false,note:'',groups:null});
+Object.assign(S.nights,{
+ 'em-0':{...blank('in'),ans:{maple:['in'],garrow:['late','','15 min'],dunmara:['maybe','might be driving back']}},
+ 'wi-0':{...blank('in'),ans:{zephyr:['none'],yarrow:['none'],larkspur:['in']}},
+ 'hy-0':{...blank('in'),ans:{tansy:['none'],corvane:['none'],zephyr:['none'],lumen:['in'],juniper:['in','can flex heal']},note:'Starting at Anara Chillwind'},
+ 'on-0':{...blank('none'),ans:Object.fromEntries('bramble umber corvane isolde thistlewick vesper kestrel fenwick hollis dunmara juniper mossback cinder tansy yarrow larkspur peregrin'.split(' ').map(x=>[x,['in']]))},
+ 'em-1':{...blank('none'),ans:{bramble:['in'],isolde:['in'],fenwick:['in'],corvane:['out','New Year’s Eve']}},
+ 'wi-1':{...blank('none'),ans:{umber:['in'],vesper:['in']}},
+ 'hy-1':{...blank('none'),ans:{umber:['in'],bramble:['in'],vesper:['in'],mossback:['in']}}});
+const LOG=[['l1','Barrow Deeps','ember',-12,6],['l2','Barrow Deeps','wick',-10,5],['l3','Hyjal Summit','hyjal',-9,6],['l4','Onyxia’s Lair','guild',-8,0],['l5','Barrow Deeps','ember',-5,8],['l6','Barrow Deeps','wick',-3,7],['l7','Hyjal Summit','hyjal',-2,9],['l8','Onyxia’s Lair','guild',-1,1]].map(([id,inst,t,d,k],n)=>({id,inst,team:t,d,k,fights:BOSS[inst].slice(0,Math.min(k+1,BOSS[inst].length)).map((name,i)=>({name,i,kill:i<k,time:150+((i*53+n*17)%160)-(n>3?22:0),wipes:i<k?((i*5+n*3)%7>4?(i%3)+1:0):4+n%4,best:12+(n*9+i*7)%40}))}));
+
+const ME='bramble';
+let ui={brush:2,raider:false,tz:'Eastern',page:'raids',lens:'tens',col:'ember',fam:'hyjal',q:'',filt:'all',rosterMode:'teams',rv:'list',split:'roles',sel:null,open:{},lv:'nights',li:'all',lt:'all',lq:''},past=[],timer,N={},R={};
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const by=id=>S.people.find(p=>p.id===id)||Object.values(S.nights).flatMap(n=>n.pugs||[]).find(p=>p.id===id),T=id=>S.teams[id];
+const kids=t=>Object.keys(S.teams).filter(k=>T(k).parent===t);
+const mem=t=>[...new Set([...kids(t).flatMap(mem),...Object.keys(T(t).m)])].filter(by);
+const roleIn=(t,id)=>T(t).as[id]||T(t).m[id]||kids(t).map(k=>T(k).m[id]).find(Boolean);
+const leafOf=(id,f)=>[...kids(f),f].find(k=>T(k).m[id]);
+const plays=(c,r)=>c.specs.some(s=>SP[c.cls][s]===r),rolesOf=c=>ROLES.filter(r=>plays(c,r)),mainRole=c=>SP[c.cls][c.specs[0]],specFor=(c,r)=>c.specs.find(s=>SP[c.cls][s]===r)||c.specs[0];
+const date=d=>new Date(2026,11,22+d),dow=d=>date(d).getDay(),md=d=>date(d).toLocaleDateString('en-US',{month:'short',day:'numeric'}),dl=d=>DAY[dow(d)].slice(0,3)+' '+md(d),iso=d=>{const x=date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;},un=s=>Math.round((new Date(s+'T00:00')-date(0))/864e5);
+const hr=h=>((Math.floor(h)+11)%12+1)+(h%1?':30':''),ap=h=>h%24<12?'am':'pm',span=(s,l)=>ap(s)===ap(s+l)?`${hr(s)}–${hr(s+l)}${ap(s)}`:`${hr(s)}${ap(s)}–${hr(s+l)}${ap(s+l)}`;
+/* hours are kept in Eastern and shown in the reader's own zone, with the server's beside it when it differs */
+const TZ={Eastern:0,Central:-1,Mountain:-2,Pacific:-3},mine=h=>h+TZ[ui.tz],serv=h=>h+TZ[S.srv],twoZones=()=>TZ[ui.tz]!==TZ[S.srv],one=h=>hr(h)+ap(h);
+const both=(a,b)=>a+(twoZones()?` <span class="srv">(${b} server)</span>`:'');
+const range=(s,l)=>both(span(mine(s),l),span(serv(s),l)),clockAt=h=>both(one(mine(h)),one(serv(h))),plainAt=h=>one(mine(h))+(twoZones()?` (${one(serv(h))} server)`:'');
+const okOn=(p,day,s,l,v=1)=>{for(let h=Math.floor(s);h<s+l;h++)if(!(p.hrs[day+'-'+h]>=v))return false;return true;},freeOn=(p,day,s,l)=>okOn(p,day,s,l,2),hasHrs=p=>Object.keys(p.hrs).length>0,awayAt=(p,d)=>p.away.find(a=>a.from<=d&&a.to>=d);
+const nm=(c,x='')=>`<span class="who" style="color:${C[c.cls]}">${esc(c.name)}</span>${x}`;
+const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+const plural=(n,r)=>n===1?`1 ${r}`:`${n} ${r==='dps'?'dps':r+'s'}`;
+const tally=l=>{const o={tank:0,healer:0,dps:0};l.forEach(r=>o[r]++);return o;};
+const short=(have,want)=>ROLES.filter(r=>have[r]<want[r]).map(r=>plural(want[r]-have[r],r));
+const windows=(have,want)=>`<span class="win" role="img" aria-label="${ROLES.map(r=>`${have[r]} of ${want[r]} ${RN[r]}`).join(', ')}">${ROLES.map(r=>`<span>${Array.from({length:Math.max(have[r],want[r])},(_,i)=>`<i class="${i>=want[r]?'over':i<have[r]?'':'no'}"></i>`).join('')}</span>`).join('')}</span>`;
+const lit=(k,n)=>`<span class="win" role="img" aria-label="${k} of ${n} bosses"><span>${Array.from({length:n},(_,i)=>`<i class="${i<k?'':'no'}"></i>`).join('')}</span></span>`;
+const opts=(o,v)=>o.map(x=>{const [k,l]=Array.isArray(x)?x:[x,x];return `<option value="${esc(k)}"${String(k)===String(v)?' selected':''}>${esc(l)}</option>`;}).join('');
+
+function change(msg,fn){past.push(JSON.stringify(S));if(past.length>30)past.shift();fn();render();toast(msg,true);}
+function toast(msg,undo){const t=$('#toast');t.innerHTML=`<span>${esc(msg)}</span>${undo?'<button class="text" data-a="undo">undo</button>':''}`;t.hidden=false;(($('#dlg').open)?$('#dlg'):document.body).append(t);clearTimeout(timer);timer=setTimeout(()=>t.hidden=true,6000);}
+
+/* ---- nights: made from teams' regular times, plus one-offs ---- */
+function nights(){const o=[];for(const [t,x] of Object.entries(S.teams))for(const g of x.regular)for(let w=0,b=g.from?Math.floor(g.from/7):0;w<4+b;w++)if(!(WK.indexOf(g.day)+7*w<(g.from||0)))o.push({key:g.id+'-'+w,name:g.inst,inst:g.inst,size:S.inst[g.inst].size,team:t,d:WK.indexOf(g.day)+7*w,start:g.start,len:g.len,reg:g.id});
+  S.extra.forEach(e=>o.push({...e,key:e.id}));return o.map(r=>{const n=S.nights[r.key];return n&&n.start?{...r,start:n.start,len:n.len,d:n.d??r.d}:r;}).sort((a,b)=>a.d-b.d||a.start-b.start);}
+const raid=k=>nights().find(r=>r.key===k),lock=r=>Math.floor(r.d/7),nOf=r=>S.nights[r.key]||blank('none'),wOf=r=>S.nights[r.key]||(S.nights[r.key]=blank('none'));
+const wantOf=r=>T(r.team).size===r.size?T(r.team).want:WANT[r.size];
+const teamsIn=r=>[r.team,...(r.with||[])].filter(T),tn=r=>r.inv?'Open raid':list(teamsIn(r).map(t=>T(t).name));
+const folk=r=>[...S.people,...(nOf(r).pugs||[])];
+const onTeam=(r,p)=>r.inv?r.inv.includes(p.id):r.team==='guild'||teamsIn(r).some(t=>mem(t).includes(p.id));
+const onNight=(r,p)=>onTeam(r,p)||p.id in nOf(r).guests;
+const ans=(r,p)=>{const n=nOf(r),a=onTeam(r,p)&&awayAt(p,r.d);return n.ans[p.id]||(a?['out',ui.raider&&p.id!==ME?'':a.note||'away']:[onTeam(r,p)?n.all:'none']);};
+const charOn=(r,p)=>{const i=nOf(r).guests[p.id];return i>=0&&p.alts[i]?p.alts[i]:p;};
+const nightRole=(r,p)=>{const c=charOn(r,p),x=nOf(r).roles[p.id]||(r.team!=='guild'&&teamsIn(r).map(t=>roleIn(t,p.id)).find(Boolean));return x&&plays(c,x)?x:mainRole(c);};
+/* seated by hand first, then the team, then the guild while there's room in the role; the rest stand by */
+function night(r){const n=nOf(r),hand=n.hand||{},roll=n.roll||{},o={seat:[],standby:[],maybe:[],out:[],none:[],gone:[]},c={tank:0,healer:0,dps:0},w=wantOf(r),come=[];
+  folk(r).forEach(p=>{const a=ans(r,p)[0];if(roll[p.id]==='gone')o.gone.push(p);else if(a==='in'||a==='late')come.push(p);else if(a==='maybe'||a==='out')o[a].push(p);else if(onNight(r,p))o.none.push(p);});
+  const rank=p=>hand[p.id]?0:onTeam(r,p)?1:2,only=r.team!=='guild'&&T(r.team).only;
+  come.map((p,i)=>[p,i]).sort((a,b)=>rank(a[0])-rank(b[0])||a[1]-b[1]).forEach(([p])=>{const z=nightRole(r,p),ok=!n.bench.includes(p.id)&&(hand[p.id]||c[z]<w[z]&&(onTeam(r,p)||!only));if(ok)c[z]++;(ok?o.seat:o.standby).push(p);});
+  const i=p=>S.people.indexOf(p)<0?999:S.people.indexOf(p);o.seat.sort((a,b)=>i(a)-i(b));o.standby.sort((a,b)=>n.bench.includes(a.id)-n.bench.includes(b.id));return o;}
+const lockedTo=(p,r)=>nights().find(x=>x.key!==r.key&&x.inst&&x.inst===r.inst&&lock(x)===lock(r)&&!nOf(x).off&&x.team!=='guild'&&onNight(x,p)&&ans(x,p)[0]!=='out');
+const clash=(p,r)=>nights().find(x=>x.key!==r.key&&x.d===r.d&&!nOf(x).off&&x.start<r.start+r.len&&r.start<x.start+x.len&&['in','late'].includes(ans(x,p)[0]));
+const uncovered=(inst,w)=>{const l=nights().filter(r=>r.inst===inst&&lock(r)===w&&!nOf(r).off);return S.people.filter(p=>!l.some(r=>r.team==='guild'?['in','late'].includes(ans(r,p)[0]):onNight(r,p)));};
+
+/* ---- raids ---- */
+const resets=w=>w===0?`until Tue ${md(7)}, ${clockAt(10)}`:`${md(7*w)} to ${md(7*w+6)}`;
+function nightRow(r){const n=night(r),off=nOf(r).off,h=tally(n.seat.map(p=>nightRole(r,p))),gap=short(h,wantOf(r)),me=by(ME),a=ans(r,me)[0],early=n.none.length>n.seat.length,done=n.gone.length;
+  return `<li><button class="night ${off?'off':''}" data-a="go" data-v="raid-${r.key}"><span class="d"><small class="muted">${DAY[dow(r.d)].slice(0,3)}</small><b>${date(r.d).getDate()}</b></span><span><span class="n">${esc(r.name)}</span><br><small class="muted">${esc(tn(r))}, ${range(r.start,r.len)}</small></span><span class="st">${off?'<span class="bad">called off</span>':`${windows(h,wantOf(r))}<span class="${early?'muted':gap.length?'warn':'muted'}">${early?`${n.seat.length} in, ${n.none.length} still to answer`:gap.length?'needs '+gap.join(', '):'full'}</span>`}</span><span class="me">${!off&&onNight(r,me)?(a==='none'?'<span class="warn">answer</span>':n.standby.includes(me)?'<span style="color:var(--moon)">on standby</span>':`you’re ${a}`):''}</span></button></li>`;}
+function vRaids(){const all=nights(),last=Math.max(3,...all.map(lock)),wk=Array.from({length:last+1},(_,w)=>[w,all.filter(r=>lock(r)===w)]).filter(([w,l])=>w<4||l.length);
+  const quiet=silent(0);
+  const head=`<div class="head"><h1>Raids</h1><div class="pills"><div class="seg only-desk" role="group" aria-label="View"><button aria-pressed="${ui.rv==='list'}" data-a="rv" data-v="list">list</button><button aria-pressed="${ui.rv==='cal'}" data-a="rv" data-v="cal">calendar</button></div><button class="button primary" data-a="new">new raid</button></div></div>`;
+  const cal=`<div class="cal only-desk">${WK.map(d=>`<span class="dh">${DAY[d].slice(0,3)}</span>`).join('')}${wk.map(([w,l])=>WK.map((_,i)=>`<div class="c"><span class="small ${w*7+i===0?'warn':'muted'}">${i===0||date(w*7+i).getDate()===1?md(w*7+i):date(w*7+i).getDate()}</span>${l.filter(r=>r.d===w*7+i).map(r=>`<button data-a="go" data-v="raid-${r.key}">${esc(r.name)}<br><span class="small muted">${nOf(r).off?'called off':esc(tn(r))+' '+clockAt(r.start)}</span></button>`).join('')}</div>`).join('')).join('')}</div>`;
+  const tonight=(d,h)=>all.find(r=>r.d===d&&!nOf(r).off&&h>=Math.floor(r.start)&&h<r.start+r.len);
+  const top=street({cls:'home-street',hours:EVE,days:WK,cell:(d,h,i)=>{const x=tonight(i,h);return{v:share(S.people,d,h),cls:x?'sel':'',attrs:x?`data-a="go" data-v="raid-${x.key}" aria-label="${esc(x.name)}, ${dl(i)}"`:ui.raider?'':`data-a="newat" data-v="${i}:${h}" aria-label="New raid ${dl(i)} ${one(mine(h))}"`};},door:(d,i)=>`<span class="door">${tonightAny(all,i)?`<b>${dn(d)}</b>`:dn(d)}</span>`});
+  const li=wk.slice(0,ui.more?wk.length:2).map(([w,l])=>`<section class="week"><div class="wk"><h2>${['This lockout','Next lockout','In two weeks','In three weeks'][w]||'Lockout of '+md(7*w)}</h2><span class="small muted">${resets(w)}</span></div>${w===0?`<div class="links off">${quiet.length?`<button class="text" data-a="who">${quiet.length} still to answer</button>`:''}${['Barrow Deeps','Hyjal Summit'].map(i=>[i,uncovered(i,0)]).filter(x=>x[1].length).map(([i,u])=>`<button class="text" data-a="cover" data-v="0" data-i="${i}">${u.length} not in a ${i}</button>`).join('')}</div>`:''}<ul>${l.map(nightRow).join('')}</ul></section>`).join('')+(ui.more?'':'<button class="text" data-a="more">later raids</button>');
+  return head+(ui.rv==='cal'?cal:top+li);}
+const tonightAny=(all,d)=>all.some(r=>r.d===d&&!nOf(r).off);
+const silent=w=>{const m=new Map();nights().filter(r=>lock(r)===w&&!nOf(r).off).forEach(r=>night(r).none.forEach(p=>m.set(p,[...(m.get(p)||[]),r])));return[...m];};
+const whoSheet=()=>top_('Still to answer','This lockout')+`<div>${silent(0).map(([p,l])=>`<button class="row" data-a="person" data-v="${p.id}">${nm(p)}<span class="x muted">${l.map(r=>DAY[dow(r.d)].slice(0,3)).join(', ')}</span></button>`).join('')}</div><button class="button primary" data-a="say" data-v="Messages each of them once, listing the raids they owe an answer for">remind them on Discord</button>`;
+function coverSheet(w,inst){return()=>{const u=uncovered(inst,w),l=nights().filter(r=>r.inst===inst&&lock(r)===w&&!nOf(r).off&&r.team!=='guild');
+  const seats=l.flatMap(r=>{const n=night(r),h=tally(n.seat.map(p=>nightRole(r,p)));return ROLES.filter(z=>h[z]<wantOf(r)[z]).map(z=>[r,z,u.filter(p=>plays(p,z)&&okOn(p,dow(r.d),r.start,r.len)&&!awayAt(p,r.d))]);}).filter(x=>x[2].length);
+  return top_('Not in a '+inst,w?resets(w):'This lockout')+seats.map(([r,z,ps])=>`<div class="block"><span class="lab">${esc(tn(r))} needs ${z==='dps'?'dps':'a '+z}, ${dl(r.d)}</span><div>${ps.map(p=>cand(p,z,'cseat',`data-r="${r.key}"`,'seat')).join('')}</div></div>`).join('')+`<div class="block"><span class="lab">Everyone</span><div>${u.map(p=>`<button class="row" data-a="person" data-v="${p.id}">${nm(p)}<span class="small muted">${p.specs.join(' / ')}</span></button>`).join('')}</div></div><button class="button ${seats.length?'':'primary'}" data-a="new" data-i="${inst}" data-w="${w}">new ${esc(inst)} raid for them</button>`;};}
+
+function vRaid(r){const n=night(r),x=nOf(r),want=wantOf(r),h=tally(n.seat.map(p=>nightRole(r,p))),me=by(ME),a=ans(r,me),amu=S.inst[r.inst]?.amulet,last=LOG.filter(l=>l.inst===r.inst&&l.team===r.team).pop();
+  const names=l=>`<div class="names">${l.map(p=>`<button data-a="nperson" data-r="${r.key}" data-v="${p.id}">${nm(charOn(r,p))}${ans(r,p)[1]?` <em>${esc(ans(r,p)[1])}</em>`:nOf(r).bench.includes(p.id)?' <em>benched</em>':''}</button>`).join('')}</div>`;
+  const right=p=>[charOn(r,p)!==p?esc(p.name.split(' ')[0]):'',ans(r,p)[0]==='late'?esc(ans(r,p)[2]||'')+' late':'',p.pug?'outside the guild':amu&&!p.amulet?'<span class="warn">no amulet</span>':!onTeam(r,p)?'filling in':'',esc(ans(r,p)[1]||'')].filter(Boolean).join(', ');
+  return `<button class="text" data-a="go" data-v="raids">all raids</button>
+  <h1 style="margin-top:.4rem">${esc(r.name)}</h1>
+  <div class="meta"><button class="text" style="padding:0;font-size:inherit" data-a="team" data-v="${r.team}">${esc(tn(r))}</button><span>${dl(r.d)}, ${range(r.start,r.len)}</span>${last?`<button class="text" style="padding:0" data-a="go" data-v="log-${last.id}">last time, ${last.k} of ${BOSS[r.inst].length}</button>`:''}</div>
+  ${x.note?`<p style="margin:-.5rem 0 1.25rem">${esc(x.note)}</p>`:''}
+  ${x.off?`<p class="bad" style="margin-bottom:1rem">Called off</p><button class="button" data-a="off" data-r="${r.key}">put it back on</button>`:`
+  <div class="bar"><div class="seg answer" role="group" aria-label="Your answer">${['in','late','maybe','out'].map(z=>`<button aria-pressed="${a[0]===z}" data-a="answer" data-r="${r.key}" data-v="${z}">${z}</button>`).join('')}</div><span>${windows(h,want)}</span></div>
+  ${a[0]!=='none'?`<div class="answer-more">${a[0]==='late'?`<select class="field" id="late" data-r="${r.key}" aria-label="How late">${opts(['15 min','30 min','45 min','60 min','90 min'],a[2])}</select>`:''}${a[0]==='in'||a[0]==='late'?`<select class="field" id="playing" data-r="${r.key}" aria-label="Playing">${opts([...rolesOf(me).map(z=>['-1:'+z,`${me.name}, ${specFor(me,z)}`]),...me.alts.flatMap((c,i)=>rolesOf(c).map(z=>[i+':'+z,`${c.name}, ${specFor(c,z)} ${c.cls}`]))],(x.guests[ME]??-1)+':'+nightRole(r,me))}</select>`:''}<input class="field" id="anote" data-r="${r.key}" placeholder="note" aria-label="Note" maxlength="100" value="${esc(a[1]||'')}"></div>`:''}
+  <div class="seg" role="group" aria-label="Show"><button aria-pressed="${ui.split==='roles'}" data-a="rsplit" data-v="roles">roles</button><button aria-pressed="${ui.split==='groups'}" data-a="rsplit" data-v="groups">groups</button><button class="off" aria-pressed="${ui.split==='roll'}" data-a="rsplit" data-v="roll">roll call</button></div>
+  ${ui.split==='groups'?vGroups(r,n):ui.split==='roll'?vRoll(r,n):`<div class="cols stack">${ROLES.map(role=>{const l=n.seat.filter(p=>nightRole(r,p)===role);return `<section class="role"><h3><span>${RN[role]}</span><span class="${l.length>want[role]?'bad':''}">${l.length}/${want[role]}</span></h3>${l.map(p=>`<button class="row" data-a="nperson" data-r="${r.key}" data-v="${p.id}">${nm(charOn(r,p))}<span class="x muted">${right(p)}</span></button>`).join('')}${want[role]>l.length?`<button class="row empty" data-a="fill" data-r="${r.key}" data-v="${role}">find ${want[role]-l.length>1?`${want[role]-l.length} ${RN[role]}`:role==='dps'?'a dps':'a '+role}</button>`:''}</section>`;}).join('')}</div>`}
+  <div class="lists">${n.standby.length?`<div><span class="muted">standby</span>${names(n.standby)}</div>`:''}${n.maybe.length?`<div><span class="muted">maybe</span>${names(n.maybe)}</div>`:''}${n.out.length?`<div><span class="muted">out</span>${names(n.out)}</div>`:''}${n.none.length?`<div><span class="muted">no answer</span><div>${names(n.none)}<div class="links off"><button class="text" data-a="say" data-v="Reminds them on Discord">remind them on Discord</button><button class="text" data-a="seatall" data-r="${r.key}">seat everyone who’s free</button></div></div></div>`:''}${n.gone.length?`<div><span class="muted">didn’t show</span>${names(n.gone)}</div>`:''}</div>
+  <div class="acts"><button class="text off" data-a="nedit" data-r="${r.key}">change this night</button><button class="text off" data-a="post" data-r="${r.key}">post to Discord</button><button class="text" data-a="say" data-v="Saves a calendar file">add to calendar</button><button class="text" data-a="say" data-v="Copies the time and sign-up link">copy for Discord</button><button class="text danger off" data-a="off" data-c="tap again to call it off" data-r="${r.key}">call off</button></div>`}`;}
+function vRoll(r,n){const roll=nOf(r).roll||{},here=n.seat.filter(p=>roll[p.id]==='here').length,w=wantOf(r),h=tally(n.seat.map(p=>nightRole(r,p)));
+  return `<div class="bar" style="margin:1.25rem 0 .5rem"><span style="font-size:var(--l)">${here} of ${n.seat.length} here</span><div class="pills">${here<n.seat.length?`<button class="button" data-a="say" data-v="Pings the ${n.seat.length-here} who aren’t here yet">ping the other ${n.seat.length-here}</button><button class="text" data-a="rollall" data-r="${r.key}">everyone’s here</button>`:''}</div></div>
+  <div class="cols stack">${ROLES.map(z=>`<section class="role"><h3><span>${RN[z]}</span><span>${n.seat.filter(p=>nightRole(r,p)===z&&roll[p.id]==='here').length}/${w[z]}</span></h3>${n.seat.filter(p=>nightRole(r,p)===z).map(p=>`<div class="roll">${nm(charOn(r,p))}${roll[p.id]==='here'?'':`<button class="text" data-a="roll" data-r="${r.key}" data-p="${p.id}" data-v="gone">no show</button>`}<button class="pill" aria-pressed="${roll[p.id]==='here'}" data-a="roll" data-r="${r.key}" data-p="${p.id}" data-v="here">here</button></div>`).join('')}${h[z]<w[z]?`<button class="row empty" data-a="fill" data-r="${r.key}" data-v="${z}">find ${w[z]-h[z]>1?`${w[z]-h[z]} ${RN[z]}`:z==='dps'?'a dps':'a '+z}</button>`:''}</section>`).join('')}</div>`;}
+
+/* groups of five */
+function groupsOf(r,n){const seated=n.seat.map(p=>p.id),src=nOf(r).groups||S.tmpl[r.team]||[],k=Math.ceil(r.size/5),used=new Set(),g=Array.from({length:k},(_,i)=>(src[i]||[]).filter(id=>seated.includes(id)&&!used.has(id)&&used.add(id)).slice(0,5));return {g,left:seated.filter(id=>!used.has(id))};}
+function vGroups(r,n){const {g,left}=groupsOf(r,n),cell=(id,i,j)=>id?`<button class="row ${ui.sel===id?'sel':''}" data-a="gtap" data-r="${r.key}" data-p="${id}" data-g="${i}">${nm(charOn(r,by(id)))}<span class="x muted">${nightRole(r,by(id))==='dps'?'':nightRole(r,by(id))}</span></button>`:`<button class="row empty" data-a="gtap" data-r="${r.key}" data-g="${i}">${ui.sel?'move here':'open'}</button>`;
+  return `<div class="grp" style="margin-top:1.25rem">${g.map((l,i)=>{const c=l.map(id=>charOn(r,by(id)).cls),b=[c.includes('shaman')&&'totems',c.includes('paladin')&&'aura',c.includes('druid')&&r.size>10&&''].filter(Boolean);return `<section><h3 style="display:flex;justify-content:space-between;border-bottom:1px solid var(--line-strong);padding:0 .25rem .3rem;font-size:var(--m)"><span class="muted">group ${i+1}</span><span style="color:var(--moon)">${b.join(', ')}</span></h3>${Array.from({length:Math.min(5,Math.max(l.length+(left.length||ui.sel?1:0),1))},(_,j)=>cell(l[j],i,j)).join('')}</section>`;}).join('')}</div>${left.length?`<p style="margin-top:1rem"><span class="muted">not placed</span></p><div class="names">${left.map(id=>`<button data-a="gtap" data-r="${r.key}" data-p="${id}" data-g="-1" ${ui.sel===id?'style="background:var(--lamp-soft)"':''}>${nm(charOn(r,by(id)))}</button>`).join('')}</div>`:''}<div class="acts" style="border:0;margin-top:.5rem">${left.length?`<button class="button" data-a="gfill" data-r="${r.key}">fill the groups</button>`:''}<button class="text" data-a="gkeep" data-r="${r.key}">use these every week</button><button class="text" data-a="gclear" data-r="${r.key}">clear</button></div><p class="small muted">${classes(n.seat.map(p=>charOn(r,p)))}</p>`;}
+const classes=l=>Object.keys(C).map(c=>[c,l.filter(p=>p.cls===c).length]).map(([c,k])=>`<span style="color:${k?C[c]:'var(--muted)'}">${k} ${c}</span>`).join(', ');
+function setGroups(r,fn){const n=night(r),{g}=groupsOf(r,n);const w=wOf(r);w.groups=fn(g,n)||g;}
+
+/* ---- roster ---- */
+const teamDay=t=>T(t).regular[0];
+function flags(p,t){if(ui.raider)return[];const g=t&&teamDay(t);if(!hasHrs(p))return['no hours yet'];if(g&&okOn(p,g.day,g.start,g.len)&&!freeOn(p,g.day,g.start,g.len))return['if needed'];if(g&&!freeOn(p,g.day,g.start,g.len))return['busy '+DAY[g.day]+'s'];const a=p.away.find(a=>a.to>=0);return a?['away '+days(a)]:[];}
+const days=a=>a.from===a.to?md(a.from):`${md(a.from)}–${md(a.to).replace(/^\w+ /,m=>md(a.from).startsWith(m)?'':m)}`;
+const prow=(p,right)=>`<button class="row" draggable="true" data-drag="${p.id}" data-a="person" data-v="${p.id}">${nm(p)}<span class="x">${right||''}</span></button>`;
+const addWord=r=>`add ${r==='dps'?'dps':'a '+r}`;
+const when=g=>`${DAY[g.day]}s, ${range(g.start,g.len)}`;
+function teamHead(t){const x=T(t),h=tally(mem(t).map(id=>roleIn(t,id))),rc=x.recruit;return `<header><button class="name" data-a="team" data-v="${t}">${esc(x.name)}</button><p class="muted">${x.regular.map(g=>`${x.regular.length>1?esc(g.inst)+', ':''}${when(g)}`).join('<br>')||`<button class="text" style="padding:0" data-a="reg" data-t="${t}">set a regular time</button>`}</p>${windows(h,x.want)}${rc.status!=='closed'?`<p style="color:var(--moon)">${rc.status==='subs'?'subs welcome':'recruiting '+(list(rc.roles.map(x=>RN[x]))||'any role')}</p>`:''}</header>`;}
+const families=()=>Object.keys(S.teams).filter(k=>!T(k).parent&&k!=='guild');
+function vRoster(){
+  const fams=families();if(!fams.includes(ui.fam))ui.fam=fams[0];const f=ui.fam,ks=kids(f),leafs=ks.length?ks:[f];if(ui.col!=='none'&&!leafs.includes(ui.col))ui.col=leafs[0];
+  const top=`<div class="head"><h1>Roster</h1><div class="seg" role="group" aria-label="View"><button aria-pressed="${ui.rosterMode==='teams'}" data-a="mode" data-v="teams">teams</button><button aria-pressed="${ui.rosterMode==='all'}" data-a="mode" data-v="all">everyone (${S.people.length})</button></div></div>`;
+  if(ui.rosterMode==='all')return top+vAll();
+  const pick=`<div class="pills" style="margin-bottom:1rem">${fams.length>1?fams.map(k=>`<button class="pill" aria-pressed="${k===f}" data-a="fam" data-v="${k}">${esc(T(k).name)}</button>`).join(''):''}</div>`;
+  const lens=ks.length?`<div class="seg" role="group" aria-label="Raid size"><button aria-pressed="${ui.lens==='tens'}" data-a="lens" data-v="tens">${ks.length===1?`the ${T(ks[0]).size}`:`${ks.length===2?'two':ks.length} ${T(ks[0]).size}s`}</button><button aria-pressed="${ui.lens==='all'}" data-a="lens" data-v="all">all ${T(f).size}</button></div>`:'';
+  const tools=`<div class="pills" style="align-items:center">${ks.length&&ui.lens==='tens'?`<button class="button" data-a="split" data-c="tap again to reshuffle">rebalance the ${T(ks[0]).size}s</button>`:''}<button class="text" data-a="newteam">new team</button></div>`;
+  const free=S.people.filter(p=>!mem(f).includes(p.id)),other=p=>{const o=families().find(k=>k!==f&&mem(k).includes(p.id));return o&&T(o).name;};
+  if(ks.length&&ui.lens==='all'){const l=mem(f).map(by),w=T(f).want;return top+pick+`<div class="bar">${lens}${tools}</div><div class="col on" style="margin-bottom:.5rem">${teamHead(f)}</div><div class="cols stack">${ROLES.map(role=>{const x=l.filter(p=>roleIn(f,p.id)===role);return `<section class="role" data-drop="${f}:${role}"><h3><span>${RN[role]}</span><span class="${x.length>w[role]?'bad':x.length<w[role]?'warn':''}">${x.length}/${w[role]}</span></h3>${x.map(p=>{const k=leafOf(p.id,f),z=T(k).m[p.id];return prow(p,z!==role?`<span style="color:var(--moon)">${z} in ${esc(T(k).name)}</span>`:`<span class="muted">${esc(T(k).name)}</span>`);}).join('')}${x.length<w[role]?`<button class="row empty" data-a="seat" data-t="${f}" data-v="${role}">${addWord(role)}</button>`:''}</section>`;}).join('')}</div>`;}
+  const col=t=>{const l=mem(t).map(by),w=T(t).want;return `<section class="col ${ui.col===t?'on':''}" data-drop="${t}:">${teamHead(t)}${ROLES.map(role=>{const x=l.filter(p=>roleIn(t,p.id)===role);return `<div class="role" data-drop="${t}:${role}"><h3><span>${RN[role]}</span><span class="${x.length>w[role]?'bad':x.length<w[role]?'warn':''}">${x.length}/${w[role]}</span></h3>${x.map(p=>prow(p,`<span class="warn">${flags(p,t).join(', ')}</span>`)).join('')}${x.length<w[role]?`<button class="row empty" data-a="seat" data-t="${t}" data-v="${role}">${addWord(role)}</button>`:''}</div>`;}).join('')}</section>`;};
+  return top+pick+`<div class="bar">${lens}${tools}<div class="seg pick" role="group" aria-label="Team">${leafs.map(t=>`<button aria-pressed="${ui.col===t}" data-a="col" data-v="${t}">${esc(T(t).name)} ${mem(t).length}/${T(t).size}</button>`).join('')}<button aria-pressed="${ui.col==='none'}" data-a="col" data-v="none">no team ${free.length}</button></div></div>
+  <div class="cols one" style="--n:${leafs.length+1}">${leafs.map(col).join('')}<section class="col ${ui.col==='none'?'on':''}" data-drop="none:"><header><h2>${ks.length||fams.length<2?'No team':'Everyone else'}</h2></header>${ROLES.map(role=>{const x=free.filter(p=>mainRole(p)===role);return x.length?`<div class="role"><h3><span>${RN[role]}</span></h3>${x.map(p=>prow(p,`<span class="muted">${esc(other(p)||'')||flags(p)[0]||(rolesOf(p).length>1?'can '+({tank:'tank',healer:'heal',dps:'dps'}[rolesOf(p).find(z=>z!==role)]):'')}</span>`)).join('')}</div>`:'';}).join('')}<p style="padding-top:.75rem"><button class="text" data-a="add">add someone</button></p></section></div>`;
+}
+const FILT={all:['all',()=>true],none:['no team',p=>!families().some(f=>mem(f).includes(p.id))],hours:['no hours',p=>!hasHrs(p)],away:['away',p=>p.away.some(a=>a.to>=0)],disc:['not on Discord',p=>!p.discord],amu:['no amulet',p=>!p.amulet]};
+const teamsOf=p=>families().map(f=>mem(f).includes(p.id)&&T(leafOf(p.id,f)).name).filter(Boolean).join(', ');
+function vAll(){return `<div class="bar"><input class="field" id="q" type="search" placeholder="name, class or spec" aria-label="Search people" value="${esc(ui.q)}" style="max-width:20rem"><button class="button" data-a="add">add someone</button><div class="pills off">${Object.entries(FILT).map(([k,f])=>`<button class="pill" aria-pressed="${ui.filt===k}" data-a="filt" data-v="${k}">${f[0]}${k==='all'?'':' '+S.people.filter(f[1]).length}</button>`).join('')}</div></div><div id="list">${allList()}</div>`;}
+function allList(){const q=ui.q.toLowerCase();return S.people.filter(FILT[ui.filt][1]).filter(p=>[p.name,p.cls,...p.specs,...p.alts.map(a=>a.name+' '+a.cls)].join(' ').toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<button class="row" data-a="person" data-v="${p.id}">${nm(p)}<span class="small muted">${p.specs.join(' / ')}</span><span class="x">${flags(p).length?`<span class="warn">${flags(p)[0]}</span>`:`<span class="muted">${esc(teamsOf(p)||'no team')}</span>`}</span></button>`).join('')||'<p class="muted">No one matches.</p>';}
+
+/* ---- logs ---- */
+const clock=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`,logOf=id=>LOG.find(l=>l.id===id),newest=()=>[...LOG].reverse();
+const logFilter=l=>(ui.li==='all'||l.inst===ui.li)&&(ui.lt==='all'||l.team===ui.lt);
+function vLogs(){  const tabs=`<div class="filters"><div class="seg" role="group" aria-label="Find by">${['nights','bosses','people'].map(v=>`<button aria-pressed="${ui.lv===v}" data-a="lv" data-v="${v}">${v}</button>`).join('')}</div>${ui.lv==='people'?`<input class="field" id="lq" type="search" placeholder="name or class" aria-label="Search people" value="${esc(ui.lq)}">`:`<select class="field" id="li" aria-label="Raid">${opts([['all','every raid'],...Object.keys(BOSS)],ui.li)}</select><select class="field" id="lt" aria-label="Team">${opts([['all','every team'],...['hyjal','ember','wick','guild'].filter(T).map(t=>[t,T(t).name])],ui.lt)}</select>`}</div>`;
+  const row=l=>`<button class="lrow" data-a="go" data-v="log-${l.id}"><span>${esc(l.inst)} <span class="small muted">${esc(ltn(l))}, ${dl(l.d)}</span></span><span class="mid">${lit(l.k,BOSS[l.inst].length)}</span><span>${l.k} of ${BOSS[l.inst].length}</span></button>`;
+  let body;
+  if(ui.lv==='nights'){const l=newest().filter(logFilter),w=[...new Set(l.map(x=>Math.floor(x.d/7)))];body=w.map(k=>`<section class="week"><div class="wk"><h2>${k===-1?'Last lockout':'Lockout of '+md(k*7)}</h2></div>${l.filter(x=>Math.floor(x.d/7)===k).map(row).join('')}</section>`).join('')||'<p class="muted">No nights match.</p>';}
+  else if(ui.lv==='bosses')body=Object.entries(BOSS).filter(([i])=>ui.li==='all'||i===ui.li).map(([inst,b])=>`<section class="week"><div class="wk"><h2>${inst}</h2></div>${b.map((name,i)=>{const p=LOG.filter(l=>l.inst===inst&&logFilter(l)).map(l=>l.fights[i]).filter(Boolean),k=p.filter(f=>f.kill);return `<button class="lrow" data-a="boss" data-i="${inst}" data-v="${i}" ${p.length?'':'disabled'}><span>${esc(name)}</span><span class="mid small muted">${k.length?`best ${clock(Math.min(...k.map(f=>f.time)))}`:p.length?`best pull ${Math.min(...p.map(f=>f.best))}%`:''}</span><span class="${k.length?'':'muted'}">${k.length?`${k.length} kill${k.length>1?'s':''}`:p.length?'not down yet':'not tried'}</span></button>`;}).join('')}</section>`).join('');
+  else body=`<div id="llist">${logPeople()}</div>`;
+  return `<div class="head"><h1>Logs</h1></div>${tabs}${body}`;}
+const wasThere=l=>l.who,ltn=l=>l.tname;
+const logFolk=()=>[...new Map([...LOG.flatMap(l=>l.who),...S.people].map(p=>[p.id,p])).values()];
+const logPeople=()=>logFolk().filter(p=>(p.name+' '+p.cls).toLowerCase().includes(ui.lq.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{const n=LOG.filter(l=>wasThere(l).some(q=>q.id===p.id)).length;return `<button class="row" data-a="lperson" data-v="${p.id}" ${n?'':'disabled'}>${nm(p)}<span class="small muted">${p.specs[0]}</span><span class="x muted">${n?n+' nights':'none yet'}</span></button>`;}).join('')||'<p class="muted">No one matches.</p>';
+const stepper=(prev,next)=>`<div class="pn">${prev?`<button class="text" data-a="go" data-v="${prev[0]}">← ${prev[1]}</button>`:'<span></span>'}${next?`<button class="text" data-a="go" data-v="${next[0]}">${next[1]} →</button>`:'<span></span>'}</div>`;
+function vLogNight(l){const same=LOG.filter(x=>x.inst===l.inst&&x.team===l.team),i=same.indexOf(l),st=x=>x&&['log-'+x.id,dl(x.d)];
+  return `<button class="text" data-a="go" data-v="logs">all logs</button><h1 style="margin-top:.4rem">${esc(l.inst)}</h1><div class="meta"><span>${esc(ltn(l))}</span><span>${dl(l.d)}</span><span>${l.k} of ${BOSS[l.inst].length} bosses</span></div>${l.fights.map(f=>`<button class="lrow" data-a="go" data-v="log-${l.id}-${f.i}"><span>${esc(f.name)}</span><span class="mid small muted">${f.kill?(f.wipes?`after ${f.wipes} wipe${f.wipes>1?'s':''}`:'first pull'):`${f.wipes} wipes, best ${f.best}%`}</span><span class="${f.kill?'':'muted'}">${f.kill?clock(f.time):'not down'}</span></button>`).join('')}<div style="margin-top:1.25rem">${stepper(st(same[i-1]),st(same[i+1]))}</div>`;}
+function vFight(l,f){const o=LOG.filter(x=>x.inst===l.inst&&x.fights[f.i]),prevK=o.filter(x=>x.d<l.d&&x.team===l.team&&x.fights[f.i].kill).pop(),dt=prevK&&f.kill?prevK.fights[f.i].time-f.time:null,ppl=wasThere(l),st=x=>x&&[`log-${l.id}-${x.i}`,esc(x.name)];
+  return `<button class="text" data-a="go" data-v="log-${l.id}">${esc(l.inst)}, ${dl(l.d)}</button><h1 style="margin-top:.4rem">${esc(f.name)}</h1><div class="meta"><span>${f.kill?`killed in ${clock(f.time)}`:`best pull ${f.best}%`}</span>${dt?`<span class="muted">${Math.abs(dt)}s ${dt>0?'faster':'slower'} than ${dl(prevK.d)}</span>`:''}<span class="muted">${f.wipes?`${f.wipes} wipe${f.wipes>1?'s':''}`:'first pull'}</span></div>
+  <div class="pills" style="margin-bottom:1.5rem"><button class="button" data-a="say" data-v="Opens the raid’s view: boss over time, deaths, consumables">how the raid did</button><button class="text" data-a="say" data-v="Opens this fight on Warcraft Logs">open in Warcraft Logs</button></div>
+  ${o.length>1?`<div class="block" style="margin-bottom:1rem"><span class="lab">Other nights</span><div class="pills">${o.map(x=>`<button class="pill" aria-pressed="${x===l}" data-a="go" data-v="log-${x.id}-${f.i}">${esc(ltn(x))} ${md(x.d)}, ${x.fights[f.i].kill?clock(x.fights[f.i].time):x.fights[f.i].best+'%'}</button>`).join('')}</div></div>`:''}
+  <div class="cols stack">${ROLES.map(z=>`<section class="role"><h3><span>${RN[z]}</span></h3>${ppl.filter(p=>p.role===z).map(p=>`<button class="row" data-a="say" data-v="Opens ${esc(p.name)}’s review of this fight">${nm(p)}<span class="x muted">${specFor(p,z)}</span></button>`).join('')}</section>`).join('')}</div><div style="margin-top:1.5rem">${stepper(st(l.fights[f.i-1]),st(l.fights[f.i+1]))}</div>`;}
+const bossSheet=(inst,i)=>()=>top_(esc(BOSS[inst][i]),inst)+`<div>${newest().filter(l=>l.inst===inst&&l.fights[i]).map(l=>`<button class="row" data-a="go" data-v="log-${l.id}-${i}"><span>${esc(ltn(l))}, ${dl(l.d)}</span><span class="x">${l.fights[i].kill?clock(l.fights[i].time):`<span class="muted">wiped at ${l.fights[i].best}%</span>`}</span></button>`).join('')}</div>`;
+const came=id=>{const l=LOG.filter(x=>x.pool.some(p=>p.id===id));return{n:l.length,sat:l.filter(x=>SAT[x.id]?.includes(id)),miss:l.filter(x=>MISS[x.id]?.includes(id))};};
+const lpSheet=id=>()=>{const p=logFolk().find(q=>q.id===id);return top_(nm(p),`${p.specs[0]} ${p.cls}`)+newest().filter(l=>wasThere(l).some(q=>q.id===id)).map(l=>`<div class="block"><span class="lab">${esc(l.inst)}, ${dl(l.d)}</span><div class="pills">${l.fights.filter(f=>f.kill).map(f=>`<button class="pill" data-a="go" data-v="log-${l.id}-${f.i}">${esc(f.name)}</button>`).join('')||'<span class="muted">no kills</span>'}</div></div>`).join('');};
+
+/* ---- guild ---- */
+const CH=['#raids','#ember-raids','#wick-raids','#signups'];
+function vGuild(){const sel=(id,label,o,v)=>`<select class="field" id="${id}" aria-label="${label}">${opts(o,v)}</select>`;
+  return `<div class="head"><h1>Guild</h1></div>
+  <section class="set"><h2>Discord</h2><div class="grid"><span class="h"></span><span class="h">posts in</span><span class="h">pings</span><span class="h">sign-ups</span>${Object.entries(S.teams).map(([k,t])=>`<button class="tm text" style="text-align:left" data-a="team" data-v="${k}">${esc(t.name)}</button>${sel('g-channel-'+k,t.name+' posts in',CH,t.channel)}${sel('g-ping-'+k,t.name+' pings',[t.ping==='no one'?'@'+t.name:t.ping,'no one'],t.ping)}${k==='guild'?'<span class="muted small">anyone</span>':sel('g-only-'+k,'Who can sign up for '+t.name,[['','team first, then guild'],['1','team only']],t.only?'1':'')}`).join('')}</div></section>
+  <section class="set"><h2>Posts and reminders</h2><div><label class="line">Sign-ups open ${sel('r1','Sign-ups open',['6 days before','3 days before'],'6 days before')}</label><label class="line">Remind who’s coming ${sel('r2','Remind',['2 hours before','1 hour before','off'],'2 hours before')}</label><label class="line">Nudge no answers ${sel('r3','Nudge',['a day before','12 hours before','off'],'a day before')}</label><label class="line">Channels show ${sel('r4','Channels show',['one schedule','a card per raid'],'one schedule')}</label><div class="line"><span>Connected to Lantern Company</span><button class="text" data-a="say" data-v="Disconnects the bot, after asking">disconnect</button></div></div></section>
+  <section class="set"><h2>Raids</h2><div>${Object.entries(S.inst).map(([n,i])=>`<div class="line"><span>${esc(n)}</span><span class="muted">${i.size} players, ${i.len}h${i.amulet?', Drakefire Amulet':i.needs?', '+esc(i.needs):''}</span></div>`).join('')}<button class="text" data-a="addinst">add a raid</button></div></section>
+  <section class="set"><h2>Officers</h2><div class="names">${S.people.filter(p=>p.officer).map(p=>`<button data-a="person" data-v="${p.id}">${nm(p)}</button>`).join('')}</div></section>
+  <section class="set"><h2>Crafting</h2><div><button class="text" data-a="say" data-v="Opens the guild’s recipes and who can make them">who can make what</button></div></section>
+  <section class="set"><h2>In the game</h2><div><button class="button" data-a="say" data-v="Copies three weeks of raids for the Muster Roll addon">copy raids for the calendar addon</button></div></section>
+  <section class="set"><h2>Joining</h2><div class="pills" style="align-items:center"><button class="button" data-a="say" data-v="Copies the invite link">copy invite link</button><button class="text" data-a="go" data-v="join">see what new people get</button><button class="text" data-a="say" data-v="Stops new people joining">close to new people</button></div></section>
+  <section class="set"><h2>Name and server</h2><div><label class="line">Name <input class="field" id="gn" value="${esc(S.guild)}"></label><label class="line">Server time ${sel('r5','Server time',Object.keys(TZ),S.srv)}</label></div></section>`;}
+
+/* ---- sheets ---- */
+let sheetFn=null;
+function sheet(fn){sheetFn=fn;$('#sheet').innerHTML=fn();if(!$('#dlg').open)$('#dlg').showModal();$('#dlg').scrollTop=0;}
+const again=()=>{if(sheetFn){const y=$('#dlg').scrollTop;$('#sheet').innerHTML=sheetFn();$('#dlg').scrollTop=y;}};
+function closeSheet(){sheetFn=null;if($('#dlg').open)$('#dlg').close();}
+const top_=(t,sub)=>`<div class="st"><div><h2 id="dlg-title">${t}</h2>${sub?`<p class="muted">${sub}</p>`:''}</div><button class="text" data-a="close">close</button></div>`;
+const press=(l,cur,a,extra='')=>`<div class="pills">${l.map(([v,t])=>`<button class="pill" aria-pressed="${Array.isArray(cur)?cur.includes(v):v===cur}" data-a="${a}" data-v="${v}" ${extra}>${t}</button>`).join('')}</div>`;
+const fold=(k,lab,val,html)=>`<details class="fold" data-k="${k}" ${ui.open[k]?'open':''}><summary><span>${lab}</span><span>${val}</span></summary><div>${html}</div></details>`;
+const COLS=[1,2,3,4,5,6,0],HALVES=HOURS.flatMap(h=>[h,h+.5]).slice(0,-1);
+const STOPS=[[0,[23,19,29]],[.12,[44,26,29]],[.3,[92,42,27]],[.5,[156,75,28]],[.7,[218,123,42]],[.88,[255,168,76]],[1,[255,194,122]]];
+const glow=t=>{for(let i=1;i<STOPS.length;i++){const [a,x]=STOPS[i-1],[b,y]=STOPS[i];if(t<=b){const k=(t-a)/(b-a);return `rgb(${x.map((v,j)=>Math.round(v+(y[j]-v)*k)).join(' ')})`;}}return 'rgb(255 194 122)';};
+const ROOFS=['gable','flat','steep','gable','chimney','flat','steep'];
+/* cell(d,h) gives {v:0..1, cls, attrs}; door(d,i) gives the html on the door */
+function street(o){const hs=o.hours||HOURS,ds=o.days||COLS,T_=f=>`<span>${hs.map(h=>`<i>${one(f(h))}</i>`).join('')}</span>`;
+  return `<div class="street ${o.cls||''}"><div class="street-row"><div class="street-t">${T_(mine)}${twoZones()?T_(serv):''}</div>${ds.map((d,i)=>`<div class="house" data-roof="${ROOFS[i]}"><span class="roof"></span><div class="house-b">${hs.map(h=>{const c=o.cell(d,h,i),t=c.attrs?'button':'span';return `<${t} class="wn ${c.v>.9?'lit':''} ${c.cls||''}" style="--g:${glow(c.v)}" ${c.attrs||'aria-hidden="true"'}></${t}>`;}).join('')}${o.door(d,i)}</div></div>`).join('')}</div></div>`;}
+const dn=d=>DAY[d].slice(0,3).toLowerCase();
+const hrsGrid=p=>`<div class="seg" role="group" aria-label="Mark hours as" style="justify-self:start"><button aria-pressed="${ui.brush===2}" data-a="brush" data-v="2">free</button><button aria-pressed="${ui.brush===1}" data-a="brush" data-v="1">if needed</button></div>`+street({cls:'paint',cell:(d,h)=>{const v=p.hrs[d+'-'+h]||0;return{v:v===2?1:v===1?.55:0,cls:v===1?'maybe':'',attrs:`data-cell="${d}-${h}" data-p="${p.id}" aria-pressed="${!!v}" aria-label="${DAY[d]} ${one(mine(h))}${v===1?', if needed':''}"`};},door:d=>`<button class="door" data-a="hrday" data-p="${p.id}" data-v="${d}" aria-label="All of ${DAY[d]}">${dn(d)}</button>`});
+const pool=t=>t==='guild'?S.people:mem(t).map(by);
+const share=(l,d,h)=>l.length?l.reduce((a,p)=>a+(p.hrs[d+'-'+h]||0)/2,0)/l.length:0;
+function heat(t,sel,act){const l=pool(t);return street({cell:(d,h)=>{const on=sel&&d===sel.day&&h>=Math.floor(sel.start)&&h<sel.start+sel.len;return{v:share(l,d,h),cls:on?'sel':'',attrs:`data-a="${act}" data-v="${d}:${h}" aria-label="${DAY[d]} ${one(mine(h))}, ${l.filter(p=>p.hrs[d+'-'+h]===2).length} free"`};},door:d=>`<span class="door">${sel&&sel.day===d?`<b>${dn(d)}</b>`:dn(d)}</span>`});}
+const hrsWords=p=>{const d=COLS.filter(d=>HOURS.some(h=>p.hrs[d+'-'+h]));return d.length?d.map(x=>DAY[x].slice(0,3)).join(', '):'not said yet';};
+const specOpts=v=>Object.entries(SP).map(([c,s])=>`<optgroup label="${c}">${Object.keys(s).map(x=>`<option value="${c}|${x}"${v===c+'|'+x?' selected':''}>${x} ${c}</option>`).join('')}</optgroup>`).join('');
+function personSheet(id){return()=>{const p=by(id);if(!p)return top_('Removed');if(p.pug||(ui.raider&&id!==ME))return top_(nm(p),`${p.specs.join(' / ')} ${p.cls}`)+`<p class="muted">${p.pug?'From outside the guild':esc(teamsOf(p)||'No team')}</p>`;const me=id===ME,x=`data-p="${id}"`,rs=rolesOf(p);
+  const teamsB=families().map(f=>{const ks=kids(f),lf=leafOf(id,f),l=(ks.length?ks:[f]).map(k=>[k,esc(T(k).name)]);return `<div class="block"><span class="lab">${families().length>1?'Team in '+esc(T(f).name):'Team'}</span>${press([...l,['','not on it']],lf||'','pteam',x+` data-f="${f}"`)}${lf&&flags(p,lf).length?`<p class="small warn">${flags(p,lf).join(', ')}</p>`:''}</div>${lf&&rs.length>1?`<div class="block"><span class="lab">In ${esc(T(lf).name)}</span>${press(rs.map(r=>[r,r+', '+specFor(p,r)]),roleIn(lf,id),'prole',x+` data-t="${lf}"`)}</div>${lf!==f?`<div class="block"><span class="lab">In the ${T(f).size}</span>${press(rs.map(r=>[r,r+', '+specFor(p,r)]),roleIn(f,id),'prole',x+` data-t="${f}"`)}</div>`:''}`:''}`;}).join('');
+  const nx=nights().filter(r=>(onNight(r,p)||nOf(r).ans[p.id])&&!nOf(r).off&&lock(r)<2),at=came(id);
+  return top_(nm(p),`${p.specs.join(' / ')} ${p.cls}${p.officer?', officer':''}`)+(p.note?`<p>“${esc(p.note)}”</p>`:'')+(me?`<div>${nx.map(r=>{const a=ans(r,p),n=night(r);return `<div class="ansrow"><button class="text" style="padding:0;text-align:left;font-size:inherit" data-a="go" data-v="raid-${r.key}">${esc(r.name)}, ${dl(r.d)}</button><div class="line"><div class="seg answer">${['in','late','maybe','out'].map(z=>`<button aria-pressed="${a[0]===z}" data-a="answer" data-r="${r.key}" data-v="${z}">${z}</button>`).join('')}</div><span class="small muted">${n.seat.includes(p)?'seated, '+nightRole(r,p):n.standby.includes(p)?'standby':''}</span></div></div>`;}).join('')}</div>`:'')+`<div class="off" style="display:${ui.raider?'none':'grid'};gap:1.35rem">${teamsB}</div>`+
+  '<div style="display:grid;gap:1.35rem">'+
+  (me?'':fold('next','Coming up',nx[0]?`${dl(nx[0].d)}, ${ans(nx[0],p)[0]==='none'?'no answer':ans(nx[0],p)[0]}`:'nothing',nx.map(r=>`<div class="line"><span>${esc(r.name)}, ${dl(r.d)}</span><span class="muted">${ans(r,p)[0]==='none'?'no answer':ans(r,p)[0]}</span></div>`).join('')))+
+  (at.n&&!ui.raider?fold('att','Turned up',`${at.n-at.miss.length-at.sat.length} of ${at.n}`,LOG.filter(l=>l.pool.some(q=>q.id===id)).reverse().map(l=>`<div class="line"><span>${esc(l.inst)}, ${dl(l.d)}</span><span class="muted">${at.sat.includes(l)?'sat out':at.miss.includes(l)?'<span class="warn">didn’t show</span>':'came'}</span></div>`).join('')):'')+
+  fold('hrs','Hours',hrsWords(p),hrsGrid(p))+
+  fold('away','Dates away',p.away.length?p.away.map(days).join(', '):'none',p.away.map((a,i)=>`<div class="line"><span>${dl(a.from)} to ${dl(a.to)} <span class="muted">${esc(a.note)}</span></span><button class="text" data-a="unaway" ${x} data-v="${i}">remove</button></div>`).join('')+`<div class="two"><input class="field" type="date" id="af" aria-label="First day away" value="${iso(8)}"><input class="field" type="date" id="at" aria-label="Last day away" value="${iso(11)}"></div><input class="field" id="an" placeholder="visiting family" aria-label="Why"><button class="button" data-a="away" ${x}>add dates</button>`)+
+  fold('chars','Characters',p.alts.length?`${p.alts.length} alt${p.alts.length>1?'s':''}`:'main only',`<label class="block"><span class="lab">Main’s name</span><input class="field" id="mname" ${x} maxlength="24" value="${esc(p.name)}"></label><label class="block"><span class="lab">Main plays</span><select class="field" id="mspec" ${x}>${specOpts(p.cls+'|'+p.specs[0])}</select></label><label class="block"><span class="lab">Can also play</span><select class="field" id="ospec" ${x}>${opts([['','nothing else'],...Object.keys(SP[p.cls]).filter(s=>s!==p.specs[0])],p.specs[1]||'')}</select></label>${p.alts.map((a,i)=>`<div class="line"><span>${nm(a)} <span class="small muted">${a.specs.join(' / ')}</span></span><button class="text" data-a="unalt" ${x} data-v="${i}">remove</button></div>`).join('')}<div class="two"><input class="field" id="altn" maxlength="24" placeholder="alt’s name" aria-label="Alt’s name"><select class="field" id="alts" aria-label="Alt plays">${specOpts()}</select></div><button class="button" data-a="alt" ${x}>add an alt</button>`)+
+  fold('ony','Onyxia',p.amulet?'has the amulet':'<span class="warn">no amulet</span>',press([['1','has the Drakefire Amulet'],['','not yet']],p.amulet?'1':'','amulet',x))+
+  (me?fold('see','View muster as',ui.raider?'a raider':'an officer',press([['','an officer'],['1','a raider']],ui.raider?'1':'','see')):'')+(me?fold('tz','Time zone',ui.tz,press(Object.keys(TZ).map(z=>[z,z]),ui.tz,'tz')):'')+(me?fold('dm','Discord messages',Object.values(p.dm).filter(Boolean).length+' on',press([['changes','when a raid changes'],['hour','an hour before'],['start','at the start']],Object.keys(p.dm).filter(k=>p.dm[k]),'dm',x)):'')+
+  '</div>'+(me?`<div><button class="text" data-a="say" data-v="Signs you out on this device">sign out</button></div>`:`<div class="meta" style="margin:0"><button class="text" data-a="officer" ${x}>${p.officer?'remove as officer':'make officer'}</button><button class="text" data-a="say" data-v="Unlocks the name so they can sign in again">reset sign-in</button><button class="text danger" data-a="remove" data-c="tap again to remove" ${x}>remove from guild</button></div>`);};}
+function nightPerson(k,id){if(ui.raider)return personSheet(id);return()=>{const r=raid(k),p=by(id);if(!r||!p)return top_('Gone');const a=ans(r,p),seated=night(r).seat.includes(p),x=`data-p="${id}" data-r="${k}"`,c=charOn(r,p),lk=lockedTo(p,r);
+  return top_(nm(c),`${esc(r.name)}, ${dl(r.d)}`)+(a[1]?`<p>“${esc(a[1])}”</p>`:'')+(lk?`<p class="small warn">Also in ${esc(T(lk.team).name)}’s ${esc(r.inst)} this lockout, ${dl(lk.d)}</p>`:'')+
+  (a[0]==='in'||a[0]==='late'?`<div class="block"><span class="lab">This night only</span><div class="pills">${rolesOf(c).map(z=>`<button class="pill" aria-pressed="${seated&&nightRole(r,p)===z}" data-a="nrole" data-v="${z}" ${x}>${z}, ${specFor(c,z)}</button>`).join('')}<button class="pill" aria-pressed="${!seated}" data-a="nbench" ${x}>standby</button></div></div><div><button class="text" data-a="nans" data-v="out" ${x}>they can’t make it</button></div>`:`<p class="muted">${a[0]==='none'?'Hasn’t answered':'Said '+a[0]}</p><div class="block"><span class="lab">Answer for them</span><div class="pills">${['in','maybe','out'].map(z=>`<button class="pill" aria-pressed="${a[0]===z}" data-a="nans" data-v="${z}" ${x}>${z}</button>`).join('')}</div></div>`)+
+  (p.pug?`<div><button class="text danger" data-a="unpug" ${x}>take them off</button></div>`:`<div><button class="text" data-a="person" data-v="${id}">team, hours and characters</button></div>`);};}
+const pickSheet=(title,sub,g,foot='')=>top_(title,sub)+g.filter(x=>x[1].length).map(([l,rows])=>`<div class="block"><span class="lab">${l}</span><div>${rows.join('')}</div></div>`).join('')+(g.every(x=>!x[1].length)?'<p>No one in the guild plays this yet.</p>':'')+foot;
+const cand=(p,role,act,attrs,word,c=p)=>`<button class="row" data-a="${act}" data-p="${p.id}" data-v="${role}" ${attrs}>${nm(c)}<span class="small muted">${specFor(c,role)}</span><span class="x">${word}</span></button>`;
+function fillNight(k,role){return()=>{const r=raid(k),n=night(r),can=S.people.filter(p=>plays(p,role)),x=`data-r="${k}"`,used=new Set([...n.standby,...n.seat,...n.out].map(p=>p.id)),rest=can.filter(p=>!used.has(p.id)),lk=rest.filter(p=>lockedTo(p,r)),ok=rest.filter(p=>!lk.includes(p)&&!awayAt(p,r.d)&&!clash(p,r)),sure=p=>freeOn(p,dow(r.d),r.start,r.len),mb=p=>okOn(p,dow(r.d),r.start,r.len),word=p=>n.maybe.includes(p)?'said maybe':amu&&!p.amulet?'<span class="warn">no amulet</span>':'ask',amu=S.inst[r.inst]?.amulet;
+  return pickSheet(role==='dps'?'Find dps':'Find a '+role,`${esc(r.name)}, ${dl(r.d)}`,[
+   ['Standby',n.standby.filter(p=>plays(p,role)).map(p=>cand(p,role,'nseat',x,nOf(r).bench.includes(p.id)?'benched':'seat'))],
+   ['Already coming, could switch',n.seat.filter(p=>charOn(r,p)===p&&plays(p,role)&&nightRole(r,p)!==role).map(p=>cand(p,role,'nrole',x,`from ${nightRole(r,p)}`))],
+   ['Usually free then',ok.filter(sure).map(p=>cand(p,role,'ask',x,word(p)))],
+   ['Free if needed',ok.filter(p=>!sure(p)&&mb(p)).map(p=>cand(p,role,'ask',x,word(p)))],
+   ['On an alt',S.people.filter(p=>!n.seat.includes(p)&&freeOn(p,dow(r.d),r.start,r.len)&&!awayAt(p,r.d)).flatMap(p=>p.alts.filter(c=>plays(c,role)).map(c=>cand(p,role,'ask',x,`${esc(p.name.split(' ')[0])}, ask`,c)))],
+   ['Not usually free',ok.filter(p=>!mb(p)).map(p=>cand(p,role,'ask',x,word(p)))]],
+   lk.length?`<p class="small muted">Already have a group this lockout: ${list(lk.map(p=>`${esc(p.name)} (${esc(tn(lockedTo(p,r)))})`))}</p>`:'')+`<div class="block"><span class="lab">Someone outside the guild</span><div class="two"><input class="field" id="pugn" maxlength="24" placeholder="name" aria-label="Name"><select class="field" id="pugs" aria-label="Plays">${Object.entries(SP).flatMap(([c,z])=>Object.keys(z).filter(q=>z[q]===role).map(q=>`<option value="${c}|${q}">${q} ${c}</option>`)).join('')}</select></div><button class="button" data-a="pug" data-r="${k}" data-v="${role}">seat them</button></div>`;};}
+function fillTeam(t,role){return()=>{const f=T(t).parent||t,can=S.people.filter(p=>plays(p,role)),x=`data-t="${t}"`,g=teamDay(t),on=p=>mem(t).includes(p.id),fr=p=>!g||freeOn(p,g.day,g.start,g.len),free=can.filter(p=>!mem(f).includes(p.id)),sib=can.filter(p=>!on(p)&&mem(f).includes(p.id));
+  return pickSheet(role==='dps'?'Add dps':'Add a '+role,`${esc(T(t).name)}${g?', '+DAY[g.day]+'s':''}`,[
+   [g?`Free ${DAY[g.day]}s`:'No team',free.filter(fr).map(p=>cand(p,role,'tseat',x,'add'))],
+   ['On the team, could switch',can.filter(p=>on(p)&&roleIn(t,p.id)!==role).map(p=>cand(p,role,'tseat',x,`from ${roleIn(t,p.id)}`))],
+   ['Not free then',free.filter(p=>!fr(p)).map(p=>cand(p,role,'tseat',x,hasHrs(p)?'busy':'no hours yet'))],
+   ['On the other team',sib.map(p=>cand(p,role,'tseat',x,'move'))]]);};}
+
+/* teams and their regular times */
+function teamSheet(t){return()=>{const x=T(t);if(!x)return top_('Deleted');const a=`data-t="${t}"`,rc=x.recruit;
+  return top_(esc(x.name),`${x.size} players${x.parent?', part of '+esc(T(x.parent).name):''}`)+
+  `<div class="block"><span class="lab">Regular times</span>${x.regular.map(g=>`<div class="line"><span>${esc(g.inst)}<br><span class="muted small">${when(g)}</span></span><button class="text" data-a="reg" ${a} data-v="${g.id}">change</button></div>`).join('')}<div><button class="button" data-a="reg" ${a}>add a regular time</button></div></div>`+
+  '<div style="display:grid;gap:1.35rem">'+
+  (t==='guild'?'':fold('want','Tanks and healers',`${x.want.tank} and ${x.want.healer}`,['tank','healer'].map(r=>`<div class="line"><span>${RN[r]}</span><span class="step"><button class="button" data-a="want" ${a} data-v="${r}:-1" aria-label="fewer ${RN[r]}">−</button><b>${x.want[r]}</b><button class="button" data-a="want" ${a} data-v="${r}:1" aria-label="more ${RN[r]}">+</button></span></div>`).join('')+`<div class="line"><span>dps</span><span>${x.want.dps}</span></div>`)+
+  fold('rec','Recruiting',rc.status==='closed'?'closed':rc.status==='subs'?'subs welcome':list(rc.roles)||'any role',press([['closed','closed'],['recruiting','regulars'],['subs','subs']],rc.status,'rstat',a)+(rc.status==='closed'?'':press(ROLES.map(r=>[r,r]),rc.roles,'rrole',a)+`<input class="field" id="rnote" ${a} aria-label="Recruiting note" placeholder="resto shaman, Saturdays" maxlength="120" value="${esc(rc.note)}"><label class="line">Ask <select class="field" id="rwho" ${a}>${opts([['','no one named'],...S.people.filter(p=>p.officer).map(p=>[p.id,p.name])],rc.who||'')}</select></label>`)))+
+  (t==='guild'?'':fold('cls','Classes',new Set(mem(t).map(i=>by(i).cls)).size+' of 9',`<p>${classes(mem(t).map(by))}</p>`))+
+  fold('disc','Discord',x.channel,`<select class="field" id="g-channel-${t}" aria-label="Posts in">${opts(CH,x.channel)}</select>${t==='guild'?'':press([['','team first, then guild'],['1','team only']],x.only?'1':'','only',a)}`)+
+  (t==='guild'?'':fold('name','Name and delete',esc(x.name),`<input class="field" id="tname" maxlength="24" ${a} aria-label="Team name" value="${esc(x.name)}"><button class="text danger" style="justify-self:start" data-a="delteam" data-c="tap again to delete" ${a}>delete team</button>`))+'</div>';};}
+const conflicts=(t,skip)=>{const s=new Set();nights().forEach(r=>{if(r.reg===skip&&skip)return;if(t==='guild'||r.team==='guild'||r.team===t||T(r.team).parent===t||T(t).parent===r.team)s.add(r.d);});return s;};
+function bestSlots(t,len){const l=pool(t),o=[];for(let d=0;d<7;d++){let b=null;for(let s=17;s+len<=27;s++){const f=l.filter(p=>freeOn(p,d,s,len));if(!b||f.length>b.n||(f.length===b.n&&Math.abs(s-20)<Math.abs(b.s-20)))b={d,s,n:f.length,miss:l.filter(p=>!f.includes(p))};}if(b)o.push(b);}return{of:l.length,o};}
+const lacks=(t,d,s,len)=>t==='guild'?[]:short(tally(pool(t).filter(p=>okOn(p,d,s,len)).map(p=>roleIn(t,p.id))),T(t).want).filter(x=>!x.endsWith('dps'));
+const slotAt=(t,d,s,len)=>{const l=pool(t),miss=l.filter(p=>!freeOn(p,d,s,len));return{n:l.length-miss.length,of:l.length,miss};};
+const missing=(t,d,s,len)=>{const m=slotAt(t,d,s,len);return m.miss.length&&m.miss.length<=6?`<p class="small muted">without ${list(m.miss.map(p=>esc(p.name)))}</p>`:m.miss.length?`<p class="small muted">${m.n} of ${m.of} free</p>`:'';};
+const slotBtn=(sel,act,v,lab,n,of,gap=[])=>`<button class="opt" aria-pressed="${sel}" data-a="${act}" data-v="${v}"><span>${lab}${gap.length?`<br><span class="small warn">short ${list(gap)}</span>`:''}</span><span class="${n===of?'':'muted'}">${n} of ${of} free</span></button>`;
+function openReg(t,id){const g=T(t).regular.find(x=>x.id===id);const inst=g?g.inst:(Object.keys(S.inst).find(n=>S.inst[n].size===T(t).size&&!T(t).regular.some(r=>r.inst===n))||Object.keys(S.inst).find(n=>S.inst[n].size===T(t).size)||Object.keys(S.inst)[0]);
+  R={t,id,inst,day:g?.day,start:g?.start,len:g?g.len:S.inst[inst].len,from:g?.from||0};if(!g)regBest();sheet(regSheet);}
+function regDays(){const c=new Set([...conflicts(R.t,R.id)].map(dow));return bestSlots(R.t,R.len).o.filter(b=>!c.has(b.d)).sort((a,b)=>lacks(R.t,a.d,a.s,R.len).length-lacks(R.t,b.d,b.s,R.len).length||b.n-a.n);}
+function regBest(){const b=regDays()[0];if(b){R.day=b.d;R.start=b.s;}}
+function regSheet(){const of=pool(R.t).length,top=regDays().slice(0,3),cur=R.day!==undefined;
+  return top_('Regular time',esc(T(R.t).name))+`<div class="block"><span class="lab">Raid</span>${press(Object.entries(S.inst).filter(([,i])=>i.size===T(R.t).size||R.t==='guild').map(([n])=>[n,esc(n)]),R.inst,'rinst')}</div>
+  <div class="block"><span class="lab">When ${esc(T(R.t).name)} is free</span>${top.map(b=>slotBtn(cur&&R.day===b.d&&R.start===b.s,'rslot',b.d+':'+b.s,`${DAY[b.d]}s, ${range(b.s,R.len)}`,b.n,of,lacks(R.t,b.d,b.s,R.len))).join('')}</div>
+  <div class="block">${heat(R.t,cur?R:null,'rslot')}</div>
+  <div class="block"><span class="lab">How long</span>${press([['1','1h'],['2','2h'],['3','3h'],['4','4h']],String(R.len),'rlen')}</div>
+  ${cur?`<div><p class="say">${esc(R.inst)} every ${DAY[R.day]}, ${range(R.start,R.len)}</p>${missing(R.t,R.day,R.start,R.len)}${T(R.t).regular.some(g=>g.id!==R.id&&g.inst===R.inst)?`<p class="small warn">${esc(T(R.t).name)} already has a weekly ${esc(R.inst)}. The same characters can’t do both.</p>`:''}</div>`:''}
+  <label class="line">Starting <input class="field" type="date" id="rfrom" min="${iso(0)}" value="${iso(R.from||0)}"></label>
+  <button class="button primary" data-a="rsave">save</button>${R.id?'<button class="text danger" data-a="rdel">stop raiding this every week</button>':''}`;}
+
+/* one-off raids */
+function openNew(e={}){N={with:[],note:'',inst:e.i||'Barrow Deeps',weekly:false,week:e.w!==undefined?+e.w:null,grid:false};newTeam(e.i&&S.inst[e.i].size===10?'guild':S.inst[N.inst].size===10?'guild':S.inst[N.inst].size===20?Object.keys(S.teams).find(t=>T(t).size===20)||'guild':'guild');sheet(newSheet);}
+const nLen=()=>N.inst==='*'?2:S.inst[N.inst].len,nSize=()=>N.inst==='*'?(N.size||10):S.inst[N.inst].size;
+const who=()=>N.team==='guild'&&N.inst!=='*'&&nSize()<40?uncovered(N.inst,N.week??0):[...new Set([N.team,...N.with].flatMap(pool))];
+function newDates(){const c=N.team==='guild'?new Set(nights().filter(r=>r.team!=='guild'&&r.size>=20||r.team==='guild').map(r=>r.d)):conflicts(N.team),len=nLen(),l=who(),o=[];const a=N.week===null?1:Math.max(1,N.week*7),z=N.week===null?14:N.week*7+7;for(let d=a;d<z;d++){if(c.has(d))continue;let b=null;for(let s=17;s+len<=27;s++){const n=l.filter(p=>freeOn(p,dow(d),s,len)&&!awayAt(p,d)).length;if(!b||n>b.n||(n===b.n&&Math.abs(s-20)<Math.abs(b.s-20)))b={d,s,n};}o.push(b);}return o.sort((x,y)=>y.n-x.n||x.d-y.d).slice(0,3);}
+function newTeam(t){N.team=t;const b=newDates()[0];if(b){N.d=b.d;N.start=b.s;}}
+function newSheet(){const len=nLen(),size=nSize(),of=who().length,reg=N.team!=='guild'&&T(N.team).regular.find(g=>g.inst===N.inst),teams=[...Object.keys(S.teams).filter(t=>t!=='guild'&&(T(t).size===size||size>10&&T(t).size<size&&!T(t).parent)),'guild'];
+  const dup=N.inst!=='*'&&N.team!=='guild'&&nights().find(r=>r.team===N.team&&r.inst===N.inst&&Math.floor(r.d/7)===Math.floor(N.d/7)&&!nOf(r).off);
+  return top_('New raid')+`<div class="block"><span class="lab">Where</span>${press([...Object.keys(S.inst).map(n=>[n,esc(n)]),['*','something else']],N.inst,'ninst')}${N.inst==='*'?`<input class="field" id="nname" maxlength="30" placeholder="Attunement run" aria-label="Name" value="${esc(N.name||'')}">${press([10,20,40].map(n=>[String(n),n+' players']),String(size),'nsize')}`:''}</div>
+  <div class="block"><span class="lab">Who</span>${press(teams.map(t=>[t,t==='guild'?(N.inst!=='*'&&size<40?'anyone not in one':'whole guild'):esc(T(t).name)]),[N.team,...N.with],'nteam')}</div>
+  ${reg?`<div class="line"><span>${esc(T(N.team).name)} goes every ${DAY[reg.day]}, ${range(reg.start,reg.len)}</span><button class="text" data-a="reg" data-t="${N.team}" data-v="${reg.id}">change</button></div>`:''}
+  <div class="block"><span class="lab">${reg?'Extra night':'When'}</span>${newDates().map(w=>slotBtn(N.d===w.d&&N.start===w.s,'nwhen',w.d+':'+w.s,`${dl(w.d)}, ${range(w.s,len)}`,w.n,of,N.with.length?[]:lacks(N.team,dow(w.d),w.s,len))).join('')}<div class="two"><input class="field" type="date" id="nd" aria-label="Date" min="${iso(0)}" value="${iso(N.d)}"><select class="field" id="ns" aria-label="Start">${opts(HALVES.map(h=>[h,plainAt(h)]),N.start)}</select></div></div>
+  ${N.team!=='guild'?`<div class="seg" role="group" aria-label="Repeat" style="justify-self:start"><button aria-pressed="${!N.weekly}" data-a="nweek" data-v="">just once</button><button aria-pressed="${N.weekly}" data-a="nweek" data-v="1">every week</button></div>`:''}
+  ${dup?`<p class="small warn">${esc(T(N.team).name)} already has ${esc(N.inst)} that lockout, ${dl(dup.d)}. Mains who go will be locked.</p>`:''}
+  ${(()=>{const o=nights().find(x=>x.d===N.d&&!nOf(x).off&&x.start<N.start+len&&N.start<x.start+x.len);return o?`<p class="small warn">Overlaps ${esc(o.name)}, ${esc(tn(o))}, ${range(o.start,o.len)}</p>`:'';})()}
+  <input class="field" id="nnote" maxlength="200" placeholder="note" aria-label="Note" value="${esc(N.note)}">
+  <button class="button primary" data-a="create">${N.weekly?`create, every ${DAY[dow(N.d)]}`:`create for ${dl(N.d)}`}</button>`;}
+const editSheet=k=>()=>{const r=raid(k),x=nOf(r);return top_('Change this night',`${esc(r.name)}, ${dl(r.d)}`)+`<label class="block"><span class="lab">Date</span><input class="field" type="date" id="ed" min="${iso(0)}" value="${iso(r.d)}"></label><div class="two"><label class="block"><span class="lab">Starts</span><select class="field" id="es">${opts(HALVES.map(h=>[h,plainAt(h)]),r.start)}</select></label><label class="block"><span class="lab">Runs</span><select class="field" id="el">${opts([[1,'1h'],[2,'2h'],[3,'3h'],[4,'4h']],r.len)}</select></label></div><label class="block"><span class="lab">Note</span><input class="field" id="en" value="${esc(x.note)}" placeholder="Bring nature resistance"></label><button class="button primary" data-a="nsave" data-r="${k}">save</button>${r.reg?`<button class="text" data-a="reg" data-t="${r.team}" data-v="${r.reg}">change it every week instead</button>`:`<button class="text danger" style="justify-self:start" data-a="delraid" data-c="tap again to delete" data-r="${k}">delete this raid</button>`}`;};
+const postSheet=k=>()=>{const r=raid(k),n=night(r),more=nights().filter(z=>lock(z)===lock(r)&&!nOf(z).off&&z.key!==k),gap=short(tally(n.seat.map(p=>nightRole(r,p))),wantOf(r));return top_('Post to Discord',`${esc(r.name)}, ${dl(r.d)}`)+`<label class="block"><span class="lab">Message</span><textarea class="field" id="msg" rows="4">${esc(r.name)}, ${dl(r.d)}, ${span(serv(r.start),r.len)} server. ${gap.length?'We need '+list(gap)+'.':'We’re full, standby welcome.'}</textarea></label>${more.length?`<div class="block"><span class="lab">Sign-up buttons for</span><div class="pills"><span class="pill" style="border-color:var(--lamp);color:var(--lamp)">${dl(r.d)}</span>${more.map(z=>`<button class="pill" aria-pressed="${(ui.also||[]).includes(z.key)}" data-a="also" data-v="${z.key}">${esc(z.name)}, ${dl(z.d)}</button>`).join('')}</div></div>`:''}<div class="two"><label class="block"><span class="lab">In</span><select class="field" id="pc">${opts(CH,T(r.team).channel)}</select></label><label class="block"><span class="lab">Ping</span><select class="field" id="pp">${opts(['no one',T(r.team).ping,'@Raiders'].filter((x,i,a)=>a.indexOf(x)===i),'no one')}</select></label></div><button class="button primary" data-a="posted">post</button>`;};
+const addSheet=()=>top_('Add someone')+`<label class="block"><span class="lab">Character name</span><input class="field" id="aname" maxlength="24" autocomplete="off"></label><label class="block"><span class="lab">Plays</span><select class="field" id="aspec">${specOpts()}</select></label><button class="button primary" data-a="addgo">add to the guild</button>`;
+const teamNew=()=>top_('New team')+`<label class="block"><span class="lab">Name</span><input class="field" id="ntn" maxlength="24" autocomplete="off" value="${esc(N.tn||'')}"></label><div class="block"><span class="lab">Size</span>${press([['10','10'],['20','20'],['40','40']],N.ts,'ntsize')}</div>${N.ts==='10'?'':`<div class="block"><span class="lab">Between raids of ${N.ts}</span>${press([['1',`also two ${N.ts/2}s`],['','stays together']],N.tk,'ntkids')}</div>`}<button class="button primary" data-a="teamgo">make the team</button>`;
+const instSheet=()=>top_('Add a raid')+`<label class="block"><span class="lab">Name</span><input class="field" id="inn" maxlength="30" placeholder="Molten Core" autocomplete="off"></label><div class="two"><label class="block"><span class="lab">Players</span><select class="field" id="ins">${opts([10,20,40],20)}</select></label><label class="block"><span class="lab">Usually takes</span><select class="field" id="inl">${opts([[1,'1h'],[2,'2h'],[3,'3h'],[4,'4h']],3)}</select></label></div><label class="block"><span class="lab">Needs an attunement</span><input class="field" id="ina" maxlength="40" placeholder="Attunement to the Core"></label><button class="button primary" data-a="instgo">add</button>`;
+
+function split(){const f=ui.fam,ks=kids(f),l=mem(f).map(by),was=Object.fromEntries(l.map(p=>[p.id,leafOf(p.id,f)===f?mainRole(p):T(leafOf(p.id,f)).m[p.id]])),was20=Object.fromEntries(l.map(p=>[p.id,roleIn(f,p.id)])),un=new Set(l.map(p=>p.id));ks.forEach(k=>T(k).m={});T(f).m={};
+  const fr=(p,k)=>{const g=teamDay(k);return !g||freeOn(p,g.day,g.start,g.len);},cnt=(k,r)=>Object.values(T(k).m).filter(x=>x===r).length;
+  for(const role of ROLES)for(let i=0;i<ks.reduce((a,k)=>a+T(k).want[role],0);i++){const k=[...ks].sort((a,b)=>cnt(a,role)/T(a).want[role]-cnt(b,role)/T(b).want[role])[0],o=ks.filter(z=>z!==k);
+    const c=l.filter(p=>un.has(p.id)&&plays(p,role)).map(p=>({p,v:(fr(p,k)?0:8)+(was[p.id]===role?0:mainRole(p)===role?1:3)+(o.some(z=>fr(p,z))?.3:0)+(Object.keys(T(k).m).some(q=>by(q).cls===p.cls)?.4:0)})).sort((a,b)=>a.v-b.v)[0];if(!c)continue;T(k).m[c.p.id]=role;un.delete(c.p.id);}
+  un.forEach(id=>{const k=[...ks].sort((a,b)=>mem(a).length-mem(b).length)[0];T(k).m[id]=was[id];});l.forEach(p=>{T(f).as[p.id]=was20[p.id];});}
+function place(p,t,role){const x=T(t),f=x.parent||t,ks=kids(t);if(ks.length){if(!mem(t).includes(p.id))T([...ks].sort((a,b)=>mem(a).length-mem(b).length)[0]).m[p.id]=role;x.as[p.id]=role;return;}kids(f).forEach(k=>{if(k!==t)delete T(k).m[p.id];});if(t!==f)delete T(f).m[p.id];x.m[p.id]=role&&plays(p,role)?role:x.m[p.id]||mainRole(p);}
+function leave(p,f){[f,...kids(f)].forEach(k=>{delete T(k).m[p.id];delete T(k).as[p.id];});}
+
+function vJoin(){const p=J;return `<div style="max-width:30rem;display:grid;gap:1.35rem"><h1>Join ${esc(S.guild)}</h1><button class="button primary" style="justify-self:start" data-a="say" data-v="Signs in with Discord, so any device is you">sign in with Discord</button><label class="block"><span class="muted">Your main</span><input class="field" id="jname" maxlength="24" placeholder="as it shows in game" value="${esc(p.name)}"></label><label class="block"><span class="muted">Plays</span><select class="field" id="jspec">${specOpts(p.cls+'|'+p.specs[0])}</select></label><div class="block"><span class="muted">When you can usually raid</span>${hrsGrid(p)}</div><button class="button primary" data-a="joingo">join</button></div>`;}
+let J=mk('','warrior','protection',null,0,0,{id:'new',discord:true,amulet:false});
+const person=id=>id==='new'?J:by(id);
+function render(){document.body.classList.toggle('raider',ui.raider);const pg=ui.page,r=pg.startsWith('raid-')&&raid(pg.slice(5)),lm=pg.startsWith('log-')&&pg.split('-'),l=lm&&logOf(lm[1]),f=l&&lm[2]!==undefined&&l.fights[+lm[2]],tab=pg.startsWith('raid')?'raids':pg.startsWith('log')?'logs':pg;
+  $('#nav').innerHTML=['raids','roster','logs',...(ui.raider?[]:['guild'])].map(k=>`<button data-a="go" data-v="${k}" ${k===tab?'aria-current="page"':''}>${k}</button>`).join('');$('#gname').textContent=S.guild;
+  $('#view').innerHTML=r?vRaid(r):f?vFight(l,f):l?vLogNight(l):pg==='roster'?vRoster():pg==='logs'?vLogs():pg==='guild'?vGuild():pg==='join'?vJoin():vRaids();again();}
+const go=v=>{ui.page=v;ui.sel=null;closeSheet();try{history.pushState(null,'','#'+v)}catch{}render();scrollTo(0,0);};
+const val=id=>$('#'+id).value.trim();
+const A={
+  go:e=>go(e.v),close:closeSheet,undo(){if(past.length){S=JSON.parse(past.pop());render();toast('Undone',past.length>0);}},say:e=>toast('In the real app: '+e.v[0].toLowerCase()+e.v.slice(1)),
+  mode:e=>{ui.rosterMode=e.v;render();},lens:e=>{ui.lens=e.v;render();},col:e=>{ui.col=e.v;render();},fam:e=>{ui.fam=e.v;render();},filt:e=>{ui.filt=e.v;render();},rv:e=>{ui.rv=e.v;render();},more:()=>{ui.more=true;render();},rsplit:e=>{ui.split=e.v;ui.sel=null;render();},lv:e=>{ui.lv=e.v;render();},
+  person:e=>{ui.open={};sheet(personSheet(e.v));},nperson:e=>sheet(nightPerson(e.r,e.v)),fill:e=>sheet(fillNight(e.r,e.v)),seat:e=>sheet(fillTeam(e.t,e.v)),team:e=>{if(ui.raider)return;ui.open={};sheet(teamSheet(e.v));},cover:e=>sheet(coverSheet(+e.v,e.i)),boss:e=>sheet(bossSheet(e.i,+e.v)),lperson:e=>sheet(lpSheet(e.v)),
+  pteam:e=>{const p=by(e.p);change(e.v?`${p.name} is on ${T(e.v).name}`:`${p.name} is off the team`,()=>e.v?place(p,e.v):leave(p,e.f));},
+  prole:e=>{const p=by(e.p);change(`${p.name}: ${e.v} in ${T(e.t).name}`,()=>{if(kids(e.t).length)T(e.t).as[p.id]=e.v;else{const f=T(e.t).parent;if(f&&!T(f).as[p.id])T(f).as[p.id]=roleIn(f,p.id);T(e.t).m[p.id]=e.v;}});},
+  tz:e=>{ui.tz=e.v;render();},brush:e=>{ui.brush=+e.v;render();},see:e=>{ui.raider=!!e.v;closeSheet();if(ui.page==='guild')ui.page='raids';render();},hrday:e=>{const p=person(e.p),k=HOURS.map(h=>e.v+'-'+h),on=EVE.every(h=>p.hrs[e.v+'-'+h]===ui.brush);k.forEach(x=>delete p.hrs[x]);if(!on)EVE.forEach(h=>p.hrs[e.v+'-'+h]=ui.brush);render();},
+  away:e=>{const p=by(e.p),f=un(val('af')),t=un(val('at'));if(!(t>=f))return toast('The last day is before the first');change(`${p.name} is away ${md(f)} to ${md(t)}`,()=>{p.away.push({from:f,to:t,note:val('an')});nights().forEach(r=>{if(r.d>=f&&r.d<=t&&S.nights[r.key])delete S.nights[r.key].ans[p.id];});});},unaway:e=>change('Removed those dates',()=>by(e.p).away.splice(+e.v,1)),
+  alt:e=>{const n=val('altn');if(!n)return toast('Type the alt’s name first');const [c,s]=val('alts').split('|');change(`Added ${n}`,()=>by(e.p).alts.push({name:n,cls:c,specs:[s]}));},unalt:e=>change('Removed the alt',()=>by(e.p).alts.splice(+e.v,1)),
+  amulet:e=>change(e.v?'Has the amulet':'No amulet yet',()=>by(e.p).amulet=!!e.v),dm:e=>{const d=by(e.p).dm;d[e.v]=!d[e.v];render();},
+  officer:e=>{const p=by(e.p);change(p.officer?`${p.name} is no longer an officer`:`${p.name} is an officer`,()=>p.officer=!p.officer);},remove:e=>{const p=by(e.p);closeSheet();change(`Removed ${p.name}`,()=>{families().forEach(f=>leave(p,f));S.people=S.people.filter(x=>x!==p);});},
+  tseat:e=>{const p=by(e.p);closeSheet();change(`${p.name}: ${e.v} in ${T(e.t).name}`,()=>place(p,e.t,e.v));},
+  nseat:e=>{const p=by(e.p),r=raid(e.r);closeSheet();change(`${p.name} is seated as ${e.v}`,()=>{const w=wOf(r);if(!onNight(r,p))w.guests[p.id]=-1;w.bench=w.bench.filter(x=>x!==p.id);w.roles[p.id]=e.v;(w.hand||(w.hand={}))[p.id]=1;if(!['in','late'].includes(ans(r,p)[0]))w.ans[p.id]=['in'];});},
+  cseat:e=>{const p=by(e.p),r=raid(e.r);change(`${p.name} is with ${tn(r)}, ${dl(r.d)}`,()=>{const w=wOf(r);w.guests[p.id]=-1;w.ans[p.id]=['in'];w.roles[p.id]=e.v;(w.hand||(w.hand={}))[p.id]=1;});},
+  pug:e=>{const n=val('pugn');if(!n)return toast('Type their name first');const [c,z]=val('pugs').split('|'),r=raid(e.r);closeSheet();change(`${n} is seated as ${e.v}`,()=>{const w=wOf(r),p={...mk(n,c,z,null,0,0),id:'g'+Date.now().toString(36),pug:true};(w.pugs||(w.pugs=[])).push(p);w.guests[p.id]=-1;w.ans[p.id]=['in'];(w.hand||(w.hand={}))[p.id]=1;});},unpug:e=>{const r=raid(e.r);closeSheet();change('Took them off',()=>{const w=wOf(r);w.pugs=w.pugs.filter(p=>p.id!==e.p);});},
+  seatall:e=>{const r=raid(e.r),l=night(r).none.filter(p=>okOn(p,dow(r.d),r.start,r.len));if(!l.length)return toast('No one left is usually free then');change(`Marked ${l.length} as coming`,()=>l.forEach(p=>wOf(r).ans[p.id]=['in']));},
+  roll:e=>{const r=raid(e.r),w=wOf(r),q=w.roll||{};if(e.v==='gone')return change(`${by(e.p).name} didn’t show`,()=>w.roll={...wOf(r).roll,[e.p]:'gone'});w.roll={...q,[e.p]:q[e.p]==='here'?'':'here'};render();},rollall:e=>{const r=raid(e.r);change('Everyone’s here',()=>{const w=wOf(r);w.roll={...w.roll};night(r).seat.forEach(p=>w.roll[p.id]='here');});},
+  who:()=>sheet(whoSheet),delraid:e=>{closeSheet();ui.page='raids';change('Deleted the raid',()=>S.extra=S.extra.filter(x=>x.id!==e.r));},
+  joingo:()=>{const n=val('jname');if(!n)return toast('Type your main’s name first');change(`${n} joined`,()=>S.people.push({...J,name:n,id:'p'+Date.now().toString(36)}));J=mk('','warrior','protection',null,0,0,{id:'new',amulet:false});go('roster');},
+  nrole:e=>A.nseat(e),nbench:e=>{const p=by(e.p),r=raid(e.r);closeSheet();change(`${p.name} is on standby`,()=>{const w=wOf(r);if(!onTeam(r,p))delete w.guests[p.id];if(w.hand)delete w.hand[p.id];if(!w.bench.includes(p.id))w.bench.push(p.id);});},nans:e=>{const p=by(e.p),r=raid(e.r);if(e.v==='out')closeSheet();change(`${p.name} is ${e.v}`,()=>wOf(r).ans[p.id]=[e.v]);},
+  answer:e=>{const r=raid(e.r),a=ans(r,by(ME)),same=a[0]===e.v;change(same?'Took your answer back':`You’re ${e.v}`,()=>wOf(r).ans[ME]=same?['none']:[e.v,a[0]==='none'?'':a[1],e.v==='late'?'15 min':'']);},ask:e=>{closeSheet();toast(`In the real app: messages ${by(e.p).name} on Discord`);},
+  nedit:e=>sheet(editSheet(e.r)),nsave:e=>{const r=raid(e.r),s=+val('es'),l=+val('el'),n=val('en'),d=val('ed')?Math.max(0,un(val('ed'))):r.d;closeSheet();change('Changed this night',()=>Object.assign(wOf(r),{start:s,len:l,note:n,d}));},post:e=>{ui.also=[];sheet(postSheet(e.r));},also:e=>{ui.also=ui.also.includes(e.v)?ui.also.filter(x=>x!==e.v):[...ui.also,e.v];const m=val('msg');again();$('#msg').value=m;},posted:()=>{const c=val('pc');closeSheet();toast('In the real app: posts in '+c);},
+  off:e=>{const r=raid(e.r),was=nOf(r).off;change(was?'Back on':`Called off ${r.name}, ${dl(r.d)}`,()=>wOf(r).off=!was);},
+  gtap:e=>{if(ui.raider)return;const r=raid(e.r),g=+e.g;if(!ui.sel){ui.sel=e.p||null;return render();}const a=ui.sel,b=e.p;ui.sel=null;if(a===b)return render();change(`Moved ${by(a).name}`,()=>setGroups(r,G=>{const ai=G.findIndex(x=>x.includes(a));if(b){const bi=G.findIndex(x=>x.includes(b));if(ai>=0)G[ai][G[ai].indexOf(a)]=b;if(bi>=0)G[bi][G[bi].lastIndexOf(b)]=a;}else{if(ai>=0)G[ai]=G[ai].filter(x=>x!==a);G[g].push(a);}return G.map(x=>x.filter(Boolean));}));},
+  gfill:e=>{const r=raid(e.r);change('Filled the groups',()=>setGroups(r,(G,n)=>{const inn=new Set(G.flat()),k=p=>charOn(r,p).cls==='shaman'?0:charOn(r,p).cls==='paladin'?1:nightRole(r,p)==='healer'?2:nightRole(r,p)==='tank'?3:4;n.seat.filter(p=>!inn.has(p.id)).sort((a,b)=>k(a)-k(b)).forEach(p=>{const t=k(p),o=[...G].filter(x=>x.length<5).sort((a,b)=>a.filter(i=>k(by(i))===t).length-b.filter(i=>k(by(i))===t).length||a.length-b.length)[0];if(o)o.push(p.id);});return G;}));},
+  gkeep:e=>{const r=raid(e.r);change(`${T(r.team).name} starts from these groups every week`,()=>S.tmpl[r.team]=groupsOf(r,night(r)).g);},gclear:e=>{const r=raid(e.r);change('Cleared the groups',()=>wOf(r).groups=[[]]);},
+  split:()=>change(`Split into ${kids(ui.fam).length} teams`,split),
+  reg:e=>openReg(e.t,e.v),rinst:e=>{R.inst=e.v;R.len=S.inst[e.v].len;if(!R.id)regBest();again();},rslot:e=>{[R.day,R.start]=e.v.split(':').map(Number);R.start=Math.min(R.start,27-R.len);again();},rlen:e=>{R.len=+e.v;if(R.start!==undefined)R.start=Math.min(R.start,27-R.len);again();},
+  rsave:()=>{if(R.day===undefined)return toast('Pick a time');const {t,id,inst,day,start,len,from}=R;ui.open={};sheetFn=teamSheet(t);change(`${T(t).name}: ${inst}, ${DAY[day]}s`,()=>{const g=T(t).regular.find(x=>x.id===id);if(g)Object.assign(g,{inst,day,start,len,from});else T(t).regular.push({id:'g'+Date.now().toString(36),inst,day,start,len,from});});$('#dlg').scrollTop=0;},
+  rdel:()=>{const {t,id}=R;sheetFn=teamSheet(t);change('Stopped the weekly raid',()=>T(t).regular=T(t).regular.filter(x=>x.id!==id));},
+  want:e=>{const [r,d]=e.v.split(':'),w=T(e.t).want,n=w[r]+ +d;if(n<0||w.dps-d<0)return;w[r]=n;w.dps-=d;render();},rstat:e=>{T(e.t).recruit.status=e.v;render();},rrole:e=>{const c=T(e.t).recruit;c.roles=c.roles.includes(e.v)?c.roles.filter(x=>x!==e.v):[...c.roles,e.v];render();},only:e=>{T(e.t).only=!!e.v;render();},
+  delteam:e=>{const n=T(e.t).name;closeSheet();if(families().length===1&&!T(e.t).parent)return toast('This is the only team');change(`Deleted ${n}`,()=>{const f=T(e.t).parent;if(f)mem(e.t).forEach(i=>T(f).m[i]=roleIn(f,i));kids(e.t).forEach(k=>T(k).parent=null);S.extra=S.extra.filter(x=>x.team!==e.t);delete S.teams[e.t];});},
+  newteam:()=>{N={ts:'20',tk:'1',tn:''};sheet(teamNew);},ntsize:e=>{N.tn=val('ntn');N.ts=e.v;again();},ntkids:e=>{N.tn=val('ntn');N.tk=e.v;again();},
+  teamgo:()=>{const n=val('ntn');if(!n)return toast('Give the team a name');const id='t'+Date.now().toString(36),s=+N.ts;closeSheet();ui.fam=id;ui.lens='tens';ui.col='';change(`Made ${n}`,()=>{S.teams[id]=team(n,s,null,[],'#raids');if(s>10&&N.tk)[1,2].forEach(i=>S.teams[id+i]=team(`${n} ${i}`,s/2,id,[],'#raids'));});},
+  new:e=>openNew(e),newat:e=>{const [d,h]=e.v.split(':').map(Number);openNew({});N.d=Math.max(0,d);N.start=h;again();},ninst:e=>{N.inst=e.v;N.with=[];N.week=null;newTeam('guild');again();if(e.v==='*')$('#nname').focus();},nsize:e=>{N.size=+e.v;newTeam('guild');again();},nteam:e=>{const all=[N.team,...N.with];if(e.v==='guild'||N.team==='guild'||nSize()===10)N.with=[],N.team=e.v;else{const x=all.includes(e.v)?all.filter(t=>t!==e.v):[...all,e.v];if(!x.length)return;[N.team,...N.with]=x;}if(N.team!=='guild')N.week=null;if(N.with.length)N.weekly=false;newTeam(N.team);again();},nwhen:e=>{[N.d,N.start]=e.v.split(':').map(Number);again();},nweek:e=>{N.weekly=!!e.v;again();},
+  create:()=>{const nme=N.inst==='*'?(N.name||'New raid'):N.inst,id='x'+Date.now().toString(36),{team:t,d,start,weekly}=N,inst=N.inst==='*'?null:N.inst,len=Math.min(nLen(),27-start),size=nSize();ui.split='roles';closeSheet();
+    if(weekly&&t!=='guild'&&inst){ui.page='raids';return change(`${T(t).name}: ${inst}, ${DAY[dow(d)]}s`,()=>T(t).regular.push({id,inst,day:dow(d),start,len}));}
+    ui.page='raid-'+id;const inv=t==='guild'&&inst&&size<40?uncovered(inst,Math.floor(d/7)).map(p=>p.id):null;try{history.pushState(null,'','#'+ui.page)}catch{}change(`Created ${nme}`,()=>{S.extra.push({id,name:nme,inst,team:t,d,start,len,size,...(inv?{inv}:{}),with:N.with});S.nights[id]={...blank('none'),note:N.note};});scrollTo(0,0);},
+  add:()=>{sheet(addSheet);$('#aname').focus();},addgo:()=>{const n=val('aname');if(!n)return toast('Type their name first');const [c,s]=val('aspec').split('|');closeSheet();change(`Added ${n}`,()=>S.people.push(mk(n,c,s,null,0,0,{id:'p'+Date.now().toString(36),discord:false,amulet:false})));},
+  addinst:()=>sheet(instSheet),instgo:()=>{const n=val('inn');if(!n)return toast('Give the raid a name');const s=+val('ins'),l=+val('inl'),a=val('ina');closeSheet();change(`Added ${n}`,()=>S.inst[n]={size:s,len:l,needs:a});},
+};
+document.addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(b&&b.dataset.c&&!b.dataset.armed){b.dataset.armed=1;b.textContent=b.dataset.c;return;}if(b)A[b.dataset.a]?.(b.dataset);else if(ev.target===$('#dlg'))closeSheet();});
+document.addEventListener('toggle',e=>{if(e.target.dataset?.k)ui.open[e.target.dataset.k]=e.target.open;},true);
+$('#dlg').addEventListener('close',()=>{sheetFn=null;document.body.append($('#toast'));});
+document.addEventListener('input',e=>{const i=e.target.id,v=e.target.value;if(i==='q'){ui.q=v;$('#list').innerHTML=allList();}if(i==='lq'){ui.lq=v;$('#llist').innerHTML=logPeople();}if(i==='jname')J.name=v;if(i==='nname')N.name=v;if(i==='nnote')N.note=v;});
+document.addEventListener('change',e=>{const {id:i,value:v,dataset:d}=e.target;
+  if(i==='li'||i==='lt'){ui[i]=v;render();}if(i==='rfrom'&&v)R.from=Math.max(0,un(v));if(i==='jspec'){const [c,z]=v.split('|');J.cls=c;J.specs=[z];}if(i==='nd'&&v){N.d=Math.max(0,un(v));again();}if(i==='ns'){N.start=+v;again();}
+  if(i==='late')change(`You’re ${v} late`,()=>{const w=wOf(raid(d.r));w.ans[ME]=['late',(w.ans[ME]||[])[1]||'',v];});if(i==='anote')change('Saved your note',()=>{const r=raid(d.r);const a=ans(r,by(ME));wOf(r).ans[ME]=[a[0],v,a[2]];});
+  if(i==='playing'){const [a,z]=v.split(':');change('Changed who you’re playing',()=>{const w=wOf(raid(d.r));w.roles[ME]=z;if(+a>=0)w.guests[ME]=+a;else delete w.guests[ME];});}
+  if(i==='mname'&&v.trim())change('Renamed',()=>by(d.p).name=v.trim());if(i==='mspec'){const p=by(d.p),[c,z]=v.split('|');change(`${p.name} mains ${z} ${c}`,()=>{p.specs=c===p.cls?[z,...p.specs.filter(s=>s!==z)].slice(0,2):[z];p.cls=c;});}if(i==='ospec'){const p=by(d.p);change('Saved specs',()=>p.specs=[p.specs[0],v].filter(Boolean));}
+  if(i==='tname'&&v.trim())change('Renamed the team',()=>T(d.t).name=v.trim());if(i==='rwho')T(d.t).recruit.who=v;if(i==='rnote')T(d.t).recruit.note=v;if(i==='r5')change(`Server time is ${v}`,()=>S.srv=v);if(i==='gn'&&v.trim())change('Renamed the guild',()=>S.guild=v.trim());
+  const g=/^g-(channel|ping|only)-(.+)$/.exec(i);if(g){T(g[2])[g[1]]=g[1]==='only'?!!v:v;render();}});
+/* drag across windows to paint hours */
+let paint=null;
+const dab=t=>{const c=t?.closest?.('[data-cell]');if(!c||!paint||paint.seen.has(c.dataset.cell))return;paint.seen.add(c.dataset.cell);const p=person(c.dataset.p);if(paint.on)p.hrs[c.dataset.cell]=ui.brush;else delete p.hrs[c.dataset.cell];const v=paint.on?ui.brush:0;c.style.setProperty('--g',glow(v===2?1:v?.55:0));c.classList.toggle('lit',v===2);c.classList.toggle('maybe',v===1);};
+document.addEventListener('pointerdown',e=>{const c=e.target.closest('[data-cell]');if(!c)return;e.preventDefault();paint={on:person(c.dataset.p).hrs[c.dataset.cell]!==ui.brush,seen:new Set()};dab(c);});
+document.addEventListener('pointermove',e=>{if(paint)dab(document.elementFromPoint(e.clientX,e.clientY));});
+const lift=()=>{if(paint){paint=null;render();}};document.addEventListener('pointerup',lift);document.addEventListener('pointercancel',lift);
+document.addEventListener('keydown',e=>{const c=(e.key===' '||e.key==='Enter')&&e.target.closest?.('[data-cell]');if(!c)return;e.preventDefault();const k=c.dataset.cell;paint={on:person(c.dataset.p).hrs[k]!==ui.brush,seen:new Set()};dab(c);lift();document.querySelector(`[data-cell="${k}"]`)?.focus();});
+let drag=null;
+document.addEventListener('dragstart',e=>{const b=e.target.closest?.('[data-drag]');if(!b)return;drag=b.dataset.drag;b.classList.add('drag');e.dataTransfer.setData('text/plain',drag);e.dataTransfer.effectAllowed='move';});
+const hot=el=>document.querySelectorAll('.hot').forEach(x=>x!==el&&x.classList.remove('hot'));
+document.addEventListener('dragover',e=>{const z=drag&&e.target.closest('[data-drop]');hot(z);if(z){e.preventDefault();z.classList.add('hot');}});
+document.addEventListener('drop',e=>{const z=drag&&!ui.raider&&e.target.closest('[data-drop]');if(!z)return;e.preventDefault();const [t,role]=z.dataset.drop.split(':'),p=by(drag),f=ui.fam;drag=null;hot();
+  if(t==='none')return mem(f).includes(p.id)?change(`${p.name} is off the team`,()=>leave(p,f)):0;
+  const on=mem(t).includes(p.id);if(role&&!plays(p,role)&&(on||kids(t).length))return toast(`${p.name} doesn’t have a ${role} spec`);if(on&&(!role||roleIn(t,p.id)===role))return;
+  const z2=role&&plays(p,role)?role:mainRole(p);change(`${p.name}: ${z2} in ${T(t).name}`,()=>place(p,t,z2));});
+document.addEventListener('dragend',()=>{drag=null;hot();document.querySelectorAll('.drag').forEach(x=>x.classList.remove('drag'));});
+const SAT={l3:['juniper','kestrel'],l7:['kestrel'],l4:['lumen'],l8:['larkspur']},MISS={l2:['zephyr'],l5:['garrow'],l6:['zephyr'],l8:['tansy']};
+LOG.forEach(l=>{l.tname=T(l.team).name;l.pool=(l.team==='guild'?S.people.filter(p=>p.amulet):mem(l.team).map(by)).map(p=>({id:p.id,name:p.name,cls:p.cls,specs:[...p.specs],role:l.team==='guild'?mainRole(p):roleIn(l.team,p.id)}));l.who=l.pool.filter(p=>![...(SAT[l.id]||[]),...(MISS[l.id]||[])].includes(p.id));});
+const fromHash=()=>{const h=location.hash.slice(1);if(/^(raids|roster|logs|guild|join)$/.test(h)||h.startsWith('raid-')||h.startsWith('log-'))ui.page=h;else ui.page='raids';closeSheet();render();};
+addEventListener('popstate',fromHash);addEventListener('hashchange',fromHash);fromHash();
+</script>
