@@ -86,6 +86,22 @@ describe('regular composition', () => {
     expect(c.short).toEqual({});
   });
 
+  it('can field two tanks in each ten and only two in the combined twenty', () => {
+    const flex = (id: string) => person(id, 'warrior', ['fury', 'protection'], ['dps', 'tank']);
+    const players = [tank('a'), tank('b'), flex('c'), flex('d')];
+    const parent = team({ id: 'main', size: 20, members: ['a', 'b', 'c', 'd'] });
+    const first = team({ id: 'one', parent: 'main', members: ['a', 'c'], specByMember: { c: 'protection' } });
+    const second = team({ id: 'two', parent: 'main', members: ['b', 'd'], specByMember: { d: 'protection' } });
+    const count = (t: Team) => regularComposition(t, [parent, first, second], players).counts;
+    expect(count(first).tank).toBe(2);
+    expect(count(second).tank).toBe(2);
+    expect(count(parent)).toMatchObject({ tank: 2, dps: 2 });
+    expect(players[2].specs).toEqual(['fury', 'protection']);
+    // Removing an available spec must also remove its effect on the roster.
+    players[2].specs = ['fury'];
+    expect(count(first).tank).toBe(1);
+  });
+
   it('counts a sub-group’s members on its parent once', () => {
     const parent = team({ id: 'par123', members: ['t1'], size: 20, makeup: { tank: 2, healer: 5 } });
     const child = team({ id: 'chi123', parent: 'par123', members: ['t1', 'h1'], raid: null });

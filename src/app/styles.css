@@ -1342,10 +1342,7 @@ button.flex-swap { border: 0; font-family: inherit; cursor: pointer; }
 button.flex-swap:hover { color: var(--night); background: var(--moon); }
 .subgroup-tag {
   font-size: var(--text-s);
-  color: var(--lamp-hot);
-  background: var(--lamp-soft);
-  padding: 0.02rem 0.38rem;
-  border-radius: 3px;
+  color: var(--muted);
 }
 .team-subgroups {
   display: grid;

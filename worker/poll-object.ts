@@ -955,6 +955,7 @@ export class PollObject extends DurableObject<Env> {
         teams.map((t) => ({
           ...t,
           members: t.members.filter((m) => m !== personId),
+          ...(t.specByMember && { specByMember: Object.fromEntries(Object.entries(t.specByMember).filter(([id]) => id !== personId)) }),
           // Nobody to ask any more: the declaration stays, without a contact.
           ...(t.recruit?.contact === personId ? { recruit: { ...t.recruit, contact: null } } : {}),
         })),
@@ -1039,27 +1040,58 @@ export class PollObject extends DurableObject<Env> {
     return { ok: true, state: this.state()! };
   }
 
+  /** A move between sub-groups can also take a player off an ancestor's roster. */
+  private cleanTeamSpecs(teams: Team[]): void {
+    for (const t of teams) {
+      if (!t.specByMember) continue;
+      const members = new Set(teamMembers(t, teams));
+      for (const id of Object.keys(t.specByMember)) if (!members.has(id)) delete t.specByMember[id];
+      if (!Object.keys(t.specByMember).length) delete t.specByMember;
+    }
+  }
+
   /** Makes a team (no `teamId`) or changes one: its name, optional parent, members, size and make-up. */
   async saveTeam(admin: string | undefined, teamId: string | undefined, input: unknown): Promise<Outcome<{ state: PollState }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change teams.');
     const poll = this.poll();
     if (!poll) return fail(404, 'This hub doesn’t exist.');
     const teams = this.teams();
-    const checked = validateTeam(input, new Set(this.people().map((p) => p.id)), teams, teamId, poll, () => randomId());
-    if (Result.isFailure(checked)) return fail(400, checked.failure);
-    if (teamId === undefined) {
-      if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A hub can have at most ${TEAM_LIMITS.teams} teams.`);
-      let id = randomId(6);
-      while (teams.some((t) => t.id === id)) id = randomId(6);
-      teams.push({ id, ...checked.success, raid: null });
-    } else {
-      const i = teams.findIndex((t) => t.id === teamId);
-      if (i < 0) return fail(404, 'That team doesn’t exist any more.');
-      const next: Team = { ...teams[i], ...checked.success };
-      if (!checked.success.parent) delete next.parent;
-      if (!checked.success.spots) delete next.spots;
-      teams[i] = next;
+    const people = new Map(this.people().map((p) => [p.id, p]));
+    const raw = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+    let team = teams.find((t) => t.id === teamId);
+    if (teamId && !team) return fail(404, 'That team doesn’t exist any more.');
+    // A quick flex switch must not overwrite a roster another officer has edited.
+    if (raw.specOnly !== true) {
+      const checked = validateTeam(input, new Set(people.keys()), teams, teamId, poll, () => randomId());
+      if (Result.isFailure(checked)) return fail(400, checked.failure);
+      if (!team) {
+        if (teams.length >= TEAM_LIMITS.teams) return fail(400, `A hub can have at most ${TEAM_LIMITS.teams} teams.`);
+        let id = randomId(6);
+        while (teams.some((t) => t.id === id)) id = randomId(6);
+        team = { id, ...checked.success, raid: null };
+        teams.push(team);
+      } else {
+        Object.assign(team, checked.success);
+        if (!checked.success.parent) delete team.parent;
+        if (!checked.success.spots) delete team.spots;
+      }
     }
+    if (!team) return fail(400, 'Choose a team first.');
+    if (raw.specChanges !== undefined) {
+      if (!raw.specChanges || typeof raw.specChanges !== 'object' || Array.isArray(raw.specChanges)) return fail(400, 'Invalid team specs.');
+      const members = new Set(teamMembers(team, teams));
+      const chosen = { ...team.specByMember };
+      for (const [id, spec] of Object.entries(raw.specChanges)) {
+        const p = people.get(id);
+        if (!members.has(id) || !p || typeof spec !== 'string' || !p.specs?.includes(spec)) {
+          return fail(400, 'Choose a listed spec for a current member of this team.');
+        }
+        if (spec === p.specs[0]) delete chosen[id];
+        else chosen[id] = spec;
+      }
+      team.specByMember = chosen;
+    }
+    this.cleanTeamSpecs(teams);
     this.kv.put('teams', teams);
     this.bump();
     this.touch();
@@ -1103,6 +1135,7 @@ export class PollObject extends DurableObject<Env> {
         else delete next.parent;
         return next;
       });
+    this.cleanTeamSpecs(remaining);
     this.kv.put('teams', remaining);
     const { [teamId]: _gone, ...layouts } = this.kv.get<Record<string, Groups>>('layouts') ?? {};
     this.kv.put('layouts', layouts);

@@ -60,7 +60,7 @@ export const api = {
   unlockRaid(id: string, admin: string) {
     return call<PollState>(`/api/polls/${id}/raid`, { method: 'DELETE', admin });
   },
-  saveTeam(id: string, admin: string, team: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'>, teamId?: string) {
+  saveTeam(id: string, admin: string, team: Pick<Team, 'name' | 'members' | 'size' | 'makeup' | 'closed' | 'parent' | 'spots'> & { specChanges?: Record<string, string> } | { specOnly: true; specChanges: Record<string, string> }, teamId?: string) {
     return call<PollState>(teamId ? `/api/polls/${id}/teams/${teamId}` : `/api/polls/${id}/teams`, {
       method: teamId ? 'PUT' : 'POST',
       admin,

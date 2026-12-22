@@ -357,6 +357,16 @@ describe('teams', () => {
     const clashes = teamClashes(teams);
     expect(clashes.get('one')?.map((c) => [c.person, c.team.id])).toEqual([['bo', 'two']]);
     expect(clashes.get('tre')).toEqual([]);
+
+    const nested = teamClashes([
+      teams[0],
+      { ...teams[1], parent: 'one' },
+      { ...teams[1], id: 'child', parent: 'two' },
+      { ...teams[1], id: 'sibling', parent: 'one' },
+    ]);
+    expect(nested.get('one')).toEqual([]);
+    expect(nested.get('two')?.map(c => c.team.id)).toEqual(['sibling']);
+    expect(nested.get('child')?.map(c => c.team.id)).toEqual(['sibling']);
   });
 });
 

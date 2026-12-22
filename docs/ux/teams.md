@@ -23,6 +23,8 @@ The recruiting line illustrates a future officer declaration. One regular DPS is
 ## First release with existing data
 
 - Promote the viewer's local weekday and range from the linked raid in TeamsPanel. Keep server time secondary, including its day if different. Use the existing conversion and slot keys. Show one-off dates separately. Show “schedule pending” when there's no recurring run. List multiple recurring nights before the roster.
+- Show members of the parent roster first when building a sub-group. Search stays within that roster until the organizer chooses **include whole guild**. Count members shared with sub-groups once and identify additions that come only through sub-groups.
+- The flex button and dragging between role columns select a spec for this team's regular roster only. A parent counts the same person using its own choice or the player's profile default. Other teams, profile spec order and dated sign-ups stay independent.
 - Use seatsFor and primaryRole for the regular composition. Count each character once, label flex separately and omit quotas for unconstrained teams. A shortfall describes composition only. Never infer recruitment, contact details or acceptance from counts or Discord linkage.
 - Use nightsOf, eventKey and the actual roster for the next active date. Use the same needs text as Raids. Show “team only” to outsiders on restricted runs. Open the exact eligible occurrence for RSVP, preserving the sign-in flow. Skip canceled dates.
 - Match marks against every slot of the run. Show “fits your hours” only with full coverage. Distinguish conditional availability, partial overlap and unknown hours. Name an eligible alt separately. Never turn availability into a signup. Keep the initial order stable.

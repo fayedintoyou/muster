@@ -771,23 +771,23 @@ async function boardChecks() {
   await alt.locator('.best-item').first().locator('.best-lock button:text-is("Thu")').click();
   await alt.locator('.team-event-pill', { hasText: 'Alt run' }).waitFor();
   assert.match(await alt.locator('.team-clash').innerText(), /Bo and Cy are also on Thursday 10, which raids at the same time\./, 'a clash is flagged');
-  // The organizer makes Dee's other spec her main: she's counted under dps, with healing as her flex.
+  // The organizer selects Dee's other spec for this team: she's counted under dps, with healing as her flex.
   const t10Roster = p1.locator('.team[aria-label="Thursday 10"]');
   await t10Roster.locator('> .team-roster-fold > summary').click();
-  await t10Roster.locator('button[aria-label="make shadow Dee’s main spec"]').click();
+  await t10Roster.locator('button[aria-label="use shadow for Dee on this team"]').click();
   const deeDps = t10Roster.locator('.team-role-col[data-role="dps"] li', { hasText: 'Dee' });
   await deeDps.waitFor();
   assert.match(await deeDps.innerText(), /flex healer[\s\S]*shadow \/ holy priest/, 'her main reads first');
   assert.equal(await t10Roster.locator('.team-role-col[data-role="healer"] li', { hasText: 'Dee' }).count(), 0);
   await shot(p1, '06c-team-main-spec-phone');
-  await t10Roster.locator('button[aria-label="make holy Dee’s main spec"]').click();
+  await t10Roster.locator('button[aria-label="use holy for Dee on this team"]').click();
   await t10Roster.locator('.team-role-col[data-role="healer"] li', { hasText: 'Dee' }).waitFor();
   // The same move from inside the team form is part of the draft: cancel drops it, save keeps it.
   const t10Form = t10Roster.locator('.team-form');
   for (const end of ['cancel', 'save the team']) {
     await t10Roster.locator('.team-actions button:text-is("edit team")').click();
     await t10Form.locator('.team-pick-col[data-role="healer"] li', { hasText: 'Dee' }).waitFor();
-    await t10Form.locator('button[aria-label="make shadow Dee’s main spec"]').click();
+    await t10Form.locator('button[aria-label="use shadow for Dee on this team"]').click();
     await t10Form.locator('.team-pick-col[data-role="dps"] li', { hasText: 'Dee' }).waitFor();
     if (end === 'cancel') await shot(p1, '06c-team-form-flex-phone');
     await t10Form.locator(`button:text-is("${end}")`).click();
@@ -796,8 +796,10 @@ async function boardChecks() {
     await t10Roster.locator(`.team-role-col[data-role="${end === 'cancel' ? 'healer' : 'dps'}"] li`, { hasText: 'Dee' }).waitFor();
   }
   const deeSaved = (await fetch(`${BASE}/api/polls/${pollId}`).then((r) => r.json())).people.find((p) => p.name === 'Dee');
-  assert.deepEqual(deeSaved.specs, ['shadow', 'holy'], 'saved with the team');
-  await t10Roster.locator('button[aria-label="make holy Dee’s main spec"]').click();
+  assert.deepEqual(deeSaved.specs, ['holy', 'shadow'], 'team changes leave the profile untouched');
+  const savedTeams = (await fetch(`${BASE}/api/polls/${pollId}`).then(r => r.json())).teams;
+  assert.equal(savedTeams.find(t => t.name === 'Thursday 10').specByMember[deeSaved.id], 'shadow');
+  await t10Roster.locator('button[aria-label="use holy for Dee on this team"]').click();
   await t10Roster.locator('.team-role-col[data-role="healer"] li', { hasText: 'Dee' }).waitFor();
 
   // Flexible team hierarchy: create a 20-man parent team, add a 10-man sub-group inside it, verify roll-up, then clean up.
@@ -810,15 +812,28 @@ async function boardChecks() {
   await hyjal.waitFor();
   await hyjal.locator('button:text("+ sub-group")').click();
   await hyjal.locator('.team-form input[id^="team-name"]').fill('Murky 10');
-  await hyjal.locator('.team-form .team-pick-others').click();
+  const subForm = hyjal.locator('.team-form');
+  assert.deepEqual(await subForm.locator('.team-pool-list .person-name').allTextContents(), ['Faye']);
+  await subForm.getByLabel('Filter guild members').fill('Bo');
+  assert.equal(await subForm.locator('.pick-add').count(), 0, 'search respects the parent roster');
+  await subForm.getByLabel('Filter guild members').fill('');
+  await subForm.screenshot({ path: `${SHOTS}06e-subgroup-phone.png` });
+  const subView = p1.viewportSize();
+  await p1.setViewportSize({ width: 1366, height: 900 });
+  await subForm.screenshot({ path: `${SHOTS}06e-subgroup-desk.png` });
+  await p1.setViewportSize(subView);
+  await addPerson(subForm, 'Faye');
+  await subForm.getByText('include whole guild').click();
   for (const name of ['Bo', 'Cy']) await addPerson(hyjal.locator('.team-form'), name);
   await hyjal.locator('.team-form button:text("add sub-group")').click();
   await hyjal.locator('.team-subgroups .team[aria-label="Murky 10"]').waitFor();
   assert.match(await hyjal.locator('> .team-glance .team-size').innerText(), /3 of 20.*1 sub-group/, 'parent rolls up sub-group + direct members');
-  assert.equal(await hyjal.locator('> .team-roster-fold .team-roles .subgroup-tag', { hasText: 'Murky 10' }).count(), 2, 'parent roster tags sub-group members');
+  assert.equal(await hyjal.locator('> .team-roster-fold .team-roles .subgroup-tag', { hasText: 'Murky 10' }).count(), 3, 'parent roster tags sub-group members');
   // Open spots: an organizer holds a healer seat, and the card says so; the visitor sees it too.
   await hyjal.locator('> .team-actions button:text("edit team")').click();
   const hyjalForm = hyjal.locator('> .team-form');
+  assert.equal(await hyjalForm.locator('.team-pick li', { hasText: 'Faye' }).locator('.subgroup-tag').count(), 0);
+  assert.match(await hyjalForm.innerText(), /1 direct \+ 2 only in sub-groups/);
   await hyjalForm.locator('button:text-is("add a placeholder")').click();
   await hyjalForm.locator('.team-spot-form .segmented button:text-is("healer")').click();
   await hyjalForm.locator('.team-spot-form button:text-is("add spot")').click();
@@ -2575,7 +2590,7 @@ async function guildChecks(p1) {
     await lark('tank').waitFor();
     assert.match(await lark('tank').innerText(), /protection \/ fury warrior/, 'the spec for that column is now their main');
     assert.equal(await colOf('tank').locator('.team-role-count').innerText(), '1/2');
-    await lark('tank').locator('button[aria-label="make fury Larkspur’s main spec"]').click();
+    await lark('tank').locator('button[aria-label="use fury for Larkspur on this team"]').click();
     await lark('dps').waitFor();
     assert.equal(await lark('tank').count(), 0, 'the flex button moves them, once');
     await dragTo(lark('dps'), 'tank');
