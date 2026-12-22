@@ -281,12 +281,15 @@ export function raidsClash(a: Pick<Raid, 'start' | 'minutes'>, b: Pick<Raid, 'st
 /** For each team, the members also on another team whose raid clashes with this one's. */
 export function teamClashes(teams: Team[]): Map<string, { person: string; team: Team }[]> {
   const out = new Map<string, { person: string; team: Team }[]>();
+  const ancestors = new Map(teams.map((t) => [t.id, teamAncestors(t.id, teams)]));
   const effective = new Map(teams.map((t) => [t.id, teamMembers(t, teams)]));
   for (const t of teams) {
     const list: { person: string; team: Team }[] = [];
     const mine = effective.get(t.id) ?? [];
     for (const other of teams) {
       if (other.id === t.id || !t.raid || !other.raid || !raidsClash(t.raid, other.raid)) continue;
+      // A nested team shares its parent’s roster by design. Sibling raids can still conflict.
+      if (ancestors.get(t.id)?.has(other.id) || ancestors.get(other.id)?.has(t.id)) continue;
       const theirs = effective.get(other.id) ?? [];
       for (const person of mine) if (theirs.includes(person)) list.push({ person, team: other });
     }

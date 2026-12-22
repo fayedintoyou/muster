@@ -3,7 +3,7 @@ import type { Person, Poll } from '../core/types';
 import { ROLES, classLabel, rolesFor } from '../core/classes';
 import { formatDuration } from '../core/format';
 import { notLinked } from '../core/linked';
-import type { Spot } from '../core/team';
+import type { Spot, Team } from '../core/team';
 import { flexRoles, primaryRole, specsLeading } from '../core/teamview';
 import { moveChoice } from './moveChoice';
 import { ClassName, ClassPicker } from './ClassPicker';
@@ -57,6 +57,7 @@ export function RosterEditor({
   members,
   setMembers,
   inherited,
+  parentTeam,
   viaSub,
   elsewhereOf,
   slot,
@@ -76,6 +77,7 @@ export function RosterEditor({
   setMembers: Dispatch<SetStateAction<string[]>>;
   /** On the team through a sub-group: shown on the roster, not removable here. */
   inherited: ReadonlySet<string>;
+  parentTeam?: Team;
   viaSub: (id: string) => string[];
   elsewhereOf: (id: string) => string[];
   slot: number;
@@ -123,13 +125,13 @@ export function RosterEditor({
     if (!needle) return true;
     return `${p.name} ${p.cls} ${p.specs.join(' ')} ${p.spec}`.toLowerCase().includes(needle);
   });
-  // People on another team stay out of the way until asked for, or looked up by name. The count is of those
-  // the toggle would bring in under the role being looked at.
-  const hiddenCount = needle ? 0 : candidates.filter((p) => elsewhereOf(p.id).length > 0).length;
+  // Sub-groups start with the parent’s direct roster. A search must not silently widen it.
+  const outside = (id: string) => parentTeam ? !parentTeam.members.includes(id) : elsewhereOf(id).length > 0;
+  const hiddenCount = candidates.filter((p) => outside(p.id)).length;
   const pool = candidates
-    .filter((p) => showOthers || needle || elsewhereOf(p.id).length === 0)
-    // Those on no team first, each group with the most hours free first.
-    .sort((a, b) => Number(elsewhereOf(a.id).length > 0) - Number(elsewhereOf(b.id).length > 0) || byFreeHours(a, b));
+    .filter((p) => showOthers || (!parentTeam && needle) || !outside(p.id))
+    .sort((a, b) => Number(outside(a.id)) - Number(outside(b.id)) || byFreeHours(a, b));
+  const subgroupOnly = roster.filter((p) => !members.includes(p.id));
 
   const dragged = drag ? people.find((p) => p.id === drag.id) : undefined;
   // The specs that would put the held person in this column, when it isn't the one they're counted under now.
@@ -238,9 +240,13 @@ export function RosterEditor({
             {size ? `${roster.length} of ${size}` : `${roster.length} picked`}
             {over > 0 && <span className="team-over">{` · ${over} over`}</span>}
             {spots.length > 0 && ` + ${spots.length} open`}
-            {inherited.size > 0 && ` (${inherited.size} via sub-groups)`}
           </span>
         </legend>
+        {subgroupOnly.length > 0 && (
+          <p className="hint">
+            {roster.length - subgroupOnly.length} direct + {subgroupOnly.length} only in sub-groups. Each player counts once.
+          </p>
+        )}
         {roster.length > 0 && <Composition people={roster} classes={classes} />}
         <div className="team-pick-roles" ref={rosterRef} {...dropsOn('pool', add)}>
           {cols.map((role) => {
@@ -261,8 +267,8 @@ export function RosterEditor({
                 </h4>
                 <ul className="team-pick">
                   {rows.map((p) => {
-                    const via = viaSub(p.id);
                     const mine = members.includes(p.id);
+                    const via = mine ? [] : viaSub(p.id);
                     return (
                       <li
                         key={p.id}
@@ -433,7 +439,8 @@ export function RosterEditor({
       </fieldset>
       <section className="team-pool" aria-label="Add people" data-landing={drag?.from === 'roster'} {...dropsOn('roster', (id) => remove(id, roster))}>
         <h4 className="team-pool-head">{filling ? `Fill the ${spotName(spots.find((x) => x.id === filling)!)} spot` : 'Add people'}</h4>
-        {naming ? (
+        {parentTeam && <p className="hint">{showOthers ? <>Players you add also count on {parentTeam.name}.</> : <>Showing members of {parentTeam.name}.</>}</p>}
+        {(!parentTeam || showOthers) && (naming ? (
           <PersonForm
             poll={poll}
             nested
@@ -455,8 +462,8 @@ export function RosterEditor({
           >
             add someone
           </button>
-        )}
-        {people.length >= 6 && (
+        ))}
+        {(parentTeam || people.length >= 6) && (
           <div className="team-pick-filter">
             <input
               type="search"
@@ -483,9 +490,9 @@ export function RosterEditor({
             </div>
           </div>
         )}
-        {hiddenCount > 0 && (
+        {(parentTeam || (!needle && hiddenCount > 0)) && (
           <button type="button" className="toggle team-pick-others" aria-pressed={showOthers} onClick={() => setShowOthers(!showOthers)}>
-            include other teams ({hiddenCount})
+            {parentTeam ? 'include whole guild' : `include other teams (${hiddenCount})`}
           </button>
         )}
         {pool.length > 0 && (
@@ -501,6 +508,7 @@ export function RosterEditor({
                       <span className="pick-meta" id={`pool-${p.id}`}>
                         <ClassName cls={p.cls} specs={p.specs} spec={p.spec} />
                         <span className="muted">{freeHours(p, slot)}</span>
+                        {parentTeam && outside(p.id) && <span className="muted">outside {parentTeam.name}</span>}
                         {elsewhere.length > 0 && <span className="muted">on {elsewhere.join(', ')}</span>}
                       </span>
                     </span>
@@ -514,7 +522,9 @@ export function RosterEditor({
           </ul>
         )}
         {pool.length === 0 &&
-          (people.length === 0 ? (
+          (parentTeam && !showOthers ? (
+            <p className="empty">{needle || roleFilter !== 'all' ? 'No matches' : 'No one left to add'} on {parentTeam.name}.</p>
+          ) : people.length === 0 ? (
             <p className="empty">No one on the roster yet.</p>
           ) : candidates.length === 0 && (needle || roleFilter !== 'all') ? (
             <p className="empty">No one matches that filter.</p>

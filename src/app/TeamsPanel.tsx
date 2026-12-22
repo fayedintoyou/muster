@@ -1047,6 +1047,8 @@ function TeamForm({
         />
       </fieldset>
       <RosterEditor
+        key={parent}
+        parentTeam={teams.find((t) => t.id === parent)}
         people={drafted}
         onMain={(id, specs) => setMains((m) => ({ ...m, [id]: specs }))}
         members={members}
