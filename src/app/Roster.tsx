@@ -514,16 +514,19 @@ export function Roster({
       <>
         <div className="page-head">
           <h1>Roster</h1>
-          <div className="page-tools">
-            <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Roster view">
-              {(['teams', 'everyone'] as const).map((v) => (
-                <button key={v} type="button" role="radio" aria-checked={view === v} tabIndex={view === v ? 0 : -1} onClick={() => setView(v)}>
-                  {v === 'everyone' ? `everyone (${people.length})` : v}
-                </button>
-              ))}
+          {/* With no teams yet the list of everyone is all there is, and it offers the first one itself. */}
+          {tops.length > 0 && (
+            <div className="page-tools">
+              <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Roster view">
+                {(['teams', 'everyone'] as const).map((v) => (
+                  <button key={v} type="button" role="radio" aria-checked={view === v} tabIndex={view === v ? 0 : -1} onClick={() => setView(v)}>
+                    {v === 'everyone' ? `everyone (${people.length})` : v}
+                  </button>
+                ))}
+              </div>
+              {admin && newTeam}
             </div>
-            {admin && newTeam}
-          </div>
+          )}
         </div>
         {view === 'everyone' || tops.length === 0 ? (
           <Everyone board={board} flag={flag} onOpen={setOpen} />

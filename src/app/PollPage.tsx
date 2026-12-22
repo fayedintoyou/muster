@@ -498,7 +498,8 @@ export function PollPage({ id }: { id: string }) {
       params.set('raid', raid.owner);
       if (raid.night) params.set('night', raid.night);
     }
-    if (next !== activeTab || chart !== availView || raid || focusRaid) {
+    // The roster tab, pressed on one roster's page, goes back to where the roster opens.
+    if (next !== activeTab || chart !== availView || raid || focusRaid || rosterAt !== undefined) {
       history.pushState(null, '', `${location.pathname}?${params}`);
     }
     if (next !== activeTab && !raid) {

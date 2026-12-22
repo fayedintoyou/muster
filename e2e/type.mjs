@@ -248,7 +248,7 @@ function inPage() {
     taps[key] = Math.min(taps[key] ?? Infinity, Math.round(r.height * 10) / 10);
   }
   if (innerWidth <= 390) {
-    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle, .hub-nav :is(button, a), .avail-switch button, .seat-row, .roster-pick button, .raid-row')]) {
+    for (const el of [...document.querySelectorAll('.raid-card :is(button, select, input:not([type=checkbox]), summary, a), .people-list .toggle, .people-filter .toggle, .hub-nav :is(button, a), .avail-switch button, .seat-row, .team-row, .roster-pick button, .raid-row')]) {
       const r = el.getBoundingClientRect();
       if (shown(el) && r.height && r.height < 43.95) add('tap', el, el.textContent || el.tagName, `${r.height.toFixed(1)}px tall`);
     }

@@ -32,7 +32,7 @@
 .seat-row:hover:not(:disabled) { background: var(--wall); }
 .seat-row[draggable='true'] { cursor: grab; }
 .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--class, var(--ink)); }
-.seat-row .who { flex: none; max-width: 60%; white-space: nowrap; }
+.seat-row .who { flex: none; max-width: 100%; white-space: nowrap; }
 .seat-spec, .seat-you { font-size: var(--text-s); }
 .seat-spec { min-width: 0; }
 .seat-note { margin-left: auto; font-size: var(--text-s); color: var(--muted); text-align: right; flex: none; max-width: 55%; }

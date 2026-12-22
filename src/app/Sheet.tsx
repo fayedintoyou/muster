@@ -28,6 +28,8 @@ export function Sheet({ title, sub, onClose, children }: { title: ReactNode; sub
       className="sheet"
       aria-labelledby={id}
       onCancel={(e) => {
+        // A sheet opened from this one sends its Escape up through here: that one is its own to handle.
+        if (e.target !== ref.current) return;
         e.preventDefault();
         close.current();
       }}

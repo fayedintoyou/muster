@@ -136,7 +136,7 @@ const openRaid = async (page, name, card = name) => {
   return raid;
 };
 
-// ---- The roster: one board a team, a sheet for a team, a person or an open seat ----
+// ---- The roster: the guild, a team's page and its groups, and a sheet for a team, a person or an open seat ----
 const sheetOn = (page) => page.locator('dialog.sheet[open]');
 /** Shuts the sheet the way a keyboard does. */
 const shut = async (page) => {
@@ -144,31 +144,50 @@ const shut = async (page) => {
   await sheetOn(page).waitFor({ state: 'detached' });
 };
 const rosterView = (page, view) => page.locator('[aria-label="Roster view"] button', { hasText: view }).click();
-const pickTeam = (page, name) => page.locator(`.roster-tops button:text-is("${name}")`).click();
-/** A team's column on the board. On a phone one shows at a time, chosen above them. */
+/** The name at the top of the roster that's open: "Roster" is the guild's. */
+const heading = (page, name) => page.locator(`.roster h1:text-is("${name}")`);
+/** The guild's page, from whichever roster is open. */
+const showGuild = async (page) => {
+  await page.locator('.roster h1').waitFor();
+  const up = page.locator('.crumbs button').first();
+  if (await up.count()) await up.click();
+  await heading(page, 'Roster').waitFor();
+};
+/** A team's page, from the guild's list of them. */
+const pickTeam = async (page, name) => {
+  await showGuild(page);
+  await rosterView(page, 'teams');
+  await page.locator('.team-row', { has: page.locator(`.team-row-name:text-is("${name}")`) }).click();
+  await heading(page, name).waitFor();
+};
+/** The open roster by role, without the column of whoever isn't on it. */
+const whole = (page) => page.locator('.roster-cols > .role');
+const showAs = (page, how) => page.locator(`[aria-label="Show the roster as"] button:text-is("${how}")`).click();
+/** A group's column, when a roster shows its groups. On a phone one shows at a time, chosen above them. */
 const column = (page, name) => page.locator('.team-col', { has: page.locator(`.team-open:text-is("${name}")`) });
 const named = (page, name) => page.locator(`.who:text-is("${name}")`);
 /** Someone's sheet, from the searchable list of everyone. */
 const openPerson = async (page, name) => {
+  await showGuild(page);
   await rosterView(page, 'everyone');
   await page.getByRole('searchbox', { name: 'Search people' }).fill(name);
   await page.locator('.everyone .seat-row', { has: named(page, name) }).click();
   return sheetOn(page);
 };
-/** Puts someone on a team, or takes them off, from their sheet. `family` heads its choices once there are several teams. */
-const place = async (page, name, choice, family = 'Team') => {
+/** Presses a team in someone's sheet, to put them on it or take them off; `under` names a team's groups instead. */
+const place = async (page, name, choice, under = /^Teams?$/) => {
   const sheet = await openPerson(page, name);
-  const chip = sheet.locator(`.person-team:has(h3:text-is("${family}")) .chip:text-is("${choice}")`);
+  const chip = sheet.locator('.pick', { has: page.locator('h3', { hasText: under }) }).locator(`.chip:text-is("${choice}")`);
+  const was = await chip.getAttribute('aria-pressed');
   await chip.click();
-  await sheet.locator(`.person-team:has(h3:text-is("${family}")) .chip[aria-pressed="true"]:text-is("${choice}")`).waitFor();
+  await chip.and(page.locator(`[aria-pressed="${was !== 'true'}"]`)).waitFor();
   await shut(page);
-  await rosterView(page, 'teams');
 };
-/** Takes someone for an open seat on a team's column. */
-const fillSeat = async (page, team, role, name) => {
-  await column(page, team).locator(`.seat-open:text-is("add ${role}")`).click();
+/** Takes someone for an open seat, on a roster by role or in a group's column. */
+const fillSeat = async (page, roster, role, name) => {
+  await roster.locator(`.seat-open:text-is("add ${role}")`).click();
   await sheetOn(page).locator('.seat-row', { has: named(page, name) }).click();
-  await column(page, team).locator('.seat-row', { has: named(page, name) }).waitFor();
+  await roster.locator('.seat-row', { has: named(page, name) }).waitFor();
 };
 
 async function touch(client, type, point) {
@@ -776,49 +795,57 @@ async function boardChecks() {
   };
   const toast = p1.locator('.toast:not([hidden])');
   const said = (text) => toast.filter({ hasText: text }).waitFor();
+  const address = (page) => Object.fromEntries(new URL(page.url()).searchParams);
+  /** A team's sheet, from its own page. */
   const teamSheet = async (name) => {
-    await p1.locator(`.team-open:text-is("${name}")`).click();
+    if (!(await heading(p1, name).count())) await pickTeam(p1, name);
+    await p1.locator('.roster button:text-is("times and settings")').click();
     return sheetOn(p1);
   };
-  const newTeam = async (name, size, split) => {
+  const newTeam = async (name, size, { groups = false } = {}) => {
+    await showGuild(p1);
     await p1.locator('.roster button:text-is("new team")').click();
     await sheetOn(p1).getByLabel('Name', { exact: true }).fill(name);
     await sheetOn(p1).locator(`.segmented[aria-label="Raid size"] button:text("${size} players")`).click();
-    if (split) await sheetOn(p1).getByRole('radio', { name: split }).click();
+    if (groups) await sheetOn(p1).getByLabel('It also raids in smaller groups').check();
   };
-  const make = async () => {
+  /** Makes it, and lands on its page. */
+  const make = async (name) => {
     await sheetOn(p1).locator('button:text("make the team")').click();
-    await sheetOn(p1).waitFor({ state: 'detached' });
+    await heading(p1, name).waitFor();
   };
   await goTab(p1, 'teams');
   await newTeam('Thursday 10', 10);
   await typeCheck(p1, 'team-form');
-  await make();
-  const t10Col = column(p1, 'Thursday 10');
-  await t10Col.waitFor();
-  assert.deepEqual(await t10Col.locator('.role h3 > span:first-child').allInnerTexts(), ['tanks', 'healers', 'dps'], 'the team reads in role columns');
+  await make('Thursday 10');
+  assert.deepEqual(address(p1), { view: 'teams', team: (await teamNamed('Thursday 10')).id }, 'the address says which roster is open');
+  assert.deepEqual(await whole(p1).locator('h3 > span:first-child').allInnerTexts(), ['tanks', 'healers', 'dps'], 'the team reads in role columns');
+  assert.equal(await p1.locator('[aria-label="Show the roster as"]').count(), 0, 'a team with no groups has no switch');
   // An open seat takes someone who can play it, and anyone can be placed from their own sheet.
-  await fillSeat(p1, 'Thursday 10', 'a healer', 'Dee');
-  await fillSeat(p1, 'Thursday 10', 'dps', 'Cy');
-  await place(p1, 'Bo', 'Thursday 10');
-  await said('Bo: healer in Thursday 10');
+  await fillSeat(p1, whole(p1), 'a healer', 'Dee');
+  await fillSeat(p1, whole(p1), 'dps', 'Cy');
+  await place(p1, 'Bo', 'Thursday 10'); // the only team is "Team" in the sheet
+  await said('Bo is on Thursday 10');
   await toast.locator('button:text("undo")').waitFor(); // the message and its way back outlast the sheet
+  await pickTeam(p1, 'Thursday 10');
   assert.equal(await p1.locator('.roster-pick button').first().innerText(), 'Thursday 10 3/10', 'the roster counts toward the size');
-  assert.equal(await t10Col.locator('.seats').getAttribute('aria-label'), '0 of 2 tanks, 2 of 3 healers, 1 of 5 dps');
+  assert.equal(await p1.locator('.team-facts .seats').getAttribute('aria-label'), '0 of 2 tanks, 2 of 3 healers, 1 of 5 dps');
   assert.deepEqual((await teamNamed('Thursday 10')).names, ['Bo', 'Cy', 'Dee'], 'every change is saved as it’s made');
 
   // Dee also plays shadow: on this team she counts as dps, and one press puts it back.
-  const deeIn = (role) => t10Col.locator('.role', { has: p1.locator(`h3 span:text-is("${role}")`) }).locator('.seat-row', { has: named(p1, 'Dee') });
+  const deeIn = (role) => whole(p1).filter({ has: p1.locator(`h3 span:text-is("${role}")`) }).locator('.seat-row', { has: named(p1, 'Dee') });
   const deeSpec = async (spec) => {
     const sheet = await openPerson(p1, 'Dee');
     await sheet.locator(`.pick:has(h3:text-is("In Thursday 10")) .chip:text-is("${spec}")`).click();
     await sheet.locator(`.chip[aria-pressed="true"]:text-is("${spec}")`).waitFor();
     await shut(p1);
-    await rosterView(p1, 'teams');
+    await pickTeam(p1, 'Thursday 10');
   };
+  assert.match(await deeIn('healers').innerText(), /can dps/, 'a row says what else they can play');
   await deeSpec('dps, shadow');
   await deeIn('dps').waitFor();
   assert.equal(await deeIn('healers').count(), 0);
+  assert.match(await deeIn('dps').innerText(), /can heal/);
   await shot(p1, '06c-team-main-spec-phone');
   await toast.locator('button:text("undo")').click();
   await deeIn('healers').waitFor();
@@ -843,31 +870,30 @@ async function boardChecks() {
   await sheet.locator('button:text-is("save")').click();
   await sheet.locator('.lines li', { hasText: 'Thursday 10' }).waitFor();
   await shut(p1);
-  assert.match(await t10Col.locator('.team-col-head').innerText(), /Thursdays, /, 'the team’s column says when it raids');
+  assert.match(await p1.locator('.team-facts').innerText(), /Thursdays, /, 'the team’s page says when it raids');
 
   // A second team sharing Bo and Cy.
   await newTeam('Alt run', 10);
-  await make();
-  const altCol = column(p1, 'Alt run');
-  await altCol.waitFor();
+  await make('Alt run');
   await p1.locator('.roster-pick button', { hasText: 'others' }).click();
   assert.equal(
-    await p1.locator('.team-col[data-shown] .seat-row', { has: named(p1, 'Bo') }).locator('.seat-note').innerText(),
+    await p1.locator('.roster-cols > .others .seat-row', { has: named(p1, 'Bo') }).locator('.seat-note').innerText(),
     'Thursday 10',
     'who is already on a team says which',
   );
   await p1.locator('.roster-pick button', { hasText: 'Alt run' }).click();
   // By keyboard: Enter on a name takes them, and focus goes back to the seat for the next.
-  await altCol.locator('.seat-open:text-is("add dps")').focus();
+  await whole(p1).locator('.seat-open:text-is("add dps")').focus();
   await p1.keyboard.press('Enter');
   await sheetOn(p1).locator('.seat-row', { has: named(p1, 'Cy') }).focus();
   await p1.keyboard.press('Enter');
-  await altCol.locator('.seat-row', { has: named(p1, 'Cy') }).waitFor();
+  await whole(p1).locator('.seat-row', { has: named(p1, 'Cy') }).waitFor();
   assert.equal(await p1.evaluate(() => document.activeElement.textContent), 'add dps', 'focus comes back to the seat');
-  await fillSeat(p1, 'Alt run', 'a healer', 'Bo');
-  await fillSeat(p1, 'Alt run', 'a healer', 'Dee');
-  await place(p1, 'Dee', 'not on it', 'Alt run');
-  assert.equal(await altCol.locator('.seat-row', { has: named(p1, 'Dee') }).count(), 0);
+  await fillSeat(p1, whole(p1), 'a healer', 'Bo');
+  await fillSeat(p1, whole(p1), 'a healer', 'Dee');
+  await place(p1, 'Dee', 'Alt run'); // pressed again, it takes them off
+  await pickTeam(p1, 'Alt run');
+  assert.equal(await whole(p1).locator('.seat-row', { has: named(p1, 'Dee') }).count(), 0);
   assert.deepEqual((await teamNamed('Alt run')).names, ['Bo', 'Cy'], 'someone taken off is gone from it');
   assert.deepEqual((await teamNamed('Thursday 10')).names, ['Bo', 'Cy', 'Dee'], 'and only from it');
   await shot(p1, '06c-roster-phone');
@@ -880,7 +906,7 @@ async function boardChecks() {
   });
   assert.equal(locked.status, 200);
   await p1.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  const clash = altCol.locator('.team-col-head .error');
+  const clash = p1.locator('.team-facts .error');
   await clash.waitFor();
   assert.match(await clash.innerText(), /^(Bo and Cy|Cy and Bo) also in Thursday 10 then$/, 'a clash is flagged');
   sheet = await teamSheet('Alt run');
@@ -893,46 +919,88 @@ async function boardChecks() {
   assert.deepEqual((await stateNow()).events.map((e) => e.name), ['Thursday 10'], 'and no event is made beside it');
 
   // A 20 with a 10 inside it: the whole team counts both, and the group has its own column.
-  await newTeam('Hyjal 20', 20, 'stays together');
-  await make();
-  await openPerson(p1, 'Faye');
+  await newTeam('Hyjal 20', 20);
+  await make('Hyjal 20');
+  const personSheet = await openPerson(p1, 'Faye');
+  assert.deepEqual(
+    await personSheet.locator('.pick:has(h3:text-is("Teams")) .chip').allInnerTexts(),
+    ['Thursday 10', 'Alt run', 'Hyjal 20'],
+    'a sheet offers every team',
+  );
   await shot(p1, '06c-person-sheet-phone', false); // someone with a note, and a choice for each team
   await shut(p1);
-  await rosterView(p1, 'teams');
-  await place(p1, 'Faye', 'Hyjal 20', 'Hyjal 20');
-  sheet = await teamSheet('Hyjal 20');
-  await sheet.locator('.fold summary', { hasText: 'Name and place' }).click();
-  await sheet.locator('button:text("add a group inside it")').click();
-  await sheet.getByLabel('Group name').fill('Murky 10');
-  await sheet.locator('.sheet-form button:text-is("add")').click();
-  await said('Made Murky 10');
-  await shut(p1);
+  await place(p1, 'Faye', 'Hyjal 20');
+  /** Adds a group from the open team's sheet. */
+  const addGroup = async (team, name) => {
+    const open = await teamSheet(team);
+    await open.locator('.fold summary', { hasText: 'Name and place' }).click();
+    await open.locator('button:text("add a group inside it")').click();
+    // Escape shuts only the sheet on top, and the team's stays.
+    await p1.keyboard.press('Escape');
+    await sheetOn(p1).getByLabel('Group name').waitFor({ state: 'detached' });
+    assert.equal(await sheetOn(p1).count(), 1, 'the team’s sheet is still open');
+    await open.locator('button:text("add a group inside it")').click();
+    await sheetOn(p1).last().getByLabel('Group name').fill(name);
+    await sheetOn(p1).last().locator('button:text-is("add the group")').click();
+    await said(`Added ${name}`);
+    await shut(p1);
+  };
+  await addGroup('Hyjal 20', 'Murky 10');
+  await showAs(p1, 'groups');
   await column(p1, 'Murky 10').locator('.seat-open:text-is("add a tank")').click();
-  const elsewhere = sheetOn(p1).locator('.pick', { has: p1.locator('h3:text-is("Elsewhere on the team")') });
+  const elsewhere = sheetOn(p1).locator('.pick', { has: p1.locator('h3:text-is("Already on Hyjal 20")') });
   assert.deepEqual(await elsewhere.locator('.who').allInnerTexts(), ['Faye'], 'a group’s seat offers the team’s own people apart');
   await elsewhere.locator('.seat-row').click();
   await column(p1, 'Murky 10').locator('.seat-row', { has: named(p1, 'Faye') }).waitFor();
-  await fillSeat(p1, 'Murky 10', 'a healer', 'Bo');
-  await fillSeat(p1, 'Murky 10', 'dps', 'Cy');
-  await p1.locator('[aria-label="Show the team as"] button:text("all 20")').click();
-  const whole = p1.locator('.roster-cols[data-stack]');
-  const seatedRows = whole.locator('.seat-row:not(.seat-open)');
+  await fillSeat(p1, column(p1, 'Murky 10'), 'a healer', 'Bo');
+  await fillSeat(p1, column(p1, 'Murky 10'), 'dps', 'Cy');
+  // A group can hold groups of its own, opened the same way; someone is moved into one, and back.
+  await column(p1, 'Murky 10').locator('.team-open').click();
+  await heading(p1, 'Murky 10').waitFor();
+  await addGroup('Murky 10', 'Murky five');
+  await showAs(p1, 'groups');
+  await column(p1, 'Murky five').locator('.team-open').click();
+  await heading(p1, 'Murky five').waitFor();
+  assert.deepEqual(await p1.locator('.crumbs button').allInnerTexts(), ['Raid nights', 'Hyjal 20', 'Murky 10'], 'the trail leads back up');
+  assert.equal(address(p1).team, (await teamNamed('Murky five')).id);
+  await p1.locator('.roster-pick button', { hasText: 'others' }).click();
+  await p1.locator('.roster-cols > .others .seat-row', { has: named(p1, 'Cy') }).click();
+  await sheetOn(p1).locator('.pick:has(h3:text-is("Group in Murky 10")) .chip:text-is("Murky five")').click();
+  await sheetOn(p1).locator('.chip[aria-pressed="true"]:text-is("Murky five")').waitFor();
+  await shut(p1);
+  const nested = async () => [(await teamNamed('Murky five')).names, (await teamNamed('Murky 10')).names];
+  assert.deepEqual(await nested(), [['Cy'], ['Bo', 'Faye']], 'moved one deeper');
+  await toast.locator('button:text("undo")').click();
+  await whole(p1).locator('.seat-row', { has: named(p1, 'Cy') }).waitFor({ state: 'detached' });
+  assert.deepEqual(await nested(), [[], ['Bo', 'Cy', 'Faye']], 'and undone');
+  await p1.goBack();
+  await heading(p1, 'Murky 10').waitFor(); // back goes to the roster that was open
+  const five = await fetch(`${BASE}/api/polls/${pollId}/teams/${(await teamNamed('Murky five')).id}`, { method: 'DELETE', headers: { 'x-admin-token': hubAdmin } });
+  assert.equal(five.status, 200);
+  await p1.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await p1.locator('[aria-label="Show the roster as"]').waitFor({ state: 'detached' });
+  await p1.locator('.crumbs button:text-is("Hyjal 20")').click();
+  await heading(p1, 'Hyjal 20').waitFor();
+  await showAs(p1, 'whole team');
+  await p1.locator('.roster-pick button', { hasText: 'Hyjal 20' }).click(); // a phone is still on "others", picked a level down
+  const seatedRows = whole(p1).locator('.seat-row:not(.seat-open)');
   assert.deepEqual(await seatedRows.locator('.seat-note').allInnerTexts(), ['Murky 10', 'Murky 10', 'Murky 10'], 'the 20 counts its group’s people, and says where they are');
   // Open spots: an organizer holds a healer seat, and a visitor sees it too.
-  await whole.locator('.seat-open:text-is("add a healer")').click();
+  await whole(p1).locator('.seat-open:text-is("add a healer")').click();
   await sheetOn(p1).locator('.fold summary').click();
   await sheetOn(p1).locator('button:text("hold the seat")').click();
   await sheetOn(p1).waitFor({ state: 'detached' });
-  const held = whole.locator('.seat-open', { hasText: 'held' });
+  const held = whole(p1).locator('.seat-open', { hasText: 'held' });
   await held.waitFor();
   await p2.reload();
   await goTab(p2, 'teams');
   await pickTeam(p2, 'Hyjal 20');
-  await p2.locator('[aria-label="Show the team as"] button:text("all 20")').click();
   await p2.locator('.seat-open:disabled', { hasText: 'held' }).waitFor();
-  assert.equal(await p2.locator('.unlinked-tag, .roster [aria-label="Show"]').count(), 0, 'and never who hasn’t linked Discord');
+  assert.equal(await p2.locator('.roster [aria-label="Show"]').count(), 0);
+  assert.doesNotMatch(await p2.locator('.roster').innerText(), /not on Discord/, 'and never who hasn’t linked Discord');
   await shot(p2, '06d-teams-hierarchy-desk');
   // Someone new takes the held seat: added to the guild, then seated, and the seat stops being held.
+  await showGuild(p1);
   await rosterView(p1, 'everyone');
   await p1.locator('.roster button:text-is("add someone")').click();
   await sheetOn(p1).locator('input[id^="org-name"]').fill('Moss');
@@ -944,10 +1012,11 @@ async function boardChecks() {
     await p1.locator('[aria-label="Show"] button', { hasText: 'not on Discord' }).click();
     await p1.locator('.everyone .seat-row', { has: named(p1, 'Moss') }).waitFor();
   }
-  await rosterView(p1, 'teams');
+  await pickTeam(p1, 'Hyjal 20');
   await held.click();
   await sheetOn(p1).locator('.seat-row', { has: named(p1, 'Moss') }).click();
   await held.waitFor({ state: 'detached' });
+  if (discord) assert.match(await whole(p1).locator('.seat-row', { has: named(p1, 'Moss') }).innerText(), /not on Discord/, 'an officer’s row says so');
   assert.equal(await seatedRows.count(), 4);
   const hyjal = await teamNamed('Hyjal 20');
   assert.equal(hyjal.spots, undefined, 'and the seat is no longer held');
@@ -960,12 +1029,15 @@ async function boardChecks() {
     const open = await teamSheet(name);
     await open.locator('button:text-is("delete team")').click();
     await open.locator('button:text-is("delete it")').click();
-    await p1.locator(`.team-open:text-is("${name}")`).waitFor({ state: 'detached' });
+    await heading(p1, 'Roster').waitFor();
+    await p1.locator(`.team-row-name:text-is("${name}")`).waitFor({ state: 'detached' });
   };
   await deleteTeam('Hyjal 20');
   await pickTeam(p1, 'Murky 10');
   assert.equal((await teamNamed('Murky 10')).parent, undefined);
   await deleteTeam('Murky 10');
+  assert.deepEqual(await p1.locator('.team-row-name').allInnerTexts(), ['Thursday 10', 'Alt run']);
+  assert.equal(await p1.locator('.loose .who:text-is("Faye")').count(), 1, 'whoever is on no team is listed under the teams');
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06c-teams-phone');
   // Each team's time stays readable at every phone width.
@@ -975,27 +1047,41 @@ async function boardChecks() {
   await typeCheck(p1, 'team-directory');
   for (const width of [320, 360, 390, 420]) {
     await p1.setViewportSize({ width, height: phoneSize.height });
-    assert.ok(await t10Col.locator('.team-col-head p', { hasText: 'Thursdays' }).isVisible(), `the time shows at ${width}`);
+    assert.ok(await p1.locator('.team-facts p', { hasText: 'Thursdays' }).isVisible(), `the time shows at ${width}`);
   }
   await p1.setViewportSize(phoneSize);
   // From someone's sheet an organizer goes to a night they're on, and back.
-  sheet = await openPerson(p1, 'Cy');
+  const fromRoster = p1.url();
+  await whole(p1).locator('.seat-row', { has: named(p1, 'Cy') }).click();
+  sheet = sheetOn(p1);
   await sheet.locator('.fold summary', { hasText: 'Coming up' }).click();
   await sheet.locator('.lines button', { hasText: 'Alt run' }).first().click();
   await p1.locator('.raid-alone .team[aria-label="Alt run"]').waitFor();
   assert.equal(await p1.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'a night from the roster opens its raid');
   await p1.goBack();
-  await p1.waitForSelector('#panel-teams');
+  await heading(p1, 'Thursday 10').waitFor();
+  assert.equal(p1.url(), fromRoster, 'and back returns to the same roster');
 
   await p2.goto(pollUrl);
   await p2.locator('.raid-row').first().waitFor();
   assert.equal(await p2.locator('#tab-raids').getAttribute('aria-selected'), 'true', 'raids tab is default once a team raid is locked');
   await p2.click('#tab-teams');
-  assert.equal(await p2.locator('.seat-open:not(:disabled), .roster button:text-is("new team"), .roster button:text-is("add someone")').count(), 0, 'only the maker changes teams');
-  await p2.locator('.team-open:text-is("Thursday 10")').click();
-  await sheetOn(p2).locator('.lines li', { hasText: 'Thursday 10' }).waitFor();
-  assert.equal(await sheetOn(p2).locator('button:text("change"), button:text("add a regular time"), button:text("delete team")').count(), 0);
-  await shut(p2);
+  await showGuild(p2);
+  const officersOnly = '.seat-open:not(:disabled), .roster button:text-is("new team"), .roster button:text-is("add someone"), .roster button:text-is("times and settings"), .roster button:text-is("divide into groups"), .roster-cols > .others';
+  assert.equal(await p2.locator(officersOnly).count(), 0, 'only the maker changes teams');
+  await pickTeam(p2, 'Thursday 10');
+  assert.equal(await p2.locator(officersOnly).count(), 0);
+  // A member reads when it raids, and the time leads to the raid.
+  assert.match(await p2.locator('.team-facts').innerText(), /Thursday 10: Fridays, \d{2}:\d{2}.*server/, 'in Berlin’s own time, with the server’s');
+  await p2.locator('.team-facts .fact-time').click();
+  await p2.locator('.raid-alone .team[aria-label="Thursday 10"] .raid-body').waitFor();
+  await p2.goBack();
+  await heading(p2, 'Thursday 10').waitFor();
+  // The roster tab goes back to where the page opens, their own team, and the address goes with it.
+  await pickTeam(p2, 'Alt run');
+  await p2.click('#tab-teams');
+  await heading(p2, 'Thursday 10').waitFor();
+  assert.equal(address(p2).team, undefined, 'the address no longer names the team left');
   await shot(p2, '06d-teams-desk');
   await p2.reload();
   await p2.waitForSelector('#panel-teams');
@@ -1008,11 +1094,15 @@ async function boardChecks() {
   assert.equal(await p2.locator('.hub-tabs [tabindex="0"]').count(), 1);
 
   // ---- A 20 that runs as two 10s: a move between them, its undo, and a stale save ----
-  await newTeam('Onyxia', 20, 'also runs as two 10s');
-  await make();
+  await newTeam('Onyxia', 20, { groups: true });
+  await make('Onyxia'); // and is asked about its groups straight away
+  await sheetOn(p1).locator('button:text-is("add the groups")').click();
+  await said('Added Onyxia 1 and Onyxia 2');
+  await sheetOn(p1).waitFor({ state: 'detached' });
   await column(p1, 'Onyxia 2').waitFor({ state: 'attached' });
+  assert.equal(await p1.locator('[aria-label="Show the roster as"]').count(), 1, 'a divided team has the switch');
   assert.deepEqual((await p1.locator('.roster-pick button').allInnerTexts()).slice(0, 2), ['Onyxia 1 0/10', 'Onyxia 2 0/10']);
-  await fillSeat(p1, 'Onyxia 1', 'a healer', 'Bo');
+  await fillSeat(p1, column(p1, 'Onyxia 1'), 'a healer', 'Bo');
   const officer = await browser.newContext({ viewport: { width: 1366, height: 900 }, timezoneId: 'America/New_York' });
   await officer.addInitScript(([key, value]) => {
     localStorage.setItem('muster:tour', 'done');
@@ -1022,6 +1112,7 @@ async function boardChecks() {
   watch(second, 'second officer');
   await second.goto(`${pollUrl}?view=roster`);
   await pickTeam(second, 'Onyxia');
+  await showAs(second, 'groups');
   const boOn = (team) => column(second, team).locator('.seat-row', { has: named(second, 'Bo') });
   const tens = async () => [(await teamNamed('Onyxia 1')).names, (await teamNamed('Onyxia 2')).names];
   await boOn('Onyxia 1').dragTo(column(second, 'Onyxia 2').locator('.team-col-head'));
@@ -1032,16 +1123,17 @@ async function boardChecks() {
   assert.deepEqual(await tens(), [['Bo'], []], 'and undo puts him back');
   // The phone moves Bo. This page hasn't read that yet, and its own move of him is turned away.
   await second.route((url) => url.pathname === `/api/polls/${pollId}` && url.searchParams.has('since'), () => {});
-  await place(p1, 'Bo', 'Onyxia 2', 'Onyxia');
+  await showAs(second, 'whole team'); // where dragging off the team is
+  await place(p1, 'Bo', 'Onyxia 2', /^Group in Onyxia$/);
   const beforeStale = await stateNow();
   const logged = errors.length;
   const [stale] = await Promise.all([
     second.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith('/roster')),
-    boOn('Onyxia 1').dragTo(second.locator('.team-col:has(h2:text-is("Everyone else"))')),
+    whole(second).locator('.seat-row', { has: named(second, 'Bo') }).dragTo(second.locator('.roster-cols > .others')),
   ]);
   assert.equal(stale.status(), 409);
   await second.locator('.toast', { hasText: 'Someone else has changed this roster.' }).waitFor();
-  await boOn('Onyxia 2').waitFor(); // and it shows what's there now
+  await whole(second).locator('.seat-row', { hasText: 'Onyxia 2', has: named(second, 'Bo') }).waitFor(); // and it shows what's there now
   assert.deepEqual((await stateNow()).teams, beforeStale.teams, 'with nothing changed');
   errors.splice(logged); // Chrome logs the refused request; that one is meant.
   await officer.close();
@@ -1321,7 +1413,7 @@ async function boardChecks() {
   const signUps = async (choice) => {
     await goTab(p1, 'teams');
     await pickTeam(p1, 'Thursday 10');
-    await p1.locator('.team-open:text-is("Thursday 10")').click();
+    await p1.locator('.roster button:text-is("times and settings")').click();
     await sheetOn(p1).locator('.fold summary', { hasText: 'Who can sign up' }).click();
     await sheetOn(p1).locator(`.chip:text-is("${choice}")`).click();
     await sheetOn(p1).locator(`.chip[aria-pressed="true"]:text-is("${choice}")`).waitFor();
@@ -2008,6 +2100,7 @@ async function boardChecks() {
   assert.equal((await joinPoll({ name: 'Halric', claim: true })).status, 201, 'but someone who answered can still sign in');
   // The organizer still adds someone, who then takes the name over though the hub is closed.
   await goTab(p1, 'teams');
+  await showGuild(p1);
   await rosterView(p1, 'everyone');
   const lateForm = await addSomeone();
   await lateForm.locator('input[id^="org-name"]').fill('Kit');
@@ -2516,12 +2609,11 @@ async function guildChecks(p1) {
     await shot(pub, '15e-visitor-teams-phone');
     // Recruiting narrows both the teams offered and the board, and the team's sheet says who to ask.
     await pub.locator('.roster-bar .toggle:text-is("recruiting")').click();
-    assert.deepEqual(await pub.locator('.roster-tops button').allInnerTexts(), ['Ember']);
-    assert.equal(await pub.locator('.team-col .team-open').innerText(), 'Ember');
-    assert.equal(await pub.locator('.recruit-line').innerText(), 'recruiting tanks');
-    await pub.locator('.team-open:text-is("Ember")').click();
-    assert.match(await sheetOn(pub).innerText(), /Looking for a regular off-tank\.[\s\S]*Ask Alder Quill\./);
-    await shut(pub);
+    assert.deepEqual(await pub.locator('.team-row-name').allInnerTexts(), ['Ember']);
+    assert.match(await pub.locator('.team-row').innerText(), /recruiting tanks/);
+    await pub.locator('.team-row').click();
+    await heading(pub, 'Ember').waitFor();
+    assert.equal(await pub.locator('.recruit-line').innerText(), 'recruiting tanks. Looking for a regular off-tank. Ask Alder Quill.');
     for (const title of ['Barrow Run', 'Sunken Vault']) {
       const raid = await openRaid(pub, title);
       assert.equal(await raid.locator('.event-me button:text-is("sign in to sign up"):visible').count(), 1, `a button on ${title}`);
@@ -2646,8 +2738,8 @@ async function guildChecks(p1) {
     // ---- The roster on a phone: a short role still says so, and an open seat lists who could take it ----
     await goTab(p1, 'teams');
     await pickTeam(p1, 'Ember');
-    const ember = column(p1, 'Ember');
-    const seatsIn = (team, role) => team.locator('.role h3', { hasText: role }).locator('span').nth(1);
+    const ember = whole(p1);
+    const seatsIn = (team, role) => team.locator('h3', { hasText: role }).locator('span').nth(1);
     assert.equal(await seatsIn(ember, 'tanks').innerText(), '0/2', 'an empty role that’s short keeps its heading');
     const colour = (locator) => locator.evaluate((e) => getComputedStyle(e).color);
     const variable = (page, name) =>
@@ -2669,9 +2761,9 @@ async function guildChecks(p1) {
     // A mouse drags people on and off the board; only the place under them is marked, and each drop saves.
     await goTab(bigDesk, 'teams');
     await pickTeam(bigDesk, 'Ember');
-    const emberDesk = column(bigDesk, 'Ember');
-    const others = bigDesk.locator('.team-col:has(h2:text-is("Everyone else"))');
-    const role = (name) => emberDesk.locator('.role', { has: bigDesk.locator(`h3 span:text-is("${name}")`) });
+    const emberDesk = whole(bigDesk);
+    const others = bigDesk.locator('.roster-cols > .others');
+    const role = (name) => emberDesk.filter({ has: bigDesk.locator(`h3 span:text-is("${name}")`) });
     const rowOf = (place, who) => place.locator('.seat-row', { has: named(bigDesk, who) });
     const emberNow = async () => (await (await fetch(`${BASE}/api/polls/${guild.id}`)).json()).teams.find((t) => t.id === guild.teams.ember);
     const original = await emberNow();
@@ -2741,7 +2833,7 @@ async function guildChecks(p1) {
     await goTab(p1, 'teams');
     await pickTeam(p1, 'Ember');
     const recruitForm = async () => {
-      await p1.locator('.team-open:text-is("Ember")').click();
+      await p1.locator('.roster button:text-is("times and settings")').click();
       await sheetOn(p1).locator('.fold summary', { hasText: 'Recruiting' }).click();
       return sheetOn(p1).locator('.recruit-form');
     };
@@ -2753,7 +2845,7 @@ async function guildChecks(p1) {
     await recruiting.locator('button[type=submit]').click();
     await p1.locator('.toast', { hasText: 'Saved recruiting' }).waitFor();
     await shut(p1);
-    await p1.locator('.recruit-line:text-is("substitutes welcome")').waitFor();
+    await p1.locator('.recruit-line:text-is("substitutes welcome. Friday substitutes Ask Fenwick.")').waitFor();
     await p1.reload();
     await goTab(p1, 'teams');
     await pickTeam(p1, 'Ember');
@@ -2813,9 +2905,7 @@ async function guildChecks(p1) {
     await guest.goto(`${BASE}/e/${guild.id}`);
     await guest.waitForSelector('#panel-teams');
     await pickTeam(guest, 'Ember');
-    await guest.locator('.team-open:text-is("Ember")').click();
-    assert.match(await sheetOn(guest).innerText(), /Friday substitutes[\s\S]*Ask Fenwick\./);
-    await shut(guest);
+    assert.match(await guest.locator('.recruit-line').innerText(), /Friday substitutes[\s\S]*Ask Fenwick\./);
     await openRaid(guest, 'Ember Hall');
     const weeklyCard = guest.locator(`#raid-${guild.events.hall}`);
     const secondNight = weeklyCard.locator('.event-nights button').nth(1);
