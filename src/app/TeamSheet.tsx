@@ -7,7 +7,7 @@ import { type OneOff, eventTeamIds, nightsOf, raidsOf } from '../core/event';
 import { evenings, eveningHours } from '../core/evenings';
 import { formatDate, formatDuration, formatMinute, formatRange, plural, serverTime, weekdayName } from '../core/format';
 import { nextOccurrence } from '../core/occurrence';
-import { seatsFor, usualMakeup } from '../core/seating';
+import { RAID_SIZES, seatsFor, usualMakeup } from '../core/seating';
 import { type RecruitStatus, RECRUIT_LIMITS, TEAM_LIMITS, type Team, childTeams, orderedTeams, teamDescendants } from '../core/team';
 import { type TeamRun, primaryRole } from '../core/teamview';
 import { MINUTE, addDays, localTime, today, weekdayOf, zonedInstant } from '../core/time';
@@ -171,9 +171,9 @@ export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; 
                 </select>
               </label>
               <button type="button" className="button small" onClick={() => setAdding(true)}>
-                add a group inside it
+                add {inside.length ? 'another group' : 'a group inside it'}
               </button>
-              {adding && <GroupInside board={board} parent={team} n={inside.length + 1} onDone={() => setAdding(false)} />}
+              {adding && <DivideSheet board={board} team={team} more onClose={() => setAdding(false)} onDone={() => setAdding(false)} />}
             </Fold>
           </>
         )}
@@ -365,9 +365,9 @@ function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; r
           realm={poll.realm}
           hours={hours}
           nights={WEEK.map((d) => ({ weekday: d, door: weekdayName(d, 'short').toLowerCase(), lit: evening?.weekday === d }))}
+          tall={evening ? [{ night: WEEK.indexOf(evening.weekday), from: evening.minute / 60, to: (evening.minute + minutes) / 60, level: e.level(evening.weekday, Math.floor(evening.minute / 60)) }] : []}
           pane={(i, h) => ({
             level: e.level(WEEK[i], h),
-            on: Boolean(evening && evening.weekday === WEEK[i] && h * 60 + 59 >= evening.minute && h * 60 < evening.minute + minutes),
             label: `${weekdayName(WEEK[i], 'long')} ${formatMinute(h * 60)}, ${e.free(WEEK[i], h)} free`,
             onPress: () => setAt(next(WEEK[i], h * 60)),
           })}
@@ -443,56 +443,95 @@ function RegularTime({ board, team, run, onBack }: { board: Board; team: Team; r
   );
 }
 
-function GroupInside({ board, parent, n, onDone }: { board: Board; parent: Team; n: number; onDone: () => void }) {
+/** The size of raid that goes into this one `n` ways, or any size when none does. */
+const shareOf = (size: number, n: number) => [...RAID_SIZES].reverse().find((x) => x * n <= size) ?? 0;
+
+/** Groups inside a team: how many, how big and what they're called. With `more`, one more beside those it has. */
+export function DivideSheet({ board, team, more, onClose, onDone }: { board: Board; team: Team; more?: boolean; onClose: () => void; onDone: () => void }) {
   const say = useSay();
-  const [name, setName] = useState(`${parent.name} ${n}`);
-  const size = parent.size === 40 ? 20 : 10;
+  const had = childTeams(team.id, board.state.teams).length;
+  const [n, setN] = useState(more ? 1 : 2);
+  const [size, setSize] = useState(() => (more && had ? childTeams(team.id, board.state.teams)[0].size : shareOf(team.size, 2)));
+  const [makeup, setMakeup] = useState(() => (size ? usualMakeup(size) : {}));
+  const [names, setNames] = useState<string[]>(Array.from({ length: 4 }, (_, i) => `${team.name} ${had + i + 1}`));
+  const [busy, setBusy] = useState(false);
+  const count = (to: number) => {
+    setN(to);
+    const next = shareOf(team.size, to);
+    setSize(next);
+    setMakeup(next ? usualMakeup(next) : {});
+  };
+  const make = async () => {
+    if (busy || names.slice(0, n).some((x) => !x.trim())) return;
+    setBusy(true);
+    try {
+      for (const name of names.slice(0, n)) {
+        board.onState(await Effect.runPromise(api.saveTeam(board.poll.id, board.admin!, { name: name.trim(), parent: team.id, members: [], size, makeup: size ? makeup : {}, closed: team.closed })));
+      }
+      say(`Added ${listed(names.slice(0, n).map((x) => x.trim()))}`);
+      onDone();
+    } catch (err) {
+      say(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
   return (
-    <form
-      className="sheet-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        try {
-          board.onState(await Effect.runPromise(api.saveTeam(board.poll.id, board.admin!, { name: name.trim(), parent: parent.id, members: [], size, makeup: usualMakeup(size), closed: parent.closed })));
-          say(`Made ${name.trim()}`);
-          onDone();
-        } catch (err) {
-          say(err instanceof Error ? err.message : String(err));
-        }
-      }}
-    >
-      <input aria-label="Group name" value={name} maxLength={TEAM_LIMITS.name} onChange={(e) => setName(e.target.value)} autoFocus />
-      <button type="submit" className="button small" disabled={!name.trim()}>
-        add
-      </button>
-    </form>
+    <Sheet title={more ? 'Add a group' : `Divide ${team.name} into groups`} onClose={onClose}>
+      <form
+        className="sheet-stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void make();
+        }}
+      >
+        {!more && (
+          <section className="pick">
+            <h3>How many</h3>
+            <div className="day-chips" role="radiogroup" onKeyDown={moveChoice} aria-label="How many groups">
+              {[2, 3, 4].map((x) => (
+                <button key={x} type="button" role="radio" className="chip" aria-checked={n === x} aria-pressed={n === x} tabIndex={n === x ? 0 : -1} onClick={() => count(x)}>
+                  {x}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        <section className="pick">
+          <h3>Size</h3>
+          <RaidSize size={size} makeup={makeup} onChange={(s, m) => { setSize(s); setMakeup(m); }} />
+        </section>
+        <section className="pick">
+          <h3>{n === 1 ? 'Name' : 'Names'}</h3>
+          {names.slice(0, n).map((x, i) => (
+            <input key={i} aria-label={n === 1 ? 'Group name' : `Group ${i + 1} name`} value={x} maxLength={TEAM_LIMITS.name} onChange={(e) => setNames((l) => l.map((y, j) => (j === i ? e.target.value : y)))} />
+          ))}
+        </section>
+        <button type="submit" className="button primary" disabled={busy || names.slice(0, n).some((x) => !x.trim())}>
+          {busy ? 'adding…' : n === 1 ? 'add the group' : 'add the groups'}
+        </button>
+      </form>
+    </Sheet>
   );
 }
 
-export function NewTeamSheet({ board, onClose, onMade }: { board: Board; onClose: () => void; onMade: (id: string) => void }) {
+export function NewTeamSheet({ board, onClose, onMade }: { board: Board; onClose: () => void; onMade: (id: string, divide: boolean) => void }) {
   const { poll, admin, state } = board;
   const say = useSay();
   const [name, setName] = useState('');
   const [size, setSize] = useState(poll.size || 10);
   const [makeup, setMakeup] = useState(poll.size ? poll.makeup : usualMakeup(10));
-  const [split, setSplit] = useState(true);
+  const [divide, setDivide] = useState(false);
   const [busy, setBusy] = useState(false);
-  const half = size === 20 ? 10 : size === 40 ? 20 : 0;
   const make = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
     try {
       const before = new Set(state.teams.map((t) => t.id));
-      let next = await Effect.runPromise(api.saveTeam(poll.id, admin!, { name: name.trim(), members: [], size, makeup: size ? makeup : {}, closed: false }));
+      const next = await Effect.runPromise(api.saveTeam(poll.id, admin!, { name: name.trim(), members: [], size, makeup: size ? makeup : {}, closed: false }));
       const made = next.teams.find((t) => !before.has(t.id))!;
-      if (half && split) {
-        for (const n of [1, 2]) {
-          next = await Effect.runPromise(api.saveTeam(poll.id, admin!, { name: `${name.trim()} ${n}`, parent: made.id, members: [], size: half, makeup: usualMakeup(half), closed: false }));
-        }
-      }
       board.onState(next);
       say(`Made ${name.trim()}`);
-      onMade(made.id);
+      onMade(made.id, divide);
     } catch (err) {
       say(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -512,16 +551,10 @@ export function NewTeamSheet({ board, onClose, onMade }: { board: Board; onClose
           <input value={name} maxLength={TEAM_LIMITS.name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoFocus />
         </label>
         <RaidSize size={size} makeup={makeup} onChange={(s, m) => { setSize(s); setMakeup(m); }} />
-        {half > 0 && (
-          <div className="day-chips" role="radiogroup" onKeyDown={moveChoice} aria-label="Smaller groups">
-            <button type="button" role="radio" className="chip" aria-checked={split} aria-pressed={split} tabIndex={split ? 0 : -1} onClick={() => setSplit(true)}>
-              also runs as two {half}s
-            </button>
-            <button type="button" role="radio" className="chip" aria-checked={!split} aria-pressed={!split} tabIndex={split ? -1 : 0} onClick={() => setSplit(false)}>
-              stays together
-            </button>
-          </div>
-        )}
+        <label className="check">
+          <input type="checkbox" checked={divide} onChange={(e) => setDivide(e.target.checked)} />
+          <span>It also raids in smaller groups</span>
+        </label>
         <button type="submit" className="button primary" disabled={busy || !name.trim()}>
           {busy ? 'making it…' : 'make the team'}
         </button>

@@ -19,10 +19,10 @@ const send = async (method, path, body) => {
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${out.error}`);
   return out;
 };
-// A 20 that runs as two 10s, each with its night, and Onyxia for everyone.
+// A team of 20 divided into two groups, each with its own night; a 10 that isn't divided; and Onyxia for everyone.
 const ten = { size: 10, makeup: { tank: 2, healer: 3 }, closed: false };
-let state = await send('POST', '/teams', { name: 'Hyjal 20', members: [], size: 20, makeup: { tank: 2, healer: 5 }, closed: false });
-const hyjal = state.teams.find((t) => t.name === 'Hyjal 20').id;
+let state = await send('POST', '/teams', { name: 'Vigil', members: [], size: 20, makeup: { tank: 2, healer: 5 }, closed: false });
+const hyjal = state.teams.find((t) => t.name === 'Vigil').id;
 await send('PUT', `/teams/${teams.wick}`, { name: 'Wick', parent: hyjal, ...ten });
 await send('PUT', `/teams/${teams.ember}`, { name: 'Ember', parent: hyjal, ...ten });
 // A night `days` from now at an hour of the evening in the hub's zone, as an instant.
@@ -36,6 +36,8 @@ const night = (weekday, hour) => {
 const weekly = (name, team, at, minutes, size, makeup) => send('POST', '/events', { name, at, minutes, size, makeup, teams: team ? [team] : [], repeat: 'weekly', skips: [], note: '' });
 await weekly('Barrow Deeps', teams.wick, night('Thu', 21), 120, 10, ten.makeup);
 await weekly('Hyjal Summit', hyjal, night('Sun', 20), 180, 20, { tank: 2, healer: 5 });
+state = await send('POST', '/teams', { name: 'Late Watch', members: ['Umber Hollow', 'Kestrel', 'Quillon', 'Rowan Underbough', 'Maple Fern', 'Nettle Crow'].map((n) => ids[n]), ...ten });
+await weekly('Barrow Deeps', state.teams.find((t) => t.name === 'Late Watch').id, night('Tue', 22), 120, 10, ten.makeup);
 await weekly('Onyxia’s Lair', null, night('Mon', 21), 60, 40, { tank: 4, healer: 10 });
 // Someone who tanks for the 10 and hits things in the 20.
 state = await send('PUT', `/people/${ids.Corvane}`, { specs: ['protection', 'retribution'] });

@@ -24,7 +24,7 @@ function eveningOf(at: number, zone: string): { date: string; hour: number } {
   return { date: dateKey(late ? addDays(t, -1) : t), hour: t.minutes / 60 + (late ? 24 : 0) };
 }
 
-/** This lockout as a street: how much of the guild is free each hour, with its raids outlined. */
+/** This lockout as a street: how much of the guild is free each hour, with each raid a tall moonlit window. */
 export function RaidStreet({
   grid,
   poll,
@@ -65,12 +65,25 @@ export function RaidStreet({
       now={now}
       hours={hours}
       nights={days.map((d) => ({ weekday: weekdayOf(d), door: weekdayName(weekdayOf(d), 'short').toLowerCase(), lit: raids.some((r) => r.date === dateKey(d)) }))}
+      tall={raids.flatMap((r) => {
+        const night = days.findIndex((d) => dateKey(d) === r.date);
+        if (night < 0) return [];
+        const over = hours.filter((h) => r.hour < h + 1 && r.end > h);
+        return [{
+          night,
+          from: r.hour,
+          to: r.end,
+          level: over.length ? over.reduce((n, h) => n + e.level(weekdayOf(days[night]), h), 0) / over.length : 0,
+          label: `${r.title}, ${weekdayName(weekdayOf(days[night]), 'long')} ${formatDate(days[night], 'short')}, ${formatRange(r.night.start, r.night.end, zone)}`,
+          onPress: () => onOpen(r.owner, r.night.night),
+        }];
+      })}
       pane={(i, h) => {
         const key = dateKey(days[i]);
         const level = e.level(weekdayOf(days[i]), h);
-        const raid = raids.find((r) => r.date === key && r.hour < h + 1 && r.end > h);
         const day = `${weekdayName(weekdayOf(days[i]), 'long')} ${formatDate(days[i], 'short')}`;
-        if (raid) return { level, on: true, label: `${raid.title}, ${day}`, onPress: () => onOpen(raid.owner, raid.night.night) };
+        // Wholly behind a raid's window: that is what gets pressed.
+        if (raids.some((r) => r.date === key && r.hour <= h && r.end >= h + 1)) return { level };
         const at = zonedInstant(days[i], h * 60, zone);
         if (!onMake || at < now) return { level };
         return { level, label: `new raid ${day}, ${formatMinute(h * 60)}, ${e.free(weekdayOf(days[i]), h)} free`, onPress: () => onMake(at) };

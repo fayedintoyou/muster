@@ -93,3 +93,38 @@
   .raid-row .raid-mine { grid-column: 2 / -1; grid-row: 3; max-width: none; text-align: left; }
 }
 .raid-alone :is(.raid-head, .raid-title, .raid-summary, .raid-body, .raid-answer) { padding-left: 0; margin-left: 0; }
+
+/* ---------- One roster, and the ones around it ---------- */
+
+.crumbs { display: flex; flex-wrap: wrap; gap: 0 0.5rem; margin-bottom: 0.2rem; }
+.crumbs .text-button { min-height: 2.25rem; color: var(--muted); }
+.crumbs .text-button:hover { color: var(--lamp); }
+.crumbs .text-button:not(:last-child)::after { content: '/'; display: inline-block; margin-left: 0.5rem; color: var(--dim); }
+.roster .page-head { margin-bottom: 0.6rem; }
+.team-facts { display: grid; justify-items: start; gap: 0.3rem; margin-bottom: 0.9rem; }
+.team-facts p { margin: 0; font-size: var(--text-m); }
+.fact-time { padding: 0; font-size: inherit; color: inherit; text-align: left; }
+.roster-tools { flex-wrap: wrap; margin-bottom: 0.6rem; }
+.seat-note { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 0.6rem; }
+.team-list { list-style: none; margin: 0 0 2rem; padding: 0; border-bottom: 1px solid var(--line); }
+.team-row {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1.2fr) auto; align-items: center; gap: 0.3rem 1.25rem; width: 100%; min-height: 4rem;
+  padding: 0.85rem 0.25rem; border: 0; border-top: 1px solid var(--line); background: none; color: var(--ink); font-size: var(--text-m); text-align: left; cursor: pointer;
+}
+.team-row:hover { background: var(--wall); }
+.team-row-name { font-size: var(--head-s); overflow-wrap: anywhere; }
+.team-row-name .seat-you { margin-left: 0.6rem; }
+.team-row-when, .team-row-full { display: grid; gap: 0.2rem; justify-items: start; }
+.team-row-when { font-size: var(--text-s); }
+.team-row-n { text-align: right; }
+.loose h2 { font-size: var(--head-s); }
+.loose .text-button { margin-top: 0.75rem; }
+@media (min-width: 801px) { .others { padding-left: 1.5rem; border-left: 1px solid var(--line); border-radius: 0; } }
+@media (max-width: 800px) {
+  .roster-cols[data-pick='others'] > .role, .roster-cols[data-pick='team'] > .others { display: none; }
+  .roster .roster-cols[data-pick='others'] > .team-col.others { display: block; }
+  .roster-cols[data-stack] { grid-template-columns: minmax(0, 1fr); }
+  .team-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .team-row-when, .team-row-full { grid-column: 1 / -1; }
+  .team-row-n { grid-column: 2; grid-row: 1; }
+}

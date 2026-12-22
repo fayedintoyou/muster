@@ -7,6 +7,7 @@ import { currentAbsences } from '../core/absence';
 import { ROLES, classLabel, rolesFor } from '../core/classes';
 import { absenceRange, formatRange, plural, serverTime, weekdayName } from '../core/format';
 import { raidsOf } from '../core/event';
+import { notLinked, usesDiscord } from '../core/linked';
 import { rebalance } from '../core/rebalance';
 import { type Placement, type RosterChange, familyOf, placementOf } from '../core/roster';
 import { seatsFor } from '../core/seating';
@@ -21,12 +22,14 @@ import { PersonForm } from './Organizer';
 import { PersonSheet } from './PersonSheet';
 import { SeatSheet } from './SeatSheet';
 import { Sheet } from './Sheet';
-import { NewTeamSheet, TeamSheet } from './TeamSheet';
+import { DivideSheet, NewTeamSheet, TeamSheet } from './TeamSheet';
 import { useSay } from './Toast';
 import './roster.css';
 
-// The guild's people, once: a team and the teams inside it side by side, and everyone on none of them. The
-// same people read a second way, as the whole team by role. Someone's sheet, a seat's list of who could take it and a mouse's drag all
+// One idea at every level: a roster that can hold smaller ones. The guild holds its raid teams, a team can hold
+// groups, a group could hold more. You open one and see all of it by role; if it's divided, you can look at its
+// groups side by side. Sizes are each roster's own and appear nowhere in how this works.
+// Someone's sheet, a seat's list of who could take it and a mouse's drag all
 // save through one change that says where people were and where they go, so undoing it is the same change backwards.
 
 export const ROLE_WORDS: Record<string, string> = { tank: 'tanks', healer: 'healers', dps: 'dps', other: 'no role yet' };
@@ -92,7 +95,12 @@ export interface Board {
   /** Saves placements and offers them back. */
   change: (family: string, next: Record<string, Placement>, said: string, spots?: RosterChange['spots']) => Promise<void>;
   join: (person: Person, team: string, role?: string) => Promise<void>;
-  leave: (person: Person, family: string) => Promise<void>;
+  /** Onto exactly this roster and none inside it. */
+  put: (person: Person, team: string) => Promise<void>;
+  /** Off a roster: back to the one that holds it, or off altogether at the top. */
+  leave: (person: Person, team: string) => Promise<void>;
+  /** Shows a roster's page. */
+  onShow: (team: string) => void;
   setSpec: (person: Person, team: string, spec: string) => Promise<void>;
 }
 
@@ -101,10 +109,12 @@ export type Open =
   | { kind: 'seat'; team: string; role: string }
   | { kind: 'team'; id: string }
   | { kind: 'new team' }
+  | { kind: 'divide'; id: string }
   | { kind: 'add' }
   | null;
 
-type Lens = 'groups' | 'whole';
+/** A roster's page: a team's id, or the guild itself. */
+export type At = string | 'guild';
 type Filter = 'all' | 'loose' | 'hours' | 'away' | 'unlinked' | 'levelling';
 
 export function Roster({
@@ -121,26 +131,33 @@ export function Roster({
   onAbsences,
   onOpenRaid,
   onHours,
-}: Pick<Board, 'poll' | 'state' | 'grid' | 'zone' | 'admin' | 'maker' | 'meId' | 'onState' | 'onPerson' | 'onRemove' | 'onAbsences' | 'onOpenRaid' | 'onHours'>) {
+  at,
+  onAt,
+}: Pick<Board, 'poll' | 'state' | 'grid' | 'zone' | 'admin' | 'maker' | 'meId' | 'onState' | 'onPerson' | 'onRemove' | 'onAbsences' | 'onOpenRaid' | 'onHours'> & {
+  /** Which roster is open; left out, your own team. */
+  at?: At;
+  onAt: (at: At) => void;
+}) {
   const say = useSay();
   const allAbsences = useContext(AbsencesContext);
   const { teams, people } = state;
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   const tops = teams.filter((t) => !t.parent || !teams.some((x) => x.id === t.parent));
-  const mineFirst = tops.find((t) => meId && teamMembers(t, teams).includes(meId)) ?? tops[0];
-  const [family, setFamily] = useState<string | undefined>(mineFirst?.id);
-  const [view, setView] = useState<'teams' | 'everyone'>(tops.length ? 'teams' : 'everyone');
-  const [lens, setLens] = useState<Lens>('groups');
+  const mine = tops.find((t) => meId && teamMembers(t, teams).includes(meId));
+  // Your own team first; the only team, if there's one; otherwise the guild.
+  const here = teams.find((t) => t.id === at) ?? (at ? undefined : mine ?? (tops.length === 1 ? tops[0] : undefined));
+  const inside = here ? childTeams(here.id, teams) : [];
+  const [view, setView] = useState<'teams' | 'everyone'>('teams');
+  const [divided, setDivided] = useState(false);
+  const showGroups = divided && inside.length > 0;
   const [column, setColumn] = useState<string>('');
   const [open, setOpen] = useState<Open>(null);
   const [filter, setFilter] = useState<TeamFilter>({ role: null, fits: false, recruiting: false });
-  // Choosing a team, for anyone without one: which could use you, and when. The board shows one of those.
-  const looking = !admin && teams.length > 1;
+  // Choosing a team, for anyone without one: which could use you, and when.
+  const looking = !admin && tops.length > 1;
   const shownTops = looking && (filter.role || filter.fits || filter.recruiting)
-    ? tops.filter((t) => [t, ...childTeams(t.id, teams)].some((x) => matchesFilter(teamSummary(state, x, { meId }), filter)))
+    ? tops.filter((t) => familyOf(t.id, teams).some((id) => matchesFilter(teamSummary(state, teams.find((x) => x.id === id)!, { meId }), filter)))
     : tops;
-  const top = shownTops.find((t) => t.id === family) ?? shownTops.find((t) => t === mineFirst) ?? shownTops[0] ?? mineFirst;
-  const inside = top ? childTeams(top.id, teams) : [];
   const [drag, setDrag] = useState<string | null>(null);
   const [armed, setArmed] = useState(false);
   const absences = useMemo(() => {
@@ -212,13 +229,18 @@ export function Roster({
   const board: Board = {
     poll, state, grid, zone, admin, maker, meId, absences, onState, onPerson, onRemove, onAbsences, onOpenRaid, onHours,
     runs, members, top: topOf, place, change,
+    onShow: (id) => {
+      setOpen(null);
+      onAt(id);
+    },
     join: (p, id, role) => {
       const real = byId.get(p.id) ?? p;
       const fam = topOf(id);
       const had = placementOf(p.id, fam, teams);
       const staying = had.teams.includes(id) && !role;
-      // Picked for the whole team while already in one of its groups: only the role there changes.
-      const on = id === fam && had.teams.length > 0 ? had.teams : [id];
+      // Picked for a roster while already in one of its groups: only the role there changes.
+      const within = teamMembers(teams.find((t) => t.id === id)!, teams).includes(p.id);
+      const on = within ? had.teams : [id];
       const spec = specFor(real, role);
       const lead = role ? spec : had.specs[id];
       const next: Placement = staying ? had : { teams: on, specs: specsOn(real, on, { ...had.specs, [id]: lead }) };
@@ -226,9 +248,17 @@ export function Roster({
       const isNew = !had.teams.some((t) => on.includes(t));
       return change(fam, { [p.id]: next }, `${p.name}: ${as} in ${teamName(id)}`, isNew ? heldFor(id, as) : undefined);
     },
-    leave: (p, fam) => {
-      const nights = coming(p, fam);
-      return change(fam, { [p.id]: { teams: [], specs: {} } }, `${p.name} is off ${teamName(fam)}${nights ? `, and off ${plural(nights, 'night')} they’d answered for` : ''}`);
+    put: (p, id) => {
+      const real = byId.get(p.id) ?? p;
+      const fam = topOf(id);
+      const had = placementOf(p.id, fam, teams);
+      return change(fam, { [p.id]: { teams: [id], specs: specsOn(real, [id], had.specs) } }, `${p.name} is on ${teamName(id)}${had.teams.length > 0 && childTeams(id, teams).length > 0 ? ', in no group' : ''}`);
+    },
+    leave: (p, id) => {
+      const parent = teams.find((t) => t.id === id)?.parent;
+      if (parent && teams.some((t) => t.id === parent)) return board.put(p, parent);
+      const nights = coming(p, id);
+      return change(id, { [p.id]: { teams: [], specs: {} } }, `${p.name} is off ${teamName(id)}${nights ? `, and off ${plural(nights, 'night')} they’d answered for` : ''}`);
     },
     setSpec: (p, id, spec) => {
       const real = byId.get(p.id) ?? p;
@@ -254,7 +284,7 @@ export function Roster({
       const fit = hoursFit(p.marks, run.run.raid, run.next, poll);
       const day = `${weekdayName(run.next ? localTime(run.next.start, zone).weekday : 0, 'long')}s`;
       if (fit.kind === 'busy') return `busy ${day}`;
-      if (fit.kind === 'partial') return `free for part of ${day}`;
+      if (fit.kind === 'partial') return `part of ${day}`;
       if (fit.kind === 'if needed') return 'if needed';
     }
     const away = absences[p.id]?.[0];
@@ -283,20 +313,29 @@ export function Roster({
             e.currentTarget.removeAttribute('data-landing');
             const p = drag ? byId.get(drag) : undefined;
             setDrag(null);
-            if (!p || !top) return;
+            if (!p || !here) return;
             if (id === null) {
-              if (placementOf(p.id, top.id, teams).teams.length > 0) void board.leave(p, top.id);
+              if (teamMembers(here, teams).includes(p.id)) void board.leave(p, here.id);
+              return;
+            }
+            if (id === 'loose') {
+              if (!placementOf(p.id, topOf(here.id), teams).teams.includes(here.id)) void board.put(p, here.id);
               return;
             }
             const on = teamMembers(teams.find((t) => t.id === id)!, teams).includes(p.id);
             const spec = specFor(p, role);
-            if (role && !spec && (on || id === top.id)) return say(`${p.name} has no ${role} spec`);
+            if (role && !spec) return say(`${p.name} has no ${role} spec`);
             const now = primaryRole(onTeam(p, teams.find((t) => t.id === id)?.specByMember?.[p.id]));
             if (on && (!role || role === now)) return;
             void board.join(p, id, spec ? role : undefined);
           },
         };
 
+  const hubDiscord = usesDiscord(poll, people);
+  const canAlso = (p: Person) => {
+    const also = flexRoles(p, primaryRole(p));
+    return also.length ? `can ${also.map((x) => (x === 'healer' ? 'heal' : x)).join(' or ')}` : '';
+  };
   const row = (p: Person, right: ReactNode, key = p.id) => (
     <li key={key}>
       <button
@@ -314,6 +353,11 @@ export function Roster({
       >
         <Who p={p} />
         {p.id === meId && <span className="muted seat-you">you</span>}
+        {[canAlso(p), admin && notLinked(p, hubDiscord) && 'not on Discord'].filter(Boolean).map((w) => (
+          <span key={String(w)} className="muted seat-spec">
+            {w}
+          </span>
+        ))}
         <span className="seat-note">{right}</span>
       </button>
     </li>
@@ -358,32 +402,42 @@ export function Roster({
     );
   };
 
-  const head = (t: Team) => {
-    const list = members(t.id);
-    const counts = Object.fromEntries(ROLES.map((r) => [r, list.filter((p) => primaryRole(p) === r).length]));
-    const want = t.size ? seatsFor(t.size, t.makeup) : null;
-    const times = runs(t.id);
+  const countsOf = (id: string) => {
+    const list = members(id);
+    return Object.fromEntries(ROLES.map((x) => [x, list.filter((p) => primaryRole(p) === x).length]));
+  };
+  const looksFor = (t: Team) => {
     const rc = t.recruit;
+    if (!rc || rc.status === 'closed') return '';
+    return rc.status === 'subs' ? 'substitutes welcome' : `recruiting ${listed(rc.roles.map((x) => ROLE_WORDS[x])) || 'any role'}`;
+  };
+  /** What there is to know about a roster before its names. */
+  const facts = (t: Team, page: boolean) => {
+    const times = runs(t.id);
     const clash = clashes.get(t.id) ?? [];
+    const rc = t.recruit;
+    const contact = rc?.contact ? byId.get(rc.contact)?.name : undefined;
     return (
-      <header className="team-col-head">
-        <h2>
-          {/* Everyone can open it: an officer to change it, anyone else for who to ask. */}
-          <button type="button" className="team-open" onClick={() => setOpen({ kind: 'team', id: t.id })}>
-            {t.name}
-          </button>
-        </h2>
-        {times.map((r) => (
-          <p key={r.run.owner} className="muted">
-            {times.length > 1 && `${r.run.name}: `}
-            {runWhen(r, zone, poll.realm)}
+      <>
+        {times.map((x) => (
+          <p key={x.run.owner} className="muted">
+            {(times.length > 1 || page) && `${x.run.name}: `}
+            {x.next ? (
+              <button type="button" className="text-button fact-time" onClick={() => onOpenRaid(x.run.owner, x.next!.night)}>
+                {runWhen(x, zone, poll.realm)}
+              </button>
+            ) : (
+              runWhen(x, zone, poll.realm)
+            )}
           </p>
         ))}
         {times.length === 0 && <p className="muted">no regular time yet</p>}
-        <RoleSeats have={counts} want={want} />
-        {rc && rc.status !== 'closed' && (
+        <RoleSeats have={countsOf(t.id)} want={t.size ? seatsFor(t.size, t.makeup) : null} />
+        {looksFor(t) && (
           <p className="recruit-line">
-            {rc.status === 'subs' ? 'substitutes welcome' : `recruiting ${listed(rc.roles.map((r) => ROLE_WORDS[r])) || 'any role'}`}
+            {looksFor(t)}
+            {page && rc?.note && `. ${rc.note}`}
+            {page && contact && ` Ask ${contact}.`}
           </p>
         )}
         {admin && clash.length > 0 && (
@@ -391,201 +445,310 @@ export function Roster({
             {listed([...new Set(clash.map((c) => byId.get(c.person)?.name ?? ''))])} also in {listed([...new Set(clash.map((c) => c.team.name))])} then
           </p>
         )}
-      </header>
+      </>
     );
   };
 
+  /** The group of `t` someone is in, or undefined when they're on it and in none. */
+  const groupOf = (pid: string, t: Team) => childTeams(t.id, teams).find((g) => teamMembers(g, teams).includes(pid));
+
   const deal = async () => {
-    if (!top) return;
-    const list = teamMembers(top, teams).map((id) => byId.get(id)).filter((p): p is Person => Boolean(p));
-    const now = Object.fromEntries(
-      list.map((p) => {
-        const at = teams.find((t) => t.id === place(p.id, top.id));
-        return [p.id, primaryRole(onTeam(p, at?.specByMember?.[p.id]))];
-      }),
-    );
-    const shares = rebalance(list, inside, Object.fromEntries(inside.map((t) => [t.id, runs(t.id).map((r) => r.run.raid)])), poll, now);
+    if (!here) return;
+    const fam = topOf(here.id);
+    const list = members(here.id).map((p) => byId.get(p.id)!);
+    const now = Object.fromEntries(list.map((p) => [p.id, primaryRole(onTeam(p, (groupOf(p.id, here) ?? here).specByMember?.[p.id]))]));
+    const shares = rebalance(list, inside, Object.fromEntries(inside.map((t) => [t.id, runs(t.id).map((x) => x.run.raid)])), poll, now);
+    const within = new Set(familyOf(here.id, teams));
     const next: Record<string, Placement> = {};
     for (const p of list) {
       const share = shares.get(p.id);
-      const had = placementOf(p.id, top.id, teams);
       if (!share) continue;
-      next[p.id] = { teams: [share.team], specs: specsOn(p, [share.team], { [top.id]: had.specs[top.id], [share.team]: share.spec }) };
+      const had = placementOf(p.id, fam, teams);
+      const on = [...had.teams.filter((t) => !within.has(t)), share.team];
+      next[p.id] = { teams: on, specs: specsOn(p, on, { ...had.specs, [share.team]: share.spec }) };
     }
-    await change(top.id, next, `Dealt ${plural(list.length, 'person', 'people')} into ${plural(inside.length, 'team')}`);
+    await change(fam, next, `Dealt ${plural(list.length, 'person', 'people')} into ${listed(inside.map((t) => t.name))}`);
   };
 
   const me = meId ? byId.get(meId) : undefined;
 
-  const columns = inside.length ? inside : top ? [top] : [];
-  const shownColumn = columns.some((t) => t.id === column) || column === 'none' ? column : (columns.find((t) => meId && teamMembers(t, teams).includes(meId)) ?? columns[0])?.id ?? 'none';
-  const loose = top ? people.filter((p) => !teamMembers(top, teams).includes(p.id)) : people;
-  const onlyTop = top && inside.length ? top.members.filter((id) => !inside.some((t) => teamMembers(t, teams).includes(id))).map((id) => byId.get(id)).filter((p): p is Person => Boolean(p)) : [];
-  const elsewhere = (p: Person) => tops.find((t) => t.id !== top?.id && teamMembers(t, teams).includes(p.id))?.name;
-  const canAlso = (p: Person) => {
-    const also = flexRoles(p, primaryRole(p));
-    return also.length ? `can ${also.map((r) => (r === 'healer' ? 'heal' : r)).join(' or ')}` : '';
+  const elsewhere = (p: Person) => listed(tops.filter((t) => t.id !== (here && topOf(here.id)) && teamMembers(t, teams).includes(p.id)).map((t) => t.name));
+  const byRole = (list: Person[], right: (p: Person) => ReactNode) =>
+    [...ROLES, 'other'].map((role) => {
+      const some = list.filter((p) => primaryRole(p) === role);
+      return some.length === 0 ? null : (
+        <section key={role} className="role">
+          <h3>
+            <span>{ROLE_WORDS[role]}</span>
+          </h3>
+          <ul>{some.map((p) => row(p, right(p)))}</ul>
+        </section>
+      );
+    });
+
+  const path: Team[] = [];
+  for (let t = here; t; t = teams.find((x) => x.id === t!.parent)) {
+    if (path.includes(t)) break;
+    path.unshift(t);
+  }
+  const people_ = (n: number) => plural(n, 'person', 'people');
+  const newTeam = (
+    <button type="button" className="text-button" onClick={() => setOpen({ kind: 'new team' })}>
+      new team
+    </button>
+  );
+
+  // ---- The guild: its teams, and whoever is on none of them ----
+  const guild = () => {
+    const loose = people.filter((p) => !tops.some((t) => teamMembers(t, teams).includes(p.id)));
+    return (
+      <>
+        <div className="page-head">
+          <h1>Roster</h1>
+          <div className="page-tools">
+            <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Roster view">
+              {(['teams', 'everyone'] as const).map((v) => (
+                <button key={v} type="button" role="radio" aria-checked={view === v} tabIndex={view === v ? 0 : -1} onClick={() => setView(v)}>
+                  {v === 'everyone' ? `everyone (${people.length})` : v}
+                </button>
+              ))}
+            </div>
+            {admin && newTeam}
+          </div>
+        </div>
+        {view === 'everyone' || tops.length === 0 ? (
+          <Everyone board={board} flag={flag} onOpen={setOpen} />
+        ) : (
+          <>
+            {looking && (
+              <div className="roster-bar">
+                <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-label="Teams that need">
+                  {[null, ...ROLES].map((x) => (
+                    <button key={x ?? 'any'} type="button" role="radio" aria-checked={filter.role === x} tabIndex={filter.role === x ? 0 : -1} onClick={() => setFilter((f) => ({ ...f, role: x }))}>
+                      {x ? `needs ${aRole(x)}` : 'any'}
+                    </button>
+                  ))}
+                </div>
+                {me && Object.keys(me.marks).length > 0 ? (
+                  <button type="button" className="toggle" aria-pressed={filter.fits} onClick={() => setFilter((f) => ({ ...f, fits: !f.fits }))}>
+                    fits my hours
+                  </button>
+                ) : (
+                  <button type="button" className="text-button" onClick={onHours}>
+                    add your hours
+                  </button>
+                )}
+                {teams.some((t) => t.recruit?.status === 'recruiting') && (
+                  <button type="button" className="toggle" aria-pressed={filter.recruiting} onClick={() => setFilter((f) => ({ ...f, recruiting: !f.recruiting }))}>
+                    recruiting
+                  </button>
+                )}
+              </div>
+            )}
+            <ul className="team-list">
+              {shownTops.map((t) => {
+                const n = teamMembers(t, teams).length;
+                const groups = childTeams(t.id, teams);
+                const times = runs(t.id);
+                return (
+                  <li key={t.id}>
+                    <button type="button" className="team-row" onClick={() => onAt(t.id)}>
+                      <span className="team-row-name">
+                        {t.name}
+                        {t === mine && <span className="muted seat-you">yours</span>}
+                      </span>
+                      <span className="muted team-row-when">
+                        {times.map((x) => (
+                          <span key={x.run.owner}>{runWhen(x, zone, poll.realm)}</span>
+                        ))}
+                        {groups.length > 0 && <span>{listed(groups.map((g) => g.name))}</span>}
+                      </span>
+                      <span className="team-row-full">
+                        <RoleSeats have={countsOf(t.id)} want={t.size ? seatsFor(t.size, t.makeup) : null} />
+                        {looksFor(t) && <span className="moon">{looksFor(t)}</span>}
+                      </span>
+                      <span className="team-row-n">{t.size ? `${n}/${t.size}` : n}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {shownTops.length === 0 && <p className="empty">No team matches.</p>}
+            <section className="loose">
+              <h2>On no team</h2>
+              {loose.length === 0 ? (
+                <p className="muted">Everyone has a team.</p>
+              ) : (
+                <div className="roster-cols" data-stack>
+                  {byRole(loose, (p) => <span className="lamp">{flag(p)}</span>)}
+                </div>
+              )}
+              {admin && (
+                <button type="button" className="text-button" onClick={() => setOpen({ kind: 'add' })}>
+                  add someone
+                </button>
+              )}
+            </section>
+          </>
+        )}
+      </>
+    );
   };
 
-  return (
-    <div className="roster">
-      <div className="page-head">
-        <h1>Roster</h1>
-        {teams.length > 0 && (
-          <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Roster view">
-            {(['teams', 'everyone'] as const).map((v) => (
-              <button key={v} type="button" role="radio" aria-checked={view === v} tabIndex={view === v ? 0 : -1} onClick={() => setView(v)}>
-                {v === 'everyone' ? `everyone (${people.length})` : v}
+  // ---- One roster: all of it by role, or its groups side by side ----
+  const team = (t: Team) => {
+    const on = members(t.id);
+    const parent = teams.find((x) => x.id === t.parent);
+    const outside = people.filter((p) => !on.some((m) => m.id === p.id));
+    // For a group, whoever is on the team around it comes before the rest of the guild.
+    const near = parent ? outside.filter((p) => teamMembers(parent, teams).includes(p.id)) : [];
+    const far = outside.filter((p) => !near.includes(p));
+    const ungrouped = on.filter((p) => !groupOf(p.id, t));
+    const picks: [string, string][] = showGroups
+      ? [
+          ...inside.map((g): [string, string] => [g.id, `${g.name} ${teamMembers(g, teams).length}${g.size ? `/${g.size}` : ''}`]),
+          ...(ungrouped.length ? [['loose', `no group ${ungrouped.length}`] as [string, string]] : []),
+        ]
+      : admin
+        ? [['team', `${t.name} ${on.length}${t.size ? `/${t.size}` : ''}`], ['others', `others ${outside.length}`]]
+        : [];
+    const shown = picks.some(([k]) => k === column) ? column : showGroups ? ((inside.find((g) => meId && teamMembers(g, teams).includes(meId)) ?? inside[0]).id) : 'team';
+    return (
+      <>
+        <nav className="crumbs" aria-label="Rosters">
+          <button type="button" className="text-button" onClick={() => onAt('guild')}>
+            {poll.title}
+          </button>
+          {path.slice(0, -1).map((x) => (
+            <button key={x.id} type="button" className="text-button" onClick={() => onAt(x.id)}>
+              {x.name}
+            </button>
+          ))}
+        </nav>
+        <div className="page-head">
+          <h1>{t.name}</h1>
+          <div className="page-tools">
+            {inside.length > 0 && (
+              <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Show the roster as">
+                {[false, true].map((v) => (
+                  <button key={String(v)} type="button" role="radio" aria-checked={showGroups === v} tabIndex={showGroups === v ? 0 : -1} onClick={() => setDivided(v)}>
+                    {v ? 'groups' : 'whole team'}
+                  </button>
+                ))}
+              </div>
+            )}
+            {admin && (
+              <button type="button" className="button small" onClick={() => setOpen({ kind: 'team', id: t.id })}>
+                times and settings
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="team-facts">{facts(t, true)}</div>
+        {admin && (
+          <div className="roster-tools">
+            {inside.length === 0 && on.length > 1 && (
+              <button type="button" className="text-button" onClick={() => setOpen({ kind: 'divide', id: t.id })}>
+                divide into groups
+              </button>
+            )}
+            {showGroups && inside.length > 1 && (
+              <button
+                type="button"
+                className="text-button"
+                onBlur={() => setArmed(false)}
+                onClick={() => {
+                  if (!armed) return setArmed(true);
+                  setArmed(false);
+                  void deal();
+                }}
+              >
+                {armed ? 'tap again to reshuffle everyone' : 'rebalance the groups'}
+              </button>
+            )}
+          </div>
+        )}
+        {picks.length > 1 && (
+          <div className="segmented roster-pick" role="radiogroup" onKeyDown={moveChoice} aria-label="Show">
+            {picks.map(([k, label]) => (
+              <button key={k} type="button" role="radio" aria-checked={shown === k} tabIndex={shown === k ? 0 : -1} onClick={() => setColumn(k)}>
+                {label}
               </button>
             ))}
           </div>
         )}
-      </div>
-
-      {view === 'everyone' || !top ? (
-        <Everyone board={board} flag={flag} onOpen={setOpen} />
-      ) : (
-        <>
-          {looking && (
-            <div className="roster-bar">
-              <div className="segmented small" role="radiogroup" onKeyDown={moveChoice} aria-label="Teams that need">
-                {[null, ...ROLES].map((r) => (
-                  <button key={r ?? 'any'} type="button" role="radio" aria-checked={filter.role === r} tabIndex={filter.role === r ? 0 : -1} onClick={() => setFilter((f) => ({ ...f, role: r }))}>
-                    {r ? `needs ${aRole(r)}` : 'any'}
-                  </button>
-                ))}
+        {showGroups ? (
+          <div className="roster-cols" style={{ '--cols': Math.min(inside.length + (ungrouped.length ? 1 : 0), 4) } as React.CSSProperties}>
+            {inside.map((g) => (
+              <div key={g.id} className="team-col" data-shown={shown === g.id || undefined} {...dropOn(g.id)}>
+                <header className="team-col-head">
+                  <h2>
+                    <button type="button" className="team-open" onClick={() => onAt(g.id)}>
+                      {g.name}
+                    </button>
+                  </h2>
+                  {facts(g, false)}
+                </header>
+                {[...ROLES, 'other'].map((role) => roleList(g.id, role, (p) => <span className="lamp">{flag(p, g.id)}</span>))}
               </div>
-              {me && Object.keys(me.marks).length > 0 ? (
-                <button type="button" className="toggle" aria-pressed={filter.fits} onClick={() => setFilter((f) => ({ ...f, fits: !f.fits }))}>
-                  fits my hours
-                </button>
-              ) : (
-                <button type="button" className="text-button" onClick={onHours}>
-                  add your hours
-                </button>
-              )}
-              {teams.some((t) => t.recruit?.status === 'recruiting') && (
-                <button type="button" className="toggle" aria-pressed={filter.recruiting} onClick={() => setFilter((f) => ({ ...f, recruiting: !f.recruiting }))}>
-                  recruiting
-                </button>
-              )}
-            </div>
-          )}
-          {(tops.length > 1 || shownTops.length === 0) && (
-            <div className="day-chips roster-tops">
-              {shownTops.map((t) => (
-                <button key={t.id} type="button" className="chip" aria-pressed={t.id === top.id} onClick={() => setFamily(t.id)}>
-                  {t.name}
-                </button>
-              ))}
-              {shownTops.length === 0 && <p className="empty">No team matches.</p>}
-            </div>
-          )}
-          {shownTops.length > 0 && (<>
-          <div className="roster-bar">
-            {inside.length > 0 && (
-              <div className="segmented" role="radiogroup" onKeyDown={moveChoice} aria-label="Show the team as">
-                <button type="button" role="radio" aria-checked={lens === 'groups'} tabIndex={lens === 'groups' ? 0 : -1} onClick={() => setLens('groups')}>
-                  {inside.length === 1 ? inside[0].name : inside.every((t) => t.size && t.size === inside[0].size) ? `${inside.length === 2 ? 'two' : inside.length} ${inside[0].size}s` : `${inside.length} groups`}
-                </button>
-                <button type="button" role="radio" aria-checked={lens === 'whole'} tabIndex={lens === 'whole' ? 0 : -1} onClick={() => setLens('whole')}>
-                  {top.size ? `all ${top.size}` : 'everyone on it'}
-                </button>
+            ))}
+            {(ungrouped.length > 0 || drag) && (
+              <div className="team-col" data-shown={shown === 'loose' || undefined} {...dropOn('loose')}>
+                <header className="team-col-head">
+                  <h2>No group</h2>
+                </header>
+                {byRole(ungrouped, (p) => <span className="lamp">{flag(p)}</span>)}
               </div>
             )}
+          </div>
+        ) : (
+          <div className="roster-cols" data-pick={shown} style={{ '--cols': admin ? 4 : 3 } as React.CSSProperties}>
+            {[...ROLES, 'other'].map((role) =>
+              roleList(t.id, role, (p) => {
+                const warn = flag(p, t.id);
+                const g = groupOf(p.id, t);
+                const there = g && primaryRole(onTeam(byId.get(p.id)!, g.specByMember?.[p.id]));
+                return (
+                  <>
+                    {warn && <span className="lamp">{warn}</span>}
+                    {g && (there === role ? <span>{g.name}</span> : <span className="moon">{`${there} in ${g.name}`}</span>)}
+                    {!g && inside.length > 0 && <span>no group</span>}
+                  </>
+                );
+              }),
+            )}
             {admin && (
-              <div className="roster-tools">
-                {inside.length > 1 && lens === 'groups' && (
-                  <button
-                    type="button"
-                    className="button small"
-                    onBlur={() => setArmed(false)}
-                    onClick={() => {
-                      if (!armed) return setArmed(true);
-                      setArmed(false);
-                      void deal();
-                    }}
-                  >
-                    {armed ? 'tap again to reshuffle' : 'rebalance'}
-                  </button>
+              <div className="team-col others" {...dropOn(null)}>
+                <header className="team-col-head">
+                  <h2>Not on {t.name}</h2>
+                </header>
+                {near.length > 0 && (
+                  <section className="role">
+                    <h3>
+                      <span>{parent!.name}</span>
+                    </h3>
+                    <ul>{near.map((p) => row(p, groupOf(p.id, parent!)?.name ?? primaryRole(p)))}</ul>
+                  </section>
                 )}
-                <button type="button" className="text-button" onClick={() => setOpen({ kind: 'new team' })}>
-                  new team
+                {far.length === 0 && near.length === 0 && <p className="muted">Everyone is on it.</p>}
+                {byRole(far, (p) => elsewhere(p) || <span className="lamp">{flag(p)}</span>)}
+                <button type="button" className="text-button" onClick={() => setOpen({ kind: 'add' })}>
+                  add someone
                 </button>
               </div>
             )}
           </div>
+        )}
+        <p className="visually-hidden" aria-live="polite">
+          {people_(on.length)} on {t.name}
+        </p>
+      </>
+    );
+  };
 
-          {inside.length > 0 && lens === 'whole' ? (
-            <>
-              {head(top)}
-              <div className="roster-cols" data-stack>
-                {[...ROLES, 'other'].map((role) =>
-                  roleList(top.id, role, (p) => {
-                    const at = teams.find((t) => t.id === place(p.id, top.id));
-                    if (!at || at.id === top.id) return 'no group';
-                    const there = primaryRole(onTeam(byId.get(p.id)!, at.specByMember?.[p.id]));
-                    return there === role ? at.name : <span className="moon">{`${there} in ${at.name}`}</span>;
-                  }),
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="segmented roster-pick" role="radiogroup" onKeyDown={moveChoice} aria-label="Team">
-                {columns.map((t) => (
-                  <button key={t.id} type="button" role="radio" aria-checked={shownColumn === t.id} tabIndex={shownColumn === t.id ? 0 : -1} onClick={() => setColumn(t.id)}>
-                    {t.name} {teamMembers(t, teams).length}
-                    {t.size > 0 && `/${t.size}`}
-                  </button>
-                ))}
-                <button type="button" role="radio" aria-checked={shownColumn === 'none'} tabIndex={shownColumn === 'none' ? 0 : -1} onClick={() => setColumn('none')}>
-                  {tops.length > 1 ? 'others' : 'no team'} {loose.length + onlyTop.length}
-                </button>
-              </div>
-              <div className="roster-cols" style={{ '--cols': Math.min(columns.length + 1, 4) } as React.CSSProperties}>
-                {columns.map((t) => (
-                  <div key={t.id} className="team-col" data-shown={shownColumn === t.id || undefined} {...dropOn(t.id)}>
-                    {head(t)}
-                    {[...ROLES, 'other'].map((role) => roleList(t.id, role, (p) => <span className="lamp">{flag(p, t.id)}</span>))}
-                  </div>
-                ))}
-                <div className="team-col" data-shown={shownColumn === 'none' || undefined} {...dropOn(null)}>
-                  {onlyTop.length > 0 && (
-                    <section className="role">
-                      <h3>
-                        <span>{top.name}, no group</span>
-                      </h3>
-                      <ul>{onlyTop.map((p) => row(p, primaryRole(p)))}</ul>
-                    </section>
-                  )}
-                  <header className="team-col-head">
-                    <h2>{tops.length > 1 ? 'Everyone else' : 'No team'}</h2>
-                  </header>
-                  {loose.length === 0 && <p className="muted">Everyone has a place.</p>}
-                  {[...ROLES, 'other'].map((role) => {
-                    const list = loose.filter((p) => primaryRole(p) === role);
-                    return list.length === 0 ? null : (
-                      <section key={role} className="role">
-                        <h3>
-                          <span>{ROLE_WORDS[role]}</span>
-                        </h3>
-                        <ul>{list.map((p) => row(p, elsewhere(p) ?? (flag(p) || canAlso(p))))}</ul>
-                      </section>
-                    );
-                  })}
-                  {admin && (
-                    <button type="button" className="text-button" onClick={() => setOpen({ kind: 'add' })}>
-                      add someone
-                    </button>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-          </>)}
-        </>
-      )}
+  return (
+    <div className="roster">
+      {here ? team(here) : guild()}
 
       {open?.kind === 'person' && byId.get(open.id) && <PersonSheet key={open.id} board={board} person={byId.get(open.id)!} onClose={() => setOpen(null)} />}
       {open?.kind === 'seat' && <SeatSheet board={board} team={open.team} role={open.role} onClose={() => setOpen(null)} />}
@@ -594,10 +757,20 @@ export function Roster({
         <NewTeamSheet
           board={board}
           onClose={() => setOpen(null)}
-          onMade={(id) => {
-            setFamily(id);
-            setLens('groups');
-            setView('teams');
+          onMade={(id, divide) => {
+            setDivided(false);
+            onAt(id);
+            setOpen(divide ? { kind: 'divide', id } : null);
+          }}
+        />
+      )}
+      {open?.kind === 'divide' && teams.some((t) => t.id === open.id) && (
+        <DivideSheet
+          board={board}
+          team={teams.find((t) => t.id === open.id)!}
+          onClose={() => setOpen(null)}
+          onDone={() => {
+            setDivided(true);
             setOpen(null);
           }}
         />

@@ -49,7 +49,7 @@ function requestedView() {
   const tab: Tab | null = owner ? 'raids' :
     view === 'teams' || view === 'raids' || view === 'organizer' || view === 'availability' ? view : null;
   const avail: AvailView = chart === 'group' || chart === 'best' ? chart : 'mine';
-  return { tab, avail, focus: owner ? { owner, night: params.get('night') ?? undefined } : null };
+  return { tab, avail, team: params.get('team') ?? undefined, focus: owner ? { owner, night: params.get('night') ?? undefined } : null };
 }
 
 const REFRESH_MS = 15_000;
@@ -114,6 +114,8 @@ export function PollPage({ id }: { id: string }) {
   const [focusRaid, setFocusRaid] = useState<{ owner: string; night?: string } | null>(
     () => requestedView().focus ?? (fromDiscord?.outcome === 'signedin' ? joinTarget : null),
   );
+  // Which roster is open: a team's id, or the guild. Left out, your own team.
+  const [rosterAt, setRosterAt] = useState<string | undefined>(() => requestedView().team);
   // A class just switched to, waiting for its spec before it can save (a class needs one).
   const [classDraft, setClassDraft] = useState<{ cls: string; specs: string[] } | null>(null);
   const [tool, setTool] = useState<Mark>(2);
@@ -295,6 +297,7 @@ export function PollPage({ id }: { id: string }) {
       if (location.pathname.replace(/\/$/, '') !== `/e/${id}`) return;
       const view = requestedView();
       setFocusRaid(view.focus);
+      setRosterAt(view.team);
       setTab(view.tab);
       setAvailView(view.avail);
     };
@@ -502,6 +505,7 @@ export function PollPage({ id }: { id: string }) {
       document.getElementById(`tab-${next}`)?.focus({ preventScroll: true });
     }
     setFocusRaid(raid ?? null);
+    setRosterAt(undefined);
     setTab(next);
     setAvailView(chart);
   }
@@ -1215,6 +1219,12 @@ export function PollPage({ id }: { id: string }) {
               admin={membership.admin}
               maker={!membership.officer}
               meId={me?.id}
+              at={rosterAt}
+              onAt={(to) => {
+                history.pushState(null, '', `${location.pathname}?${new URLSearchParams({ view: 'teams', team: to })}`);
+                setRosterAt(to);
+                window.scrollTo(0, 0);
+              }}
               onHours={() => {
                 openView('availability', 'mine');
                 window.scrollTo(0, 0);

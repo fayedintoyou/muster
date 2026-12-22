@@ -25,11 +25,13 @@ export function SeatSheet({ board, team: teamId, role, onClose }: { board: Board
   const plays = (p: Person) => p.specs.find((s) => rolesFor(p.cls, [s]).includes(role));
   const can = state.people.filter((p) => plays(p) && !(here.has(p.id) && primaryRole(here.get(p.id)!) === role));
   const fit = (p: Person) => (run ? hoursFit(p.marks, run.run.raid, run.next, poll).kind : 'free');
+  // Already on another team: worth knowing before they're added to this one too.
+  const other = (p: Person) => state.teams.find((t) => !t.parent && teamMembers(t, state.teams).includes(p.id))?.name ?? 'add';
   const groups: [string, Person[], (p: Person) => string][] = [
-    [run ? `Free ${night}` : 'Not on this team', can.filter((p) => !inFamily.has(p.id) && fit(p) === 'free'), () => 'add'],
-    ['Free if needed', can.filter((p) => !inFamily.has(p.id) && fit(p) === 'if needed'), () => 'add'],
+    [run ? `Free ${night}` : 'Not on this team', can.filter((p) => !inFamily.has(p.id) && fit(p) === 'free'), other],
+    ['Free if needed', can.filter((p) => !inFamily.has(p.id) && fit(p) === 'if needed'), other],
     ['On the team, could switch', can.filter((p) => here.has(p.id)), (p) => `from ${primaryRole(here.get(p.id)!)}`],
-    ['Elsewhere on the team', can.filter((p) => !here.has(p.id) && inFamily.has(p.id)), (p) => state.teams.find((t) => t.id === board.place(p.id, family))?.name ?? 'move'],
+    [`Already on ${state.teams.find((t) => t.id === family)!.name}`, can.filter((p) => !here.has(p.id) && inFamily.has(p.id)), (p) => state.teams.find((t) => t.id === board.place(p.id, family))?.name ?? 'move'],
     ['Not free then', can.filter((p) => !inFamily.has(p.id) && !['free', 'if needed'].includes(fit(p))), (p) => ({ unknown: 'no hours yet', partial: 'free for part of it' }[fit(p) as string] ?? 'busy')],
   ];
   const [cls, setCls] = useState('');

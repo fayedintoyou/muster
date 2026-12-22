@@ -26,9 +26,15 @@ everyone's grid and best times stay with them. Old addresses keep working: `?vie
 Someone signed out joins on `you`, and comes back there from Discord. The bot's replies that say "organizer tab"
 say "guild tab".
 
-**Roster.** One board for a team and its sub-groups: a column per 10 and one for people in neither, and a second
-view of the whole 20 by role. It is one list of people seen two ways.
-- A tap on someone opens their sheet: which 10, their role in the 10, their role in the 20, hours, dates away,
+**Roster.** One idea at every level: a roster that can hold smaller rosters. The guild holds its raid teams, a team
+can hold groups, a group could hold more (Faye, 2026-12-22: a 20 that runs as two 10s is only how the game stands
+today; another guild may have one 20, or just a 10). A size is a setting on a roster and appears in no label or layout.
+- The page opens on your own team, the only team, or the guild, and the address says which (`team=`).
+- A roster shows whole first, by role, with whoever isn't on it beside it for an officer. If it's divided, a
+  switch shows its groups side by side; if it isn't, there's no switch. A group's name opens it the same way.
+- The guild's page lists its teams and whoever is on none. A team has one set of groups at a time; a swap for one
+  night is made on that raid.
+- A tap on someone opens their sheet: their teams, the group in each, their role on every one, hours, dates away,
   and what the people list does today (edit, unlock, remove, officer).
 - An empty seat is a button that lists who could take it: free that night first, then who could switch.
 - Dragging works with a mouse. Every change saves at once and can be undone.
@@ -82,7 +88,7 @@ street, the best three times, and which roles each is short of.
 everyone in them shows as over. A sub-group already saved that way gets an offer to use the usual ones; nothing
 changes by itself.
 
-**Raids.** The street of the coming lockout on top (how much of the guild is free, with raids outlined), then
+**Raids.** The street of the coming lockout on top (how much of the guild is free, with each raid a tall moonlit window over its exact hours), then
 nights grouped by lockout, Tuesday to Monday for a US realm, by
 the raid's start instant against the reset (Tuesday 15:00 UTC), so one after midnight is in the right week. Each night opens the card there is today. New
 raid keeps every field it has, filled in from the team picked.
@@ -106,7 +112,7 @@ are for officers. No model.
 
 ## Tests
 
-The full browser run is about 12 minutes and must not grow by more than one. Existing teams and organizer
+The full browser run is about 72 seconds on the Mac and must not grow by more than a minute. Existing teams and organizer
 steps move to the new screens; `e2e/bot.mjs` too; one new step covers a move, an undo and a
 refused save. Core gets cases for
 the two rules above in the existing files.

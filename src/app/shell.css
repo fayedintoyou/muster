@@ -146,7 +146,19 @@
 .street.nights .window { display: block; width: 100%; padding: 0; border: 0; animation: none; }
 .street.nights button.window { cursor: pointer; }
 .street.nights button.window:hover { outline: 1px solid var(--brass); outline-offset: 1px; }
-.street.nights .window[data-on] { outline: 2px solid var(--moon); outline-offset: 1px; }
+.street.nights .panes { position: relative; display: flex; flex-direction: column; gap: var(--win-gap); }
+/* A raid: moonlight instead of lamplight, one arched window for as long as it runs, brighter the more are free. */
+.street.nights .window-tall {
+  position: absolute; display: block; padding: 0; border: 0; border-radius: 0.55rem 0.55rem 1px 1px; pointer-events: none;
+  background:
+    linear-gradient(rgb(12 10 16 / 42%), rgb(12 10 16 / 42%)) center / 2px 100% no-repeat,
+    linear-gradient(rgb(12 10 16 / 42%), rgb(12 10 16 / 42%)) center / 100% 2px no-repeat,
+    linear-gradient(color-mix(in srgb, var(--moon) calc(62% + var(--level) * 38%), #2a2840), color-mix(in srgb, var(--moon) calc(40% + var(--level) * 36%), #2a2840));
+  box-shadow: 0 0 0 2px var(--house, var(--wall)), 0 0 14px 1px rgb(201 212 255 / 26%);
+}
+.street.nights button.window-tall { pointer-events: auto; cursor: pointer; }
+.street.nights button.window-tall:hover { filter: brightness(1.12); }
+.street.nights .window-tall:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 .street.nights .window:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 .street.nights .door { width: 100%; margin-inline: 0; }
 .street.nights .door[data-lit] { color: var(--ink); }

@@ -1,12 +1,12 @@
 import * as Effect from 'effect/Effect';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import type { Person } from '../core/types';
 import { raidsOf, nightsOf } from '../core/event';
 import { classLabel, rolesFor } from '../core/classes';
 import { evenings, eveningHours } from '../core/evenings';
 import { absenceRange, formatDate, weekdayName } from '../core/format';
 import { eventKey } from '../core/signup';
-import { childTeams, teamMembers } from '../core/team';
+import { type Team, childTeams, teamMembers } from '../core/team';
 import { hoursFit, primaryRole, onTeam } from '../core/teamview';
 import { localTime } from '../core/time';
 import { AbsenceEditor } from './Absences';
@@ -58,6 +58,40 @@ export function PersonSheet({ board, person: p, onClose }: { board: Board; perso
       </section>
     );
 
+  /** Someone's role on a roster, then which of its groups they're in and the same again there. */
+  const within = (t: Team): ReactNode => {
+    const groups = childTeams(t.id, teams);
+    const at = groups.find((g) => teamMembers(g, teams).includes(p.id));
+    const first = board.runs(t.id)[0];
+    const fit = first ? hoursFit(p.marks, first.run.raid, first.next, poll).kind : 'free';
+    return (
+      <Fragment key={t.id}>
+        {rolePills(t.id)}
+        {(fit === 'busy' || fit === 'partial') && first?.next && (
+          <p className="lamp">
+            {fit === 'busy' ? 'busy' : 'free for part of'} {weekdayName(localTime(first.next.start, zone).weekday, 'long')}s, when {t.name} raids
+          </p>
+        )}
+        {groups.length > 0 && (
+          <section className="pick">
+            <h3>Group in {t.name}</h3>
+            <div className="day-chips">
+              {groups.map((g) => (
+                <button key={g.id} type="button" className="chip" aria-pressed={at === g} onClick={() => at !== g && void board.put(p, g.id)}>
+                  {g.name}
+                </button>
+              ))}
+              <button type="button" className="chip" aria-pressed={!at} onClick={() => at && void board.put(p, t.id)}>
+                no group
+              </button>
+            </div>
+          </section>
+        )}
+        {at && within(at)}
+      </Fragment>
+    );
+  };
+
   const now = Date.now();
   const nights = raidsOf(state, state.people.map((x) => x.id))
     .filter((r) => !r.event?.off && (r.seats?.members.includes(p.id) ?? true))
@@ -78,38 +112,24 @@ export function PersonSheet({ board, person: p, onClose }: { board: Board; perso
     <Sheet title={<Who p={p} />} sub={[p.cls ? classLabel(p.cls, p.specs) : p.spec, officer && 'officer', p.level60 === false && 'levelling'].filter(Boolean).join(', ')} onClose={onClose}>
       {p.note && <p className="sheet-note">“{p.note}”</p>}
       {admin
-        ? tops.map((top) => {
-            const inside = childTeams(top.id, teams);
-            const at = board.place(p.id, top.id);
-            const choices = inside.length ? inside : [top];
-            const run0 = at ? board.runs(at)[0] : undefined;
-            const fit = run0 ? hoursFit(p.marks, run0.run.raid, run0.next, poll).kind : 'free';
-            return (
-              <div key={top.id} className="person-team">
-                <section className="pick">
-                  <h3>{tops.length > 1 ? top.name : 'Team'}</h3>
-                  <div className="day-chips">
-                    {choices.map((t) => (
-                      <button key={t.id} type="button" className="chip" aria-pressed={at === t.id} onClick={() => at !== t.id && void board.join(p, t.id)}>
+        ? tops.length > 0 && (
+            <div className="person-team">
+              <section className="pick">
+                <h3>{tops.length > 1 ? 'Teams' : 'Team'}</h3>
+                <div className="day-chips">
+                  {tops.map((t) => {
+                    const on = teamMembers(t, teams).includes(p.id);
+                    return (
+                      <button key={t.id} type="button" className="chip" aria-pressed={on} onClick={() => void (on ? board.leave(p, t.id) : board.put(p, t.id))}>
                         {t.name}
                       </button>
-                    ))}
-                    {inside.length > 0 && at === top.id && (
-                      <button type="button" className="chip" aria-pressed>
-                        {top.name}, no group
-                      </button>
-                    )}
-                    <button type="button" className="chip" aria-pressed={!at} onClick={() => at && void board.leave(p, top.id)}>
-                      not on it
-                    </button>
-                  </div>
-                  {(fit === 'busy' || fit === 'partial') && run0?.next && <p className="lamp">{fit === 'busy' ? 'busy' : 'free for part of'} {weekdayName(localTime(run0.next.start, zone).weekday, 'long')}s</p>}
-                </section>
-                {at && rolePills(at)}
-                {at && at !== top.id && rolePills(top.id)}
-              </div>
-            );
-          })
+                    );
+                  })}
+                </div>
+              </section>
+              {tops.filter((t) => teamMembers(t, teams).includes(p.id)).map((t) => within(t))}
+            </div>
+          )
         : tops.some((t) => teamMembers(t, teams).includes(p.id)) && (
             <p>
               {teams.filter((t) => t.members.includes(p.id)).map((t) => `${t.name}, ${roleIn(t.id)}`).join('; ')}
