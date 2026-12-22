@@ -195,6 +195,14 @@ const api = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): 
     return error(405, 'Method not allowed.');
   }
 
+  // /roster: moving people around a team and its sub-groups, against where they were.
+  if (parts[3] === 'roster' && parts.length === 4) {
+    if (method !== 'PATCH') return error(405, 'Method not allowed.');
+    const body = yield* readJson(request);
+    const result = yield* rpc(() => poll.changeRoster(auth(request).admin, body));
+    return result.ok ? json(result.state) : fromFailure(result);
+  }
+
   if (parts[3] === 'teams') {
     const admin = auth(request).admin;
     const teamId = parts[4];
