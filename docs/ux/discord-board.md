@@ -484,3 +484,15 @@ Built with the first option unless she says otherwise.
   name; only officers see others' notes.
 - **Pinning**: built as the bot asking for Pin Messages and pinning once, best effort; officers pin by hand if it
   is refused. The invite's permission number includes it.
+
+### Personal notifications
+
+In **/raider → Notifications**, linked players can turn **Event updates**, **1 hour before**
+and **Starting now** on or off separately. Each starts off. Choices are private and apply
+to every night on this guild schedule where the player is in, late, on standby or maybe.
+Answering out or withdrawing removes pending personal alerts.
+
+Event updates cover organizer changes such as a new title, duration, note or size.
+Other players signing up do not trigger them. Existing guild notices still apply.
+A board's one-hour reminder covers the personal one too. Start alerts expire five
+minutes after the scheduled start so a delayed queue cannot announce a stale start.

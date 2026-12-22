@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import { hubLogs } from './logs/access';
 import { nextRaidAlarm, raidAlarm } from './raid-alarm';
 import * as Result from 'effect/Result';
-import { privateView, raider } from './raider';
+import { alertMenu, type Alerts, privateView, raider } from './raider';
 import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
 import { slotKeys } from '../src/core/slots';
@@ -110,6 +110,7 @@ import {
   nextBoardEdit,
   nonceFresh,
   noteFresh,
+  START_GRACE,
   noticeKey,
   pinRefused,
   queueWake,
@@ -178,6 +179,9 @@ interface CardRecord {
   /** Its post was deleted in Discord, so it's left alone. */
   lost?: boolean;
   reminded?: boolean;
+  hourSent?: number;
+  startSent?: number;
+  details?: string;
   nudged?: boolean;
   /** The card was edited into a line saying signing up has moved to its channel's schedule board. */
   onBoard?: boolean;
@@ -1269,6 +1273,21 @@ export class PollObject extends DurableObject<Env> {
       privateView(message, [{ type: 1, components: [{ type: 2, style: 2, label: 'Raider menu', custom_id: 'raider' }] }], true);
     if (!poll || !this.linkedTo(guild)) return error(NOT_HERE);
     const person = this.people().find((p) => p.discord?.id === actor.id);
+    if (person && (action === 'alerts' || action.startsWith('alerts:'))) {
+      const prefs = this.alerts(guild, actor.id);
+      const [, key, mode] = action.split(':');
+      if ((key === 'updates' || key === 'hour' || key === 'start') && (mode === 'on' || mode === 'off')) {
+        prefs[key] = mode === 'on';
+        this.kv.put(`alerts:${guild}:${actor.id}`, prefs);
+        if (!prefs[key]) {
+          for (const [k, row] of this.kv.list<Notice>({ prefix: 'q:' + key + ':' })) {
+            if (row.user === actor.id) this.kv.delete(k);
+          }
+        }
+        this.touch([]);
+      }
+      return alertMenu(prefs);
+    }
     if (action === 'away' && person) return this.awayFromDiscord(actor, guild, { list: true });
     const show = (key: string, notice = '') => {
       const state = this.state()!;
@@ -1483,6 +1502,10 @@ export class PollObject extends DurableObject<Env> {
           if (oldSignups && !this.kv.get(`s:${id}/${newNight}`)) {
             this.kv.put(`s:${id}/${newNight}`, oldSignups);
             this.kv.delete(`s:${id}/${oldNight}`);
+            if (!next.off) {
+              const stamp = Math.floor(next.at / 1000);
+              this.notifySubscribers('updates', id, newNight, `**${plain(next.name)}** now starts <t:${stamp}:F> (<t:${stamp}:R>).`, next.at + next.minutes * 60_000);
+            }
           }
           const oldGroups = this.kv.get<Groups>(`g:${id}/${oldNight}`);
           if (oldGroups && !this.kv.get(`g:${id}/${newNight}`)) {
@@ -1676,13 +1699,28 @@ export class PollObject extends DurableObject<Env> {
     this.kv.delete(noticeKey('nudge', eventKey(owner, night), user));
     // Coming on this night, they're elsewhere on any night over it: a nudge already waiting for one is taken back.
     if (status === 'in' || status === 'late') for (const o of this.overlapsOf(eventKey(owner, night))) this.kv.delete(noticeKey('nudge', eventKey(o.owner, o.night), user));
-    if (status === 'out') this.kv.delete(noticeKey('remind', eventKey(owner, night), user));
+    if (status === 'out') this.unanswered(owner, night, personId);
   }
 
   /** Someone took their answer back: they aren't coming, so an unsent reminder to them is taken back too. */
   private unanswered(owner: string, night: string, personId: string): void {
     const user = this.discordIdOf(personId);
-    if (user) this.kv.delete(noticeKey('remind', eventKey(owner, night), user));
+    if (!user) return;
+    for (const kind of ['remind', 'hour', 'start', 'updates'] as const) {
+      this.kv.delete(noticeKey(kind, eventKey(owner, night), user));
+    }
+  }
+
+  private alerts(guild: string, user: string): Alerts {
+    return this.kv.get<Alerts>(`alerts:${guild}:${user}`) ?? { updates: false, hour: false, start: false };
+  }
+
+  private notifySubscribers(kind: keyof Alerts, owner: string, night: string, text: string, until: number): void {
+    const link = this.bot();
+    if (!link) return;
+    for (const user of this.comingUsers(owner, night)) {
+      if (this.alerts(link.guild, user)[kind]) this.enqueue(kind, eventKey(owner, night), user, text, until);
+    }
   }
 
   /**
@@ -2556,6 +2594,8 @@ export class PollObject extends DurableObject<Env> {
         let postedFirst = false;
         for (const n of nightsOf(poll, r, now, 4)) {
           const key = eventKey(owner, n.night);
+          // Only organizer edits count. Sign-ups and roster churn never change this snapshot.
+          const details = JSON.stringify([r.name, r.raid.minutes, r.event?.note, r.event?.size, r.event?.teams, r.event?.closed, r.event?.makeup]);
           seen.add(key);
           let record = this.kv.get<CardRecord>(`c:${key}`);
           if (record?.lost && !boarded) continue;
@@ -2572,7 +2612,7 @@ export class PollObject extends DurableObject<Env> {
               // A night in a channel with a board has no card, but it keeps its record: that is how a call-off,
               // a move, a reminder and a nudge are noticed and sent once. It starts when the board's window reaches it.
               if (n.off || !due(n.start - BOARD_DAYS * DAY)) return;
-              record = { channel: target, start: n.start, title: title(r, n) };
+              record = { channel: target, start: n.start, title: title(r, n), details };
               put(key, record);
             }
             // A card taken down when its board went away, or a night never given one: it goes up when its lead
@@ -2604,7 +2644,11 @@ export class PollObject extends DurableObject<Env> {
               const sent = await calls.post('here', channel, restoring ? { ...card, allowed_mentions: { parse: [] } } : { ...card, ...pingFor(roles, users) });
               // What the night kept (reminded, nudged) stays: a card brought back sends no second reminder or nudge.
               const { gone: _gone, shifted: _shifted, onBoard: _onBoard, ...kept } = record ?? { channel };
-              put(key, { ...kept, channel, message: sent.id, start: n.start, title: title(r, n) });
+              put(key, { ...kept, channel, message: sent.id, start: n.start, title: title(r, n), details });
+              if (n.start > now) {
+                due(n.start);
+                if (due(n.start - 3_600_000) && now < n.start - 3_600_000 + START_GRACE) next = Math.min(next, now + this.brief(1500));
+              }
               return;
             }
             if (!record.message && record.channel !== target) {
@@ -2665,6 +2709,7 @@ export class PollObject extends DurableObject<Env> {
                   // The rows and the night's record of it below are written with no await between them.
                   this.tellComing('off', owner, n.night, text, n.end);
                 } else {
+                  this.notifySubscribers('updates', owner, n.night, text, n.end);
                   const msg = notice(text, this.comingUsers(owner, n.night));
                   if (msg) await calls.post('here', record.channel, msg);
                 }
@@ -2674,6 +2719,7 @@ export class PollObject extends DurableObject<Env> {
                 if (boarded) {
                   this.tellComing('time', owner, n.night, text, n.end);
                 } else {
+                  this.notifySubscribers('updates', owner, n.night, text, n.end);
                   const msg = notice(text, this.comingUsers(owner, n.night));
                   if (msg) await calls.post('here', record.channel, msg);
                 }
@@ -2687,8 +2733,30 @@ export class PollObject extends DurableObject<Env> {
               if (!record.gone) delete record.gone;
               put(key, record);
             }
-            if (n.off || n.start <= now) return;
             if (!live()) throw new Unlinked();
+            if (record.details !== details) {
+              if (record.details && !n.off && !changed) {
+                this.notifySubscribers('updates', owner, n.night,
+                  `**${title(r, n)}** was updated. <t:${Math.floor(n.start / 1000)}:F> – <t:${Math.floor(n.end / 1000)}:t>. Check /raider for details.`, n.end);
+              }
+              record.details = details;
+              put(key, record);
+            }
+            if (n.off) return;
+            // Use the same alarm and durable queue as the board. A guild's one-hour DM already covers subscribers.
+            if (n.start > now && record.hourSent !== n.start && due(n.start - 3_600_000)) {
+              if (!(boarded && link.settings.remind === 60) && now < n.start - 3_600_000 + START_GRACE) {
+                this.notifySubscribers('hour', owner, n.night, `**${title(r, n)}** starts <t:${Math.floor(n.start / 1000)}:R>.`, n.start);
+              }
+              record.hourSent = n.start;
+              put(key, record);
+            }
+            if (record.startSent !== n.start && due(n.start)) {
+              if (now < n.start + START_GRACE) this.notifySubscribers('start', owner, n.night, `**${title(r, n)}** is starting now.`, n.start + START_GRACE);
+              record.startSent = n.start;
+              put(key, record);
+            }
+            if (n.start <= now) return;
             if (link.settings.remind && !record.reminded && due(n.start - link.settings.remind * 60_000)) {
               const s = Math.floor(n.start / 1000);
               const text = `**${title(r, n)}** starts <t:${s}:R>.`;
@@ -2765,6 +2833,7 @@ export class PollObject extends DurableObject<Env> {
               // Its length is no longer known: the notice is good for a few hours after the night would have started.
               this.tellComing('off', owner, night, text, record.start + 6 * 3_600_000);
             } else {
+              this.notifySubscribers('updates', owner, night, text, record.start + 6 * 3_600_000);
               const msg = notice(text, this.comingUsers(owner, night));
               if (msg) await calls.post('here', record.channel, msg);
             }
