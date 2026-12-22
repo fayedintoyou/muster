@@ -96,6 +96,9 @@
 
 /* ---------- One roster, and the ones around it ---------- */
 
+.team-nav { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.9rem; }
+.team-nav .chip { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.team-nav .chip[aria-current] { border-color: var(--lamp); color: var(--lamp); }
 .crumbs { display: flex; flex-wrap: wrap; gap: 0 0.5rem; margin-bottom: 0.2rem; }
 .crumbs .text-button { min-height: 2.25rem; color: var(--muted); }
 .crumbs .text-button:hover { color: var(--lamp); }
