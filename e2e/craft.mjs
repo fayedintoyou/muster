@@ -79,7 +79,7 @@ async function fakeDiscord() {
     let text = '';
     for await (const chunk of req) text += chunk;
     const path = req.url.replace(/^\/api\/v10/, '');
-    const call = { method: req.method, path, auth: req.headers.authorization, body: text ? JSON.parse(text) : undefined, run: req.headers['x-muster-run'], status: 0 };
+    const call = { method: req.method, path, auth: req.headers.authorization, body: text ? JSON.parse(text) : undefined, run: req.headers['x-muster-run'], status: 0, at: Date.now() };
     calls.push(call);
     const send = (status, body) => {
       call.status = status;
@@ -1136,7 +1136,12 @@ try {
     const messaged = (o) => discord.calls.filter((c) => c.path === `/channels/dm-${o.id}/messages` && /haven’t changed/.test(c.body?.content ?? ''));
     await waitUntil(() => owners.every((o) => messaged(o).length > 0), 'every owner messaged once Discord was back');
     await quiet(); // nothing is sent twice after that
-    for (const o of owners) assert.equal(messaged(o).length, 1, `${o.name} was messaged once`);
+    // A month is 2.6 seconds here, so on a slow machine the first of them can rightly hear again: once a month, then.
+    const month = 30 * 86_400_000 * 0.000001;
+    for (const o of owners) {
+      const times = messaged(o).map((c) => c.at);
+      assert.ok(times.every((at, i) => i === 0 || at - times[i - 1] >= month), `${o.name} was messaged once a month (${times.map((at) => at - times[0]).join(', ')} ms)`);
+    }
     const runs = new Map();
     for (const c of discord.calls.slice(mark)) if (c.run && /recipient_id|dm-/.test(`${c.path}${JSON.stringify(c.body ?? '')}`)) runs.set(c.run, (runs.get(c.run) ?? 0) + 1);
     assert.ok(runs.size >= 2, `it took more than one run (${runs.size})`);
