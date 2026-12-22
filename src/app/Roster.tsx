@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect';
-import { useContext, useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import type { Grid } from '../core/grid';
 import type { Person, Poll, PollState } from '../core/types';
 import type { Absence } from '../core/absence';
@@ -17,6 +17,7 @@ import { localTime, today } from '../core/time';
 import { AbsencesContext } from './Absences';
 import { ApiError, api } from './api';
 import { classStyle } from './ClassPicker';
+import { Composition } from './Composition';
 import { moveChoice } from './moveChoice';
 import { PersonForm } from './Organizer';
 import { PersonSheet } from './PersonSheet';
@@ -150,6 +151,8 @@ export function Roster({
   const [view, setView] = useState<'teams' | 'everyone'>('teams');
   const [divided, setDivided] = useState(false);
   const showGroups = divided && inside.length > 0;
+  // Which list a phone shows starts over on another roster.
+  useEffect(() => setColumn(''), [here?.id]);
   const [column, setColumn] = useState<string>('');
   const [open, setOpen] = useState<Open>(null);
   const [filter, setFilter] = useState<TeamFilter>({ role: null, fits: false, recruiting: false });
@@ -751,6 +754,7 @@ export function Roster({
             )}
           </div>
         )}
+        {on.length > 0 && <Composition people={on} classes={poll.classes} />}
         <p className="visually-hidden" aria-live="polite">
           {people_(on.length)} on {t.name}
         </p>

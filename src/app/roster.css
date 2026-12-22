@@ -128,3 +128,5 @@
   .team-row-when, .team-row-full { grid-column: 1 / -1; }
   .team-row-n { grid-column: 2; grid-row: 1; }
 }
+
+.roster > .composition { margin: 1.75rem 0 0; font-size: var(--text-m); }

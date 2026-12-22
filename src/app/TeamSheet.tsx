@@ -12,7 +12,6 @@ import { type RecruitStatus, RECRUIT_LIMITS, TEAM_LIMITS, type Team, childTeams,
 import { type TeamRun, primaryRole } from '../core/teamview';
 import { MINUTE, addDays, localTime, today, weekdayOf, zonedInstant } from '../core/time';
 import { api } from './api';
-import { Composition } from './Composition';
 import { moveChoice } from './moveChoice';
 import { RaidSize } from './RaidSize';
 import { type Board, ROLE_WORDS, runWhen } from './Roster';
@@ -37,7 +36,6 @@ export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; 
   const [name, setName] = useState(team.name);
   const [adding, setAdding] = useState(false);
   const runs = board.runs(team.id);
-  const members = board.members(team.id);
   const parent = state.teams.find((t) => t.id === team.parent);
   const inside = childTeams(team.id, state.teams);
   const attempt = async (work: () => Promise<void>) => {
@@ -115,9 +113,6 @@ export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; 
             <RaidSize size={team.size} makeup={team.makeup} onChange={(size, makeup) => void save({ size, makeup: size ? makeup : {} }, `Saved ${team.name}’s size`)} />
           </Fold>
         )}
-        <Fold label="Classes" value={members.length ? plural(new Set(members.map((p) => p.cls).filter(Boolean)).size, 'class', 'classes') : 'no one yet'}>
-          <Composition people={members} classes={poll.classes} />
-        </Fold>
         {admin && (
           <>
             <Fold label="Recruiting" value={rc ? RECRUIT_LABELS[rc.status] : 'not said'}>
