@@ -363,7 +363,13 @@ const route = Effect.fnUntraced(function* (request: Request, env: Env, ctx: Exec
     if (url.pathname.startsWith('/craft/')) return yield* craftPage(request, env, url);
     if (url.pathname.startsWith('/logs/')) return yield* logsPage(request, env, url);
   }
-  return yield* Effect.promise(() => env.ASSETS.fetch(request));
+  const file = yield* Effect.promise(() => env.ASSETS.fetch(request));
+  // While a new version goes out, its files can be asked for where only the last one is: the answer is then the
+  // page itself, marked to be kept for a year in the file's place. Say it isn't there, and that nobody should keep that.
+  if (url.pathname.startsWith('/assets/') && file.headers.get('content-type')?.startsWith('text/html')) {
+    return new Response('Not found.', { status: 404, headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } });
+  }
+  return file;
 });
 
 export default {
