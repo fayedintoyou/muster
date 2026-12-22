@@ -210,7 +210,7 @@ export function validateTeam(
 const SPOT_CAP_ANY = 10;
 
 /** Open spots: each a role of the poll's, and a class of the poll's that can play it, with a spec. */
-function validateSpots(input: unknown, poll: { roles: string[]; classes: string[] }, limit: number, mintId: () => string): Validation<Spot[]> {
+export function validateSpots(input: unknown, poll: { roles: string[]; classes: string[] }, limit: number, mintId: () => string): Validation<Spot[]> {
   if (input === undefined || input === null) return Result.succeed([]);
   if (!Array.isArray(input)) return Result.fail('Bad open spots.');
   if (input.length > limit) return Result.fail('That’s more open spots than the team has room for.');
