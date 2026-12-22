@@ -119,7 +119,10 @@
 .team-row-n { text-align: right; }
 .loose h2 { font-size: var(--head-s); }
 .loose .text-button { margin-top: 0.75rem; }
-@media (min-width: 801px) { .others { padding-left: 1.5rem; border-left: 1px solid var(--line); border-radius: 0; } }
+/* A long list of others scrolls by itself, so the team stays in view to drag someone onto. */
+@media (min-width: 801px) {
+  .others { position: sticky; top: 4.75rem; max-height: max(20rem, calc(100dvh - 16.5rem)); overflow-y: auto; overscroll-behavior: contain; padding-left: 1.5rem; border-left: 1px solid var(--line); border-radius: 0; scrollbar-width: thin; scrollbar-color: var(--wall-3) transparent; }
+}
 @media (max-width: 800px) {
   .roster-cols[data-pick='others'] > .role, .roster-cols[data-pick='team'] > .others { display: none; }
   .roster .roster-cols[data-pick='others'] > .team-col.others { display: block; }
