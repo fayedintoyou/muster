@@ -1213,7 +1213,14 @@ async function boardChecks() {
   await shot(p1, '06k-event-form-phone');
   await eventForm.locator('input[type="date"]').fill(inTwoDays);
   await eventForm.getByLabel('Starts').selectOption(String(21 * 60));
+  const preview = eventForm.locator('p[aria-live="polite"]').filter({ hasText: 'Your time' });
+  assert.match(await preview.innerText(), /10–11pm/);
   await eventForm.getByLabel('How long').selectOption('120');
+  assert.match(await preview.innerText(), /10pm–12am/);
+  const eventViewport = p1.viewportSize();
+  await p1.setViewportSize({ width: 1366, height: 900 });
+  await eventForm.screenshot({ path: `${SHOTS}06k-event-form-desk.png` });
+  await p1.setViewportSize(eventViewport);
   await eventForm.locator('.segmented[aria-label="Raid size"] button:text("10 players")').click();
   await eventForm.locator('input[id^="event-note"]').fill('Bring fire resistance');
   // Who gets pinged is asked, never assumed to be the whole guild: Faye is on no one team, so nothing is picked.

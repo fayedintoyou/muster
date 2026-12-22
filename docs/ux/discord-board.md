@@ -31,7 +31,7 @@ who can read the channel. Turning off the main schedule also clears the setting.
   Joint raids appear once in each participating team signup channel. The same signup record
   feeds all copies. Ended and called-off raids leave the lineup.
 - Both channels show the nearest raid at the bottom. Public cards use class icons, compact role
-  rows and local times. A raid switches to **In progress** at the start. Message positions
+  rows and local times alongside server time when configured. A raid switches to **In progress** at the start. Message positions
   are reused, so a copied message link can show another raid later. Each button identifies
   the specific night shown when the card was rendered.
 - Only schedules are pinned. If Discord refuses, the posts still work. The alarm edits

@@ -139,6 +139,7 @@ describe('board entries', () => {
 
   it('writes a line with local and server time, counts and need, and no names', () => {
     const line = entryLine(entryFrom(input(signups)), CHI);
+    expect(entryLine(entryFrom(input(signups)), CHI, true)).toBe(`<t:${at(17, 20) / 1000}:t> (7–10pm server) **Barrow Deeps** · 3/10`);
     expect(line).toBe(`<t:${at(17, 20) / 1000}:t> (7–10pm server) **Barrow Deeps** · 3/10 · needs 1 tank, 2 healers, 4 dps · 1 maybe`);
     for (const id of ['tank1', 'heal1', 'dps3', 'family']) expect(line).not.toContain(id);
     expect(entryLine(entry({ state: 'off' }), '')).toBe(`~~<t:${at(17, 20) / 1000}:t> Barrow Deeps~~ · called off`);
@@ -256,7 +257,12 @@ describe('the private panel', () => {
     const live = show('Murky', entry.start);
     expect(live.embeds?.[0]).toMatchObject({ title: 'Murky Monday', color: 0x74dbc7, fields: [] });
     expect(JSON.stringify(live)).toMatch(/In progress.*Tanks.*tank1/);
-    expect(JSON.stringify(live)).not.toMatch(/server time|warrior|emoji/);
+    expect(JSON.stringify(live)).not.toMatch(/warrior|emoji/);
+    const local = `<t:${entry.start / 1000}:f> – <t:${entry.end / 1000}:t>`;
+    expect(JSON.stringify(live)).toContain(`${local} · 7–10pm server time`);
+    const noRealm = featuredNight({ ...base, poll: { ...poll, realm: '' }, entry, event: signups }, 'Murky', entry.start);
+    expect(JSON.stringify(noRealm)).toContain(`${local} · 🟢`);
+    expect(JSON.stringify(noRealm)).not.toContain('server time');
     expect((live.components as Row[])[0].components.map(c => c.style)).toEqual([3, 2, 2, 2, 2]);
     const future = show('Terky', entry.start - 1);
     expect(future.embeds?.[0]).toMatchObject({ color: 0xffbf6a });

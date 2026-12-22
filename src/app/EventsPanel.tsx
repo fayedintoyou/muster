@@ -1154,17 +1154,18 @@ function EventForm({
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }, [answeredCount, grid, minutes, targetPeople, poll, size, makeup, zone]);
 
+  const pickedAt = day ? zonedInstant(day, minute, zone) : null;
   const pickedAttendance = useMemo(() => {
-    if (!day || answeredCount === 0) return null;
-    return attendanceForWindow(poll, grid, targetPeople, zonedInstant(day, minute, zone), minutes);
-  }, [day, answeredCount, poll, grid, targetPeople, minute, zone, minutes]);
+    if (pickedAt === null || answeredCount === 0) return null;
+    return attendanceForWindow(poll, grid, targetPeople, pickedAt, minutes);
+  }, [pickedAt, answeredCount, poll, grid, targetPeople, minutes]);
 
   return (
     <form
       className="team-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!day) return setError('Pick a date.');
+        if (pickedAt === null) return setError('Pick a date.');
         if (!chosen && state.teams.length > 0) return setError('Pick who gets pinged: a team, or the whole guild.');
         setBusy(true);
         setError('');
@@ -1172,7 +1173,7 @@ function EventForm({
           await onSubmit({
             ...initial,
             name,
-            at: zonedInstant(day, minute, zone),
+            at: pickedAt,
             minutes,
             repeat,
             skips: repeat === 'weekly' ? initial.skips : undefined,
@@ -1243,6 +1244,11 @@ function EventForm({
             </select>
           </label>
         </div>
+        {pickedAt !== null && viewerZone !== zone && (
+          <p className="hint" aria-live="polite">
+            {repeat === 'weekly' ? 'First night in your time' : 'Your time'} · {nightWhen(pickedAt, pickedAt + minutes * MINUTE, false, viewerZone)}
+          </p>
+        )}
         {pickedAttendance && (
           <p className="hint event-picked-avail">
             {pickedAttendance.inGrid ? (
