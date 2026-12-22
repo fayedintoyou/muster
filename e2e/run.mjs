@@ -164,6 +164,11 @@ const pickTeam = async (page, name) => {
 const whole = (page) => page.locator('.roster-cols > .role');
 const showAs = (page, how) => page.locator(`[aria-label="Show the roster as"] button:text-is("${how}")`).click();
 /** A group's column, when a roster shows its groups. On a phone one shows at a time, chosen above them. */
+/** Opens a line of your own page ("Class and specs", "Alts", "Dates away", "Note", "Sign-in") if it's shut. */
+const unfold = async (page, label) => {
+  const line = page.locator('.mine-facts .fold', { has: page.locator(`summary > span:first-child:text-is("${label}")`) });
+  if ((await line.getAttribute('open')) === null) await line.locator('summary').click();
+};
 const column = (page, name) => page.locator('.team-col', { has: page.locator(`.team-open:text-is("${name}")`) });
 const named = (page, name) => page.locator(`.who:text-is("${name}")`);
 /** Someone's sheet, from the searchable list of everyone. */
@@ -375,7 +380,7 @@ async function boardChecks() {
   await p1.check('.join-level input');
   await p1.locator('.join').screenshot({ path: `${SHOTS}02c-join-level-phone.png` });
   await p1.click('button:text("save my times")');
-  await p1.waitForSelector('.me-line');
+  await p1.waitForSelector('.mine-facts');
   // What shows now is the saved copy from the server, so this checks the times went along with the join.
   const mine = { ...(await marks(p1, 'w2')), ...(await marks(p1, 'w3')), ...(await marks(p1, 'w4')) };
   assert.equal(Object.values(mine).filter((m) => m === 2).length, 12, 'touch drag filled a 2×6 rectangle, saved on join');
@@ -386,6 +391,7 @@ async function boardChecks() {
   );
   assert.equal(await p1.locator('.how.first').count(), 0, 'the first-time hint goes once times are marked');
   assert.ok(await p1.locator('.next-step').isVisible(), 'the next step shows once times are marked');
+  await unfold(p1, 'Class and specs');
   assert.deepEqual(await p1.locator('.my-class .class-chip[aria-pressed="true"]').allInnerTexts(), ['paladin', 'protection', 'retribution'], 'the class and both specs were saved');
   await shot(p1, '03-painted-phone');
   await p1.click('.next-step button:text("see who else is free")');
@@ -395,7 +401,9 @@ async function boardChecks() {
   assert.equal(await p1.locator('.person-note').innerText(), 'Fridays I might be late', 'everyone sees the note');
   await p1.click('#tab-mine');
   // The note can be changed after joining; it saves when the field loses focus.
+  await unfold(p1, 'Note');
   await p1.fill('.my-note textarea', 'Fridays I’m 30 minutes late');
+  await unfold(p1, 'Note');
   await p1.locator('.my-note textarea').blur();
   await p1.waitForFunction(
     async (url) => (await (await fetch(url)).json()).people.some((p) => p.note === 'Fridays I’m 30 minutes late'),
@@ -455,12 +463,13 @@ async function boardChecks() {
   await p2.click('.join .class-chip:text-is("holy")');
   assert.equal(await p2.locator('#join-name-missing').count(), 0, 'typing a name clears the message');
   await p2.click('button:text("save my times")');
-  await p2.waitForSelector('.me-line');
+  await p2.waitForSelector('.mine-facts');
   const bo = { ...(await marks(p2, 'w2')), ...(await marks(p2, 'w3')), ...(await marks(p2, 'w4')) };
   assert.equal(Object.keys(bo).length, 18, 'mouse drag filled a 3×6 rectangle');
 
   // ---- Keeping answers yours: a password, then Discord ----
   if (discord) {
+    await unfold(p2, 'Sign-in');
     assert.match(await p2.locator('.my-lock').innerText(), /Anyone who types your name/, 'unlocked to start with');
     // While unlocked, someone else claims Bo on their own browser…
     const impostor = await fetch(`${BASE}/api/polls/${pollId}/people`, {
@@ -475,10 +484,14 @@ async function boardChecks() {
         body: JSON.stringify({ note: 'not Bo' }),
       }).then((r) => r.status);
     assert.equal(await asImpostor(), 200, 'an unlocked name is anyone’s');
+    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("lock with a password")');
     await typeCheck(p2, 'password-form');
+    await unfold(p2, 'Sign-in');
     await p2.fill('.my-lock input[type="password"]', 'healz4days');
+    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("save password")');
+    await unfold(p2, 'Sign-in');
     await p2.waitForSelector('.my-lock :text("locked with a password")');
     assert.equal(await asImpostor(), 403, '…and locking it signs every other browser out');
     const claimBo = (password) =>
@@ -489,15 +502,20 @@ async function boardChecks() {
       });
     assert.equal((await claimBo('nope')).status, 403, 'a wrong password is refused');
 
+    await unfold(p2, 'Sign-in');
     await p2.locator('.my-lock').screenshot({ path: `${SHOTS}04b-desk-link-discord.png` });
     discordUser = { id: '208123456789012345', username: 'bo_heals', global_name: 'Bo the Holy' };
+    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("link discord")');
     await p2.waitForSelector('.notice');
     assert.match(await p2.locator('.notice').innerText(), /Linked to Discord as Bo the Holy/, 'back from Discord, linked');
     assert.equal(new URL(p2.url()).hash, '', 'and the hash is cleared');
+    await unfold(p2, 'Sign-in');
     assert.match(await p2.locator('.my-lock').innerText(), /password, and linked to Discord/);
     await shot(p2, '04c-desk-locked');
+    await unfold(p2, 'Sign-in');
     await p2.click('.my-lock button:text("remove password")');
+    await unfold(p2, 'Sign-in');
     await p2.waitForSelector('.my-lock :text("linked to Discord: sign in")');
     const byName = await claimBo(undefined);
     assert.equal(byName.status, 401, 'linked to Discord, a name alone no longer signs in');
@@ -514,10 +532,12 @@ async function boardChecks() {
     await p7.waitForSelector('.notice:has-text("Signed in with Discord")');
     // Someone who has answered opens on everyone's times, as on any return.
     await goTab(p7, 'mine');
-    await p7.waitForSelector('.me-line');
+    await p7.waitForSelector('.mine-facts');
+    await unfold(p7, 'Sign-in');
     assert.match(await p7.locator('.me-line').innerText(), /Answering as Bo/, 'Discord signs a new device in as Bo');
     assert.match(await p7.locator('.notice').innerText(), /Signed in with Discord/);
     await shot(p7, '04d-phone-signed-in-with-discord');
+    await unfold(p7, 'Sign-in');
     await p7.click('.me-line button:text("not you?")');
     discordUser = { id: '308123456789012345', username: 'stranger' };
     await p7.click('.notice button:text("ok")');
@@ -532,7 +552,8 @@ async function boardChecks() {
     await p7.click('.join .class-chip:text-is("mage")');
     await p7.click('.join .class-chip:text-is("frost")');
     await p7.click('button:text("save my times")');
-    await p7.waitForSelector('.me-line');
+    await p7.waitForSelector('.mine-facts');
+    await unfold(p7, 'Sign-in');
     assert.match(await p7.locator('.my-lock').innerText(), /linked to Discord/, 'saved, and linked to Discord');
     const strangerId = await p7.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).personId, pollId);
     const strangerToken = await p7.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).token, pollId);
@@ -602,7 +623,8 @@ async function boardChecks() {
     await p8.click('.join .class-chip:text-is("mage")');
     await p8.click('.join .class-chip:text-is("frost")');
     await p8.click('button:text("save my times")');
-    await p8.waitForSelector('.me-line');
+    await p8.waitForSelector('.mine-facts');
+    await unfold(p8, 'Sign-in');
     assert.match(await p8.locator('.my-lock').innerText(), /linked to Discord/);
     assert.match(await p8.locator('.topbar-discord-name').innerText(), /Zed/, 'topbar shows app-wide Discord session');
 
@@ -674,7 +696,9 @@ async function boardChecks() {
   assert.equal(await p2.locator('.people-list li', { hasText: 'Bo' }).locator('.levelling').innerText(), 'levelling', 'not 60 yet shows');
   await p2.locator('.people-list').screenshot({ path: `${SHOTS}04h-desk-levelling.png` });
   await goTab(p2, 'mine');
+  await unfold(p2, 'Class and specs');
   assert.equal(await p2.locator('.my-level input').isChecked(), false);
+  await unfold(p2, 'Class and specs');
   await p2.check('.my-level input');
   await p2.waitForFunction(
     async (url) => (await (await fetch(url)).json()).people.some((p) => p.name === 'Bo' && p.level60 === true),
@@ -1262,27 +1286,45 @@ async function boardChecks() {
     return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d);
   };
   await goTab(p2, 'mine');
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away button:text("add dates away")');
+  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=0', nyDate(0));
+  await unfold(p2, 'Dates away');
   assert.equal(await p2.locator('.my-away-form input[type="date"]').nth(1).inputValue(), nyDate(0), 'the last night follows the first');
+  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=1', nyDate(27));
+  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form .my-away-note input', 'family');
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("save")');
+  await unfold(p2, 'Dates away');
   await p2.waitForSelector('.my-away-list li:has-text("family")');
   // Changing one: the note.
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away-list li button:text("change")');
+  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form .my-away-note input', 'holidays');
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("save")');
+  await unfold(p2, 'Dates away');
   await p2.waitForSelector('.my-away-list li:has-text("holidays")');
   assert.equal(await p2.locator('.my-away-list li').count(), 1, 'changing keeps one absence');
   // Longer than 60 days is two absences, and the page says so before the Worker does.
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away button:text("add dates away")');
+  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=0', nyDate(30));
+  await unfold(p2, 'Dates away');
   await p2.fill('.my-away-form input[type="date"] >> nth=1', nyDate(100));
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("save")');
+  await unfold(p2, 'Dates away');
   assert.match(await p2.locator('.my-away .error').innerText(), /at most 60 days/);
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away-form button:text("cancel")');
   assert.equal(await p2.locator('.my-away .error').count(), 0, 'cancelling the form clears its error');
+  await unfold(p2, 'Dates away');
   await p2.locator('.my-away').screenshot({ path: `${SHOTS}06g-away-desk.png` });
   // The Worker holds the same rules: 61 days is refused, and the same dates twice are kept once.
   {
@@ -1391,23 +1433,30 @@ async function boardChecks() {
   assert.equal(await t10Maker.locator('.event-line:has-text("away")').count(), 0, 'the organizer sees him seated');
   // A phone's view of adding one.
   await goTab(p1, 'mine');
+  await unfold(p1, 'Dates away');
   await p1.click('.my-away button:text("add dates away")');
+  await unfold(p1, 'Dates away');
   await p1.locator('.my-away').screenshot({ path: `${SHOTS}06i-away-form-phone.png` });
+  await unfold(p1, 'Dates away');
   await p1.click('.my-away-form button:text("cancel")');
   // And taking it off.
   await goTab(p2, 'mine');
+  await unfold(p2, 'Dates away');
   await p2.click('.my-away-list li button:text("remove")');
+  await unfold(p2, 'Dates away');
   await p2.waitForSelector('.my-away-list', { state: 'detached' });
 
   // ---- Alts, and a spec for the night: Bo adds a paladin alt and brings it to Thursday 10 ----
   await goTab(p2, 'mine');
+  await unfold(p2, 'Alts');
   await p2.click('.my-alts button:text("add an alt")');
   await p2.fill('.alt-form input', 'Bolt');
   await p2.click('.alt-form .class-chip:text-is("paladin")');
   await p2.click('.alt-form .class-chip:text-is("holy")');
   await p2.click('.alt-form button:text("add the alt")');
   await p2.locator('.alt-list li', { hasText: 'Bolt' }).waitFor();
-  await p2.locator('.my-class').screenshot({ path: `${SHOTS}06g-alts-desk.png` });
+  await unfold(p2, 'Alts');
+  await p2.locator('.my-alts').screenshot({ path: `${SHOTS}06g-alts-desk.png` });
   await openRaid(p2, 'Thursday 10');
   const playing = t10.locator('select[aria-label="Playing"]');
   await playing.selectOption({ label: 'Bolt, holy paladin' });
@@ -1843,7 +1892,7 @@ async function boardChecks() {
   // Saving a name before marking anything works too: the times then save as they're marked.
   await p4.fill('#join-name', 'Faye');
   await p4.click('button:text("save my times")');
-  await p4.waitForSelector('.me-line');
+  await p4.waitForSelector('.mine-facts');
   const cdp4 = await phone.newCDPSession(p4);
   await touchDrag(p4, cdp4, '.paint .cell[data-key="w1/1200"]', '.paint .cell[data-key="w5/1305"]');
   await p4.waitForSelector('.save-state.saved');

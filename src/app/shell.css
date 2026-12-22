@@ -164,3 +164,29 @@
 .sheet .street .house-body, .sheet .street .house:nth-of-type(even) .house-body { background: #110e18; }
 .sheet .street .roof, .sheet .street .house::before { background: var(--wall-3); }
 .street-key { position: absolute; top: 0.8rem; left: 0; display: flex; gap: 0.5rem; margin: 0; color: var(--muted); font-size: var(--text-s); line-height: 1.2; }
+
+/* ---------- You: who you play, and when ---------- */
+
+.mine { display: grid; gap: 2rem; }
+.mine h2 { font-size: var(--head-s); margin-bottom: 0.75rem; }
+.mine-facts { align-self: start; }
+.mine-facts .fold-value { max-width: 65%; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.mine-facts :is(.my-class, .my-alts, .my-note, .my-level) { margin-top: 0; }
+.mine-facts .me-line { margin: 0; }
+@media (min-width: 960px) {
+  .panel-mine:has(.mine) { max-width: none; }
+  .mine { grid-template-columns: minmax(0, 38rem) minmax(18rem, 26rem); gap: 4rem; }
+  .mine-hours { grid-column: 1; grid-row: 1; }
+  .mine-facts { grid-column: 2; grid-row: 1; }
+}
+
+/* Your hours as the same street: a house a night, two panes an hour. */
+.paint { column-gap: clamp(3px, 0.8vw, 8px); }
+.paint .col-head, .paint-wrap:not([data-wide]) .col-head { margin-top: 1.35rem; background: var(--wall-2); }
+.paint .col-head::before { content: ''; position: absolute; left: -2px; right: -2px; bottom: calc(100% - 1px); height: 1rem; background: var(--wall-2); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.paint .col-head:nth-child(7n + 3)::before, .paint .col-head:nth-child(7n + 7)::before { height: 0.3rem; clip-path: none; }
+.paint .col-head:nth-child(7n + 4)::before, .paint .col-head:nth-child(7n + 8)::before { height: 1.35rem; }
+.paint .cell { border-radius: 1px; background-image: linear-gradient(rgb(12 10 16 / 50%), rgb(12 10 16 / 50%)); background-size: 2px 100%; background-position: center; background-repeat: no-repeat; }
+.paint .cell[data-mark='2'] { background: linear-gradient(rgb(12 10 16 / 50%), rgb(12 10 16 / 50%)) center / 2px 100% no-repeat, var(--lamp); }
+.paint-fold { grid-column: 1 / -1; padding: 0.1rem 0 0.1rem calc(var(--label-w, 3.2rem) + 0.4rem); }
+.paint-fold .text-button { min-height: 2.25rem; color: var(--muted); }

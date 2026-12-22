@@ -5,8 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Mark, Marks, Person, PollState } from '../core/types';
 import { buildGrid } from '../core/grid';
 import { sharedSlots, tallySlots } from '../core/best';
-import { formatDuration, serverTime, zonePlace } from '../core/format';
-import { MINUTE } from '../core/time';
+import { absenceRange, formatDuration, serverTime, zonePlace } from '../core/format';
+import { classLabel } from '../core/classes';
+import { currentAbsences } from '../core/absence';
+import { MINUTE, today } from '../core/time';
 import { nextOccurrence } from '../core/occurrence';
 import { LIMITS } from '../core/validate';
 import { ApiError, api } from './api';
@@ -32,6 +34,7 @@ import { Alts } from './Alts';
 import { Composition } from './Composition';
 import { RoleIcon } from './icons';
 import { useCopied } from './copy';
+import { Fold } from './Sheet';
 import { GLOW_GRADIENT } from './glow';
 import { type Membership, detectedZone, store } from './store';
 
@@ -203,6 +206,7 @@ export function PollPage({ id }: { id: string }) {
   const poll = state?.poll;
   const me = state?.people.find((p) => p.id === membership.personId);
   const [absences, setAbsencesFor] = useAbsences(id, membership, state?.version);
+  const myAway = me && poll ? currentAbsences(absences[me.id], today(poll.tz)) : [];
 
   // Apply the browser's app-wide Discord session to this hub: sign in automatically, auto-link an existing
   // unlinked row on this hub, or pre-attach Discord for joining without a second OAuth redirect.
@@ -319,7 +323,7 @@ export function PollPage({ id }: { id: string }) {
     // Deep link from a Discord raid card (?raid=...) opens Raids straight away, even when signed out.
     if (focusRaid) {
       setTab('raids');
-      setAvailView(me && Object.keys(me.marks).length > 0 ? 'group' : 'mine');
+      setAvailView('mine');
       return;
     }
     // Back from linking Discord, you land where you started it.
@@ -343,7 +347,7 @@ export function PollPage({ id }: { id: string }) {
     const hasMarks = Boolean(me && Object.keys(me.marks).length > 0);
     if ((me || membership.admin) && hasScheduled) {
       setTab('raids');
-      setAvailView(hasMarks ? 'group' : 'mine');
+      setAvailView('mine');
     } else if (!me && !fromDiscord && !membership.admin && !Object.keys(unsaved).length && state.teams.length > 0) {
       // Let visitors compare teams before asking for a character or availability.
       setTab('teams');
@@ -652,7 +656,7 @@ export function PollPage({ id }: { id: string }) {
                 tabIndex={activeTab === key ? 0 : -1}
                 onClick={() => {
                   // Raids is also the way back to the list from one raid.
-                  openView(key);
+                  openView(key, key === 'availability' ? 'mine' : availView);
                   window.scrollTo(0, 0);
                 }}
               >
@@ -737,7 +741,7 @@ export function PollPage({ id }: { id: string }) {
               <div className="segmented avail-switch" role="tablist" onKeyDown={moveChoice} aria-label="Availability chart views">
                 {(
                   [
-                    ['mine', 'your times'],
+                    ['mine', 'you'],
                     ['group', `everyone (${answeredCount})`],
                     ['best', 'best times'],
                   ] as const
@@ -769,6 +773,121 @@ export function PollPage({ id }: { id: string }) {
             <h2 className="panel-heading">Your times</h2>
             {me ? (
               <>
+                <div className="mine">
+                <div className="folds mine-facts">
+                  <Fold label="Class and specs" value={me.cls ? classLabel(me.cls, me.specs) : me.spec || 'not said yet'} open={!me.cls && !me.spec}>
+                {poll.classes.length > 0 ? (
+                  <div className="my-class">
+                    <ClassPicker
+                      classes={poll.classes}
+                      cls={classDraft?.cls ?? me.cls}
+                      specs={classDraft?.specs ?? me.specs}
+                      idPrefix="mine"
+                      missing={classDraft ? 'spec' : null}
+                      onChange={(cls, specs) => {
+                        if (specs.length === 0) {
+                          setClassDraft({ cls, specs });
+                          return;
+                        }
+                        setClassDraft(null);
+                        void saveDetail({ cls, specs });
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <label className="my-spec">
+                    <span className="muted">Class and spec</span>
+                    <input
+                      key={me.spec}
+                      defaultValue={me.spec}
+                      maxLength={LIMITS.spec}
+                      placeholder="optional"
+                      autoComplete="off"
+                      onBlur={(e) => void saveDetail({ spec: e.target.value })}
+                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                    />
+                  </label>
+                )}
+                <label className="check my-level">
+                  <input
+                    type="checkbox"
+                    key={String(me.level60)}
+                    defaultChecked={me.level60 === true}
+                    onChange={(e) => void saveDetail({ level60: e.target.checked })}
+                  />
+                  <span>I’m level 60</span>
+                </label>
+                  </Fold>
+                  {poll.classes.length > 0 && me.cls && (
+                    <Fold label="Alts" value={me.alts.length ? me.alts.map((a) => a.name).join(', ') : 'none'}>
+                    {me.cls && (
+                      <Alts
+                        me={me}
+                        classes={poll.classes}
+                        onSave={async (alts) => {
+                          const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { alts }));
+                          mine.current = { id: person.id, updated: person.updated };
+                          setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
+                        }}
+                      />
+                    )}
+                    </Fold>
+                  )}
+                  <Fold label="Dates away" value={myAway.length ? myAway.map(absenceRange).join(', ') : 'none'}>
+                <AbsenceEditor
+                  poll={poll}
+                  personId={me.id}
+                  auth={{ token: membership.token }}
+                  absences={absences[me.id] ?? []}
+                  onSaved={(list) => setAbsencesFor(me.id, list)}
+                  intro="Away for a while? Every raid night in those dates counts you out, for every team. Only organizers see this."
+                />
+                  </Fold>
+                  <Fold label="Note" value={me.note || 'none'}>
+                <label className="my-note">
+                  <span className="muted">A note visible to anyone with the guild link</span>
+                  <textarea
+                    key={me.note}
+                    defaultValue={me.note}
+                    maxLength={LIMITS.note}
+                    rows={2}
+                    placeholder="optional, like “Fridays I might be 30 minutes late”"
+                    onBlur={(e) => void saveDetail({ note: e.target.value })}
+                  />
+                </label>
+                  </Fold>
+                  <Fold label="Sign-in" value={me.discord ? 'Discord' : me.hasPassword ? 'password' : <span className="lamp">not locked</span>}>
+                <MySignIn
+                  pollId={id}
+                  me={me}
+                  token={membership.token}
+                  discordOnly={poll.discordOnly}
+                  appDiscord={appDiscord}
+                  onPerson={(person) => {
+                    mine.current = { id: person.id, updated: person.updated };
+                    setState(
+                      (prev) =>
+                        prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) },
+                    );
+                  }}
+                  onLinked={async () => {
+                    try {
+                      localStorage.removeItem(`muster:unlinked:${id}`);
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                    const fresh = await Effect.runPromise(api.read(id));
+                    if (fresh) applyState(fresh);
+                    if (appDiscord) setDiscordNote(`Linked to Discord as ${appDiscord.name}.`);
+                  }}
+                  onUnlinked={() => {
+                    try {
+                      localStorage.setItem(`muster:unlinked:${id}`, '1');
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                  }}
+                />
                 <div className="me-line">
                   <span>
                     Answering as <strong>{me.name}</strong>
@@ -787,6 +906,10 @@ export function PollPage({ id }: { id: string }) {
                     not you?
                   </button>
                 </div>
+                  </Fold>
+                </div>
+                <div className="mine-hours">
+                <h2>Hours</h2>
                 {toolbar}
                 {howTo}
                 <PaintGrid grid={grid} marks={myMarks} tool={tool} onChange={paint} />
@@ -831,108 +954,8 @@ export function PollPage({ id }: { id: string }) {
                     </button>
                   )}
                 </div>
-                {poll.classes.length > 0 ? (
-                  <div className="my-class">
-                    <ClassPicker
-                      classes={poll.classes}
-                      cls={classDraft?.cls ?? me.cls}
-                      specs={classDraft?.specs ?? me.specs}
-                      idPrefix="mine"
-                      missing={classDraft ? 'spec' : null}
-                      onChange={(cls, specs) => {
-                        if (specs.length === 0) {
-                          setClassDraft({ cls, specs });
-                          return;
-                        }
-                        setClassDraft(null);
-                        void saveDetail({ cls, specs });
-                      }}
-                    />
-                    {me.cls && (
-                      <Alts
-                        me={me}
-                        classes={poll.classes}
-                        onSave={async (alts) => {
-                          const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { alts }));
-                          mine.current = { id: person.id, updated: person.updated };
-                          setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
-                        }}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <label className="my-spec">
-                    <span className="muted">Class and spec</span>
-                    <input
-                      key={me.spec}
-                      defaultValue={me.spec}
-                      maxLength={LIMITS.spec}
-                      placeholder="optional"
-                      autoComplete="off"
-                      onBlur={(e) => void saveDetail({ spec: e.target.value })}
-                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                    />
-                  </label>
-                )}
-                <label className="check my-level">
-                  <input
-                    type="checkbox"
-                    key={String(me.level60)}
-                    defaultChecked={me.level60 === true}
-                    onChange={(e) => void saveDetail({ level60: e.target.checked })}
-                  />
-                  <span>I’m level 60</span>
-                </label>
-                <label className="my-note">
-                  <span className="muted">A note visible to anyone with the guild link</span>
-                  <textarea
-                    key={me.note}
-                    defaultValue={me.note}
-                    maxLength={LIMITS.note}
-                    rows={2}
-                    placeholder="optional, like “Fridays I might be 30 minutes late”"
-                    onBlur={(e) => void saveDetail({ note: e.target.value })}
-                  />
-                </label>
-                <AbsenceEditor
-                  poll={poll}
-                  personId={me.id}
-                  auth={{ token: membership.token }}
-                  absences={absences[me.id] ?? []}
-                  onSaved={(list) => setAbsencesFor(me.id, list)}
-                  intro="Away for a while? Every raid night in those dates counts you out, for every team. Only organizers see this."
-                />
-                <MySignIn
-                  pollId={id}
-                  me={me}
-                  token={membership.token}
-                  discordOnly={poll.discordOnly}
-                  appDiscord={appDiscord}
-                  onPerson={(person) => {
-                    mine.current = { id: person.id, updated: person.updated };
-                    setState(
-                      (prev) =>
-                        prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) },
-                    );
-                  }}
-                  onLinked={async () => {
-                    try {
-                      localStorage.removeItem(`muster:unlinked:${id}`);
-                    } catch {
-                      // Ignore storage errors.
-                    }
-                    const fresh = await Effect.runPromise(api.read(id));
-                    if (fresh) applyState(fresh);
-                    if (appDiscord) setDiscordNote(`Linked to Discord as ${appDiscord.name}.`);
-                  }}
-                  onUnlinked={() => {
-                    try {
-                      localStorage.setItem(`muster:unlinked:${id}`, '1');
-                    } catch {
-                      // Ignore storage errors.
-                    }
-                  }}
-                />
+                </div>
+                </div>
                 {!nothingMarked && (
                   <div className="next-step">
                     <button

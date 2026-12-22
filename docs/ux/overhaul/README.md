@@ -20,8 +20,9 @@ gets built.
 The new shell and roster around the panels that work today. Nothing stored changes shape.
 
 **Tabs.** `raids`, `roster` (was teams), `logs` (the guild's page, when it has one), `guild` (was organizer).
-Your own times, class, alts, absences and sign-in move behind your name at the top right (`view=you`), and
-everyone's grid and best times stay with them. Old addresses keep working: `?view=teams` opens roster,
+Your own page is behind your name at the top right (`view=you`) and always opens on you: class and specs, alts, dates
+away, note and sign-in as lines that say where they stand and open to change, and your hours as the street, from
+mid-afternoon on with the rest a press away. Everyone's grid and best times stay beside it. Old addresses keep working: `?view=teams` opens roster,
 `?view=organizer` guild, `?view=availability` you with its `chart=group|best`, and `?raid=…&night=…` the raid.
 Someone signed out joins on `you`, and comes back there from Discord. The bot's replies that say "organizer tab"
 say "guild tab".
