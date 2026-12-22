@@ -59,6 +59,8 @@ const REFRESH_MS = 15_000;
 /** After this long without a touch, click or key, refresh every fourth tick instead. */
 const IDLE_MS = 5 * 60_000;
 
+const LINE_NAME: Record<string, string> = { level60: 'level' };
+
 export function PollPage({ id }: { id: string }) {
   const [state, setState] = useState<PollState | null>(null);
   const [failure, setFailure] = useState<ApiError | null>(null);
@@ -146,8 +148,12 @@ export function PollPage({ id }: { id: string }) {
   );
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
-  /** A line of your page (specs, note, roles) that didn't save, and how to send it again. */
-  const [lineError, setLineError] = useState<{ on: 'facts' | 'roles'; text: string; again: () => void } | null>(null);
+  /** What of your page (specs, note, roles) didn't save, by field, and how to send each again. */
+  const [lineErrors, setLineErrors] = useState<Record<string, { text: string; again: () => void }>>({});
+  // Whoever answers next on this browser must not see, or send again, the last person's.
+  useEffect(() => setLineErrors({}), [membership.personId]);
+  const lineSaved = (on: string) => setLineErrors(({ [on]: _, ...rest }) => rest);
+  const lineLost = (on: string, err: unknown, again: () => void) => setLineErrors((all) => ({ ...all, [on]: { text: err instanceof Error ? err.message : String(err), again } }));
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [required, setRequired] = useState<ReadonlySet<string>>(new Set());
   const [length, setLength] = useState<number | null>(null);
@@ -547,33 +553,40 @@ export function PollPage({ id }: { id: string }) {
     }
   };
 
-  const lineFailed = (on: 'facts' | 'roles') =>
-    lineError?.on === on && (
-      <p className="error line-error" role="alert">
-        Not saved: {lineError.text}{' '}
-        <button type="button" className="text-button" onClick={lineError.again}>
-          try again
-        </button>
-      </p>
+  const lineFailed = (roles: boolean) => {
+    const lost = Object.entries(lineErrors).filter(([on]) => (on === 'roles') === roles);
+    return lost.length > 0 && (
+      <div className="line-error" role="alert">
+        {lost.map(([on, e]) => (
+          <p key={on} className="error">
+            Your {LINE_NAME[on] ?? on} didn’t save: {e.text}{' '}
+            <button type="button" className="text-button" onClick={e.again}>
+              try again
+            </button>
+          </p>
+        ))}
+      </div>
     );
+  };
   const saveRoles = async (roles: string[]) => {
     if (!me) return;
-    setLineError(null);
+    lineSaved('roles');
     try {
       const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { roles }));
       mine.current = { id: person.id, updated: person.updated };
       store.setLastRoles(roles);
       setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
     } catch (err) {
-      setLineError({ on: 'roles', text: err instanceof Error ? err.message : String(err), again: () => void saveRoles(roles) });
+      lineLost('roles', err, () => void saveRoles(roles));
     }
   };
 
   const saveDetail = async (details: { cls?: string; specs?: string[]; spec?: string; note?: string; level60?: boolean }) => {
     if (!me) return;
+    const on = details.note !== undefined ? 'note' : details.level60 !== undefined ? 'level60' : 'specs';
+    lineSaved(on);
     if (details.note !== undefined && details.cls === undefined && details.note.trim() === me.note) return;
     if (details.spec !== undefined && details.spec.trim() === me.spec) return;
-    setLineError(null);
     try {
       const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, details));
       mine.current = { id: person.id, updated: person.updated };
@@ -584,7 +597,7 @@ export function PollPage({ id }: { id: string }) {
       }
       setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
     } catch (err) {
-      setLineError({ on: 'facts', text: err instanceof Error ? err.message : String(err), again: () => void saveDetail(details) });
+      lineLost(on, err, () => void saveDetail(details));
     }
   };
 
@@ -918,7 +931,7 @@ export function PollPage({ id }: { id: string }) {
                   </button>
                 </div>
                   </Fold>
-                  {lineFailed('facts')}
+                  {lineFailed(false)}
                 </div>
                 <div className="mine-hours">
                 <h2>Hours</h2>
@@ -958,7 +971,7 @@ export function PollPage({ id }: { id: string }) {
                           {role}
                         </button>
                       ))}
-                      {lineFailed('roles')}
+                      {lineFailed(true)}
                     </div>
                   )}
                   {!nothingMarked && (

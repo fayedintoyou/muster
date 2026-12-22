@@ -174,6 +174,8 @@
 .mine-facts :is(.my-class, .my-alts, .my-note, .my-level) { margin-top: 0; }
 .mine-facts .me-line { margin: 0; }
 .mine-facts .line-error { position: sticky; bottom: 0; z-index: 2; padding: 0.6rem 0; background: var(--floor); }
+/* On a phone the tabs sit along the bottom. */
+@media (max-width: 800px) { .mine-facts .line-error { bottom: calc(3.4rem + 2px + env(safe-area-inset-bottom, 0px)); } }
 @media (min-width: 960px) {
   .panel-mine:has(.mine) { max-width: none; }
   .mine { grid-template-columns: minmax(0, 38rem) minmax(18rem, 26rem); gap: 4rem; }
