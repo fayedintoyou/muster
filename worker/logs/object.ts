@@ -1,3 +1,4 @@
+import { rankChecks, windowText } from '../../src/core/logs/healing';
 import { consumableMeta, specGuide } from '../../src/core/logs/catalog';
 import { resourceReview, type PracticeSummary, type ResourceReport } from '../../src/core/logs/resources';
 import { playChecks } from '../../src/core/logs/coaching';
@@ -143,7 +144,7 @@ const GROUP_SIZE = 10;
 const POINTS_RULE = 900;
 // `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
 // A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
-const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
+const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 28, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
@@ -391,6 +392,7 @@ export class LogsObject extends DurableObject<Env> {
       .toArray()[0];
     if (!r || r.version !== FACTS_VERSION || !(r.final || now - r.fetched < FRESH_MS)) return undefined;
     const sheet = JSON.parse(r.facts) as FactSheet;
+    if (sheet.role === 'healer' && !sheet.evidence?.healing) return undefined;
     return sheet.fightSpec !== undefined && sheet.evidence?.version === EVIDENCE_VERSION ? sheet : undefined;
   }
 
@@ -576,6 +578,8 @@ export class LogsObject extends DurableObject<Env> {
     if (presses) return this.pressesAnswer({ groupKey, fetched: group.fetched, members, sheet, player, fight, pick, now, pending });
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const evidence = sheet.evidence!;
+    const healing = evidence.healing;
+    if (healing && player.class === 'Paladin' && spec === 'Holy') healing.ranks = rankChecks(sheet, members.map(m => m.sheet));
     const resources = resourceReview(player.class, spec, sheet, evidence);
     const details = describeSources(sheet, against);
     const result = compare(sheet, against, { picked: pick !== null, class: player.class, spec: player.spec });
@@ -612,6 +616,7 @@ export class LogsObject extends DurableObject<Env> {
           ...(pickedMember ? { picked: { full: pickedMember.name, short: names.picked! } } : {}),
           rankedBy: rankingMetric(player.role) === 'hps' ? 'healing per second' : 'damage per second',
         }) + (specNote ? '\n' + specNote : '') + (sheet.windfury ? '\n\n' + windText(sheet.windfury) : '') + '\n\n' + evidenceText(evidence, details)
+          + (healing ? ['','Healing review', ...healing.ranks.map(r => r.text), healing.unavailable ?? '', ...healing.windows.flatMap(windowText)].join('\n') : '')
           + (resources ? ['','Resource review', ...resources.stats, ...resources.notes.map(n => n.title + ' · ' + n.detail)].join('\n') : ''),
       },
     };
@@ -835,7 +840,7 @@ export class LogsObject extends DurableObject<Env> {
     if (!cached) this.sql.exec('INSERT OR REPLACE INTO gear_cache VALUES (?,?,?)', key, JSON.stringify(lineup), Date.now());
     const matches = lineup.filter((p) => p.id === actor && p.class === player.class);
     const current = matches.length === 1 ? matches[0] : undefined;
-    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, current?.role ?? player.role,
+    const sheet = await wcl.sheet(code, fightId, actor, { start: fight.start, end: fight.end }, current?.role ?? player.role, fight.encounterID,
       kept.players.filter((p) => fight.players.includes(p.id)));
     sheet.fightSpec = current?.spec ?? null;
     const now = Date.now();

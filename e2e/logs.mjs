@@ -80,6 +80,11 @@ const ranked = (healer, i) => ({
  */
 function tables(length, elixir, healer, ours = false) {
   const casts = [{ name: 'Fireball', guid: 100, total: (length / 60_000) * 18 }];
+  if (healer) casts.push(
+    { name: "Light's Vigil (Rank " + (ours ? 2 : 3) + ")", guid: 1311593, total: 5 },
+    { name: 'Holy Shock (Rank 4)', guid: 25914, total: ours ? 1 : 10 },
+    ...(ours ? [{ name: 'Holy Shock (Rank 3)', guid: 20930, total: 8 }] : []),
+  );
   const aura = (name, guid, share) => ({ name, guid, bands: [{ startTime: FIGHT_START, endTime: FIGHT_START + length * share }] });
   return {
     casts: { data: { entries: casts } },
@@ -217,7 +222,7 @@ async function fakeWcl() {
           ] : []),
         ];
   const players = {
-    [MIXED]: [{ id: BO, name: 'Bo Tideford', subType: 'Priest', server: 'Madeupvale' }],
+    [MIXED]: [{ id: BO, name: 'Bo Tideford', subType: 'Paladin', server: 'Madeupvale' }],
     [NIGHT_ONE]: [
       { id: ANA, name: 'Ana Brightwell', subType: 'Mage', server: 'Madeupvale' },
       { id: CAI, name: 'Cai Stonemere', subType: 'Warrior', server: 'Madeupvale' },
@@ -225,7 +230,7 @@ async function fakeWcl() {
       { id: FEN, name: 'Fen Ashgrove', subType: 'Druid', server: 'Madeupvale' },
     ],
     ...Object.fromEntries(BARRIERS.map((b) => [b, []])),
-    [NIGHT_TWO]: [{ id: BO, name: 'Bo Tideford', subType: 'Priest', server: 'Madeupvale' }],
+    [NIGHT_TWO]: [{ id: BO, name: 'Bo Tideford', subType: 'Paladin', server: 'Madeupvale' }],
   };
   const details = {
     [NIGHT_ONE]: {
@@ -238,7 +243,7 @@ async function fakeWcl() {
       healers: [],
       tanks: [],
     },
-    [NIGHT_TWO]: { dps: [], healers: [{ id: BO, name: 'Bo Tideford', type: 'Priest', specs: [{ spec: 'Holy', count: 1 }] }], tanks: [] },
+    [NIGHT_TWO]: { dps: [], healers: [{ id: BO, name: 'Bo Tideford', type: 'Paladin', specs: [{ spec: 'Holy', count: 1 }] }], tanks: [] },
   };
   const rankedActors = (code) => {
     const m = /^(RankReport|HealReport)(\d{6})$/.exec(code);
@@ -246,7 +251,7 @@ async function fakeWcl() {
     const i = Number(m[2]);
     const healer = m[1] === 'HealReport';
     // Ranked player 2 is in no actor list: they can't be matched, and the next ranked player takes their place.
-    return i === 2 ? [] : [{ id: 5, name: ranked(healer, i).name, subType: healer ? 'Priest' : 'Mage', server: 'Madeupvale' }];
+    return i === 2 ? [] : [{ id: 5, name: ranked(healer, i).name, subType: healer ? 'Paladin' : 'Mage', server: 'Madeupvale' }];
   };
   const rankedTables = (code) => {
     const healer = code.startsWith('HealReport');
@@ -291,7 +296,20 @@ async function fakeWcl() {
         state.points += 3;
         const healer = v.code === NIGHT_TWO;
         const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
-        if (!healer) {
+        if (healer) {
+          const page = data => ({ data, nextPageTimestamp: null });
+          const hit = t => ({ timestamp: FIGHT_START + t, sourceID: 300, targetID: BO, abilityGameID: 50, type: 'damage', amount: 2000, hitPoints: 2100, maxHitPoints: 6000, resourceActor: 2 });
+          report.incoming = page([hit(12000), hit(35000), hit(58000)]);
+          report.taken = { data: { entries: [{ guid: 50, name: 'Flame Nova' }] } };
+          report.restored = page([
+            { type: 'heal', sourceID: BO, targetID: ANA, timestamp: FIGHT_START + 12500, amount: 800 },
+            { type: 'heal', sourceID: ANA, targetID: BO, timestamp: FIGHT_START + 35500, amount: 1700 },
+            { type: 'heal', sourceID: BO, targetID: BO, timestamp: FIGHT_START + 59000, amount: 1100 },
+          ]);
+          report.deaths = page([]);
+          report.totems = page([]);
+          report.actions = page([{ type: 'cast', sourceID: BO, timestamp: FIGHT_START + 12600, abilityGameID: 20930, resourceActor: 1, classResources: [{ type: 0, amount: 65, max: 100 }] }]);
+        } else {
           const hit = (offset, sourceID) => ({ type: 'damage', timestamp: FIGHT_START + offset, sourceID, amount: 100 });
           report.actions = { data: [1000, 7000, 30000, 51000, 71000, 91000, 111000].map(t=>({type:'cast', sourceID:ANA, timestamp:FIGHT_START+t, abilityGameID:100, resourceActor:1, mapID:0,x:t/10,y:100,classResources:[{type:0,amount:45,max:100}]})), nextPageTimestamp:null };
           report.deaths = {data:[{type:'death',targetID:DEV,timestamp:FIGHT_START+50000}],nextPageTimestamp:null};
@@ -384,7 +402,7 @@ async function fakeWcl() {
         };
       case 'Rankings': {
         state.points += 1;
-        const healer = v.class === 'Priest';
+        const healer = v.class === 'Paladin';
         const rankings = Array.from({ length: 20 }, (_, i) => ({
           name: ranked(healer, i).name,
           class: v.class,
@@ -604,7 +622,7 @@ try {
   let nightTwo;
   await waitUntil(async () => ((nightTwo = await api(`/${NIGHT_TWO}`)).body.status === 'ready'), 'the second night to be read after one failure');
   assert.equal(reportAsks(), 2, 'the failed request was tried again, once');
-  assert.deepEqual(nightTwo.body.night.fights[0].players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Priest', 'Holy', 'healer']]);
+  assert.deepEqual(nightTwo.body.night.fights[0].players.map((p) => [p.name, p.class, p.spec, p.role]), [['Bo Tideford', 'Paladin', 'Holy', 'healer']]);
   const nightOne = await api(`/${NIGHT_ONE}`);
   assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], [], [], ['Ana Brightwell'], ['Dev Hollowmere']], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
 
@@ -711,9 +729,9 @@ try {
   assert.ok(blocked.body.resetAt > Date.now(), 'it says when the points reset');
   // No barrier here: the spent budget holds the queue, so a night asked for now would wait behind the group. The state
   // above is the proof: the sheet has been read, and the group's turn is held until the reset.
-  assert.equal(wcl.count('Rankings', (v) => v.class === 'Priest'), 0, 'the group was not fetched while the budget was spent');
+  assert.equal(wcl.count('Rankings', (v) => v.class === 'Paladin'), 0, 'the group was not fetched while the budget was spent');
   assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'and the kept one is still served');
-  assert.equal(wcl.count('Rankings', (v) => v.class === 'Priest'), 0, 'still not fetched');
+  assert.equal(wcl.count('Rankings', (v) => v.class === 'Paladin'), 0, 'still not fetched');
 
   // 7. A Worker with no client secret says logs are not set up.
   const bareAsk = await get(bare.base, `/api/logs/${GUILD}/${KEY}`);
@@ -944,6 +962,19 @@ try {
   await page.getByRole('group', { name: 'Raid dates' }).getByRole('button').nth(1).click();
   assert.ok(page.url().endsWith('?night=' + NIGHT_TWO));
 
+  const healPath = `/${NIGHT_TWO}/1/${BO}`;
+  let reviewed;
+  await waitUntil(async () => (reviewed = (await askShown(healPath)).body).status === 'ready', 'holy paladin review');
+  const healerReview = reviewed.evidence.healing;
+  assert.deepEqual(healerReview.windows.map(w => [w.own, w.others, w.low?.percent]), [[0,0,35], [0,1700,undefined], [1100,0,undefined]]);
+  assert.match(healerReview.windows[0].response, /Fire Totem/);
+  assert.match(reviewed.words.bundle, /Holy Shock · 8 at rank 3, 1 at rank 4/);
+  await page.goto(shown.base + base + healPath);
+  await page.getByText(/No effective healing was recorded/).waitFor();
+  await shot(page, 'logs-healing-phone');
+  await page.getByRole('button', { name: /review on timeline/ }).click();
+  await page.waitForURL('**#timeline');
+
   // Press order, on a phone: the casts view opened cold from its own address. Until now (the windows view and every
   // jump to it) nothing asked for the ranked kills' casts.
   assert.equal(castReads(), castsAfter, 'the windows view reads no casts');
@@ -1036,6 +1067,10 @@ try {
   await wide.locator('.logs-sub').filter({ hasText: 'Onyxia · Hyjal Summit' }).waitFor();
   assert.match(await wide.getByRole('link', { name: 'Onyxia', exact: true }).getAttribute('href'), /kill=2$/);
   await wide.locator('.logs-list a:has-text("Bandalar")').waitFor();
+  await wide.goto(shown.base + base + healPath);
+  await wide.getByText(/No effective healing was recorded/).waitFor();
+  await wide.getByText('more damage windows').click();
+  await shot(wide, 'logs-healing-desk');
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();
   typeReport('logs');
