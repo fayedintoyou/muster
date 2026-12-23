@@ -2,6 +2,8 @@
 // the API only as variables, and no name is ever sent: a player is asked for by actor id.
 // Every query also asks for the hour's points (free inside another query).
 
+import { FOREVER_RAID_ZONES } from './zones.ts';
+
 const RATE = 'rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }';
 
 /** The guild's latest reports, and its name (for the page's link preview). Variables: guild (Int). */
@@ -10,6 +12,19 @@ export const REPORT_LIST = `query Reports($guild: Int!) {
   reportData { reports(guildID: $guild, limit: 20) { data { code title startTime endTime zone { id name } } } }
   ${RATE}
 }`;
+
+// Ask only for boss IDs, in one batch of codes returned by the guild list.
+export function reportZones(count: number): string {
+  const vars = Array.from({ length: count }, (_, i) => `$c${i}: String!`).join(', ');
+  const reports = Array.from({ length: count }, (_, i) =>
+    `r${i}: report(code: $c${i}) { fights(killType: Encounters) { encounterID } }`).join('\n');
+  const zones = FOREVER_RAID_ZONES.map(id => `z${id}: zone(id: ${id}) { encounters { id } }`).join('\n');
+  return `query ReportZones(${vars}) {
+    worldData { ${zones} }
+    reportData { ${reports} }
+    ${RATE}
+  }`;
+}
 
 /** A report's kills and wipes and its players. Variables: code (String). */
 export const REPORT = `query Report($code: String!) {
