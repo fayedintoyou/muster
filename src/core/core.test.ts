@@ -622,6 +622,21 @@ describe('groups', () => {
 });
 
 describe('discord cards and bot settings', () => {
+  it('routes a subgroup to its nearest configured ancestor unless it has its own channel', () => {
+    const base = { members: [], size: 10, makeup: {}, closed: false, raid: null };
+    const teams = [
+      { ...base, id: 'parent', name: 'Parent' },
+      { ...base, id: 'child', name: 'Child', parent: 'parent' },
+      { ...base, id: 'leaf', name: 'Leaf', parent: 'child' },
+    ];
+    const route = (channels: Record<string, string>) =>
+      channelOf({ channel: 'guild', settings: { ...DEFAULT_SETTINGS, channels } }, 'leaf', teams);
+    expect(route({})).toBe('guild');
+    expect(route({ parent: 'one' })).toBe('one');
+    expect(route({ parent: 'one', child: 'two' })).toBe('two');
+    expect(route({ child: 'two', leaf: 'three' })).toBe('three');
+  });
+
   it('validates per-raid channel overrides and falls back to the default channel', () => {
     const owners = new Set(['raid', 'team1']);
     const r = validateBotSettings({ channels: { team1: '900000000000000099' } }, owners, DEFAULT_SETTINGS);

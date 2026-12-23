@@ -1,4 +1,5 @@
 import * as Result from 'effect/Result';
+import { teamAncestors, type Team } from './team';
 import { parseDate } from './time';
 import { type Validation, cleanText } from './validate';
 
@@ -73,9 +74,14 @@ export function pingOf(settings: BotSettings, owner: string): string {
   return settings.pings[owner] ?? 'members';
 }
 
-/** Which channel a raid's new posts go to: its team override, or the poll's connected channel. */
-export function channelOf(link: Pick<BotLink, 'channel' | 'settings'>, owner: string): string {
-  return link.settings.channels?.[owner] || link.channel;
+/** Which channel a raid's new posts go to: explicit override, nearest configured ancestor, then the guild default. */
+export function channelOf(link: Pick<BotLink, 'channel' | 'settings'>, owner: string, teams: Team[] = []): string {
+  const channels = link.settings.channels;
+  if (channels?.[owner]) return channels[owner];
+  if (channels && teams.length) {
+    for (const parent of teamAncestors(owner, teams)) if (channels[parent]) return channels[parent];
+  }
+  return link.channel;
 }
 
 /** Whether a channel is one this poll's raids go to: its connected channel or a team's override. */

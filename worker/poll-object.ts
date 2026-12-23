@@ -3003,7 +3003,7 @@ export class PollObject extends DurableObject<Env> {
    */
   private channelFor(link: Pick<BotLink, 'channel' | 'settings'>, r: RaidOf): string {
     const first = r.kind !== 'event' ? r.owner : r.teams && r.teams.length > 0 ? r.teams[0].id : POLL_RAID;
-    return channelOf(link, first);
+    return channelOf(link, first, r.teams?.[0]?.parent ? this.teams() : []);
   }
 
   /** The channels that show a board: those the setting lists that this poll still posts to. */
@@ -3017,7 +3017,7 @@ export class PollObject extends DurableObject<Env> {
    * and nudges stay with `channelFor`.
    */
   private boardsOf(link: Pick<BotLink, 'channel' | 'settings'>, r: RaidOf, boards: ReadonlySet<string>): string[] {
-    const extra = link.settings.featured ? (r.teams ?? []).map(t => channelOf(link, t.id)) : [];
+    const extra = link.settings.featured ? (r.teams ?? []).map(t => channelOf(link, t.id, t.parent ? this.teams() : [])) : [];
     return [...new Set([this.channelFor(link, r), link.channel, ...extra])].filter((ch) => boards.has(ch));
   }
 
@@ -3396,7 +3396,7 @@ export class PollObject extends DurableObject<Env> {
       const r = raids.get(entry.owner);
       if (!r || !r.teams?.length) continue;
       // A joint raid belongs on every participating team's schedule, once per destination.
-      const destinations = new Set(r.teams.map(t => channelOf(link, t.id)));
+      const destinations = new Set(r.teams.map(t => channelOf(link, t.id, state.teams)));
       destinations.delete(link.channel);
       if (entry.state === 'off' || !inBoardWindow(entry, poll.tz, now)) continue;
       const next = r.teams.filter(t => !seen.has(t.id));
@@ -3406,10 +3406,10 @@ export class PollObject extends DurableObject<Env> {
       };
       if (next.length) {
         for (const t of next) seen.add(t.id);
-        add(link.channel, featuredNight(input, next.map(t => t.name).join(' & '), now, r.teams));
+        add(link.channel, featuredNight(input, next.map(t => t.name).join(' & '), now, r.teams, state.teams));
       }
       for (const channel of destinations) {
-        if (boards.has(channel)) add(channel, featuredNight(input, teamNamesOf(r, ' & '), now, r.teams));
+        if (boards.has(channel)) add(channel, featuredNight(input, teamNamesOf(r, ' & '), now, r.teams, state.teams));
       }
     }
     // Discord opens at the bottom. Keep the oldest physical slots (including legacy
