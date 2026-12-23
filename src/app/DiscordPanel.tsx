@@ -235,7 +235,12 @@ function Connected({
   const linkedCount = state.people.filter((p) => p.discord).length;
   const unlinked = state.people.filter((p) => notLinked(p, true));
   // Which of a raid's channels show a schedule decides the words its settings use.
-  const onBoard = (owner: string) => boards.includes(channelOf(link, owner));
+  const defaultChannel = (owner: string) => {
+    const parent = state.teams.find(t => t.id === owner)?.parent;
+    const id = parent ? channelOf(link, parent, state.teams) : link.channel;
+    return '#' + (nameOf(id) || id) + (id === link.channel ? ' (default)' : ' (from parent team)');
+  };
+  const onBoard = (owner: string) => boards.includes(channelOf(link, owner, state.teams));
   const someCards = channelIds.some((id) => !boards.includes(id));
   const someBoard = raids.some((r) => onBoard(r.owner));
   // The poll's own raid goes to the connected channel; it is listed only when it was once sent elsewhere, so that can be undone.
@@ -406,7 +411,7 @@ function Connected({
                           disabled={busy}
                           onChange={(e) => setChannel(r.owner, e.target.value)}
                         >
-                          <option value="default">#{link.channelName || 'default'} (default)</option>
+                          <option value="default">{defaultChannel(r.owner)}</option>
                           {info.channels
                             .filter((ch) => ch.id !== link.channel)
                             .map((ch) => (

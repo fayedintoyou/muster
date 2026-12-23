@@ -2342,11 +2342,23 @@ try {
     assert.equal(cardPosts(chan(3), 'Ember pug', mark).length, 0);
     // Appending a later raid keeps the nearest at the bottom, with its own controls.
     mark = sent.length;
-    const later = await addEvent(guild2, 'Later run', flo + 76 * HOUR, { team: team.id });
+    const childState = await api('POST', `${guild2.api}/teams`, { name: 'Ember Hall Sparks', parent: team.id, members: [ash.person.id], size: 10, makeup: {} }, guild2.admin);
+    const child = childState.teams.find(t => t.name === 'Ember Hall Sparks');
+    const later = await addEvent(guild2, 'Later run', flo + 76 * HOUR, { teams: [team.id, child.id] });
     const bottom = await cardPost(chan(3), 'Ember pug', mark);
     const top = await waitFor('older position becomes the later raid', m => m.method === 'PATCH' && m.path.endsWith('/' + local.id) && /Later run/.test(titleOf(m)), mark);
     assert.equal(bottom.body.components[0].components[0].custom_id, `f:${guild2.id}:${teamEv}:${teamNight}:in`);
     assert.equal(top.body.components[0].components[0].custom_id, `f:${guild2.id}:${later}:${nightOf(flo + 76 * HOUR)}:in`);
+    mark = sent.length;
+    // Removing the parent from eligibility must keep the subgroup in its inherited channel.
+    const updated = await api('PUT', `${guild2.api}/events/${later}`, {
+      name: 'Ember Hall Sparks (late)', at: flo + 76 * HOUR, minutes: 120, size: 10,
+      makeup: { tank: 2, healer: 3 }, teams: [child.id], note: '',
+    }, guild2.admin);
+    const edited = updated.events.find(e => e.id === later);
+    assert.deepEqual(edited.teams ?? [edited.team], [child.id]);
+    await waitFor('subgroup keeps its parent channel and short title', m => m.method === 'PATCH' &&
+      m.path === `channels/${chan(3)}/messages/${local.id}` && titleOf(m) === 'Sparks', mark);
     mark = sent.length;
     await settings(guild2, { featured: false });
     for (const card of [shared, local, bottom]) {
