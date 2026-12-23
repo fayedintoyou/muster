@@ -279,6 +279,7 @@ describe('the private panel', () => {
 
   it('features only seated names, with no notes, answers or private update controls', () => {
     const msg = featuredNight({ ...base, entry: entryFrom(input(signups)), event: signups }, 'Murky', NOW);
+    expect(msg.embeds?.[0]).toMatchObject({ url: base.url });
     expect(msg.flags).toBeUndefined();
     expect(msg.allowed_mentions).toEqual({ parse: [] });
     const text = JSON.stringify(msg);
@@ -300,7 +301,7 @@ describe('the private panel', () => {
     expect(msg.allowed_mentions).toEqual({ parse: [] });
     const rows = msg.components as Row[];
     const labels = rows.flatMap((r) => r.components.map((c) => c.label));
-    expect(labels).toEqual(['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu']);
+    expect(labels).toEqual(['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
     expect(rows[0].components[0].style).toBe(3);
     const presses = rows.flatMap((r) => r.components).filter((c) => c.custom_id?.startsWith('b:')).map((c) => parsePanelId(c.custom_id!)?.press);
     expect(presses).toEqual(['in', 'late', 'tentative', 'out', 'spec', 'alt', 'note']);

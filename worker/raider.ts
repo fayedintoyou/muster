@@ -2,7 +2,7 @@ import { formatMinute } from '../src/core/format';
 import { bestWindows } from '../src/core/best';
 import { buildGrid } from '../src/core/grid';
 import { slotKey, slotMinutes } from '../src/core/slots';
-import { EPHEMERAL, plain, type DiscordMessage } from '../src/core/card';
+import { EPHEMERAL, viewOnMuster, plain, type DiscordMessage } from '../src/core/card';
 import { classLabel } from '../src/core/classes';
 import { eventKey, leadSpec, playing, roster } from '../src/core/signup';
 import { awayOn, type Absence } from '../src/core/absence';
@@ -91,7 +91,11 @@ export function raider(
   fields?: Fields,
   notice = '',
   absences?: Absence[],
+  url = 'https://muster.fayelore.com/e/' + state.poll.id,
 ): Action {
+  const web = (query = '') => viewOnMuster(url + query);
+  const availability = web('?view=availability');
+  const guild = web('?view=availability&chart=group');
   const { poll, people, teams } = state;
   const [op, arg = '', page = '0'] = action.split(':');
   const name = (id: string) => plain(people.find((p) => p.id === id)?.name ?? '?');
@@ -110,7 +114,7 @@ export function raider(
               button('Browse raids', 'raids'),
             ),
         ...(me ? [row(button('Characters', 'profile'), button('Availability', 'days'), button('Absences', 'away'))] : []),
-        row(button('Guild availability', 'guild'), button('Best times', 'best'), button('Getting started', 'help')),
+        row(button('Guild availability', 'guild'), button('Best times', 'best'), button('Getting started', 'help'), web()),
       ],
     );
   if (op === 'addaway' && me)
@@ -224,7 +228,7 @@ export function raider(
               ),
             ]
           : []),
-        row(home),
+        row(home, availability),
       ],
     );
   }
@@ -259,7 +263,7 @@ export function raider(
           'Choose a night',
           poll.days.slice(i, i + 25).map((day) => ({ label: dayName(day), value: day })),
         ),
-        row(...(poll.days.length > 25 ? [button(i ? 'Earlier dates' : 'Later dates', op + ':' + (i ? 0 : 25))] : []), home),
+        row(...(poll.days.length > 25 ? [button(i ? 'Earlier dates' : 'Later dates', op + ':' + (i ? 0 : 25))] : []), home, op === 'guild' ? guild : availability),
       ],
     );
   }
@@ -352,7 +356,7 @@ export function raider(
           }),
         ];
       });
-      return pages(title, lines, 'group:' + day, +page, [row(button('Other nights', 'guild'))]);
+      return pages(title, lines, 'group:' + day, +page, [row(button('Other nights', 'guild'), guild)]);
     }
     if (me) {
       const lines: string[] = [];
@@ -382,7 +386,7 @@ export function raider(
             button('If needed', 'pick:' + day + ':1'),
             ...(lines.length ? [button('Unavailable', 'pick:' + day + ':0')] : []),
           ),
-          row(button('Other nights', 'days')),
+          row(button('Other nights', 'days'), availability),
         ],
       );
     }
@@ -414,7 +418,7 @@ export function raider(
       }),
       'best:' + length,
       +page,
-      [row(button('Change duration', 'duration'))],
+      [row(button('Change duration', 'duration'), web('?view=availability&chart=best'))],
     );
   }
   if (op === 'teams') {
@@ -464,7 +468,7 @@ export function raider(
               ),
             ]
           : []),
-        row(home),
+        row(home, web('?view=teams')),
       ],
     );
   }
@@ -496,7 +500,7 @@ export function raider(
       ],
       'team:' + t.id,
       +page,
-      [row(button('Teams', 'teams'), button('Browse raids', 'raids'))],
+      [row(button('Teams', 'teams'), button('Browse raids', 'raids'), web('?view=teams&team=' + encodeURIComponent(t.id)))],
     );
   }
   if (!me && (op === 'mine' || op === 'signups')) return start();
@@ -555,6 +559,7 @@ export function raider(
           ...(i ? [button('Previous', op + ':' + (i - 5))] : []),
           ...(list.length > i + 5 ? [button('Next', op + ':' + (i + 5))] : []),
           home,
+          web('?view=raids'),
         ),
       ],
     );

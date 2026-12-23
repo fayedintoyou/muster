@@ -31,6 +31,8 @@ export const RAIDER_WELCOME = 'Everything you need works directly in Discord. No
 const BUTTON = 2;
 const SELECT = 3;
 const ROW = 1;
+export const viewOnMuster = (url: string) => ({ type: BUTTON, style: STYLE.link, label: 'View on Muster', url });
+
 const STYLE = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const;
 
 /** Custom Discord Application Emojis keyed by class or role name ('paladin', 'tank', …). */
@@ -334,6 +336,7 @@ export function raidCard(input: CardInput): DiscordMessage {
           { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
           { type: BUTTON, style: STYLE.secondary, label: 'add note', emoji: { name: '💬' }, custom_id: id('note') },
           { type: BUTTON, style: STYLE.secondary, label: 'Getting started', custom_id: 'raider-help' },
+          viewOnMuster(input.url),
         ],
       },
     ],
