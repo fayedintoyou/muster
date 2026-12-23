@@ -218,6 +218,8 @@ function Connected({
   ];
   // Every channel the bot posts in: the connected one, then each team's own, once.
   const channelIds = [link.channel, ...Object.values(s.channels ?? {})].filter((id, i, all) => id && all.indexOf(id) === i);
+  const destinations = s.announcementChannels ?? channelIds;
+  const options = [...new Set([...channelIds, ...destinations, ...info.channels.map(c => c.id)])];
   const nameOf = (id: string) => (id === link.channel ? link.channelName : info.channels.find((ch) => ch.id === id)?.name) || '';
   const boards = (s.boards ?? []).filter((id) => channelIds.includes(id));
   const setBoard = (id: string, schedule: boolean) =>
@@ -286,7 +288,23 @@ function Connected({
           Discord said: {info.problem}
         </p>
       )}
-      <Announce key={link.guild} chats={info.channels.filter(c => !channelIds.includes(c.id))} channelIds={channelIds} channelName={nameOf} roles={info.roles} state={state} onPost={onAnnounce} />
+      <Announce key={link.guild}
+        chats={info.channels.filter(c => destinations.includes(c.id) && !channelIds.includes(c.id))}
+        channelIds={channelIds.filter(id => destinations.includes(id))}
+        channelName={nameOf} roles={info.roles} state={state} onPost={onAnnounce}
+        manageChannels={<details className="org-post-channels">
+          <summary>choose posting channels</summary>
+          <p className="hint">All organizers share this list. Automatic signup posts stay where they are.</p>
+          <div className="org-nights">
+            {options.map(id => <button key={id} type="button" disabled={busy}
+              className="toggle org-night" aria-pressed={destinations.includes(id)}
+              onClick={() => onChange({ announcementChannels: destinations.includes(id)
+                ? destinations.filter(ch => ch !== id) : [...destinations, id] })}>
+              #{nameOf(id) || id}
+            </button>)}
+          </div>
+        </details>}
+      />
       {error && (
         <p className="error" role="alert">
           {error}

@@ -37,6 +37,8 @@ export interface BotLink {
 }
 
 export interface BotSettings {
+  /** Manual announcements only. Until customized the composer offers signup channels. */
+  announcementChannels?: string[];
   /** Days before a night that its post goes up. */
   lead: number;
   /** Minutes before a night that those coming are reminded in the channel. 0: no reminder. */
@@ -171,7 +173,10 @@ export function validateBotSettings(
   // An absent or empty list is left out, so settings stored before the field existed come back unchanged.
   const featured = raw.featured === undefined ? before.featured : raw.featured;
   if (featured !== undefined && typeof featured !== 'boolean') return Result.fail('Choose whether to show team rosters.');
-  return Result.succeed({ lead, remind, nudge, pings, channels, ...(featured && mainChannel && boards.includes(mainChannel) ? { featured: true } : {}), ...(boards.length ? { boards } : {}) });
+  const selected = raw.announcementChannels ?? before.announcementChannels;
+  if (selected !== undefined && (!Array.isArray(selected) || selected.length > 500 ||
+    selected.some(id => typeof id !== 'string' || !SNOWFLAKE.test(id)))) return Result.fail('Choose Discord channels for announcements.');
+  return Result.succeed({ lead, remind, nudge, pings, channels, ...(selected ? { announcementChannels: [...new Set<string>(selected)] } : {}), ...(featured && mainChannel && boards.includes(mainChannel) ? { featured: true } : {}), ...(boards.length ? { boards } : {}) });
 }
 
 /** The most characters an officer's message to post with the raid nights can have. */
@@ -251,11 +256,12 @@ export function validateAnnouncement(input: unknown, link: Pick<BotLink, 'guild'
     if (!nights.some((x) => x.owner === o.owner && x.night === o.night)) nights.push({ owner: o.owner, night: o.night });
   }
   if (nights.length > ANNOUNCE_NIGHTS) return Result.fail(`Pick up to ${ANNOUNCE_NIGHTS} nights.`);
-  if (!words && !nights.length) return Result.fail('Write a message or pick a raid first.');
+  const hasRoster = typeof raw.rosterKey === 'string' && !!raw.rosterKey;
+  if (!hasRoster && !words && !nights.length) return Result.fail('Write a message or pick a raid first.');
   const channel = raw.channel === undefined || raw.channel === '' ? link.channel : raw.channel;
-  if (typeof channel !== 'string' || (!postsTo(link, channel) && channel !== verifiedChat)) return Result.fail('Choose a Discord channel.');
+  if (typeof channel !== 'string' || (link.settings.announcementChannels && !link.settings.announcementChannels.includes(channel)) || (!postsTo(link, channel) && channel !== verifiedChat)) return Result.fail('Choose a Discord channel.');
   const ping = raw.ping === undefined || raw.ping === '' ? 'none' : raw.ping;
-  if (ping !== 'none' && !(typeof ping === 'string' && SNOWFLAKE.test(ping))) return Result.fail('Ping a role, or no one.');
+  if (ping !== 'none' && !(hasRoster && ping === 'roster') && !(typeof ping === 'string' && SNOWFLAKE.test(ping))) return Result.fail('Ping a role, or no one.');
   if (ping === link.guild) return Result.fail('Ping a role, or no one: the server’s own role reaches everyone.');
   return Result.succeed({ words, nights, channel, ping });
 }

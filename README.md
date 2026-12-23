@@ -28,10 +28,13 @@ in their own time zone, and muster ranks the best windows.
   with in, late, maybe and out buttons, pinging the team's role or people. The post edits itself as people
   sign up on Discord or the page; called-off and moved nights, reminders, nudges for who hasn't answered,
   and an organizer's seat or bench are all sent on their own.
-- **Post a roster to team chat** from Organizer → Discord. Choose a channel, then use **insert roster**
-  to add a regular team or the players seated for a specific night. Edit the snapshot and review the
-  destination before posting. Signup buttons and role pings are optional. The bot needs permission to
-  send messages in that channel. This choice leaves automatic signup posts where they are.
+- **Post a roster to team chat** from Organizer → Discord. Under **choose posting channels**, pick
+  the channels all organizers can choose from. The list starts with signup channels. Changing it
+  leaves automatic signup posts alone and drops pending announcements for removed channels.
+  Use **insert roster** for a regular team or a night's seated players. Preview the role counts and
+  class icons, add a message or convert the roster to editable text. Pings default to no one. Choose
+  a role or ping the linked players on the formatted roster. The bot needs permission to send messages
+  and embed links in the destination.
 - **Edit later**: the browser that made the poll can change its name, nights, times or roles, remove
   people, or delete it, and can copy a private link to do the same from another device.
 
