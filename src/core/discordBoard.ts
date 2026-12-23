@@ -3,7 +3,7 @@ import { teamMembers, type Team } from './team';
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
 import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, leadSpec, playing, roster } from './signup';
-import { type DiscordMessage, type EmojiMap, EPHEMERAL, RAIDER_WELCOME, type Press, classIcon, plain, roleIcon } from './card';
+import { type DiscordMessage, type EmojiMap, EPHEMERAL, viewOnMuster, RAIDER_WELCOME, type Press, classIcon, plain, roleIcon } from './card';
 import { SNOWFLAKE } from './bot';
 import { classLabel } from './classes';
 import { formatRange } from './format';
@@ -722,6 +722,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
               { type: BUTTON, style: STYLE.secondary, label: 'on my alt', emoji: { name: '👤' }, custom_id: id('alt') },
               { type: BUTTON, style: STYLE.secondary, label: own?.note ? 'change note' : 'add note', emoji: { name: '💬' }, custom_id: id('note') },
               { type: BUTTON, style: STYLE.secondary, label: 'Raider menu', custom_id: 'raider' },
+              viewOnMuster(input.url),
             ],
           },
           // Only an officer's panel carries it, and only when the caller found the night short, still to come and its raid pinging a role.
@@ -762,6 +763,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
       {
         title,
         description,
+        ...(featured ? { url: input.url } : {}),
         color: featured ? teamColor(featured.team) : LAMP,
         ...(footer ? { footer: { text: footer } } : {}),
         fields: fields.map((f, i) => ({ name: f.name, value: f.text ?? values.get(i)!, ...(f.inline ? { inline: true } : {}) })),

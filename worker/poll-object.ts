@@ -1389,7 +1389,7 @@ export class PollObject extends DurableObject<Env> {
         state,
         state.people.map((p) => p.id),
       ).filter((r) => !r.seats?.closed || (me && r.seats.members.includes(me.id)));
-      return raider(state, me, raids, key, value, fields, notice, person?.absences);
+      return raider(state, me, raids, key, value, fields, notice, person?.absences, this.url());
     };
     const result = show(action);
     if ('night' in result) return { reply: this.panel(poll, result.owner, result.night, actor.id) };

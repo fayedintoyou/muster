@@ -531,8 +531,14 @@ try {
   const mixed = (await submit(await hoursForm(savedHours, 'If needed'), { from: '20:15', to: '20:30' })).body.data;
   await submit(await hoursForm(mixed, 'Unavailable'), { from: '20:30', to: '21:00' });
   assert.deepEqual((await character()).marks, { [tomorrow + '/1200']: 2, [tomorrow + '/1215']: 1 });
-  assert.match((await press(rookie, 'r:group', { values: [tomorrow] })).body.data.content, /Sage/);
-  assert.match((await press(rookie, 'r:team:0', { values: [team.id] })).body.data.content, /Thursday 10/);
+  const webLink = view => buttonsOf(view).find(b => b.label === 'View on Muster')?.url;
+  assert.equal(webLink(dayView), `${BASE}/e/${pollId}?view=availability`);
+  const group = (await press(rookie, 'r:group', { values: [tomorrow] })).body.data;
+  assert.match(group.content, /Sage/);
+  assert.equal(webLink(group), `${BASE}/e/${pollId}?view=availability&chart=group`);
+  const roster = (await press(rookie, 'r:team:0', { values: [team.id] })).body.data;
+  assert.match(roster.content, /Thursday 10/);
+  assert.equal(webLink(roster), `${BASE}/e/${pollId}?view=teams&team=${team.id}`);
   const agenda = (await press(rookie, 'r:raids')).body.data;
   assert.match(agenda.content, /unanswered/);
   const night = buttonsOf(agenda)[0].options[0].value;
@@ -543,7 +549,7 @@ try {
   await api('DELETE', `/api/polls/${pollId}/people/${(await character()).id}`, undefined, adminHeaders);
 
   const teamButtons = buttonsOf(teamPost.body);
-  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'Raider menu', 'role / spec', 'on my alt', 'add note', 'Getting started']);
+  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'Raider menu', 'role / spec', 'on my alt', 'add note', 'Getting started', 'View on Muster']);
   assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
   assert.equal(teamPost.body.embeds[0].url, undefined);
   assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
@@ -1635,8 +1641,11 @@ try {
     assert.equal(opened.body.data.flags, 64, 'only the opener sees it');
     assert.match(words(opened.body), /Panel night/);
     assert.match(words(opened.body), /You haven’t answered yet/);
-    assert.deepEqual(labels(opened.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu']);
+    assert.deepEqual(labels(opened.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
     assert.ok(buttonsOf(opened.body.data).filter((b) => b.custom_id && b.custom_id !== 'raider').every((b) => /^b:[a-z0-9]{8}:raid:\d{4}-\d{2}-\d{2}:/.test(b.custom_id)), 'whose buttons are panel presses');
+    assert.deepEqual(buttonsOf(opened.body.data).at(-1), {
+      type: 2, style: 5, label: 'View on Muster', url: `${BASE}/e/${pid}?raid=${POLL_RAID}&night=${tomorrow}`,
+    });
     const oneNight = await via(PIA, `bs:${PANEL_CHANNEL}:${night}`);
     assert.equal(oneNight.body.type, 4);
     assert.equal(oneNight.body.data.flags, 64);
@@ -1753,7 +1762,7 @@ try {
     res = await openBy(NEO, { nick: 'Neo' });
     assert.equal(res.body.type, 4);
     assert.match(words(res.body), /You haven’t answered yet/, 'sees the night, with no answer of their own');
-    assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu']);
+    assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
     assert.doesNotMatch(words(res.body), /family thing/);
     assert.equal(await version(), versionBefore, 'looking changes nothing');
     assert.equal((await api('GET', pApi)).people.length, peopleBefore, 'and links no one');
@@ -1771,7 +1780,7 @@ try {
     assert.equal(res.body.type, 7);
     assert.match(res.body.data.content, /Linked as \*\*Tam\*\* and signed you in/);
     assert.match(words(res.body), /You’re in/, 'back on the panel, signed in');
-    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.custom_id !== 'raider').map((b) => b.custom_id.slice(0, 2)), ['b:', 'b:', 'b:', 'b:', 'b:', 'b:', 'b:']);
+    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.style !== 5 && b.custom_id !== 'raider').map((b) => b.custom_id.slice(0, 2)), ['b:', 'b:', 'b:', 'b:', 'b:', 'b:', 'b:']);
     assert.equal((await signupOf(tam)).status, 'in', 'recorded as the button they pressed');
     await cardEdited(/Tam · mage/, from);
     // Joining with a class, from a panel, as "maybe".
