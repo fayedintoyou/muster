@@ -591,7 +591,19 @@ function teamColor(team: string): number {
 }
 
 /** A public night has no viewer, officer privileges, notes or private panel controls. */
-export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, now: number): DiscordMessage {
+export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, now: number, linked: Pick<Team, 'id' | 'name' | 'parent'>[] = []): DiscordMessage {
+  // A parent and its own subgroup can both be linked for signup eligibility.
+  // Only shorten cards where the event already identifies that subgroup.
+  if (linked.length === 2) {
+    const child = linked.find(t => linked.some(p => p.id === t.parent));
+    const parent = linked.find(t => t.id === child?.parent);
+    if (child && parent && (input.entry.name + ' ').toLowerCase().startsWith(child.name.toLowerCase() + ' ')) {
+      const name = child.name.toLowerCase().startsWith(parent.name.toLowerCase() + ' ')
+        ? child.name.slice(parent.name.length).trim() : child.name;
+      input = { ...input, entry: { ...input.entry, name } };
+      team = name;
+    }
+  }
   return renderNight({ ...input, viewer: null, officer: false, ask: false, detail: undefined }, { team, now });
 }
 

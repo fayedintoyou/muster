@@ -3404,10 +3404,10 @@ export class PollObject extends DurableObject<Env> {
       };
       if (next.length) {
         for (const t of next) seen.add(t.id);
-        add(link.channel, featuredNight(input, next.map(t => t.name).join(' & '), now));
+        add(link.channel, featuredNight(input, next.map(t => t.name).join(' & '), now, r.teams));
       }
       for (const channel of destinations) {
-        if (boards.has(channel)) add(channel, featuredNight(input, teamNamesOf(r, ' & '), now));
+        if (boards.has(channel)) add(channel, featuredNight(input, teamNamesOf(r, ' & '), now, r.teams));
       }
     }
     // Discord opens at the bottom. Keep the oldest physical slots (including legacy

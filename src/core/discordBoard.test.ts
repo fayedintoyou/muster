@@ -251,6 +251,14 @@ it('keeps complete names and counts omitted people when a single role fills the 
 describe('the private panel', () => {
   const base = { poll, people, team: null, raid: { start: 'w4/1200', minutes: 180 }, url: 'https://x', detail: ['Bring fire resistance'] };
 
+  it.each(['Mrrgle', 'Grrgle'])('uses just %s for a named subgroup signup', name => {
+    const linked = [{ id: 'sub', parent: 'main', name: 'Murky ' + name }, { id: 'main', name: 'Murky' }];
+    const entry = { ...entryFrom(input(signups)), name: 'Murky ' + name + ' (Group) - Barrows Deep' };
+    const card = featuredNight({ ...base, entry, event: signups }, 'Murky & Murky ' + name, NOW, linked);
+    expect(card.embeds?.[0]).toMatchObject({ title: name });
+    expect(entry.name).toContain('Barrows Deep');
+  });
+
   it('shows live status and compact role rows without repeating the team or class', () => {
     const entry = { ...entryFrom(input(signups)), name: 'Murky Monday' };
     const show = (team: string, now: number) => featuredNight({ ...base, entry, event: signups }, team, now);
