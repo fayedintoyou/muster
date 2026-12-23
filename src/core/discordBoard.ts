@@ -975,20 +975,22 @@ export interface AnnouncedNight {
  * else, so an `@everyone`, `@here` or mention in the words pings no one. With no night it is only the words. Null with
  * neither words nor a night.
  */
-export function announceMessage(input: { words: string; ping: string; nights: AnnouncedNight[]; tz: string; realm: string; url: string; now: number }): DiscordMessage | null {
+export function announceMessage(input: { roster?: { title: string; description: string; color: number }; users?: string[]; words: string; ping: string; nights: AnnouncedNight[]; tz: string; realm: string; url: string; now: number }): DiscordMessage | null {
   const role = input.ping !== 'none' && SNOWFLAKE.test(input.ping) ? input.ping : null;
   const nights = input.nights.filter((e) => !e.off && e.end > input.now).sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
-  if (!input.words && !nights.length) return null;
-  const head = role ? `<@&${role}>${input.words ? '\n' : ''}` : '';
-  const content = `${head}${input.words}`.slice(0, LIMITS.content);
-  const message: DiscordMessage = { allowed_mentions: role ? { roles: [role] } : { parse: [] } };
+  if (!input.words && !nights.length && !input.roster) return null;
+  const users = input.ping === 'roster' ? input.users ?? [] : [];
+  const head = role ? `<@&${role}>` : users.map(id => `<@${id}>`).join(' ');
+  const content = [head, input.words].filter(Boolean).join('\n').slice(0, LIMITS.content);
+  const message: DiscordMessage = { allowed_mentions: role ? { roles: [role] } : users.length ? { parse: [], users } : { parse: [] } };
   if (content) message.content = content;
+  if (input.roster) message.embeds = [input.roster];
   if (!nights.length) return message;
   const lines = nights.map((e) => {
     const server = input.realm ? ` · ${formatRange(e.start, e.end, input.realm, true)} server` : '';
     return `**${plain(e.name)}** · <t:${Math.floor(e.start / 1000)}:F>${server}`;
   });
-  message.embeds = [{ description: lines.join('\n'), color: LAMP }];
+  message.embeds = [...(message.embeds ?? []), { description: lines.join('\n'), color: LAMP }];
   const buttons = nights.map((e) => ({
     type: BUTTON,
     style: STYLE.secondary,

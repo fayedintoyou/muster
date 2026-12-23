@@ -3290,16 +3290,50 @@ try {
     assert.equal(await nightToggle('Announce one').getAttribute('aria-pressed'), 'false');
 
     assert.equal(await postSelect('in').inputValue(), '', 'signup destinations are not remembered');
+    const chatOption = postSelect('in').locator(`option[value="${CHAT}"]`);
+    const channels = page.locator('.org-post-channels');
+    const changeChat = async (include) => {
+      await channels.locator('summary').click();
+      await channels.screenshot({ path: `${SHOTS}bot-channels-${name}.png` });
+      await channels.getByRole('button', { name: '#team-chat', exact: true }).click();
+      await chatOption.waitFor({ state: include ? 'attached' : 'detached' });
+      await channels.locator('summary').click();
+    };
+    if (name === 'phone') {
+      assert.equal(await chatOption.count(), 0, 'chat channels start off the shortlist');
+      await changeChat(true);
+    } else assert.equal(await chatOption.count(), 1, 'organizers share the saved shortlist');
     await postSelect('in').selectOption(CHAT);
     await postSelect('insert roster').selectOption({ label: 'Thursday 10' });
-    const rosterText = await messageBox.inputValue();
-    assert.match(rosterText, /Thursday 10 · regular roster[\s\S]*Ana/);
+    assert.equal(await messageBox.inputValue(), '', 'the custom message stays separate');
+    assert.match(await page.locator('.org-preview').innerText(), /Thursday 10 · regular roster[\s\S]*Ana/);
+    if (name === 'desktop') {
+      await page.getByRole('button', { name: 'edit roster as text' }).click();
+      assert.match(await messageBox.inputValue(), /Thursday 10 · regular roster[\s\S]*Ana/);
+      await messageBox.fill('');
+      await postSelect('insert roster').selectOption({ label: 'Thursday 10' });
+    }
+    const notify = name === 'phone';
+    if (notify) await postSelect('ping').selectOption('roster');
+    await page.locator('.org-post').screenshot({ path: `${SHOTS}bot-roster-${name}.png` });
     const chatMark = sent.length;
+    const request = page.waitForRequest(req => req.url().endsWith('/bot/announce'));
     await page.getByRole('button', { name: 'post', exact: true }).click();
-    const chat = await waitFor('roster in chat', m => m.method === 'POST' && m.path === `channels/${CHAT}/messages` && m.body?.content === rosterText, chatMark);
-    assert.deepEqual(chat.body.allowed_mentions, { parse: [] });
-    assert.ok(!sent.slice(chatMark).some(m => m.path === `channels/${CHANNEL}/messages` && m.body?.content === rosterText));
-    await assert.rejects(api('POST', `/api/polls/${pollId}/bot/announce`, { words: 'refused', channel: '900000000000000005' }, adminHeaders), /400/);
+    const submitted = (await request).postDataJSON();
+    const chat = await waitFor('roster in chat', m => m.method === 'POST' && m.path === `channels/${CHAT}/messages` && m.body?.embeds?.[0]?.title === 'Thursday 10 · regular roster', chatMark);
+    assert.match(chat.body.embeds[0].description, /muster_tank.*Tanks · 1[\s\S]*muster_warrior.*Ana/);
+    assert.deepEqual(chat.body.allowed_mentions, notify ? { parse: [], users: [ANA, BO] } : { parse: [] });
+    assert.equal(chat.body.content, notify ? `<@${ANA}> <@${BO}>` : undefined);
+    assert.ok(!sent.slice(chatMark).some(m => m.path === `channels/${CHANNEL}/messages` && m.body?.embeds?.[0]?.title === 'Thursday 10 · regular roster'));
+    const announce = body => api('POST', `/api/polls/${pollId}/bot/announce`, body, adminHeaders);
+    await assert.rejects(announce({ ...submitted, rosterPreview: submitted.rosterPreview.replace('Ana', 'Fake') }), /409/);
+    await assert.rejects(announce({ words: 'forged', channel: CHAT, ping: 'roster', users: [CY] }), /400/);
+    if (!notify) {
+      await changeChat(false);
+      assert.equal(await postSelect('in').inputValue(), '');
+      await assert.rejects(announce(submitted), /400/);
+    }
+    await assert.rejects(announce({ words: 'refused', channel: '900000000000000005' }), /400/);
 
     // The settings, opened.
     await page.locator('details.org-settings summary').click();

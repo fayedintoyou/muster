@@ -34,7 +34,8 @@ import {
   validateSettings,
 } from '../src/core/validate';
 import { hashPassword, randomId, randomToken, sameHash, sha256 } from './crypto';
-import { type BotLayout, type BotLink, type NightRef, WORDS_QUEUE, channelOf, firstSettings, movedSettings, pingOf, postsTo, validateAnnouncement, validateBotSettings, validateLayout, validateWords, withKnownBoards } from '../src/core/bot';
+import { postRoster, rosterEmbed } from '../src/core/postRoster';
+import { SNOWFLAKE, type BotLayout, type BotLink, type NightRef, WORDS_QUEUE, channelOf, firstSettings, movedSettings, pingOf, postsTo, validateAnnouncement, validateBotSettings, validateLayout, validateWords, withKnownBoards } from '../src/core/bot';
 import {
   ASK_GAP_MS,
   BOARD_DAYS,
@@ -242,7 +243,14 @@ interface AskRecord {
  * An officer's announcement or message ('words:<channel>:<at>:<n>'): a queue per channel, oldest first, each deleted once Discord
  * has it. A record from before the queue is stored as 'words:<channel>'.
  */
+function stillAllowed(link: BotLink, record: WordsRecord, channel: string) {
+  if (record.nights && link.settings.announcementChannels && !link.settings.announcementChannels.includes(channel)) return false;
+  return record.chatGuild ? record.chatGuild === link.guild : postsTo(link, channel);
+}
+
 interface WordsRecord {
+  roster?: ReturnType<typeof rosterEmbed>;
+  recipients?: { person: string; user: string }[];
   words: string;
   /** Raid nights it names, which come up as buttons if they still can at send time. */
   nights?: NightRef[];
@@ -1878,7 +1886,7 @@ export class PollObject extends DurableObject<Env> {
   private saveBot(link: BotLink): void {
     this.kv.put('bot', link);
     for (const [key, record] of this.kv.list<WordsRecord>({ prefix: 'words:' })) {
-      if (record.chatGuild ? record.chatGuild !== link.guild : !postsTo(link, key.split(':')[1])) this.kv.delete(key);
+      if (!stillAllowed(link, record, key.split(':')[1])) this.kv.delete(key);
     }
   }
 
@@ -1926,6 +1934,7 @@ export class PollObject extends DurableObject<Env> {
     // A first connection is one schedule in its channel (or a card per night when the code asked for that); one with a link
     // before keeps its settings, and a main channel that had a schedule has one in the new channel too.
     const settings = before ? movedSettings(before.settings, before.channel, where.channel) : firstSettings(code.layout ?? 'board', where.channel);
+    if (before && before.guild !== where.guild) delete settings.announcementChannels;
     this.saveBot({ ...where, at: this.now(), settings } satisfies BotLink);
     this.kv.put('bot-origin', origin);
     this.kv.delete('bot-error');
@@ -2059,7 +2068,28 @@ export class PollObject extends DurableObject<Env> {
       const raid = raids.find((r) => r.owner === ref.owner);
       return fail(400, raid ? `${raid.name}’s night isn’t coming up any more.` : 'A raid you picked isn’t coming up any more.');
     }
-    const full = this.queueWords({ chatGuild: destination.chat ? link.guild : undefined, words: a.words, nights: a.nights, channel: a.channel, ping: a.ping, at: now });
+    const raw = input as Record<string, unknown>;
+    const extras: Pick<WordsRecord, 'roster' | 'recipients'> = {};
+    if (raw.rosterKey !== undefined) {
+      const snapshot = typeof raw.rosterKey === 'string' && postRoster(this.state()!, raw.rosterKey, open);
+      if (!snapshot || !snapshot.members.length || JSON.stringify(snapshot) !== raw.rosterPreview) {
+        return fail(409, 'The roster changed. Select it again to review the new lineup.');
+      }
+      extras.roster = rosterEmbed(snapshot, discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis'));
+      if (extras.roster.description.length > 4096 || extras.roster.title.length > 256) return fail(400, 'This roster is too large for one Discord post.');
+      if (a.ping === 'roster') {
+        const recipients = new Map<string, string>();
+        for (const member of snapshot.members) {
+          const user = this.discordIdOf(member.id);
+          if (user && SNOWFLAKE.test(user)) recipients.set(user, member.id);
+        }
+        if (!recipients.size) return fail(400, 'No one on this roster is linked to Discord.');
+        const length = [...recipients.keys()].reduce((n, id) => n + id.length + 4, a.words.length);
+        if (recipients.size > 100 || length > 2000) return fail(400, 'The pings won’t fit. Shorten the message or choose no ping.');
+        extras.recipients = [...recipients].map(([user, person]) => ({ user, person }));
+      }
+    }
+    const full = this.queueWords({ ...extras, chatGuild: destination.chat ? link.guild : undefined, words: a.words, nights: a.nights, channel: a.channel, ping: a.ping, at: now });
     if (full) return fail(429, full);
     this.wake(now);
     return { ok: true, queued: true };
@@ -3174,7 +3204,7 @@ export class PollObject extends DurableObject<Env> {
       // The channels are this run's copy of the settings: after a save, the next run decides.
       if (!live()) throw new Unlinked();
       const channel = k.split(':')[1];
-      if (record.chatGuild ? record.chatGuild !== link.guild : !postsTo(link, channel)) {
+      if (!stillAllowed(link, record, channel)) {
         this.kv.delete(k);
         continue;
       }
@@ -3243,7 +3273,8 @@ export class PollObject extends DurableObject<Env> {
       if (!found) continue;
       nights.push({ poll: poll.id, owner: ref.owner, night: ref.night, name: found.r.name, start: found.n.start, end: found.n.end, off: found.n.off });
     }
-    return announceMessage({ words: record.words, ping: record.ping, nights, tz: poll.tz, realm: poll.realm, url: this.url(), now });
+    const users = record.recipients?.filter(r => this.discordIdOf(r.person) === r.user).map(r => r.user);
+    return announceMessage({ roster: record.roster, users, words: record.words, ping: record.ping, nights, tz: poll.tz, realm: poll.realm, url: this.url(), now });
   }
 
   /** One night's counts, as the board shows it (the same roster the card and the page use). */

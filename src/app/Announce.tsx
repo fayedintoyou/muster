@@ -3,9 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PollState } from '../core/types';
 import { ANNOUNCE_NIGHTS, WORDS_MAX } from '../core/bot';
 import { announceable, dayLabel } from '../core/discordBoard';
-import { eventKey, playing, roster } from '../core/signup';
-import { primaryRole, regularComposition } from '../core/teamview';
-import { plain } from '../core/card';
+import { postRoster, rosterSections, type PostRoster } from '../core/postRoster';
 import { dateKey, localTime } from '../core/time';
 
 // The composer at the top of the Discord section: pick raid nights, write a message, choose one role to ping, and post
@@ -13,6 +11,8 @@ import { dateKey, localTime } from '../core/time';
 // offers is `announceable`, the same list the Worker checks the request against.
 
 export interface AnnounceInput {
+  rosterKey?: string;
+  rosterPreview?: string;
   words: string;
   nights: { owner: string; night: string }[];
   channel: string;
@@ -26,27 +26,16 @@ const SHOWN = 5;
 
 const keyOf = ({ r, n }: Offered) => `${r.owner}/${n.night}`;
 
-export function rosterDraft(title: string, people: { role: string; name: string }[]): string {
-  const groups = new Map<string, string[]>([['tank', []], ['healer', []], ['dps', []]]);
-  const labels: Record<string, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS', other: 'Other' };
-  for (const { role, name } of people) {
-    const key = role || 'other';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(plain(name));
-  }
-  return [title, ...Array.from(groups, ([role, names]) =>
-    names.length ? (labels[role] ?? plain(role)) + ' · ' + names.join(', ') : '',
-  ).filter(Boolean)].join('\n');
-}
-
 export function Announce({
   chats,
+  manageChannels,
   channelIds,
   channelName,
   roles,
   state,
   onPost,
 }: {
+  manageChannels: React.ReactNode;
   chats: { id: string; name: string }[];
   /** Every channel the bot posts in, the connected one first. */
   channelIds: string[];
@@ -85,35 +74,30 @@ export function Announce({
     setGone(true);
   }, [lost, offered]);
   const channel = channelIds.includes(where) || chats.some(c => c.id === where) ? where : '';
+  useEffect(() => {
+    if (where && !channel) setWhere('');
+  }, [where, channel]);
   const [draftError, setDraftError] = useState('');
+  const [snapshot, setSnapshot] = useState<PostRoster>();
+  const linked = snapshot?.members.filter(m => m.linked) ?? [];
   const insertRoster = (key: string) => {
-    const team = state.teams.find(t => t.id === key);
-    const night = offered.find(o => keyOf(o) === key);
-    let title = '';
-    let members: { role: string; name: string }[] = [];
-    if (team) {
-      title = plain(team.name) + ' · regular roster';
-      members = regularComposition(team, state.teams, state.people).members.map(p => ({ name: p.name, role: primaryRole(p) }));
-    } else if (night) {
-      const { r, n } = night;
-      const event = state.signups[eventKey(r.owner, n.night)];
-      title = plain(r.name) + ' · ' + dayOf(night) + ' · seated';
-      const seats = roster(state.people, event, r.raid, r.seats, state.poll, null).seating.seated;
-      members = seats.map(({ id, role }) => {
-        const person = state.people.find(p => p.id === id)!;
-        return { role, name: playing(person, event?.people[id], state.poll.roles).name };
-      });
-    }
-    if (!members.length) return setDraftError(team ? 'This team has no members yet.' : 'No one is seated for this night yet.');
-    const draft = [words.trim(), rosterDraft(title, members)].filter(Boolean).join('\n\n');
-    if (draft.length > WORDS_MAX) return setDraftError('The roster won’t fit. Shorten your message or pick a smaller group.');
-    setDraftError('');
+    const next = key ? postRoster(state, key, offered) : undefined;
+    setSnapshot(next?.members.length ? next : undefined);
+    setDraftError(key && !next?.members.length ? 'No one is on this roster yet.' : '');
+    if (ping === 'roster') setPing('none');
+  };
+  const editAsText = () => {
+    if (!snapshot) return;
+    const lines = rosterSections(snapshot).map(s => '**' + s.heading + '**\n' + s.names);
+    const draft = [words.trim(), '**' + snapshot.title + '**', ...lines].filter(Boolean).join('\n\n');
+    if (draft.length > WORDS_MAX) return setDraftError('This roster won’t fit as text. Keep the formatted roster or shorten the message.');
     setWords(draft);
+    insertRoster('');
   };
   const role = ping === 'none' ? null : roles.find((r) => r.id === ping);
   // A role that has gone from the server since is no one.
-  const sendPing = ping === 'none' || role ? ping : 'none';
-  const empty = !words.trim() && chosen.length === 0;
+  const sendPing = role || (ping === 'roster' && linked.length) ? ping : 'none';
+  const empty = !snapshot && !words.trim() && chosen.length === 0;
   const teamOnly = chosen.filter(({ r }) => r.seats?.closed);
   const tz = state.poll.tz;
   const dayOf = (o: Offered) => dayLabel(dateKey(localTime(o.n.start, tz)), tz);
@@ -133,10 +117,13 @@ export function Announce({
     // aria-disabled, not disabled: the button keeps focus while it waits and afterwards.
     if (!channel || empty || sending) return;
     setSending(true);
-    const ok = await onPost({ words, nights: chosen.map(({ r, n }) => ({ owner: r.owner, night: n.night })), channel, ping: sendPing });
+    const ok = await onPost({
+      rosterKey: snapshot?.key, rosterPreview: JSON.stringify(snapshot),
+      words, nights: chosen.map(({ r, n }) => ({ owner: r.owner, night: n.night })), channel, ping: sendPing });
     setSending(false);
     if (!ok) return;
     setWords('');
+    setSnapshot(undefined);
     setPicked([]);
     setPing('none');
     if (channelIds.includes(channel)) setWhere('');
@@ -161,15 +148,15 @@ export function Announce({
             {chats.length > 0 && <optgroup label="Chat">
               {chats.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
             </optgroup>}
-            <optgroup label="Signup channels">
+            {channelIds.length > 0 && <optgroup label="Signup channels">
               {channelIds.map(id => <option key={id} value={id}>#{channelName(id) || id}</option>)}
-            </optgroup>
+            </optgroup>}
           </select>
         </label>
         <label>
           <span>insert roster</span>
-          <select disabled={sending} value="" onChange={e => insertRoster(e.target.value)}>
-            <option value="">choose a roster</option>
+          <select disabled={sending} value={snapshot?.key ?? ''} onChange={e => insertRoster(e.target.value)}>
+            <option value="">no roster</option>
             <optgroup label="Regular teams">
               {state.teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </optgroup>
@@ -179,6 +166,10 @@ export function Announce({
           </select>
         </label>
       </div>
+      {snapshot && <div><button type="button" className="text-button" disabled={sending} onClick={editAsText}>
+        {ping === 'roster' ? 'edit as text without roster pings' : 'edit roster as text'}
+      </button></div>}
+      {manageChannels}
       {draftError && <p className="error" role="alert">{draftError}</p>}
       {channelIds.includes(channel) && <p className="hint">This post will appear in a signup channel.</p>}
       {offered.length > 0 && <p className="hint">Optionally add signup buttons for these nights.</p>}
@@ -207,12 +198,13 @@ export function Announce({
           {r.name} is team-only: only its team can sign up from the post.
         </p>
       ))}
-      <textarea disabled={sending} aria-label="message" className="org-post-words" value={words} maxLength={WORDS_MAX} rows={4} onChange={(e) => setWords(e.target.value)} />
+      <textarea disabled={sending} aria-label="message" placeholder="Add a message" className="org-post-words" value={words} maxLength={WORDS_MAX} rows={4} onChange={(e) => setWords(e.target.value)} />
       <div className="org-post-where">
         <label>
           <span>ping</span>
           <select disabled={sending} value={ping} onChange={(e) => setPing(e.target.value)}>
             <option value="none">no one</option>
+            {linked.length > 0 && <option value="roster">linked roster members ({linked.length})</option>}
             {roles.map((r) => (
               <option key={r.id} value={r.id}>
                 @{r.name}
@@ -226,7 +218,17 @@ export function Announce({
         <div className="org-preview">
           {channel && <strong>#{channelName(channel) || channel}</strong>}
           {role && <p className="org-preview-ping">@{role.name}</p>}
+          {sendPing === 'roster' && <p className="org-preview-ping">
+            {linked.map(m => '@' + m.name).join(' ')}
+            {linked.length < snapshot!.members.length && <> · {snapshot!.members.length - linked.length} unlinked</>}
+          </p>}
           {words.trim() && <p className="org-preview-words">{words.trim()}</p>}
+          {snapshot && <>
+            <strong>{snapshot.title}</strong>
+            {rosterSections(snapshot).map(section => <p key={section.heading}>
+              <strong>{section.heading}</strong><br />{section.names}
+            </p>)}
+          </>}
           {chosen.length > 0 && (
             <>
               <ul className="org-preview-nights">
