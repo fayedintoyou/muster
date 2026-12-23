@@ -30,6 +30,8 @@ const KEY = 'k7m2q9x4w8bz';
 const OTHER_KEY = 'a1b2c3d4e5f6';
 const NIGHT_ONE = 'NightOneReport01'; // the night with Ana's kill
 const NIGHT_TWO = 'NightTwoReport02'; // the night with Bo's kill (a healer: a group nobody has fetched)
+const MIXED = 'MixedRaidNight01';
+const TRASH = 'TrashOnlyNight01';
 const UNLISTED = 'NotInTheList0001';
 const BARRIERS = ['BarrierNight0001', 'BarrierNight0002', 'BarrierNight0003', 'BarrierNight0004']; // listed nights with nothing in them: asking for one makes the Worker fetch once, in order
 const BOSS = 3486; // exercise the Totemic Resurgence split
@@ -196,12 +198,15 @@ async function fakeWcl() {
   const rate = () => ({ limitPerHour: 1000, pointsSpentThisHour: state.spent ?? state.points, pointsResetIn: 3500 });
   // Each night a week before the last, so the page's list has different days to show.
   const WEEK = 7 * 86_400_000;
-  const weeksAgo = { [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3, [BARRIERS[2]]: 4, [BARRIERS[3]]: 5 };
+  const weeksAgo = { [MIXED]: 6, [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3, [BARRIERS[2]]: 4, [BARRIERS[3]]: 5 };
   const night = (code, title) => ({
-    code, title, startTime: REPORT_START - (weeksAgo[code] ?? 0) * WEEK, endTime: REPORT_END - (weeksAgo[code] ?? 0) * WEEK, zone: { id: 3002, name: 'Test Summit' },
+    code, title, startTime: REPORT_START - (weeksAgo[code] ?? 0) * WEEK, endTime: REPORT_END - (weeksAgo[code] ?? 0) * WEEK, zone: code === MIXED || code === TRASH ? null : { id: 3002, name: 'Test Summit' },
   });
   const fights = (code) =>
-    BARRIERS.includes(code)
+    code === MIXED ? [
+      { id: 2, name: 'Onyxia', encounterID: 251084, kill: true, startTime: 1, endTime: 120000, friendlyPlayers: [BO] },
+      { id: 8, name: 'Bandalar', encounterID: 3337, kill: true, startTime: 150000, endTime: 250000, friendlyPlayers: [BO] },
+    ] : BARRIERS.includes(code)
       ? []
       : [
           { id: 1, name: 'Test Boss', encounterID: BOSS, kill: true, startTime: FIGHT_START, endTime: FIGHT_START + FIGHT_LENGTH, bossPercentage: 0, friendlyPlayers: code === NIGHT_ONE ? [ANA, DEV, FEN] : [BO] },
@@ -212,6 +217,7 @@ async function fakeWcl() {
           ] : []),
         ];
   const players = {
+    [MIXED]: [{ id: BO, name: 'Bo Tideford', subType: 'Priest', server: 'Madeupvale' }],
     [NIGHT_ONE]: [
       { id: ANA, name: 'Ana Brightwell', subType: 'Mage', server: 'Madeupvale' },
       { id: CAI, name: 'Cai Stonemere', subType: 'Warrior', server: 'Madeupvale' },
@@ -257,7 +263,18 @@ async function fakeWcl() {
     switch (op) {
       case 'Reports':
         state.points += 1;
-        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night'), ...BARRIERS.map((b) => night(b, 'Quiet night'))] } }, ...out };
+        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night'), ...BARRIERS.map((b) => night(b, 'Quiet night')), night(MIXED, 'Onyxia'), night(TRASH, 'Onyxia')] } }, ...out };
+      case 'ReportZones': {
+        const codes = Object.values(v);
+        state.points += codes.length;
+        const reportData = {};
+        codes.forEach((code, i) => {
+          const encounters = code === MIXED || code === BARRIERS[0] ? fights(MIXED) : [];
+          reportData['r' + i] = { fights: encounters.map(({ encounterID }) => ({ encounterID })) };
+        });
+        const worldData = { z3001: { encounters: [{ id: 251084 }] }, z3002: { encounters: [{ id: 3337 }] }, z3003: { encounters: [{ id: 3486 }] } };
+        return { reportData, worldData, ...out };
+      }
       case 'Report':
         state.points += 1;
         return { reportData: { report: players[v.code] ? { ...night(v.code, 'A night'), fights: fights(v.code), masterData: { actors: players[v.code] } } : null }, ...out };
@@ -269,7 +286,7 @@ async function fakeWcl() {
           roster.dps[0].specs = [{ spec: 'Frost', count: 2 }, { spec: 'Fire', count: 1 }];
           return { reportData: { report: { playerDetails: { data: { playerDetails: roster } } } }, ...out };
         }
-        return { reportData: { report: { playerDetails: { data: { playerDetails: details[v.code] } } } }, ...out };
+        return { reportData: { report: { playerDetails: { data: { playerDetails: details[v.code === MIXED ? NIGHT_TWO : v.code] } } } }, ...out };
       case 'Sheet': {
         state.points += 3;
         const healer = v.code === NIGHT_TWO;
@@ -431,6 +448,11 @@ async function fakeWcl() {
     if (req.url !== '/api/v2/client' || req.headers.authorization !== 'Bearer stand-in-token') return send(401, {});
     const { query, variables } = JSON.parse(text);
     const op = /query\s+(\w+)/.exec(query)?.[1];
+    if (op === 'ReportZones') {
+      assert.match(query, /fights\(killType: Encounters\) \{ encounterID \}/);
+      assert.ok(!Object.values(variables).includes(UNLISTED));
+      assert.ok(Object.values(variables).includes(MIXED));
+    }
     requests.push({ op, variables });
     if (state.failNext > 0) {
       state.failNext--;
@@ -586,6 +608,15 @@ try {
   const nightOne = await api(`/${NIGHT_ONE}`);
   assert.deepEqual(nightOne.body.night.fights.map((f) => f.players.map((p) => p.name)), [['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], [], [], ['Ana Brightwell'], ['Dev Hollowmere']], 'a kill lists who was in it (Cai sat out), a wipe lists no one');
 
+  const guildNights = (await api('')).body.nights;
+  assert.equal(guildNights.find(n => n.code === MIXED)?.zoneName, 'Onyxia · Hyjal Summit', 'recognize both raids without a report zone');
+  assert.equal(guildNights.find(n => n.code === BARRIERS[0])?.zoneName, 'Onyxia · Hyjal Summit', 'a single report zone can hide a second raid');
+  assert.equal((await api('/' + TRASH)).status, 404, 'a raid title alone cannot admit trash');
+  let mixed;
+  await waitUntil(async () => (mixed = (await api('/' + MIXED)).body.night), 'mixed raid to load');
+  assert.equal(mixed.zoneName, 'Onyxia · Hyjal Summit');
+  assert.deepEqual(mixed.fights.map(f => [f.id, f.name]), [[2, 'Onyxia'], [8, 'Bandalar']]);
+
   // 6. A report that is not in the guild's list is refused, and the list is not fetched again.
   // A player who sat the fight out is refused too. Neither spends a request.
   const lists = wcl.count('Reports');
@@ -725,7 +756,7 @@ try {
   const page = await open(phone);
   await page.goto(`${shown.base}${base}`);
   await page.waitForSelector('.logs-list a');
-  assert.equal(await page.locator('.logs-list a').count(), 2 + BARRIERS.length, 'the guild’s nights');
+  assert.equal(await page.locator('.logs-list a').count(), 3 + BARRIERS.length, 'the guild’s nights');
   assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
   await shot(page, 'logs-01-nights-phone');
   await page.click(`a[href*="${NIGHT_ONE}"]`);
@@ -1000,6 +1031,11 @@ try {
   await wide.getByRole('link', { name: 'all nights' }).click();
   await wide.locator('.logs-list a').first().waitFor();
   assert.ok(wide.url().endsWith(base));
+  await shot(wide, 'logs-nights-desk');
+  await wide.click(`a[href*="${MIXED}"]`);
+  await wide.locator('.logs-sub').filter({ hasText: 'Onyxia · Hyjal Summit' }).waitFor();
+  assert.match(await wide.getByRole('link', { name: 'Onyxia', exact: true }).getAttribute('href'), /kill=2$/);
+  await wide.locator('.logs-list a:has-text("Bandalar")').waitFor();
   assert.deepEqual(errors, [], 'no errors in the browser');
   await browser.close();
   typeReport('logs');

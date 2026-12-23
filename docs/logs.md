@@ -132,7 +132,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 
 | Job | Key (one job per key at a time) | Points | Requests |
 |---|---|---|---|
-| the guild's report list | `reports` | 1 | 1 |
+| the guild's report list | `reports` | 24 reserved (list, 3 zones, up to 20 reports) | 1 plus one batch for uncached encounters |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
 | one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 14 reserved | 1 plus a shared per-kill roster read on a cache miss |
 | a group | `group3/<encounter>/<class>/<spec>/<role>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
@@ -200,8 +200,11 @@ the shared hour separately. `WCL_WAIT_SPEED` (shorter retry and hold waits) exis
 3. **Storage:** one new SQLite Durable Object class, `LogsObject` (binding `LOGS`, migration `v4`, also
    bound in `preview`), one instance per Warcraft Logs guild id. Permanent from the first merge.
 4. **What is kept:** only what the fact sheet needs, never Warcraft Logs' raw answers.
-   - the guild's report list (code, title, start, end, zone): the last 20 reports, kept to those in the Forever raid
-     zones (`FOREVER_RAID_ZONES` in `src/core/logs/zones.ts`); refreshed when older than 10 minutes, and only by
+   - the guild's report list (code, title, start, end, zone): the last 20 guild reports. Keep a report if its zone
+     or a boss encounter belongs to a supported Forever raid. Match encounter IDs against each raid's
+     Warcraft Logs catalog, including wipes. A mixed night shows both raid names and retains the original
+     report code and fight IDs. Cache scans taken six hours after the end until the end time changes or
+     the report leaves the list. The list is refreshed when older than 10 minutes, and only by
      the page for the nights list, never because an unknown report was asked for. A stale list is served marked
      as refreshing while the new one is read; a stale report or sheet waits. A request with no list kept yet
      queues it and waits. The guild's name for the preview comes from the same query;

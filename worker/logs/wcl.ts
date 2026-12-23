@@ -20,6 +20,7 @@ import {
   pressEvents,
   rankingMetric,
   reportActors,
+  reportZones,
 } from '../../src/core/logs/queries';
 import { FOREVER_RAID_ZONES } from '../../src/core/logs/zones';
 import { RAID_BOSS, RAID_REF, raidBuffs as buffsQuery, raidHandled as handledQuery, raidTaken as takenQuery } from '../../src/core/logs/queries';
@@ -240,7 +241,40 @@ export class Wcl {
     const rows = pick(data, 'reportData', 'reports', 'data');
     if (!Array.isArray(rows)) throw bad('the report list');
     const name = pick(data, 'guildData', 'guild', 'name');
-    return { name: typeof name === 'string' && name ? name : undefined, reports: rows.map(listed).filter((r): r is ListedReport => !!r && FOREVER_RAID_ZONES.includes(r.zoneId)) };
+    return { name: typeof name === 'string' && name ? name : undefined, reports: rows.map(listed).filter((r): r is ListedReport => !!r) };
+  }
+
+  /** An unreadable report has no result. An empty array means no Forever bosses. */
+  async raidZones(codes: string[]): Promise<Map<string, number[]>> {
+    const results = new Map<string, number[]>();
+    if (!codes.length) return results;
+    const vars = Object.fromEntries(codes.map((code, i) => [`c${i}`, code]));
+    // A rejected optional query must not take down ordinary single-zone nights.
+    // Leave missing scans uncached so the next list refresh can retry them.
+    let data: Record<string, unknown>;
+    try {
+      data = await this.call(reportZones(codes.length), vars, true);
+    } catch (error) {
+      if (error instanceof WclError && error.kind === 'malformed') return results;
+      throw error;
+    }
+    const byBoss = new Map<number, number>();
+    for (const id of FOREVER_RAID_ZONES) {
+      const bosses = pick(data, 'worldData', 'z' + id, 'encounters');
+      if (!Array.isArray(bosses) || !bosses.length) return results;
+      for (const boss of bosses) if (isObject(boss) && num(boss.id)) byBoss.set(boss.id, id);
+    }
+    codes.forEach((code, i) => {
+      const fights = pick(data, 'reportData', 'r' + i, 'fights');
+      if (!Array.isArray(fights)) return;
+      const zones = new Set<number>();
+      for (const fight of fights) {
+        const id = isObject(fight) && num(fight.encounterID) && byBoss.get(fight.encounterID);
+        if (id) zones.add(id);
+      }
+      results.set(code, [...zones]);
+    });
+    return results;
   }
 
   /** A report's fights and its players with their specs: two requests (the players need the fights' ids). */

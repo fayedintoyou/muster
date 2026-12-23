@@ -10,6 +10,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { FACTS_VERSION } from '../../src/core/logs/facts';
 import { compare } from '../../src/core/logs/findings';
 import { resolveSpec, matchActor, type PlayerInfo } from '../../src/core/logs/players';
+import { raidLabel } from '../../src/core/logs/zones';
 import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import { buildPresses, castNames, describePresses, type Presses, type PressesView } from '../../src/core/logs/presses';
@@ -142,13 +143,13 @@ const GROUP_SIZE = 10;
 const POINTS_RULE = 900;
 // `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
 // A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
-const COST: Record<JobKind, number> = { reports: 1, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
+const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 14, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
 const GROUP_SHEET_BATCH = 3;
 /** Fetches a run's job can take at most (a group is a step a run), with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 3, report: 4, sheet: 4, group: 4, gear: 4, equipment: 4, targets: 6, presses: 4, raid: 4, raidref: 4 };
+const WORST_FETCHES: Record<JobKind, number> = { reports: 4, report: 4, sheet: 4, group: 4, gear: 4, equipment: 4, targets: 6, presses: 4, raid: 4, raidref: 4 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -449,7 +450,8 @@ export class LogsObject extends DurableObject<Env> {
         ...fight,
         players: fight.kill ? players.filter((p) => present.includes(p.id)) : [],
       }));
-      return { status: 'ready', night: { ...head, fights: view } };
+      const label = this.keptList().find(r => r.code === code)?.zoneName;
+      return { status: 'ready', night: { ...head, zoneName: label ?? head.zoneName, fights: view } };
     }
     const failure = this.ask('report', `report/${code}`, { code }, now, pending);
     return this.finish(pending, failure, now);
@@ -781,9 +783,25 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   private async readList(wcl: Wcl, guild: number, job: JobRow) {
-    const { name, reports } = await wcl.reportList(guild);
+    const { name, reports: latest } = await wcl.reportList(guild);
     const now = Date.now();
+    // Reuse only scans made after a report settled. Replace the map on each refresh
+    // to bound it to this guild's latest 20 reports, including non-raid nights.
+    type Scan = { end: number; zones: number[] };
+    const previous = new Map<string, Scan>(JSON.parse(this.setting('raid_zones') ?? '[]'));
+    const missing = latest.filter(r => previous.get(r.code)?.end !== r.end);
+    const found = await wcl.raidZones(missing.map(r => r.code));
+    const settled = new Map<string, Scan>();
+    const reports: ListedReport[] = [];
+    for (const r of latest) {
+      const old = previous.get(r.code);
+      const zones = old?.end === r.end ? old.zones : found.get(r.code);
+      if (zones && now - r.end > FINAL_AFTER_MS) settled.set(r.code, { end: r.end, zones });
+      const zoneName = raidLabel(r, zones ?? []);
+      if (zoneName) reports.push({ ...r, zoneName });
+    }
     this.commit(job, () => {
+      this.setSetting('raid_zones', JSON.stringify([...settled]));
       this.sql.exec('DELETE FROM report_list');
       reports.forEach((r, pos) =>
         this.sql.exec('INSERT OR REPLACE INTO report_list VALUES (?, ?, ?, ?, ?, ?, ?)', r.code, pos, r.title, r.start, r.end, r.zoneId, r.zoneName),
