@@ -99,6 +99,7 @@ const nap = (ms) => sleep(pace(ms) + 400);
 
 const GUILD = '900000000000000001';
 const CHANNEL = '900000000000000002';
+const CHAT = '900000000000000088';
 const ALT_CHANNEL = '900000000000000008';
 const ROLE = '900000000000000003';
 const ANA = '100000000000000001';
@@ -165,6 +166,7 @@ const fake = createServer((req, res) => {
     if (path === `guilds/${GUILD}/channels`) {
       return reply(200, [
         { id: CHANNEL, name: 'raids', type: 0, position: 1 },
+        { id: CHAT, name: 'team-chat', type: 0, position: 4 },
         { id: ALT_CHANNEL, name: 'alt-raids', type: 0, position: 2 },
         { id: '900000000000000005', name: 'voice', type: 2, position: 3 },
       ]);
@@ -3222,7 +3224,7 @@ try {
     await typeCheck(page, `bot-announce-empty-${name}`);
 
     // An announcement: two nights, a message and a role. The draft stays while another view is open; "post" keeps focus.
-    const group = page.getByRole('group', { name: 'Post to #raids' });
+    const group = page.getByRole('group', { name: 'Post to Discord' });
     const nightToggle = (raid) => group.getByRole('button', { name: new RegExp(`· ${raid}$`) });
     const messageBox = page.getByRole('textbox', { name: 'message' });
     const postSelect = (label) => page.locator('.org-post-where label', { has: page.locator('span', { hasText: new RegExp(`^${label}$`) }) }).locator('select');
@@ -3234,7 +3236,9 @@ try {
     await nightToggle('Announce two').click();
     assert.equal(await nightToggle('Announce two').getAttribute('aria-pressed'), 'true');
     await messageBox.fill('Splitting into two tens this week.\nSign up for the one you can make. @everyone');
-    assert.equal(await postSelect('in').inputValue(), CHANNEL, 'the connected channel unless another is picked');
+    assert.equal(await postSelect('in').inputValue(), '', 'never default to signups');
+    assert.equal(await page.getByRole('button', { name: 'post', exact: true }).getAttribute('aria-disabled'), 'true');
+    await postSelect('in').selectOption(CHANNEL);
     assert.equal(await postSelect('ping').inputValue(), 'none', 'no one unless a role is picked');
     await postSelect('ping').selectOption(ROLE);
     assert.match(await page.locator('.org-preview').innerText(), /@Thursday 10[\s\S]*Splitting into two tens[\s\S]*Announce one[\s\S]*Announce two[\s\S]*open muster/, 'what will go up');
@@ -3263,6 +3267,18 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'queued', 'focus stays on the button');
     assert.equal(await messageBox.inputValue(), '', 'the form is cleared');
     assert.equal(await nightToggle('Announce one').getAttribute('aria-pressed'), 'false');
+
+    assert.equal(await postSelect('in').inputValue(), '', 'signup destinations are not remembered');
+    await postSelect('in').selectOption(CHAT);
+    await postSelect('insert roster').selectOption({ label: 'Thursday 10' });
+    const rosterText = await messageBox.inputValue();
+    assert.match(rosterText, /Thursday 10 · regular roster[\s\S]*Ana/);
+    const chatMark = sent.length;
+    await page.getByRole('button', { name: 'post', exact: true }).click();
+    const chat = await waitFor('roster in chat', m => m.method === 'POST' && m.path === `channels/${CHAT}/messages` && m.body?.content === rosterText, chatMark);
+    assert.deepEqual(chat.body.allowed_mentions, { parse: [] });
+    assert.ok(!sent.slice(chatMark).some(m => m.path === `channels/${CHANNEL}/messages` && m.body?.content === rosterText));
+    await assert.rejects(api('POST', `/api/polls/${pollId}/bot/announce`, { words: 'refused', channel: '900000000000000005' }, adminHeaders), /400/);
 
     // The settings, opened.
     await page.locator('details.org-settings summary').click();

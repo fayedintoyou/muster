@@ -246,7 +246,8 @@ interface WordsRecord {
   words: string;
   /** Raid nights it names, which come up as buttons if they still can at send time. */
   nights?: NightRef[];
-  /** A channel this poll posts to. */
+  /** Explicit chat destinations are verified by the API against this guild, independent of signup routing. */
+  chatGuild?: string;
   channel: string;
   /** A role's id, or 'none'. */
   ping: string;
@@ -1876,8 +1877,8 @@ export class PollObject extends DurableObject<Env> {
   /** Drop unsent posts in the same step that removes their destination, even during a retry wait. */
   private saveBot(link: BotLink): void {
     this.kv.put('bot', link);
-    for (const [key] of this.kv.list<WordsRecord>({ prefix: 'words:' })) {
-      if (!postsTo(link, key.split(':')[1])) this.kv.delete(key);
+    for (const [key, record] of this.kv.list<WordsRecord>({ prefix: 'words:' })) {
+      if (record.chatGuild ? record.chatGuild !== link.guild : !postsTo(link, key.split(':')[1])) this.kv.delete(key);
     }
   }
 
@@ -2040,13 +2041,14 @@ export class PollObject extends DurableObject<Env> {
    * against `announceable` (the list the page offers) and the message is queued in one step; the alarm posts it, with a
    * button for each night that still can be opened then. It puts up no raid's next night: that is post-now's.
    */
-  async botAnnounce(admin: string | undefined, input: unknown): Promise<Outcome<{ queued: true }>> {
+  async botAnnounce(admin: string | undefined, input: unknown, destination: { guild: string; chat?: string }): Promise<Outcome<{ queued: true }>> {
     if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can post to Discord.');
     // No await from here.
     const link = this.bot();
     const poll = this.poll();
     if (!link || !poll) return fail(409, 'Connect Discord first.');
-    const checked = validateAnnouncement(input, link);
+    if (destination.guild !== link.guild) return fail(409, 'Discord server changed. Reload before posting.');
+    const checked = validateAnnouncement(input, link, destination.chat);
     if (Result.isFailure(checked)) return fail(400, checked.failure);
     const a = checked.success;
     const now = this.now();
@@ -2057,7 +2059,7 @@ export class PollObject extends DurableObject<Env> {
       const raid = raids.find((r) => r.owner === ref.owner);
       return fail(400, raid ? `${raid.name}’s night isn’t coming up any more.` : 'A raid you picked isn’t coming up any more.');
     }
-    const full = this.queueWords({ words: a.words, nights: a.nights, channel: a.channel, ping: a.ping, at: now });
+    const full = this.queueWords({ chatGuild: destination.chat ? link.guild : undefined, words: a.words, nights: a.nights, channel: a.channel, ping: a.ping, at: now });
     if (full) return fail(429, full);
     this.wake(now);
     return { ok: true, queued: true };
@@ -3172,7 +3174,7 @@ export class PollObject extends DurableObject<Env> {
       // The channels are this run's copy of the settings: after a save, the next run decides.
       if (!live()) throw new Unlinked();
       const channel = k.split(':')[1];
-      if (!postsTo(link, channel)) {
+      if (record.chatGuild ? record.chatGuild !== link.guild : !postsTo(link, channel)) {
         this.kv.delete(k);
         continue;
       }

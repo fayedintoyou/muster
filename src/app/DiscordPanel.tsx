@@ -281,7 +281,7 @@ function Connected({
           Discord said: {info.problem}
         </p>
       )}
-      <Announce link={link} channelIds={channelIds} channelName={nameOf} roles={info.roles} state={state} onPost={onAnnounce} />
+      <Announce key={link.guild} chats={info.channels.filter(c => !channelIds.includes(c.id))} channelIds={channelIds} channelName={nameOf} roles={info.roles} state={state} onPost={onAnnounce} />
       {error && (
         <p className="error" role="alert">
           {error}

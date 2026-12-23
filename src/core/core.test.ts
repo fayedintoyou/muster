@@ -714,7 +714,7 @@ describe('discord cards and bot settings', () => {
       expect(refused({ words: ' \n ', nights: [] })).toBe('Write a message or pick a raid first.');
       expect(refused({ nights: Array.from({ length: ANNOUNCE_NIGHTS + 1 }, (_, i) => night(10 + i)) })).toBe('Pick up to 8 nights.');
       expect(refused({ nights: [{ owner: 'raid', night: '2026-13-40' }] })).toBe('Pick raid nights from the list.');
-      expect(refused({ words: 'x', channel: '900000000000000099' })).toBe('Pick a channel the raid nights are posted in.');
+      expect(refused({ words: 'x', channel: '900000000000000099' })).toBe('Choose a Discord channel.');
       expect(refused({ words: 'x', ping: link.guild })).toMatch(/reaches everyone/);
       expect(refused({ words: 'x', ping: 'everyone' })).toBe('Ping a role, or no one.');
       expect(refused({ words: 'x'.repeat(1001) })).toMatch(/1000 characters/);
