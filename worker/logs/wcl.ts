@@ -1,3 +1,4 @@
+import { healingReview } from '../../src/core/logs/healing';
 import { guided, phases, targets, reconcileSegments, type Marker, type TargetAnswer } from '../../src/core/logs/targets';
 import { choices, type Choices, type GearPage } from '../../src/core/logs/gear';
 import { buildEvidence } from '../../src/core/logs/evidence';
@@ -303,13 +304,14 @@ export class Wcl {
   }
 
   /** One player's fact sheet on one fight. Throws `malformed` when the tables are not the expected shape or hold nothing. */
-  async sheet(code: string, fightId: number, actor: number, times: FightTimes, role: Role, players: { id: number; name: string; class: string }[]): Promise<FactSheet> {
+  async sheet(code: string, fightId: number, actor: number, times: FightTimes, role: Role, encounter: number, players: { id: number; name: string; class: string }[]): Promise<FactSheet> {
     const data = await this.call(role === 'healer' ? SHEET_HEALING : SHEET_DAMAGE, { code, fights: [fightId], actor, before: Math.max(0, times.start - 300000), pull: times.start }, true);
     const sheet = factsFrom(pick(data, 'reportData', 'report'), times, role);
     if (!sheet) throw bad('no rows for that player');
     const report = pick(data, 'reportData', 'report');
     sheet.windfury = role === 'healer' ? null : investigate(sheet, times, actor, pick(report, 'wind'), pick(report, 'melee'), players, pick(report, 'pre'));
     sheet.evidence = buildEvidence(sheet, times, actor, players, isObject(report) ? report : {});
+    if (role === 'healer' && isObject(report)) sheet.evidence.healing = healingReview(report, times, actor, players, encounter, sheet.evidence);
     return sheet;
   }
 

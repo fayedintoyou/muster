@@ -1,3 +1,4 @@
+import { HealingReview } from './HealingReview';
 import { NightPractice, ResourceReview } from './ResourceReview';
 import { PlayReview } from './PlayReview';
 import { playChecks } from '../../core/logs/coaching';
@@ -460,9 +461,10 @@ function Ready({ answer, report, own, pick, source, night }: { night?: NightView
   ];
   const checks = playChecks(c, answer.details, current ? answer.evidence : undefined);
   const resource = current && answer.resources?.notes.find(n => n.review);
+  const rankReviewed = (name: string) => answer.evidence?.healing?.ranks.some(r => r.spell === name.split(' (Rank ')[0]);
   const priority = [
     ...new Set([...checks.map(check => check.name), ...(tank ? [] : c.largestGaps), ...personal.filter((f) => f.type !== 'cast-more').map((f) => f.name)]),
-  ].slice(0, Math.max(0, 3 - Number(preparation) - Number(!!resource) - Number(!!pause) - Number(tank && !!c.largestGaps.length)));
+  ].filter(name => !rankReviewed(name)).slice(0, Math.max(0, 3 - Number(preparation) - Number(!!resource) - Number(!!pause) - Number(tank && !!c.largestGaps.length)));
   const remaining = [
     ...new Set([
       ...rotationNames,
@@ -641,6 +643,7 @@ function Ready({ answer, report, own, pick, source, night }: { night?: NightView
             )}
             <div className="review-columns">
               <div className="logs-main">
+                {current && answer.evidence.healing && <HealingReview review={answer.evidence.healing} jump={at => jump('', at)} />}
                 <h2 className="panel-title">For the next pull</h2>
                 {tasks.length === 0 && <p>No major personal gaps stood out in this comparison.</p>}
                 <ol className="review-tasks">
@@ -831,7 +834,7 @@ function Ready({ answer, report, own, pick, source, night }: { night?: NightView
                               {r.status !== 'ok' && (
                                 <span className={`rot-flag rot-${r.status}`}>
                                   {r.status === 'missing'
-                                    ? 'not seen'
+                                    ? rankReviewed(r.name) ? 'other rank used' : 'not seen'
                                     : r.role === 'off-rotation'
                                       ? 'less common'
                                       : r.status === 'high'

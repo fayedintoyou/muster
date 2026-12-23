@@ -53,6 +53,17 @@ the raid) present logs points the same way:
   sourceID: <actor>)` (for Buffs, `sourceID` means the player wearing the buff). With `sourceID` the default
   view already lists every ability, so `viewBy` is not needed. Buff entries carry `bands` (start and end of
   each time the buff was up).
+- Guild healer sheets read up to 5,000 damage events with resources, 10,000 healing events and a
+  damage-by-ability table. In eight-second windows, tally positive heals on participating players after
+  their first hit, separating the selected healer from other sources. Exclude absorbs. A target-owned
+  health sample at or below half with no positive heal within three seconds prompts review only if
+  both players survive that interval. Skip windows from the healer's first death onward. Never infer
+  a missed save, range or assignments. Incomplete pages suppress the review. Show up to three windows
+  with at least 16 seconds between starts, prioritizing low samples then damage. Name the leading
+  damage ability and use encounter notes for its response. Keep only the summaries.
+- Holy paladins see rank mixes for Holy Shock, Light's Vigil, Flash of Light and Holy Light when a
+  higher rank was used by at least 70% of ranked players. Compare the median of each player's
+  combined rate across ranks. Intentional lower ranks are valid.
 - Guild damage and tank sheets also request up to 1,000 Windfury Totem events, 5,000 raid melee events
   (DamageDone, ability 1), and 100 Windfury casts in the five minutes before the pull.
   Count only participating players for the comparison, including players with melee events and no Windfury hits.
@@ -134,7 +145,7 @@ spend the last points. The shape follows crafting's alarm (`worker/crafting/obje
 |---|---|---|---|
 | the guild's report list | `reports` | 24 reserved (list, 3 zones, up to 20 reports) | 1 plus one batch for uncached encounters |
 | a report's fights (with the actor ids in each, `friendlyPlayers`), players, specs | `report/<code>` | 3 | 2 (the fights, then `playerDetails`, which needs the fight ids) |
-| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 14 reserved | 1 plus a shared per-kill roster read on a cache miss |
+| one of our players on a fight | `sheet/<code>/<fight>/<actor>` | 28 reserved | 1 plus a shared per-kill roster read on a cache miss |
 | a group | `group3/<encounter>/<class>/<spec>/<role>` | 41 (11, then 3 a sheet) | about 7, one step a run: the rankings and the first ten ranked players' actors; then the sheets, 3 to a request; a replacement round is its actors, then its sheets |
 
 - Jobs run in the order they were asked for. Adding a job whose key is already queued does nothing.

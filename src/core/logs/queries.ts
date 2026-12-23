@@ -47,7 +47,10 @@ const sheet = (output: 'DamageDone' | 'Healing') => String.raw`query Sheet($code
     ${output === 'DamageDone' ? String.raw`
     pre: events(startTime: $before, endTime: $pull, filterExpression: "ability.name = \"Windfury Totem\" and type = \"cast\"", includeResources: true, limit: 100) { data nextPageTimestamp }
     wind: events(fightIDs: $fights, filterExpression: "ability.name = \"Windfury Totem\"", includeResources: true, limit: 1000) { data nextPageTimestamp }
-    melee: events(fightIDs: $fights, dataType: DamageDone, abilityID: 1, includeResources: true, limit: 5000) { data nextPageTimestamp }` : ''}
+    melee: events(fightIDs: $fights, dataType: DamageDone, abilityID: 1, includeResources: true, limit: 5000) { data nextPageTimestamp }` : `
+    incoming: events(fightIDs: $fights, dataType: DamageTaken, includeResources: true, limit: 5000) { data nextPageTimestamp }
+    restored: events(fightIDs: $fights, dataType: Healing, limit: 10000) { data nextPageTimestamp }
+    taken: table(fightIDs: $fights, dataType: DamageTaken, viewBy: Ability)`}
     actions: events(fightIDs: $fights, dataType: Casts, sourceID: $actor, includeResources: true, limit: 1500) { data nextPageTimestamp }
     deaths: events(fightIDs: $fights, dataType: Deaths, limit: 100) { data nextPageTimestamp }
     totems: events(fightIDs: $fights, filterExpression: "type = \"cast\" and ability.id in (437009,1323420,36936,8835,10614,10613,8512)", includeResources: true, limit: 250) { data nextPageTimestamp }

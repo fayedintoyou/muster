@@ -28,6 +28,7 @@ interface Slice {
   deaths: string[];
 }
 export interface Evidence {
+  healing?: import('./healing.ts').HealingReview;
   /** Source-owned readings at casts and landed white swings. Percentage, never inferred between events. */
   power?: { mana: Span[]; rage: Span[]; energy: Span[] };
   windows: Slice[];
