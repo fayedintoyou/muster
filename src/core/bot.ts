@@ -225,10 +225,10 @@ const NIGHT_REF = /^[a-z0-9]{4,8}$/;
 
 /**
  * Checks an announcement from the guild tab: the words as `validateWords` cleans them (but they may be empty when a night
- * is named), at most `ANNOUNCE_NIGHTS` nights with duplicates dropped, a channel this poll posts to, and a role or no one.
+ * is named), at most `ANNOUNCE_NIGHTS` nights with duplicates dropped, a signup channel or a server-verified chat, and a role or no one.
  * Whether the nights are still coming up is the Worker's check, with `announceable`.
  */
-export function validateAnnouncement(input: unknown, link: Pick<BotLink, 'guild' | 'channel' | 'settings'>): Validation<Announcement> {
+export function validateAnnouncement(input: unknown, link: Pick<BotLink, 'guild' | 'channel' | 'settings'>, verifiedChat?: string): Validation<Announcement> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return Result.fail('Write a message or pick a raid first.');
   const raw = input as Record<string, unknown>;
   const words = cleanText(raw.words, Infinity);
@@ -247,7 +247,7 @@ export function validateAnnouncement(input: unknown, link: Pick<BotLink, 'guild'
   if (nights.length > ANNOUNCE_NIGHTS) return Result.fail(`Pick up to ${ANNOUNCE_NIGHTS} nights.`);
   if (!words && !nights.length) return Result.fail('Write a message or pick a raid first.');
   const channel = raw.channel === undefined || raw.channel === '' ? link.channel : raw.channel;
-  if (typeof channel !== 'string' || !postsTo(link, channel)) return Result.fail('Pick a channel the raid nights are posted in.');
+  if (typeof channel !== 'string' || (!postsTo(link, channel) && channel !== verifiedChat)) return Result.fail('Choose a Discord channel.');
   const ping = raw.ping === undefined || raw.ping === '' ? 'none' : raw.ping;
   if (ping !== 'none' && !(typeof ping === 'string' && SNOWFLAKE.test(ping))) return Result.fail('Ping a role, or no one.');
   if (ping === link.guild) return Result.fail('Ping a role, or no one: the server’s own role reaches everyone.');

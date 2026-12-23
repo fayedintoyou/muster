@@ -1,3 +1,4 @@
+import { postsTo } from '../src/core/bot';
 import { rpc } from './rpc';
 import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
@@ -366,7 +367,21 @@ export const botApi = Effect.fnUntraced(function* (request: Request, env: Env, i
   }
   if (rest.length === 1 && rest[0] === 'announce' && method === 'POST') {
     const input = yield* body();
-    const result = yield* rpc(() => poll.botAnnounce(admin, input));
+    const info = yield* rpc(() => poll.botInfo(admin));
+    if (!info.ok) return fromFailure(info);
+    const link = info.link;
+    if (!link) return error(409, 'Connect Discord first.');
+    const channel = input.channel;
+    let chat: string | undefined;
+    if (typeof channel === 'string' && channel && !postsTo(link, channel)) {
+      const list = yield* Effect.promise(() => discord.channels(env, link.guild).catch(() => null));
+      if (!list) return error(503, 'Couldn’t check Discord channels. Try again.');
+      if (!list.some(c => c.id === channel && (c.type === 0 || c.type === 5))) {
+        return error(400, 'Choose a text channel in the connected Discord server.');
+      }
+      chat = channel;
+    }
+    const result = yield* rpc(() => poll.botAnnounce(admin, input, { guild: link.guild, chat }));
     return result.ok ? json({ ok: true }) : fromFailure(result);
   }
   if (rest.length === 1 && rest[0] === 'post' && method === 'POST') {
