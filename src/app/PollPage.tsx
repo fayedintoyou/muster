@@ -172,12 +172,15 @@ export function PollPage({ id }: { id: string }) {
 
   const version = useRef<number | undefined>(undefined);
   const mine = useRef<{ id?: string; updated: number }>({ id: membership.personId, updated: 0 });
+  /** The hub's version at your last saved times: a read from then on has marks at least as new as the page's. */
+  const timesAt = useRef(0);
 
   const setMembership = useCallback(
     (m: Membership) => {
       store.setMembership(id, m);
       setMembershipState(m);
       mine.current = { id: m.personId, updated: 0 };
+      timesAt.current = 0;
     },
     [id],
   );
@@ -187,13 +190,15 @@ export function PollPage({ id }: { id: string }) {
     store.setZone(tz === detectedZone() ? undefined : tz);
   };
 
-  // A fresh read never replaces your own answers with an older copy than the one you just saved.
+  // A fresh read never replaces your own answers with an older copy than the one you just saved. A row kept
+  // for a newer note can still hold older times than the read, so those are chosen by version.
   const applyState = useCallback((next: PollState) => {
     version.current = next.version;
+    const newTimes = next.version >= timesAt.current;
     setState((prev) => {
       const me = prev?.people.find((p) => p.id === mine.current.id);
       if (!me) return next;
-      return { ...next, people: next.people.map((p) => (p.id === me.id && p.updated < me.updated ? me : p)) };
+      return { ...next, people: next.people.map((p) => (p.id === me.id && p.updated < me.updated ? { ...me, marks: newTimes ? p.marks : me.marks } : p)) };
     });
   }, []);
 
@@ -398,6 +403,7 @@ export function PollPage({ id }: { id: string }) {
       try {
         const saved = await Effect.runPromise(api.save(id, who.personId, { token: who.token, admin: who.admin }, { marks }, keepalive));
         mine.current = { id: saved.person.id, updated: saved.person.updated };
+        timesAt.current = saved.version;
         applySaved(saved, true);
         // Nothing else changed in between, so the page is up to date and the next check needn't read the hub again.
         if (version.current !== undefined && saved.version === version.current + 1) version.current = saved.version;
