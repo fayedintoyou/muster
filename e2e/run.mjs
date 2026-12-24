@@ -258,6 +258,25 @@ async function boardChecks() {
     assert.equal(policy.includes('https://static.cloudflareinsights.com/beacon.min.js/'), path === '/', path);
   }
 
+  // A hub's state rides in its page, so the first load asks for nothing, and hostile text can't break out of it.
+  {
+    const evil = '</script><img src=x onerror="window.pwned=1"><!-- \u2028';
+    const post = (path, body) => fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const hub = await post('/api/polls', { title: evil, mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: 'America/Chicago', classes: ['mage'] });
+    await post(`/api/polls/${hub.id}/people`, { name: evil, cls: 'mage', specs: ['frost'] });
+    const html = await (await fetch(`${BASE}/e/${hub.id}`)).text();
+    assert.equal(html.split('<script type="application/json" id="hub-state">')[1].split('</script>')[0].includes('<'), false, 'no < inside the state');
+    const page = await browser.newPage();
+    watch(page, 'embedded state');
+    const reads = [];
+    page.on('request', (r) => /\/api\/polls\/[a-z0-9]+$/.test(r.url()) && reads.push(r.url()));
+    await page.goto(`${BASE}/e/${hub.id}`);
+    await page.waitForSelector('.hub-bar');
+    assert.deepEqual(reads, [], 'the first load needs no API read');
+    assert.deepEqual(await page.evaluate(() => [window.pwned ?? null, document.querySelector('img[src="x"]') === null, document.getElementById('hub-state') === null]), [null, true, true], 'nothing ran, and the state is taken');
+    await page.close();
+  }
+
   // The verification links must serve real text to a signed-out visitor, even without JavaScript.
   for (const width of [390, 1366]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, javaScriptEnabled: false });

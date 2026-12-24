@@ -3890,7 +3890,7 @@ export class PollObject extends DurableObject<Env> {
     return { title: poll.title, people: people.length, coming };
   }
 
-  /** A short summary for link previews. */
+  /** Whether the hub exists, and a short summary of it: sign-in asks before it starts. */
   async summary(): Promise<{ poll: Poll; count: number; people: number; raid: Raid | null; teams: Team[]; events: OneOff[] } | null> {
     const poll = this.poll();
     if (!poll) return null;
