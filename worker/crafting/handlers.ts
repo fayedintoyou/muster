@@ -66,10 +66,10 @@ export const autocomplete = Effect.fnUntraced(function* (env: Env, i: Interactio
   if (!focused || !i.guild_id || !actor) return choices([]);
 
   if (focused.name === 'character') {
-    const roster = yield* rpc(() => guild(env, i).roster());
+    const characters = yield* rpc(() => guild(env, i).characterNames());
     const typedKey = nameKey(typed.trim());
     return choices(
-      roster.characters
+      characters
         .filter((c) => (c.owner === actor.id || actor.manager) && nameKey(c.name).startsWith(typedKey))
         .sort((a, b) => Number(b.owner === actor.id) - Number(a.owner === actor.id) || a.name.localeCompare(b.name))
         .map((c) => ({ name: c.owner === actor.id ? c.name : `${c.name} (${c.ownerName})`, value: c.name })),
@@ -98,10 +98,7 @@ export const autocomplete = Effect.fnUntraced(function* (env: Env, i: Interactio
     }
 
     // Adding or removing: only what makes sense for the character named so far, or the one it'll default to.
-    const g = guild(env, i);
-    const name = checkCharacterName(get(options, 'character') ?? (yield* rpc(() => g.lastUsed(actor.id))));
-    const roster = yield* rpc(() => g.roster());
-    const c = Result.isSuccess(name) ? roster.characters.find((x) => nameKey(x.name) === nameKey(name.success)) : undefined;
+    const c = yield* rpc(() => guild(env, i).characterFor(actor.id, get(options, 'character')));
     if (sub === 'remove') {
       return choices(searchRecipes(typed, (r) => Boolean(c?.recipes.includes(r.id))).map(toChoice));
     }

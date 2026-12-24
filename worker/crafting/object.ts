@@ -1,7 +1,7 @@
 import * as Result from 'effect/Result';
 import { DurableObject } from 'cloudflare:workers';
 import type { Character, ProfessionId, Roster } from '../../src/core/crafting/types';
-import { checkPrimaryLimit, checkSkill, nameKey } from '../../src/core/crafting/validate';
+import { checkCharacterName, checkPrimaryLimit, checkSkill, nameKey } from '../../src/core/crafting/validate';
 import { isProfessionId, professionName } from '../../src/core/crafting/professions';
 import { recipe as recipeById } from '../../src/core/crafting/recipes';
 import type { Actor } from './discord';
@@ -237,7 +237,9 @@ export class CraftingObject extends DurableObject<Env> {
     }
     const recipes = new Map<string, number[]>();
     for (const r of this.sql.exec<{ character: string; recipe: number }>('SELECT * FROM recipes ORDER BY recipe')) {
-      recipes.set(r.character, [...(recipes.get(r.character) ?? []), r.recipe]);
+      const logged = recipes.get(r.character);
+      if (logged) logged.push(r.recipe);
+      else recipes.set(r.character, [r.recipe]);
     }
     return this.sql
       .exec<CharacterRow>('SELECT * FROM characters ORDER BY key')
@@ -290,13 +292,42 @@ export class CraftingObject extends DurableObject<Env> {
     return theirs.length === 1 ? theirs[0].name : undefined;
   }
 
-  async roster(): Promise<Roster> {
-    // A safety net: if the alarm ever stopped rescheduling itself, the next read starts it again, so
-    // cooldowns, reminders and the digest can't go quiet for good.
+  /** A safety net: if the alarm ever stopped rescheduling itself, the next read starts it again, so
+   *  cooldowns, reminders and the digest can't go quiet for good. */
+  private async keepAlarm() {
     if ((await this.ctx.storage.getAlarm()) === null && this.sql.exec('SELECT 1 FROM characters LIMIT 1').toArray().length) {
       await this.ctx.storage.setAlarm(Math.ceil(Date.now() + 60_000 * Math.min(1, this.scale * 1000))); // a minute, or less when sped up
     }
+  }
+
+  async roster(): Promise<Roster> {
+    await this.keepAlarm();
     return this.snapshot();
+  }
+
+  // Autocomplete asks on each pause in typing, and the free plan counts every row read, so these read what
+  // their answer needs and not the whole roster.
+
+  /** Each character's name and owner, in the roster's order. */
+  async characterNames(): Promise<Pick<Character, 'name' | 'owner' | 'ownerName'>[]> {
+    await this.keepAlarm();
+    return this.sql
+      .exec<{ name: string; owner: string; ownerName: string }>('SELECT name, owner, owner_name AS ownerName FROM characters ORDER BY key')
+      .toArray();
+  }
+
+  /** The character named, or, with none named, the one `lastUsed` gives: its skills and logged recipes. */
+  async characterFor(owner: string, named: unknown): Promise<Pick<Character, 'name' | 'skills' | 'recipes'> | undefined> {
+    await this.keepAlarm();
+    const name = checkCharacterName(named ?? (await this.lastUsed(owner)));
+    const row = Result.isSuccess(name) ? this.row(name.success) : undefined;
+    return (
+      row && {
+        name: row.name,
+        skills: Object.fromEntries(this.skillsOf(row.key)),
+        recipes: this.sql.exec<{ recipe: number }>('SELECT recipe FROM recipes WHERE character = ?', row.key).toArray().map((r) => r.recipe),
+      }
+    );
   }
 
   private snapshot(): Roster {
