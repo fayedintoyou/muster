@@ -75,6 +75,23 @@ export function wowheadUrl(r: Recipe): string {
 // What the recipe items are called in the game, which people paste from tooltips and notes.
 const ITEM_PREFIX = /^(?:pattern|plans|formula|recipe|schematic|manual|design|blueprint)\s*:\s*/i;
 
+// Recipes by folded name and by folded product, each list in RECIPES order, built when a list is first pasted.
+let exact: Map<string, Recipe[]> | undefined;
+
+function exactMatches(key: string): Recipe[] {
+  if (!exact) {
+    exact = new Map();
+    for (const r of RECIPES) {
+      for (const k of new Set(r.makes ? [fold(r.name), fold(r.makes)] : [fold(r.name)])) {
+        const list = exact.get(k);
+        if (list) list.push(r);
+        else exact.set(k, [r]);
+      }
+    }
+  }
+  return exact.get(key) ?? [];
+}
+
 /** A pasted list, one recipe per line, matched to recipes: an exact name first (with or without its
  *  item prefix, like "Pattern:"), otherwise the best search match. Blank lines and bullets are ignored. */
 export function matchRecipeLines(
@@ -88,7 +105,7 @@ export function matchRecipeLines(
     if (!line) continue;
     const key = fold(line);
     const r =
-      RECIPES.find((x) => filter(x) && (fold(x.name) === key || (x.makes && fold(x.makes) === key))) ??
+      exactMatches(key).find(filter) ??
       searchRecipes(line, filter, 1)[0];
     if (r) matched.set(r.id, r);
     else unknown.push(line);
