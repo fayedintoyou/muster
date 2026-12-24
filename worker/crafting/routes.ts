@@ -1,6 +1,6 @@
 import { rpc } from '../rpc';
 import * as Effect from 'effect/Effect';
-import { json } from '../http';
+import { json, jsonForScript } from '../http';
 import { origin } from '../bot';
 import { craftAdmin } from './admin';
 import { isProfessionId } from '../../src/core/crafting/professions';
@@ -110,5 +110,12 @@ export const craftPage = Effect.fnUntraced(function* (request: Request, env: Env
     .on('meta[name="twitter:title"]', setContent(title))
     .on('meta[name="twitter:description"]', setContent(description))
     .on('meta[name="twitter:image"]', setContent(picture))
+    // What GET /api/craft/g/<server>/<key> answers for this same address, so the page's first read needn't ask.
+    // It carries no key: the page knows which address it was served at.
+    .on('body', {
+      element(el) {
+        el.append(`<script type="application/json" id="guild-state">${jsonForScript(roster)}</script>`, { html: true });
+      },
+    })
     .transform(new Response(shell.body, { status: 200, headers }));
 });
