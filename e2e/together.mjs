@@ -5,6 +5,9 @@
 
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { takeTurn } from '../scripts/turn.mjs';
+
+await takeTurn();
 
 const started = Date.now();
 const files = process.argv.slice(2);

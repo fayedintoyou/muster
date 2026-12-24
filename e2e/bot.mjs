@@ -31,6 +31,9 @@ if (ONLY !== undefined && !(ONLY in PARTS)) throw new Error(`E2E_ONLY is one of 
 /** Whether this process runs the part. */
 const inPart = (part) => ONLY === part;
 
+// One turn for the whole run: the parts it starts are inside it.
+await takeTurn();
+
 if (!ONLY) {
   // The driver: one process per part, output of each shown as the part ends, and the rest stopped at the first failure.
   const children = Object.keys(PARTS).map((part) => {
@@ -70,6 +73,7 @@ if (!ONLY) {
 }
 import { chromium } from 'playwright-core';
 import { typeCheck, typeReport } from './type.mjs';
+import { takeTurn } from '../scripts/turn.mjs';
 
 const CHROME =
   process.env.CHROME ??

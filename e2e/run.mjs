@@ -12,6 +12,9 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { renderedContrast, typeCheck, typeReport } from './type.mjs';
 import { BENCHED, seedGuild } from './guild.mjs';
+import { takeTurn } from '../scripts/turn.mjs';
+
+await takeTurn();
 
 const suite = process.argv[2] ?? 'all';
 assert.ok(['all', 'board', 'guild'].includes(suite), 'expected board, guild or all');
