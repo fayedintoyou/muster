@@ -176,13 +176,15 @@ export function Roster({
       .filter((p): p is Person => Boolean(p))
       .map((p) => onTeam(p, team.specByMember?.[p.id]));
   };
+  // Sheets ask for these as they draw: one left open past the end of a night shows the next.
+  const runsNow = (id: string) => {
+    const team = teams.find((t) => t.id === id);
+    return team ? teamRuns(state, team).filter((r) => r.recurring).sort((a, b) => (a.next?.start ?? Infinity) - (b.next?.start ?? Infinity)) : [];
+  };
   // Kept for this render only. Working one out reads every team and event, and clashes and each listed person ask again.
   const worked = new Map<string, TeamRun[]>();
   const runs = (id: string) => {
-    let list = worked.get(id);
-    if (list) return list;
-    const team = teams.find((t) => t.id === id);
-    list = team ? teamRuns(state, team).filter((r) => r.recurring).sort((a, b) => (a.next?.start ?? Infinity) - (b.next?.start ?? Infinity)) : [];
+    const list = worked.get(id) ?? runsNow(id);
     worked.set(id, list);
     return list;
   };
@@ -237,7 +239,7 @@ export function Roster({
   };
   const board: Board = {
     poll, state, grid, zone, admin, maker, meId, absences, onState, onPerson, onRemove, onAbsences, onOpenRaid, onHours,
-    runs, members, top: topOf, place, change,
+    runs: runsNow, members, top: topOf, place, change,
     onShow: (id) => {
       setOpen(null);
       onAt(id);
