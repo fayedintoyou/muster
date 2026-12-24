@@ -1,22 +1,18 @@
-import { useEffect, useState } from 'react';
 import type { PollState } from '../core/types';
-import { type BotLink, channelOf } from '../core/bot';
+import { channelOf } from '../core/bot';
 import { raidsOf } from '../core/event';
 import { plural } from '../core/format';
 import { gameCalendarText, gameNights } from '../core/gameCalendar';
-import { api } from './api';
 import { useCopied } from './copy';
-import { read } from './runtime';
+import type { Bot } from './useBot';
 
 // The organizer's way into the game's calendar: one copy of every raid night of the next three weeks,
 // pasted into the Muster Roll addon (addon/MusterRoll), which adds, moves and takes out its own events from it.
 
-export function GameCalendar({ state, admin }: { state: PollState; admin: string }) {
+export function GameCalendar({ state, bot: { info: bot } }: { state: PollState; bot: Bot }) {
   const { poll } = state;
-  // Where each raid's sign-ups are: its Discord channel once the bot is connected, else this page. Read
-  // ahead of the click, since a copy that waits on a request loses the tap in Safari.
-  const [bot, setBot] = useState<{ link: BotLink | null; channels: { id: string; name: string }[] } | null>(null);
-  useEffect(() => read(api.bot(poll.id, admin), setBot), [poll.id, admin]);
+  // Where each raid's sign-ups are: its Discord channel once the bot is connected, else this page. The tab
+  // loads it ahead of the click, since a copy that waits on a request loses the tap in Safari.
   const [copied, copy] = useCopied();
   const signUpsAt = (owner: string) => {
     const link = bot?.link;
