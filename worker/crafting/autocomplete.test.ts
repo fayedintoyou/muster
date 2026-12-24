@@ -1,9 +1,8 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import * as Effect from 'effect/Effect';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { craft } from './handlers';
 import { CraftingObject } from './object';
-import { craftPage } from './routes';
 
 // Discord asks for choices on each pause in typing, and the free plan counts the rows read for it. These run the
 // real handlers and the real object over an in-memory SQLite, and count the rows the object is handed.
@@ -14,11 +13,8 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
-afterEach(() => vi.unstubAllGlobals());
-
 const ME = '100000000000000001';
 const MOONCLOTH = 18560; // tailoring 230, logged rather than counted
-const PAGE_KEY = 'abcdefghjkmn';
 
 /** A guild with two characters of mine and `others` of other people's, each with skills and logged recipes. */
 function guild(others: number) {
@@ -54,7 +50,6 @@ function guild(others: number) {
   add('Ána', ME, 'Faye');
   for (let n = 0; n < others; n++) add(`Ana${String.fromCharCode(97 + Math.floor(n / 26), 97 + (n % 26))}`, `2000000000000${n}`, 'Brakka');
   sql.exec('INSERT INTO last_used VALUES (?, ?)', ME, 'thalia');
-  sql.exec("INSERT INTO settings VALUES ('pageKey', ?)", PAGE_KEY);
 
   const env = {
     CRAFTING: { getByName: () => object },
@@ -110,27 +105,6 @@ it('reads only names and owners for character choices', async () => {
   expect(all.answer).toHaveLength(25);
   expect(all.answer[0]).toEqual({ name: 'Anaaa (Brakka)', value: 'Anaaa' });
   expect(all.rows).toBe(42);
-});
-
-it('counts the characters for the page’s link preview without reading them', async () => {
-  let description = '';
-  vi.stubGlobal(
-    'HTMLRewriter',
-    class {
-      on(selector: string, handler: { element(el: object): void }) {
-        if (selector === 'meta[name="description"]') handler.element({ setAttribute: (_: string, value: string) => void (description = value) });
-        return this;
-      }
-      transform(response: Response) {
-        return response;
-      }
-    },
-  );
-  const g = guild(200);
-  const url = new URL(`https://muster.test/craft/123456789/${PAGE_KEY}`);
-  const { rows } = await g.counted(() => Effect.runPromise(craftPage(new Request(url), g.env, url)));
-  expect(description).toMatch(/^202 characters logged\./);
-  expect(rows).toBeLessThanOrEqual(3);
 });
 
 it('still restarts a stopped alarm from autocomplete', async () => {

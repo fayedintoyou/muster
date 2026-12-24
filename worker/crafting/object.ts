@@ -330,12 +330,6 @@ export class CraftingObject extends DurableObject<Env> {
     );
   }
 
-  /** The page's name and how many characters it lists, for its link preview. */
-  async heading(): Promise<{ guildName: string; characters: number }> {
-    await this.keepAlarm();
-    return { guildName: this.setting('title') ?? '', characters: this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM characters').one().n };
-  }
-
   private snapshot(): Roster {
     return { guildName: this.setting('title') ?? '', characters: this.characters() };
   }
