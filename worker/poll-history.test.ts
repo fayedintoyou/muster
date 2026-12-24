@@ -1,6 +1,7 @@
 import * as Result from 'effect/Result';
 import { afterEach, expect, it, vi } from 'vitest';
 import { validateSettings } from '../src/core/validate';
+import { firstSettings } from '../src/core/bot';
 import { sha256 } from './crypto';
 import { PollObject } from './poll-object';
 
@@ -16,6 +17,7 @@ vi.mock('cloudflare:workers', () => ({
 afterEach(() => void vi.useRealTimers());
 
 const ADMIN = 'an-invented-admin-token';
+const ENV = { DISCORD_BOT_TOKEN: 't', DISCORD_ORIGIN: 'http://discord.invalid', DISCORD_CLIENT_ID: '1', BOT_WAIT_SPEED: '1' };
 
 /** Keys in order, `prefix` and `start` as workerd takes them, and only the rows a caller steps to are counted. */
 function storage() {
@@ -43,7 +45,7 @@ function storage() {
 async function hub(tz = 'America/Chicago') {
   const store = storage();
   const ctx = { storage: { kv: store.kv, setAlarm: async () => {} } };
-  const object = new PollObject(ctx as never, {} as never);
+  const object = new PollObject(ctx as never, ENV as never);
   const settings = validateSettings({ title: 'Invented Guild', mode: 'weekly', days: ['w4'], start: 1080, end: 0, slot: 30, tz, roles: ['tank', 'healer', 'dps'], classes: ['mage'], notes: '' });
   if (Result.isFailure(settings)) throw new Error(settings.failure);
   await object.create('abcd2345', settings.success, await sha256(ADMIN));
@@ -163,3 +165,47 @@ it.each(zones.flatMap(([tz, yesterday]) => histories.map(([much, weeks]) => [tz,
     expect(sent.lists).toBe(weeks === 1 ? 2 : 2 * (1 + owners.length));
   },
 );
+
+it('asks nobody whether they are coming to an event deleted while its card was being edited', async () => {
+  thursday();
+  const h = await hub();
+  const people: string[] = [];
+  for (const [i, name] of ['Answered', 'Unanswered'].entries()) {
+    const joined = await h.object.join({ name, cls: 'mage', specs: ['frost'] }, { id: `10000000000000000${i}`, name });
+    if (!joined.ok) throw new Error(joined.error);
+    people.push(joined.person.id);
+  }
+  const event = await h.object.saveEvent(ADMIN, undefined, { name: 'Invented night', at: Date.parse('2026-12-10T14:00:00Z'), minutes: 180, size: 0, makeup: {}, team: null, teams: [] });
+  if (!event.ok) throw new Error(event.error);
+  const signed = await h.object.signUp({ admin: ADMIN }, event.id, '2026-12-10', people[0], { status: 'in' });
+  if (!signed.ok) throw new Error(signed.error);
+
+  const sent: string[] = [];
+  let editing: (() => Promise<unknown>) | undefined;
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
+    if (init.method === 'PATCH') {
+      const meanwhile = editing;
+      editing = undefined;
+      await meanwhile?.();
+    }
+    if (typeof init.body === 'string') sent.push(init.body);
+    return new Response(JSON.stringify({ id: '200000000000000001', items: [] }));
+  });
+  try {
+    const settings = { ...firstSettings('cards', '300000000000000002'), nudge: 0 };
+    h.rows.set('bot', { guild: '300000000000000001', channel: '300000000000000002', settings });
+    await h.object.alarm();
+    expect(h.rows.has(`c:${event.id}/2026-12-10`)).toBe(true);
+    h.rows.set('bot', { guild: '300000000000000001', channel: '300000000000000002', settings: { ...settings, nudge: 3 } });
+    h.rows.set('bot-dirty', [`${event.id}/2026-12-10`]);
+    let deleted = false;
+    editing = async () => { deleted = (await h.object.deleteEvent(ADMIN, event.id)).ok; };
+    sent.length = 0;
+    await h.object.alarm();
+    expect(deleted).toBe(true);
+    expect(sent.filter((body) => body.includes('Coming?'))).toEqual([]);
+    expect([...h.rows.keys()].filter((key) => key.startsWith('q:') && JSON.stringify(h.rows.get(key)).includes('Coming?'))).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

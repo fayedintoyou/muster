@@ -2929,6 +2929,8 @@ export class PollObject extends DurableObject<Env> {
               // The people to ask, their messages and the night's `nudged` flag are written in one step, with
               // no await in it: a crash can't lose them or send them twice.
               if (!live()) throw new Unlinked();
+              // An edit above lets other changes in: a raid deleted meanwhile asks nobody whether they're coming.
+              if (!this.nightOf(poll, owner, n.night)) return;
               const state = this.state()!;
               // Someone away on dated absence isn't asked.
               const absences = Object.fromEntries(this.people().flatMap((p) => (p.absences ? [[p.id, p.absences]] : [])));
