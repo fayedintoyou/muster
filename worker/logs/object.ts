@@ -145,7 +145,7 @@ const GROUP_SIZE = 10;
 const POINTS_RULE = 900;
 // `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
 // A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
-const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 28, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17, replay: 6 };
+const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 28, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17, replay: 9 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
@@ -1094,7 +1094,7 @@ export class LogsObject extends DurableObject<Env> {
     if (!(fight.end > fight.start)) return { status: 'refused', code: 422, message: 'That fight has no length.' };
 
     if (replay) {
-      const key = `replay/1/${code}/${fightId}`;
+      const key = `replay/2/${code}/${fightId}`;
       const cached = this.keptValue<Replay>(key, now);
       if (!cached) return this.finish(pending, this.ask('replay', key, { code, fight: fightId }, now, pending), now);
       return { status: 'ready', replay: cached.value, fight, start: report.start,
