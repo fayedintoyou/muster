@@ -16,6 +16,9 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { typeCheck, typeReport } from './type.mjs';
+import { takeTurn } from '../scripts/turn.mjs';
+
+await takeTurn();
 
 const CHROME =
   process.env.CHROME ??

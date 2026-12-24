@@ -21,6 +21,10 @@ guild, bot, crafting and logs in parallel on isolated local stores. With an expl
 browser journeys share one run. Only use a disposable test target. The tests write data.
 For a lower-memory run use `npm run build && node e2e/run.mjs && node e2e/together.mjs bot.mjs craft.mjs logs.mjs`.
 
+On a Mac, browser runs take turns (`scripts/turn.mjs`): two at a time, in the same queue as the room's
+browser runs there, so suites don't starve one another. One that says it is queued is waiting, not
+hung; it starts anyway after 20 minutes. `BROWSER_TURNS=0` doesn't wait. GitHub's machines take no turn.
+
 Every push to `main` runs the tests (unit, typecheck and the Chrome e2e run), then `npm run deploy`
 (`.github/workflows/deploy.yml`). When a pull request from this repository already passed with exactly the
 same files, main skips the tests and deploys at once; the run's `tested` job links the run it relied on. To
