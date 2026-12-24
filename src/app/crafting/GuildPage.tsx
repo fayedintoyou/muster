@@ -1,6 +1,6 @@
 import './crafting.css';
 import * as Effect from 'effect/Effect';
-import { call } from '../api';
+import { call, takeSentRoster } from '../api';
 import { watch } from '../runtime';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Character, ProfessionId, Recipe, Roster } from '../../core/crafting/types';
@@ -27,7 +27,10 @@ export function GuildPage({ id, pageKey }: { id: string; pageKey: string }) {
   const [roster, setRoster] = useState<Roster | null>(null);
   const [error, setError] = useState('');
 
-  useEffect(() => watch(() => Effect.match(call<Roster>(`/api/craft/g/${id}/${pageKey}`), {
+  useEffect(() => watch(() => Effect.match(Effect.suspend(() => {
+    const sent = takeSentRoster(id, pageKey);
+    return sent ? Effect.succeed(sent) : call<Roster>(`/api/craft/g/${id}/${pageKey}`);
+  }), {
     onSuccess(data) {
       setRoster(data);
       setError('');

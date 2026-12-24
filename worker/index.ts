@@ -12,7 +12,7 @@ import {
   discordSync,
   discordTicket,
 } from './discord';
-import { auth, error, fromFailure, json } from './http';
+import { auth, error, fromFailure, json, jsonForScript } from './http';
 import { validateSettings } from '../src/core/validate';
 import { POLL_RAID } from '../src/core/signup';
 import { describePoll } from './describe';
@@ -359,8 +359,7 @@ const pollPage = Effect.fnUntraced(function* (request: Request, env: Env, url: U
     .on('meta[name="twitter:image"]', setContent(ogImage))
     .on('body', {
       element(el) {
-        const data = JSON.stringify(state).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-        el.append(`<script type="application/json" id="hub-state">${data}</script>`, { html: true });
+        el.append(`<script type="application/json" id="hub-state">${jsonForScript(state)}</script>`, { html: true });
       },
     })
     .transform(new Response(shell.body, { status: 200, headers }));
