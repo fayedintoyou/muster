@@ -99,6 +99,17 @@ export function compact(replay: Replay) {
   }
 }
 
+const MAX_GAP = 3500;
+
+// Check the original observations. Fixed animation steps can skip short stale intervals.
+export function continuous(track: Track, start: number, end: number) {
+  if (track.life.some(([at]) => at > start && at <= end)) return false;
+  for (let i = track.points.findLastIndex(p => p[0] <= end); i > 0 && track.points[i][0] > start; i--) {
+    if (track.points[i][0] - track.points[i - 1][0] > MAX_GAP) return false;
+  }
+  return true;
+}
+
 // A stale dot marks the last observation. Never tween into the next life.
 export function position(track: Track, time: number) {
   const life = track.life.findLast(([at]) => at <= time);
@@ -108,14 +119,14 @@ export function position(track: Track, time: number) {
   const a = track.points[index],
     b = track.points[index + 1];
   if (!a || (alive && life && a[0] < life[0])) return;
-  const tween = alive && b && b[0] - a[0] <= 3500 && !track.life.some(([ms]) => ms > a[0] && ms <= b[0]);
+  const tween = alive && b && b[0] - a[0] <= MAX_GAP && !track.life.some(([ms]) => ms > a[0] && ms <= b[0]);
   const fraction = tween ? (at - a[0]) / (b[0] - a[0]) : 0;
   const power = track.power.findLast(([ms]) => ms <= time && ms >= (life?.[0] ?? 0));
   return {
     x: a[1] + fraction * ((b?.[1] ?? a[1]) - a[1]),
     y: a[2] + fraction * ((b?.[2] ?? a[2]) - a[2]),
     alive,
-    stale: at - a[0] > 3500,
+    stale: at - a[0] > MAX_GAP,
     hp: a[3],
     power: alive ? power?.[1] : 0,
   };

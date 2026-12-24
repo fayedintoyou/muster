@@ -178,11 +178,11 @@ function raidAnswer(op, v, state, out) {
   switch (op) {
     case 'Replay': {
       const fight = v.fights[0];
-      const start = FIGHT_STARTS[fight];
+      const start = fight === 3 ? 600_000 : FIGHT_STARTS[fight];
       const data = [];
       for (let i = v.first ? 0 : 50; i < (v.first ? 50 : 100); i++) {
         const timestamp = start + i * 1000;
-        const sample = { type: 'cast', timestamp, mapID: 0, resourceActor: 1, maxHitPoints: 100, hitPoints: 80 };
+        const sample = { type: 'cast', timestamp, mapID: fight === 3 && i === 1 ? 4 : 0, resourceActor: 1, maxHitPoints: 100, hitPoints: 80 };
         data.push({ ...sample, sourceID: ANA, x: 6000 + Math.round(1400*Math.cos(i/5)), y: 3000 + Math.round(1400*Math.sin(i/5)) });
         data.push({ ...sample, type: 'damage', resourceActor: 2, sourceID: 300, targetID: FEN, x: 7200, y: 3900 });
         data.push({ ...sample, sourceID: 300, x: 6000, y: 3000 });
@@ -1101,6 +1101,9 @@ try {
   assert.equal(await page.locator('.replay p a').count(),0,'wipes do not link to comparisons');
   await page.getByRole('link',{name:/pull 2/}).click();
   await page.getByText('This pull has no recorded player positions.').waitFor();
+  await page.goto(raidUrl.slice(0,-1)+'3?replay=1');
+  await page.getByText('This pull spans multiple maps and can’t be replayed.').waitFor();
+  assert.equal(await page.locator('.replay-field').count(), 0);
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}?pick=1#consumables`);
   await wide.getByRole('button', { name: /Ana Brightwell.*change character/ }).click();
   await wide.getByRole('group', { name: 'Characters', exact: true }).getByRole('button', { name: /Dev Hollowmere/ }).click();

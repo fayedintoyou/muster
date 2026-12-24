@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { position, type Replay } from '../../core/logs/replay';
+import { continuous, position, type Replay } from '../../core/logs/replay';
 import type { RaidView } from '../../core/logs/raid';
 import { classStyle } from '../ClassPicker';
 import { ClassIcon } from '../icons';
@@ -45,7 +45,9 @@ export function ReplayPage({ base, api, report, fight }: { base: string; api: st
               </Link>
             ))}
           </nav>
-          {answer.replay.incomplete ? (
+          {answer.replay.otherMaps ? (
+            <p>This pull spans multiple maps and can’t be replayed.</p>
+          ) : answer.replay.incomplete ? (
             <p>Warcraft Logs didn’t return the entire pull within the replay limit.</p>
           ) : !answer.replay.tracks.some((t) => t.points.length && answer.players.some((p) => p.id === t.id)) ? (
             <p>This pull has no recorded player positions.</p>
@@ -149,7 +151,7 @@ function Playback({ data, path }: { data: Ready; path: string }) {
         <canvas ref={canvas} aria-hidden="true" />
         <svg className="replay-lines" aria-hidden="true">
           {tracks.map(({ track, pos }) => {
-            if (!pos?.alive || pos.stale) return null;
+            if (!pos?.alive || pos.stale || !continuous(track, time - 1500, time)) return null;
             const trail = [1500, 1200, 900, 600, 300, 0].map((dt) => position(track, time - dt));
             if (trail.some((p) => !p?.alive || p.stale)) return null;
             return (
@@ -293,7 +295,6 @@ function Playback({ data, path }: { data: Ready; path: string }) {
       {tracks.some((t) => t.track.power.length > 0) && (
         <p className="logs-meta">Purple numbers show Power Overwhelming stacks.</p>
       )}
-      {replay.otherMaps && <p>Only the first map is shown.</p>}
     </>
   );
 }

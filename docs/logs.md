@@ -126,7 +126,7 @@ Derived tracks expire after ten minutes for recent reports and one day for settl
 Expired entries are removed on the next alarm. Raw events are never saved.
 
 Coordinates belong to resourceActor and are stored in tenths of a yard relative to the game axes.
-Only the first map is drawn. A character appears at the first observation. Gaps above 3.5 seconds
+Pulls with positions on multiple maps are unavailable. A character appears at the first observation. Gaps above 3.5 seconds
 fade the last observation, and deaths stop interpolation until a resurrection and a fresh sample.
 The floor is schematic. Boss health uses the raid graph’s first boss series. Well of Sorrow shows
 Power Overwhelming stacks only when the aura events fit in one page. Kills link to comparisons.
