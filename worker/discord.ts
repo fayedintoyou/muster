@@ -118,7 +118,7 @@ export const discordAuthStart = Effect.fnUntraced(function* (request: Request, e
   const returnTo = safeReturnPath(body.returnTo);
   const pollMatch = /^\/e\/([23456789abcdefghjkmnpqrstuvwxyz]{8})(?:$|[/?#])/.exec(returnTo);
   const pollId = pollMatch?.[1];
-  if (pollId && !(yield* rpc(() => env.POLLS.getByName(pollId).summary()))) {
+  if (pollId && !(yield* rpc(() => env.POLLS.getByName(pollId).headcount(null, null)))) {
     return yield* oauthStartResponse(env, url, { returnTo: '/' });
   }
   const person = pollId && typeof body.person === 'string' && ID_PATTERN.test(body.person) ? body.person : undefined;
@@ -143,7 +143,7 @@ export const discordStart = Effect.fnUntraced(function* (
     if (!ID_PATTERN.test(person) || !(yield* rpc(() => poll.owns(person, auth(request).token)))) {
       return error(403, 'Sign in as this person to link their Discord account.');
     }
-  } else if (!(yield* rpc(() => poll.summary()))) {
+  } else if (!(yield* rpc(() => poll.headcount(null, null)))) {
     return error(404, 'This hub doesn’t exist.');
   }
   const token = auth(request).token;

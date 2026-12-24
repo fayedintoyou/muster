@@ -3889,19 +3889,4 @@ export class PollObject extends DurableObject<Env> {
     }
     return { title: poll.title, people: people.length, coming };
   }
-
-  /** A short summary for link previews. */
-  async summary(): Promise<{ poll: Poll; count: number; people: number; raid: Raid | null; teams: Team[]; events: OneOff[] } | null> {
-    const poll = this.poll();
-    if (!poll) return null;
-    const people = this.people();
-    return {
-      poll,
-      count: people.filter((p) => Object.keys(p.marks).length > 0).length,
-      people: people.length,
-      raid: this.kv.get<Raid>('raid') ?? null,
-      teams: this.teams(),
-      events: currentEvents(this.events()),
-    };
-  }
 }

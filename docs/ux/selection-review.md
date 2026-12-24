@@ -274,7 +274,7 @@ All draft/publish endpoints require `adminOk(auth.admin)` (`worker/poll-object.t
 
 ### 4.2 Private Draft Isolation Guarantees
 
-1. **Zero leakage in public endpoints:** `GET /api/polls/:id` (`PollObject.read`), `GET /e/:id` (`pollPage` / `summary()` / `describePoll()`), and `raidCard()` MUST NEVER read `d:*` or `n:*`.
+1. **Zero leakage in public endpoints:** `GET /api/polls/:id` (`PollObject.read`), `GET /e/:id` (`pollPage` / `describePoll()`), and `raidCard()` MUST NEVER read `d:*` or `n:*`.
 2. **Draft groups (`g:` leak prevention):** Today `groups` (`g:<owner>/<night>`) is returned publicly in `state()` (`poll-object.ts:298`) and rendered whenever `placedCount > 0` (`Signups.tsx:651`). While a `pool` night is unpublished (or while an officer drafts post-publish changes), group edits MUST be saved inside `d:<owner>/<night>.groups`, **never** written to `g:<owner>/<night>` until publish. Otherwise arranging groups before publish reveals who is being seated!
 3. **No version-bump side-channel:** Polling clients call `GET /api/polls/:id?since=<version>` every 15 seconds (`PollPage.tsx:49, 187`). Draft saves MUST increment an isolated `draft-version` key, NOT public `version`, and MUST NOT call `this.touch()`. Non-officers see zero network activity while officers iterate on a draft.
 4. **Officer authorization & instant revocation:**
