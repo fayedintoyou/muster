@@ -314,7 +314,7 @@ end of slice 3.
    the player has; a median of 0; fewer than 7 of ten; a name group across two names; the order; one-of-ten mode.
 2. **The Worker.** `worker/logs/` (the Warcraft Logs module, `LogsObject` with its queue and alarm,
    routes), the vars, `wrangler.jsonc`, `npm run types`. `e2e/logs.mjs` (added to `together.mjs` and the
-   `integrations` job) starts a small server that plays Warcraft Logs with **made-up** fights in the
+   `craft-logs` job) starts a small server that plays Warcraft Logs with **made-up** fights in the
    real answers' shape, matching on the query's name and variables and counting requests. It checks, over
    the API only: a guild or key not in `LOGS_GUILDS` is refused; a comparison is queued, then ready; a
    second request for it makes no upstream request; the stand-in fails one request and the job is tried

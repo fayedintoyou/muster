@@ -1841,6 +1841,9 @@ async function boardChecks() {
   await p3.goto(`${BASE}/`);
   await p3.waitForTimeout(2500);
   await shot(p3, '08-home-desk');
+  // Close each extra tab once it's done with. Chrome draws a background tab slowly and Playwright waits for drawn
+  // frames before it clicks, so a tab left in front made every later step on p1 or p2 take seconds.
+  await p3.close();
 
   // ---- Seven nights in 15-minute slots on a phone: the densest common case ----
   const dense = await fetch(`${BASE}/api/polls`, {
@@ -2034,6 +2037,7 @@ async function boardChecks() {
   const satMaybe = await p4.$$eval('.paint .cell[data-key^="w6/"][data-mark="1"]', (els) => els.length);
   const visibleRows = Math.floor((844 - 12 - s0.y) / 31);
   assert.ok(satMaybe > visibleRows, `the drag kept painting past the first screen (${satMaybe} slots, ${visibleRows} visible)`);
+  await p4.close();
 
   // ---- Helping someone locked out, renaming, closing to new answers ----
   const joinPoll = (body) =>
@@ -2293,6 +2297,7 @@ async function boardChecks() {
   await p5.waitForSelector('.org-edit button:text("saved")');
   assert.equal(await p5.locator('.hub-name').innerText(), 'Launch week raids', 'editing renames the poll');
   await shot(p5, '11-dates-admin-desk');
+  await p5.close();
 
   // ---- A 24-hour weekly poll: empty hours fold on everyone, and best times crosses midnight ----
   const fullRes = await fetch(`${BASE}/api/polls`, {
