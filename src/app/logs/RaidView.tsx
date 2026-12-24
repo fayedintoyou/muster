@@ -27,6 +27,7 @@ export function RaidView({ base, api, report, fight }: { base: string; api: stri
     <>
       <NightNav base={base} api={api} report={report} start={v?.night.start} />
       <Heading text={v?.fight.name} />
+      <Link to={`${base}/${report}/${fight}?replay=1`} title={v?.fight.name}>watch replay</Link>
       <div className="logs-slot raid">
         {v ? (
           <Body v={v} base={base} report={report} fight={fight} to={v.fight.kill ? to : undefined} />
