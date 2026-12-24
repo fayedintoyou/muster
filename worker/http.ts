@@ -9,6 +9,13 @@ export function json(body: unknown, status = 200, headers: HeadersInit = {}): Re
   });
 }
 
+/** JSON for an inert `<script type="application/json">` tag in a page. User-written text can hold `</script>`
+ *  or `<!--`, and the two line separators end a line in older script parsers: each is written as a `\u` escape,
+ *  which JSON.parse reads back as the same text. */
+export function jsonForScript(value: unknown): string {
+  return JSON.stringify(value).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 export function error(status: number, message: string, extra: object = {}): Response {
   return json({ error: message, ...extra }, status);
 }
