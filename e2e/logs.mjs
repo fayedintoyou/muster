@@ -176,6 +176,25 @@ function raidAnswer(op, v, state, out) {
   const readable = ref ? refIndex(v.code) !== 1 : Boolean(v.code && /^NightOneReport01$/.test(v.code));
   const unreadable = () => ({ reportData: { report: null }, ...out, private: true });
   switch (op) {
+    case 'Replay': {
+      const fight = v.fights[0];
+      const start = fight === 3 ? 600_000 : fight === 4 ? 900_000 : FIGHT_STARTS[fight];
+      const data = [];
+      for (let i = v.first ? 0 : 50; i < (v.first ? 50 : 100); i++) {
+        const timestamp = start + i * 1000;
+        const sample = { type: 'cast', timestamp, mapID: fight === 3 && i === 1 ? 4 : 0, resourceActor: 1, maxHitPoints: 100, hitPoints: 80 };
+        data.push({ ...sample, sourceID: ANA, x: 6000 + Math.round(1400*Math.cos(i/5)), y: 3000 + Math.round(1400*Math.sin(i/5)) });
+        data.push({ ...sample, type: 'damage', resourceActor: 2, sourceID: 300, targetID: FEN, x: 7200, y: 3900 });
+        data.push({ ...sample, sourceID: 300, x: 6000, y: 3000 });
+        if (i < 50) data.push({ ...sample, sourceID: DEV, x: 5100, y: 4100 });
+
+      }
+      return { reportData: { report: { ...raidBoss(fight),
+        deaths: { data: [{ type:'death', timestamp:start+50000, targetID:DEV }], nextPageTimestamp:null },
+        revives: { data: [{ type:'resurrect', timestamp:start+61000, targetID:DEV }], nextPageTimestamp:null },
+        incoming: { data: fight === 5 ? [] : data.filter(e => e.type === 'damage'), nextPageTimestamp:null },
+        events: { data: fight === 5 ? [] : data.filter(e => e.type === 'cast'), nextPageTimestamp: v.first ? start + 50000 : null } } }, ...out };
+    }
     case 'RaidTaken':
     case 'RaidRefTaken':
       state.points += 2;
@@ -466,6 +485,12 @@ async function fakeWcl() {
     if (req.url !== '/api/v2/client' || req.headers.authorization !== 'Bearer stand-in-token') return send(401, {});
     const { query, variables } = JSON.parse(text);
     const op = /query\s+(\w+)/.exec(query)?.[1];
+    if (op === 'Replay') {
+      assert.match(query, /events\(fightIDs:\$fights, dataType:Casts, [^)]*includeResources:true/);
+      assert.equal(query.includes('startTime:$from'), !variables.first);
+      assert.equal(query.includes('endTime:$end'), !variables.first);
+      assert.match(query, /deaths: events\(fightIDs:\$fights, dataType:Deaths/);
+    }
     if (op === 'ReportZones') {
       assert.match(query, /fights\(killType: Encounters\) \{ encounterID \}/);
       assert.ok(!Object.values(variables).includes(UNLISTED));
@@ -720,6 +745,18 @@ try {
   assert.equal(wcl.count('RaidRef'), 2, 'one reference a boss, not a fight: two wipes of one boss and a kill of another asked for two');
   assert.equal(wcl.count('RaidBuffs', (v) => v.fights[0] === 1), 1, 'three players’ buffs to a request');
 
+  const replayAt = fight => api(`/${NIGHT_ONE}/${fight}?replay=1`);
+  assert.equal((await replayAt(99)).status, 404);
+  assert.equal((await api('/UnknownReport01/1?replay=1')).status, 404);
+  assert.equal(wcl.count('Replay'), 0, 'opening summaries and invalid requests never fetch movement');
+  assert.equal((await replayAt(1)).status, 202);
+  let replay;
+  await waitUntil(async () => (replay = await replayAt(1)).body.status === 'ready', 'queued replay pages');
+  assert.deepEqual(replay.body.replay.tracks.find(t=>t.id===DEV).life, [[50000,false],[61000,true]]);
+  assert.deepEqual(replay.body.replay.tracks.find(t=>t.id===FEN).points[0], [0,-390,-720,80]);
+  assert.equal((await replayAt(1)).status, 200);
+  assert.equal(wcl.count('Replay'), 2, 'one read per page and no refetch');
+
   // 5. With 950 points spent, a kept comparison is still served and a new one waits with a reset time.
   wcl.state.spent = 950;
   assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'a kept comparison is served');
@@ -778,20 +815,24 @@ try {
   assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
   await shot(page, 'logs-01-nights-phone');
   await page.click(`a[href*="${NIGHT_ONE}"]`);
-  await page.waitForSelector('.logs-list .off:has-text("wipe")');
-  assert.equal(await page.locator('.logs-list a.logs-row').count(), 3, 'a wipe is listed and cannot be chosen');
+  await page.waitForSelector('.logs-list a:has-text("wipe")');
+  assert.equal(await page.locator('.logs-list a.logs-row').count(), 4, 'kills and wipes open directly');
   assert.deepEqual(
     await page.locator('.logs-raid-link').evaluateAll((links) => links.map((a) => a.getAttribute('href').split('/').pop())),
     ['1', '5', '3', '4'],
     'each kill has a raid view, and a run of two wipes links to the last of them',
   );
   await page.click('.logs-list a:has-text("Test Boss")');
+  assert.match(page.url(), /\/1\?replay=1$/, 'the fight opens its replay before choosing a player');
+  await page.locator('.replay-field').waitFor();
   await page.waitForSelector('.logs-list a:has-text("Ana Brightwell")');
   const listed = await page.locator('.logs-list li').allInnerTexts();
   assert.deepEqual(listed.map((t) => t.split('\n')[0]), ['Ana Brightwell', 'Dev Hollowmere', 'Fen Ashgrove'], 'who was in the kill, in the report’s order');
   assert.ok(!/\d/.test(listed.join(' ')), 'the list of players has no numbers');
+  await page.getByRole('button', { name: 'pause', exact: true }).click();
   await shot(page, 'logs-02-kill-phone');
-  await page.click('.logs-list a:has-text("Ana Brightwell")');
+  await page.getByRole('button',{name:'Ana Brightwell'}).click();
+  await page.waitForURL(`**/${NIGHT_ONE}/1/${ANA}`);
   await page.waitForSelector('.logs-wait'); // fetching ten ranked kills to compare with
   await page.waitForSelector('.review-score');
   assert.equal(await page.locator('.logs-advice details[open]').count(),0);
@@ -939,7 +980,7 @@ try {
   await encounters.click();
   assert.equal(await encounterMenu.getByRole('button').count(), 3);
   assert.match(await encounterMenu.locator('[aria-current]').innerText(), /Test Boss/);
-  assert.match(await encounterMenu.innerText(), /choose a player/);
+  assert.match(await encounterMenu.innerText(), /open replay/);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   assert.match(await page.locator(':focus').innerText(), /Next Boss/);
@@ -956,7 +997,7 @@ try {
   await encounters.click();
   await encounterMenu.getByRole('button', { name: /Last Boss/ }).click();
   await page.locator('.logs-list a:has-text("Dev Hollowmere")').waitFor();
-  assert.match(page.url(), /&kill=4$/);
+  assert.match(page.url(), /\/4\?replay=1$/);
 
   await page.getByRole('button', { name: /change raid date/ }).click();
   await page.getByRole('group', { name: 'Raid dates' }).getByRole('button').nth(1).click();
@@ -1055,6 +1096,34 @@ try {
   await wide.goto(raidUrl);
   await wide.waitForSelector('.raid-standing');
   await shot(wide, 'logs-raid-desk');
+  for (const device of [page, wide]) {
+    await device.getByRole('link', { name: 'replay', exact:true }).click();
+    await device.getByRole('button', { name: 'Ana Brightwell' }).waitFor();
+    await device.getByRole('button', { name: 'next death' }).click();
+    await device.getByText('Dev Hollowmere fell').waitFor();
+    assert.match(await device.locator('.replay-actions').innerText(), /0:50/);
+    assert.ok((await device.locator('.replay').getByRole('link', { name: 'Dev Hollowmere' }).getAttribute('href')).endsWith('/1/'+DEV));
+    await device.getByText('−10s', { exact:true }).click();
+    assert.match(await device.locator('.replay-actions').innerText(), /0:40/);
+    await shot(device, device === page ? 'logs-replay-phone' : 'logs-replay-desk');
+    await device.getByRole('button', {name:'play', exact:true}).click();
+    await device.waitForFunction(()=>Number(document.querySelector('.replay input').value)>40500);
+  }
+  await page.goto(shown.base + base + '?night=' + NIGHT_ONE + '&kill=1');
+  await page.locator('.replay-field').waitFor();
+  const views = page.getByRole('navigation', {name:'Fight views'});
+  await views.getByText('all players').click();
+  await page.locator('.logs-list a:has-text("Ana Brightwell")').click();
+  await views.getByText('raid view').click();
+  await page.locator('.raid-standing').waitFor();
+  await page.goto(raidUrl.slice(0,-1)+'2?replay=1');
+  await page.getByRole('button', {name:'Ana Brightwell'}).click();
+  assert.equal(await page.locator('.replay p a').count(),0,'wipes do not link to comparisons');
+  await page.getByRole('link',{name:/pull 2/}).click();
+  await page.getByText('This pull has no recorded player positions.').waitFor();
+  await page.goto(raidUrl.slice(0,-1)+'3?replay=1');
+  await page.getByText('This pull spans multiple maps and can’t be replayed.').waitFor();
+  assert.equal(await page.locator('.replay-field').count(), 0);
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}?pick=1#consumables`);
   await wide.getByRole('button', { name: /Ana Brightwell.*change character/ }).click();
   await wide.getByRole('group', { name: 'Characters', exact: true }).getByRole('button', { name: /Dev Hollowmere/ }).click();
@@ -1065,7 +1134,7 @@ try {
   await shot(wide, 'logs-nights-desk');
   await wide.click(`a[href*="${MIXED}"]`);
   await wide.locator('.logs-sub').filter({ hasText: 'Onyxia · Hyjal Summit' }).waitFor();
-  assert.match(await wide.getByRole('link', { name: 'Onyxia', exact: true }).getAttribute('href'), /kill=2$/);
+  assert.match(await wide.getByRole('link', { name: 'Onyxia', exact: true }).getAttribute('href'), /\/2\?replay=1$/);
   await wide.locator('.logs-list a:has-text("Bandalar")').waitFor();
   await wide.goto(shown.base + base + healPath);
   await wide.getByText(/No effective healing was recorded/).waitFor();

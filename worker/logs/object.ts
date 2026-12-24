@@ -1,3 +1,4 @@
+import type { Replay, ReplayStep } from '../../src/core/logs/replay';
 import { rankChecks, windowText } from '../../src/core/logs/healing';
 import { consumableMeta, specGuide } from '../../src/core/logs/catalog';
 import { resourceReview, type PracticeSummary, type ResourceReport } from '../../src/core/logs/resources';
@@ -42,7 +43,7 @@ import { MAX_RANKED, Wcl, WclError, type Fight, type ListedReport, type Ranked, 
 // reads and writes with no await between them, so two people asking at once make one job, and the alarm's own
 // awaits (on fetches) are followed by one synchronous commit that doesn't assume the queue is as it was.
 
-export type Wanted = 'reports' | 'report' | 'sheet' | 'group' | 'gear' | 'equipment' | 'targets' | 'presses' | 'raid' | 'raidref';
+export type Wanted = 'reports' | 'report' | 'sheet' | 'group' | 'gear' | 'equipment' | 'targets' | 'presses' | 'raid' | 'raidref' | 'replay';
 
 export type Waiting = {
   status: 'waiting';
@@ -144,13 +145,13 @@ const GROUP_SIZE = 10;
 const POINTS_RULE = 900;
 // `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
 // A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
-const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 28, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17 };
+const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 28, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17, replay: 9 };
 /** A group's first step: the rankings (1) and the first ten ranked players' reports' actors (about 10). */
 const GROUP_FIRST_STEP_POINTS = 11;
 /** Sheets read in one alarm run: four sheets' parsing and fact-building was most of 15 ms of CPU, and a run gets 10. */
 const GROUP_SHEET_BATCH = 3;
 /** Fetches a run's job can take at most (a group is a step a run), with two for a new token: a job starts only when they still fit under the cap. */
-const WORST_FETCHES: Record<JobKind, number> = { reports: 4, report: 4, sheet: 4, group: 4, gear: 4, equipment: 4, targets: 6, presses: 4, raid: 4, raidref: 4 };
+const WORST_FETCHES: Record<JobKind, number> = { reports: 4, report: 4, sheet: 4, group: 4, gear: 4, equipment: 4, targets: 6, presses: 4, raid: 4, raidref: 4, replay: 4 };
 /** Waits after Warcraft Logs fails to answer: 10 s, 30 s, 2 min, then 10 min each time. */
 const RETRY_MS = [10_000, 30_000, 2 * MINUTE, 10 * MINUTE];
 /** A job that has failed to get an answer this many times is dropped. */
@@ -165,6 +166,7 @@ const UNKNOWN_RESET_MS = 10 * MINUTE;
 const WORDS: Record<Wanted, string> = {
   targets: 'Reading damage by target and checking phase markers.',
   presses: 'Reading when the ranked players cast each ability.',
+  replay: 'Reading movement from Warcraft Logs.',
   raid: 'Reading the raid’s side of this fight.',
   raidref: 'Reading other guilds’ kills of this boss.',
   gear: 'Reading ranked gear and weapon buffs.',
@@ -177,6 +179,7 @@ const WORDS: Record<Wanted, string> = {
 const COULD_NOT: Record<Wanted, string> = {
   targets: 'Target damage is unavailable for this kill.',
   presses: 'The ranked players’ casts couldn’t be read.',
+  replay: 'Warcraft Logs couldn’t supply this replay.',
   raid: 'That fight couldn’t be read from Warcraft Logs.',
   raidref: 'Other guilds’ kills of this boss couldn’t be read.',
   gear: 'Ranked gear is unavailable right now.',
@@ -705,6 +708,21 @@ export class LogsObject extends DurableObject<Env> {
         case 'presses':
           await this.readPresses(wcl, job, args);
           break;
+        case 'replay': {
+          const code = String(args.code);
+          const report = this.keptReport(code, Date.now());
+          const fight = report?.fights.find(f => f.id === args.fight);
+          if (!report || !fight) throw new WclError('malformed', 'missing replay fight');
+          const step = await wcl.replayPage(code, fight, this.stepProgress<ReplayStep>(job.key));
+          if (JSON.stringify(step).length > 400_000) throw new WclError('malformed', 'oversize replay');
+          if (step.from) this.saveStep(job.key, step);
+          else {
+            const now = Date.now();
+            const ttl = now - report.end > FINAL_AFTER_MS ? DAY_MS : FRESH_MS;
+            this.commit(job, () => this.keep(job.key, step.replay, now + ttl, now));
+          }
+          break;
+        }
         case 'raid':
         case 'raidref':
           await this.readRaid(wcl, job, args);
@@ -1063,7 +1081,7 @@ export class LogsObject extends DurableObject<Env> {
 
   /** One fight read as a group, kill or wipe. Reads what is kept and queues what is missing; never waits on Warcraft Logs.
    *  The fight is checked against the kept report before anything is queued. See docs/logs-deeper.md. */
-  async raid(guild: number, code: string, fightId: number): Promise<RaidAnswer> {
+  async raid(guild: number, code: string, fightId: number, replay = false): Promise<RaidAnswer | ({ status: 'ready'; replay: Replay; players: PlayerView[]; fight: Fight; pulls: RaidView['pulls']; start: number })> {
     const now = Date.now();
     const pending: Wanted[] = [];
     const gate = this.inList(guild, code, now, pending);
@@ -1075,6 +1093,14 @@ export class LogsObject extends DurableObject<Env> {
     if (fight.encounterID <= 0) return { status: 'refused', code: 422, message: 'Only boss fights have a raid view.' };
     if (!(fight.end > fight.start)) return { status: 'refused', code: 422, message: 'That fight has no length.' };
 
+    if (replay) {
+      const key = `replay/2/${code}/${fightId}`;
+      const cached = this.keptValue<Replay>(key, now);
+      if (!cached) return this.finish(pending, this.ask('replay', key, { code, fight: fightId }, now, pending), now);
+      return { status: 'ready', replay: cached.value, fight, start: report.start,
+        players: report.players.filter(p => fight.players.includes(p.id)),
+        pulls: pullsOf(report.fights, fight.encounterID) };
+    }
     const sheet = this.keptRaid(code, fightId, now);
     const reference = this.keptRef(fight.encounterID, now);
     const failure = sheet ? undefined : this.ask('raid', `raid/${code}/${fightId}`, { code, fight: fightId }, now, pending);

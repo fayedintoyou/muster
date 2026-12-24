@@ -18,6 +18,7 @@ import { GameCalendar } from './GameCalendar';
 import { PollForm } from './PollForm';
 import { useCopied } from './copy';
 import { store } from './store';
+import { useBot } from './useBot';
 import './controls.css';
 
 // The guild tab, for a browser holding the hub's private link or an officer signed in with Discord: what the
@@ -56,6 +57,7 @@ export function Organizer({
   onState: (s: PollState) => void;
 }) {
   const { poll, people } = state;
+  const bot = useBot(poll.id, admin);
   const absences = useContext(AbsencesContext);
   const now = today(poll.tz);
   const current = Object.fromEntries(people.map((p) => [p.id, currentAbsences(absences[p.id], now)] as const));
@@ -120,10 +122,10 @@ export function Organizer({
         ))}
       </div>
       <div className="org-view" id="org-view-discord" role="tabpanel" aria-labelledby="org-tab-discord" hidden={view !== 'discord'}>
-        <DiscordPanel state={state} admin={admin} />
+        <DiscordPanel state={state} admin={admin} bot={bot} />
       </div>
       <div className="org-view" id="org-view-hub" role="tabpanel" aria-labelledby="org-tab-hub" hidden={view !== 'hub'}>
-      <GameCalendar state={state} admin={admin} />
+      <GameCalendar state={state} bot={bot} />
       <AwayList
         state={state}
         current={current}

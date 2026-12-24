@@ -217,3 +217,18 @@ export const RAID_REF = `query RaidRef($encounter:Int!) {
   worldData { encounter(id:$encounter) { fightRankings(metric:speed) } }
   ${RATE}
 }`;
+
+// Keep each alarm small. Only the first page needs the encounter metadata.
+export const replayQuery = (more: boolean) => String.raw`query Replay($code:String!, $fights:[Int], ${more ? '$from:Float!, $end:Float!,' : ''} $first:Boolean!, $well:Boolean!) {
+  reportData { report(code:$code) {
+    events(fightIDs:$fights, dataType:Casts, ${more ? 'startTime:$from, endTime:$end,' : ''} includeResources:true, limit:1500) { data nextPageTimestamp }
+    incoming: events(fightIDs:$fights, dataType:DamageTaken, includeResources:true, limit:1500) @include(if:$first) { data nextPageTimestamp }
+    deaths: events(fightIDs:$fights, dataType:Deaths, limit:250) @include(if:$first) { data nextPageTimestamp }
+    revives: events(fightIDs:$fights, filterExpression:"type = \"resurrect\"", limit:250) @include(if:$first) { data nextPageTimestamp }
+    hp: graph(fightIDs:$fights, dataType:Resources, hostilityType:Enemies, abilityID:1000) @include(if:$first)
+    enemies: table(fightIDs:$fights, dataType:Casts, hostilityType:Enemies) @include(if:$first)
+    casts: events(fightIDs:$fights, dataType:Casts, hostilityType:Enemies, includeResources:true, limit:1000) @include(if:$first) { data nextPageTimestamp }
+    power: events(fightIDs:$fights, filterExpression:"ability.name = \"Power Overwhelming\"", limit:1500) @include(if:$well) { data nextPageTimestamp }
+  } }
+  ${RATE}
+}`;

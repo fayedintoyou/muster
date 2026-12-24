@@ -1,10 +1,10 @@
-import { NightNav } from './Navigation';
+import { FightNav, NightNav } from './Navigation';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { uptimeText, type RaidView as View } from '../../core/logs/raid';
 import { copyText } from '../copy';
-import { Cue, Heading, Link } from './shared';
+import { Cue, Link } from './shared';
 import { KIND, RAID, clock, group } from './raidCopy';
-import type { Other } from './types';
+import type { NightAnswer, Other } from './types';
 import { useAnswer } from './useAnswer';
 import './raid.css';
 
@@ -17,6 +17,7 @@ type Ready = View & { status: 'ready' };
 
 export function RaidView({ base, api, report, fight }: { base: string; api: string; report: string; fight: string }) {
   const { answer } = useAnswer<Ready>(`${api}/${report}/${fight}`);
+  const { answer: roster } = useAnswer<Extract<NightAnswer, { status: 'ready' }>>(`${api}/${report}`);
   const v = answer?.status === 'ready' ? answer : null;
   const to = (actor: number) => `${base}/${report}/${fight}/${actor}`;
   // Anchors (#mechanics, #deaths, #prep, #pulls) are there only once the answer is, so the jump waits for it.
@@ -26,7 +27,8 @@ export function RaidView({ base, api, report, fight }: { base: string; api: stri
   return (
     <>
       <NightNav base={base} api={api} report={report} start={v?.night.start} />
-      <Heading text={v?.fight.name} />
+      <FightNav base={base} report={report} night={roster?.status === 'ready' ? roster.night : undefined}
+        fight={Number(fight)} view="raid" title={v?.fight.name} />
       <div className="logs-slot raid">
         {v ? (
           <Body v={v} base={base} report={report} fight={fight} to={v.fight.kill ? to : undefined} />

@@ -1,3 +1,4 @@
+import './crafting.css';
 import * as Effect from 'effect/Effect';
 import { call, ApiError } from '../api';
 import { read } from '../runtime';

@@ -1,3 +1,4 @@
+import './crafting.css';
 import * as Effect from 'effect/Effect';
 import { call } from '../api';
 import { watch } from '../runtime';
