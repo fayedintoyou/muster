@@ -59,6 +59,7 @@ jobs:
       matrix:
         suite: [unit, board, guild, integrations]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -102,7 +103,7 @@ jobs:
         run: |
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)
           if [ "$head" = "$GITHUB_SHA" ]; then echo "newest=true" >> "$GITHUB_OUTPUT"
-          else echo "::notice::Not deployed: main has moved on to $head, whose own run deploys it."; fi
+          else echo "::notice::Not deployed: main has moved on to $head."; fi
       # Leaves the tree this run tested (the pull request merged into main), for main to find.
       - name: Name the tree that passed
         id: tree
@@ -134,10 +135,16 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Check Cloudflare secrets
+      # The commit is checked again: rerunning only this job on an old run keeps the old answer from `test`.
+      - name: Check the commit and the Cloudflare secrets
         id: secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::Not deployed: main has moved on to $head."
+          elif [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::warning::Not deployed: set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets (docs/deploy.md)."
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
