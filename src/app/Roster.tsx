@@ -21,6 +21,7 @@ import { Composition } from './Composition';
 import { moveChoice } from './moveChoice';
 import { PersonForm } from './Organizer';
 import { PersonSheet } from './PersonSheet';
+import type { Saved } from './savedPerson';
 import { SeatSheet } from './SeatSheet';
 import { Sheet } from './Sheet';
 import { DivideSheet, NewTeamSheet, TeamSheet } from './TeamSheet';
@@ -80,7 +81,7 @@ export interface Board {
   meId?: string;
   absences: Record<string, Absence[]>;
   onState: (s: PollState) => void;
-  onPerson: (p: Person) => void;
+  onSaved: (saved: Saved) => void;
   onRemove: (id: string) => Promise<void>;
   onAbsences: (id: string, list: Absence[]) => void;
   onOpenRaid: (owner: string, night: string) => void;
@@ -127,14 +128,14 @@ export function Roster({
   maker,
   meId,
   onState,
-  onPerson,
+  onSaved,
   onRemove,
   onAbsences,
   onOpenRaid,
   onHours,
   at,
   onAt,
-}: Pick<Board, 'poll' | 'state' | 'grid' | 'zone' | 'admin' | 'maker' | 'meId' | 'onState' | 'onPerson' | 'onRemove' | 'onAbsences' | 'onOpenRaid' | 'onHours'> & {
+}: Pick<Board, 'poll' | 'state' | 'grid' | 'zone' | 'admin' | 'maker' | 'meId' | 'onState' | 'onSaved' | 'onRemove' | 'onAbsences' | 'onOpenRaid' | 'onHours'> & {
   /** Which roster is open; left out, your own team. */
   at?: At;
   onAt: (at: At) => void;
@@ -176,9 +177,17 @@ export function Roster({
       .filter((p): p is Person => Boolean(p))
       .map((p) => onTeam(p, team.specByMember?.[p.id]));
   };
-  const runs = (id: string) => {
+  // Sheets ask for these as they draw: one left open past the end of a night shows the next.
+  const runsNow = (id: string) => {
     const team = teams.find((t) => t.id === id);
     return team ? teamRuns(state, team).filter((r) => r.recurring).sort((a, b) => (a.next?.start ?? Infinity) - (b.next?.start ?? Infinity)) : [];
+  };
+  // Kept for this render only. Working one out reads every team and event, and clashes and each listed person ask again.
+  const worked = new Map<string, TeamRun[]>();
+  const runs = (id: string) => {
+    const list = worked.get(id) ?? runsNow(id);
+    worked.set(id, list);
+    return list;
   };
   const topOf = (id: string) => {
     let team = teams.find((t) => t.id === id);
@@ -230,8 +239,8 @@ export function Roster({
     return spot ? { [id]: { was: spots, now: spots.filter((s) => s !== spot) } } : undefined;
   };
   const board: Board = {
-    poll, state, grid, zone, admin, maker, meId, absences, onState, onPerson, onRemove, onAbsences, onOpenRaid, onHours,
-    runs, members, top: topOf, place, change,
+    poll, state, grid, zone, admin, maker, meId, absences, onState, onSaved, onRemove, onAbsences, onOpenRaid, onHours,
+    runs: runsNow, members, top: topOf, place, change,
     onShow: (id) => {
       setOpen(null);
       onAt(id);

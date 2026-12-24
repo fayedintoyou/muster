@@ -4,6 +4,7 @@ import type { Person } from '../core/types';
 import { LIMITS } from '../core/validate';
 import { api } from './api';
 import { DiscordIcon } from './icons';
+import type { Saved } from './savedPerson';
 
 // Keeping your answers yours: a password, a linked Discord account, or both. Without either, anyone who
 // types your name can carry on as you, which is fine for a lot of guilds.
@@ -164,7 +165,7 @@ export function MySignIn({
   token,
   discordOnly = false,
   appDiscord,
-  onPerson,
+  onSaved,
   onLinked,
   onUnlinked,
 }: {
@@ -174,7 +175,7 @@ export function MySignIn({
   discordOnly?: boolean;
   token?: string;
   appDiscord?: { id: string; name: string } | null;
-  onPerson: (person: Person) => void;
+  onSaved: (saved: Saved) => void;
   onLinked?: () => void;
   onUnlinked?: () => void;
 }) {
@@ -188,8 +189,7 @@ export function MySignIn({
     setBusy(true);
     setError('');
     try {
-      const { person } = await Effect.runPromise(api.save(pollId, me.id, { token }, input));
-      onPerson(person);
+      onSaved(await Effect.runPromise(api.save(pollId, me.id, { token }, input)));
       setEditing(false);
       setPassword('');
     } catch (err) {

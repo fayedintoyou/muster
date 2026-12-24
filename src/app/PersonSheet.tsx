@@ -187,9 +187,9 @@ export function PersonSheet({ board, person: p, onClose }: { board: Board; perso
               submitLabel="save"
               onCancel={onClose}
               onSubmit={async (input) => {
-                const saved = (await Effect.runPromise(api.save(poll.id, p.id, { admin }, input))).person;
-                board.onPerson(saved);
-                say(`Saved ${saved.name}`);
+                const saved = await Effect.runPromise(api.save(poll.id, p.id, { admin }, input));
+                board.onSaved(saved);
+                say(`Saved ${saved.person.name}`);
               }}
             />
           </Fold>

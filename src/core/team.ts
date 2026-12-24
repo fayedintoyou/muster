@@ -295,12 +295,14 @@ export function teamClashes(
   const out = new Map<string, { person: string; team: Team }[]>();
   const ancestors = new Map(teams.map((t) => [t.id, teamAncestors(t.id, teams)]));
   const effective = new Map(teams.map((t) => [t.id, teamMembers(t, teams)]));
+  // Once a team, not once a pair: finding a team's times can mean reading every team and event.
+  const times = new Map(teams.map((t) => [t.id, timesOf(t)]));
   for (const t of teams) {
     const list: { person: string; team: Team }[] = [];
     const mine = effective.get(t.id) ?? [];
     for (const other of teams) {
       // One raid made for both teams is the same night, not two at once.
-      if (other.id === t.id || !timesOf(t).some((a) => timesOf(other).some((b) => a.owner !== b.owner && raidsClash(a, b)))) continue;
+      if (other.id === t.id || !times.get(t.id)!.some((a) => times.get(other.id)!.some((b) => a.owner !== b.owner && raidsClash(a, b)))) continue;
       // A nested team shares its parent’s roster by design. Sibling raids can still conflict.
       if (ancestors.get(t.id)?.has(other.id) || ancestors.get(other.id)?.has(t.id)) continue;
       const theirs = effective.get(other.id) ?? [];

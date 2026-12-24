@@ -129,6 +129,12 @@ import {
 // Every read-modify-write below runs without an await between the read and the write (the synchronous
 // KV API), so two people saving at once can't lose each other's answers. Hashing happens before.
 
+/**
+ * Past nights, for each raid there is now, that a read goes through before it lists each raid from yesterday
+ * instead. Every list costs a few records' worth of reading, so a hub with little history keeps its one list.
+ */
+const PAST_NIGHTS_PER_RAID = 4;
+
 interface StoredPerson {
   id: string;
   name: string;
@@ -439,25 +445,39 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** Sign-ups for nights from yesterday on, by event key; older nights stay stored but aren't sent. */
-  private signups(tz: string): Record<string, EventSignups> {
-    const from = dateKey(addDays(today(tz), -1));
-    const out: Record<string, EventSignups> = {};
-    for (const [key, value] of this.kv.list<EventSignups>({ prefix: 's:' })) {
-      const event = key.slice(2);
-      if (event.slice(event.indexOf('/') + 1) >= from) out[event] = value;
-    }
-    return out;
+  private signups(owners: string[], tz: string): Record<string, EventSignups> {
+    return this.fromYesterday<EventSignups>('s:', owners, tz);
   }
 
   /** Groups for nights from yesterday on, by event key, as the organizer last left them. */
-  private groups(tz: string): Record<string, Groups> {
+  private groups(owners: string[], tz: string): Record<string, Groups> {
+    return this.fromYesterday<Groups>('g:', owners, tz);
+  }
+
+  /**
+   * The records under `kind` of the raids in `owners`, for nights from yesterday on, by event key. Keys are
+   * '<kind><owner>/<night>' and nothing prunes them. A hub with little history reads them all in one list; once
+   * the past nights outgrow the raids, each raid is listed from yesterday instead, so the rest are never read.
+   */
+  private fromYesterday<T>(kind: 's:' | 'g:', owners: string[], tz: string): Record<string, T> {
     const from = dateKey(addDays(today(tz), -1));
-    const out: Record<string, Groups> = {};
-    for (const [key, value] of this.kv.list<Groups>({ prefix: 'g:' })) {
-      const event = key.slice(2);
-      if (event.slice(event.indexOf('/') + 1) >= from) out[event] = value;
+    const mine = new Set(owners);
+    const out: Record<string, T> = {};
+    let past = 0;
+    for (const [key, value] of this.kv.list<T>({ prefix: kind })) {
+      const event = key.slice(kind.length);
+      const slash = event.indexOf('/');
+      if (event.slice(slash + 1) < from) {
+        if (++past > mine.size * PAST_NIGHTS_PER_RAID) break;
+      } else if (mine.has(event.slice(0, slash))) out[event] = value;
     }
-    return out;
+    if (past <= mine.size * PAST_NIGHTS_PER_RAID) return out;
+    const ranged: Record<string, T> = {};
+    // In key order, as the one list gives them.
+    for (const prefix of [...mine].map((owner) => `${kind}${owner}/`).sort()) {
+      for (const [key, value] of this.kv.list<T>({ prefix, start: prefix + from })) ranged[key.slice(kind.length)] = value;
+    }
+    return ranged;
   }
 
   /** Who's seated tonight and how many groups they make, with the night's groups laid over them. */
@@ -500,15 +520,19 @@ export class PollObject extends DurableObject<Env> {
     const poll = this.poll();
     if (!poll) return null;
     const people = this.people().map(publicPerson);
+    const teams = this.teams();
+    const events = this.events();
+    // Every raid there is now, as event keys name them: nobody is shown a deleted team's or event's nights.
+    const owners = [POLL_RAID, ...teams.map((t) => t.id), ...events.map((o) => o.id)];
     return {
       poll,
       logsPath: hubLogs(this.env, poll.id),
       people,
       raid: this.kv.get<Raid>('raid') ?? null,
-      teams: withCurrentSpecs(this.teams(), people),
-      events: this.events(),
-      signups: this.signups(poll.tz),
-      groups: this.groups(poll.tz),
+      teams: withCurrentSpecs(teams, people),
+      events,
+      signups: this.signups(owners, poll.tz),
+      groups: this.groups(owners, poll.tz),
       layouts: this.kv.get<Record<string, Groups>>('layouts') ?? {},
       officers: this.officers(),
       owners: this.owners(),
@@ -2913,6 +2937,8 @@ export class PollObject extends DurableObject<Env> {
               // The people to ask, their messages and the night's `nudged` flag are written in one step, with
               // no await in it: a crash can't lose them or send them twice.
               if (!live()) throw new Unlinked();
+              // An edit above lets other changes in: a raid deleted meanwhile asks nobody whether they're coming.
+              if (!this.nightOf(poll, owner, n.night)) return;
               const state = this.state()!;
               // Someone away on dated absence isn't asked.
               const absences = Object.fromEntries(this.people().flatMap((p) => (p.absences ? [[p.id, p.absences]] : [])));
