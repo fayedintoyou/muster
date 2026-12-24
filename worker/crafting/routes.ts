@@ -89,9 +89,8 @@ export const craftPage = Effect.fnUntraced(function* (request: Request, env: Env
   }
   const g = yield* guildFor(env, parts[0], parts[1]);
   if (!g) return new Response(shell.body, { status: 404, headers });
-  const roster = yield* rpc(() => g.roster());
-  const title = roster.guildName || 'Guild crafters';
-  const people = roster.characters.length;
+  const { guildName, characters: people } = yield* rpc(() => g.heading());
+  const title = guildName || 'Guild crafters';
   const description = `${people} character${people === 1 ? '' : 's'} logged. Who can craft what, and which recipes nobody has yet.`;
   const site = origin(env, url);
   const address = `${site}${url.pathname}`;
