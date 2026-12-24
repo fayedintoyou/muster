@@ -176,9 +176,15 @@ export function Roster({
       .filter((p): p is Person => Boolean(p))
       .map((p) => onTeam(p, team.specByMember?.[p.id]));
   };
+  // Kept for this render only. Working one out reads every team and event, and clashes and each listed person ask again.
+  const worked = new Map<string, TeamRun[]>();
   const runs = (id: string) => {
+    let list = worked.get(id);
+    if (list) return list;
     const team = teams.find((t) => t.id === id);
-    return team ? teamRuns(state, team).filter((r) => r.recurring).sort((a, b) => (a.next?.start ?? Infinity) - (b.next?.start ?? Infinity)) : [];
+    list = team ? teamRuns(state, team).filter((r) => r.recurring).sort((a, b) => (a.next?.start ?? Infinity) - (b.next?.start ?? Infinity)) : [];
+    worked.set(id, list);
+    return list;
   };
   const topOf = (id: string) => {
     let team = teams.find((t) => t.id === id);
