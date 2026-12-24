@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PROFESSIONS, MAX_SKILL } from './types';
-import { RECIPES, searchRecipes } from './recipes';
+import { RECIPES, matchRecipeLines, searchRecipes } from './recipes';
 import { RAIDS } from './raids';
 import { ESSENTIAL_NAMES } from './essentials';
 
@@ -66,5 +66,11 @@ describe('recipe list', () => {
   it('puts names that start with the search first', () => {
     expect(searchRecipes('mooncl')[0].name).toBe('Mooncloth');
     expect(searchRecipes('titans flask')[0].name).toBe('Flask of the Titans');
+  });
+
+  it('matches a pasted name to the first recipe the filter allows, when two share it', () => {
+    const [a, b] = RECIPES.filter((r) => r.name === 'Turtle Scale Gloves');
+    expect(matchRecipeLines('Pattern: turtle scale gloves').matched).toEqual([a]);
+    expect(matchRecipeLines('Turtle Scale Gloves', (r) => r.id === b.id).matched).toEqual([b]);
   });
 });
