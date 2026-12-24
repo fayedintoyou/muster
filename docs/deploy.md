@@ -22,7 +22,9 @@ browser journeys share one run. Only use a disposable test target. The tests wri
 For a lower-memory run use `npm run build && node e2e/run.mjs && node e2e/together.mjs bot.mjs craft.mjs logs.mjs`.
 
 Every push to `main` runs the tests (unit, typecheck and the Chrome e2e run), then `npm run deploy`
-(`.github/workflows/deploy.yml`). Pull requests run the checks without deploying. A branch push without a pull request does not run this workflow.
+(`.github/workflows/deploy.yml`). When a pull request from this repository already passed with exactly the
+same files, main skips the tests and deploys at once; the run's `tested` job links the run it relied on. To
+test main anyway, start the workflow by hand. Pull requests run the checks without deploying. A branch push without a pull request does not run this workflow.
 
 ## Previews
 
