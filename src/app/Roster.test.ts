@@ -43,7 +43,7 @@ const render = (at: string) => {
   vi.mocked(teamRuns).mockClear();
   const none = async () => {};
   const html = renderToStaticMarkup(
-    createElement(Roster, { poll, state, grid: {} as never, zone: 'UTC', admin: 'officer', maker: true, meId: 'raider0', at, onAt: () => {}, onState: () => {}, onPerson: () => {}, onRemove: none, onAbsences: () => {}, onOpenRaid: () => {}, onHours: () => {} }),
+    createElement(Roster, { poll, state, grid: {} as never, zone: 'UTC', admin: 'officer', maker: true, meId: 'raider0', at, onAt: () => {}, onState: () => {}, onSaved: () => {}, onRemove: none, onAbsences: () => {}, onOpenRaid: () => {}, onHours: () => {} }),
   );
   return { html, asked: vi.mocked(teamRuns).mock.calls.map(([, t]) => t.id).sort() };
 };
