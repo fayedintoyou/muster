@@ -24,6 +24,7 @@ const PAGE_KEY = 'abcdefghjkmn';
 function guild(others: number) {
   const db = new DatabaseSync(':memory:');
   let rows = 0;
+  let scans: string[] = []; // tables gone through whole, which returned rows alone don't show
   let alarm: number | null = 1; // one is coming, as in a guild that has changed something
   const sql = {
     exec(query: string, ...args: SQLInputValue[]) {
@@ -34,6 +35,7 @@ function guild(others: number) {
       const statement = db.prepare(query);
       const reads = statement.columns().length > 0;
       const found = reads ? statement.all(...args) : [];
+      if (reads) scans.push(...db.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...args).map((step) => String(step.detail)).filter((step) => step.startsWith('SCAN')));
       const rowsWritten = reads ? 0 : Number(statement.run(...args).changes);
       rows += found.length;
       return { toArray: () => found, one: () => found[0], rowsWritten, [Symbol.iterator]: () => found[Symbol.iterator]() };
@@ -61,7 +63,8 @@ function guild(others: number) {
   /** What `work` answers, and how many rows the object read for it. */
   const counted = async <T>(work: () => Promise<T>) => {
     rows = 0;
-    return { answer: await work(), rows };
+    scans = [];
+    return { answer: await work(), rows, scans };
   };
   const ask = (sub: string, group: string, options: object[], manager = false) =>
     counted(async () => {
@@ -94,6 +97,7 @@ it('reads one character for recipe choices, however many the guild has', async (
     expect(many.answer.length).toBeGreaterThan(0);
     expect(many.rows).toBe(few.rows);
     expect(many.rows).toBeLessThanOrEqual(10);
+    expect(many.scans).toEqual([]);
   }
 });
 
