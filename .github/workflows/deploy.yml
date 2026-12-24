@@ -88,8 +88,21 @@ jobs:
     needs: [tested, checks]
     if: always()
     runs-on: ubuntu-latest
+    outputs:
+      newest: ${{ steps.newest.outputs.newest }}
     steps:
       - run: test "${{ needs.checks.result }}" = success || { test "${{ needs.checks.result }}" = skipped && test "${{ needs.tested.outputs.same }}" = true; }
+      # Main's runs don't all take as long, so an older commit's tests can end after a newer one is live. Only main's
+      # newest commit deploys. Asked here, not in deploy: an old commit joining deploy's queue would push out a newer one.
+      - name: Is this still main's newest commit?
+        id: newest
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then echo "newest=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Not deployed: main has moved on to $head, whose own run deploys it."; fi
       # Leaves the tree this run tested (the pull request merged into main), for main to find.
       - name: Name the tree that passed
         id: tree
@@ -114,7 +127,7 @@ jobs:
   # pull requests.
   deploy:
     needs: test
-    if: ${{ !cancelled() && needs.test.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test.outputs.newest == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     concurrency: deploy
     env:
