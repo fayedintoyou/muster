@@ -2669,6 +2669,9 @@ export class PollObject extends DurableObject<Env> {
     // Cards whose edit didn't fit in this run's calls: they stay dirty, and the next run is soon.
     const deferred = new Set<string>();
     let short = false;
+    /** Whether it was the cards that ran out of room (not the posts that follow them), and whether any got through. */
+    let cardShort = false;
+    let progress = false;
     /** Board work left for lack of calls, or a time the boards need the alarm. */
     let boardShort = false;
     let boardWake = Infinity;
@@ -2690,8 +2693,10 @@ export class PollObject extends DurableObject<Env> {
     let problem: unknown = null;
     const attempt = async (key: string, record: CardRecord | undefined, work: () => Promise<void>) => {
       if (!live()) throw new Unlinked();
+      const spent = calls.spent;
       try {
         await work();
+        progress ||= calls.spent > spent;
       } catch (e) {
         if (e instanceof Unlinked) throw e;
         if (e instanceof DiscordError && e.status === 401) {
@@ -2700,8 +2705,10 @@ export class PollObject extends DurableObject<Env> {
         }
         problem = e;
         // Its post was deleted in Discord: leave that night be rather than trying it forever.
-        if (record && e instanceof DiscordError && e.status === 404) put(key, { ...record, lost: true });
-        else failed.add(key);
+        if (record && e instanceof DiscordError && e.status === 404) {
+          put(key, { ...record, lost: true });
+          progress = true;
+        } else failed.add(key);
       }
     };
 
@@ -2968,6 +2975,8 @@ export class PollObject extends DurableObject<Env> {
         });
       }
 
+      cardShort = short;
+
       // The weekly heads-up and the officers' asks: one post each, a card's share of the run's calls.
       const rest: BoardRun = { calls, link, poll, live, here, boards };
       try {
@@ -3004,7 +3013,11 @@ export class PollObject extends DurableObject<Env> {
     const undelivered = this.kv.get<{ at: number }>('bot-dm-error');
     if (undelivered && !noteFresh(undelivered.at, this.now())) this.kv.delete('bot-dm-error');
     next = nextRaidAlarm(now, problem, next, boardWake, headsUpWake);
-    if (this.kv.get('bot-dirty') || short || boardShort) next = Math.min(next, this.now() + this.brief(1500));
+    // Cards left for lack of calls are worth coming straight back for only if some got through. With none, the next run
+    // would make the same calls to the same end, every 1.5 seconds for as long as Discord refused them, so the wait
+    // after an error stands. A post-now is good for a minute only, so it isn't kept waiting.
+    const stuck = cardShort && !progress && Boolean(problem) && !postNow;
+    if (this.kv.get('bot-dirty') || (short && !stuck) || boardShort) next = Math.min(next, this.now() + this.brief(1500));
     // A post-now pressed while this run waited on Discord, and any message that came with it, set a wake this run's own
     // is about to replace: come back for them.
     const pressed = Boolean(this.kv.get('bot-post-now')) || [...this.kv.list<WordsRecord>({ prefix: 'words:' })].some(([k, r]) => wordsDue.get(k) !== r.at);
