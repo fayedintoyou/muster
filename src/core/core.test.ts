@@ -378,6 +378,17 @@ describe('teams', () => {
     expect(teamClashes(teams, (t) => [at(`event-${t.id}`)]).get('one')?.map((c) => c.team.id)).toEqual(['two']);
     expect(teamClashes(teams, () => [at('event-both')]).get('one')).toEqual([]);
   });
+
+  it('asks for each team’s times once, however many teams there are to compare it with', () => {
+    const teams: Team[] = Array.from({ length: 8 }, (_, i) => ({ id: `t${i}`, name: `Team ${i}`, members: ['bo'], size: 0, makeup: {}, closed: false, raid: null }));
+    const asked: string[] = [];
+    const clashes = teamClashes(teams, (t) => {
+      asked.push(t.id);
+      return [{ owner: t.id, start: 'w4/1200', minutes: 180 }];
+    });
+    expect(clashes.get('t0')).toHaveLength(7);
+    expect(asked).toEqual(teams.map((t) => t.id));
+  });
 });
 
 describe('occurrences', () => {
