@@ -4,10 +4,10 @@ import type { RaidView } from '../../core/logs/raid';
 import { classStyle } from '../ClassPicker';
 import { ClassIcon } from '../icons';
 import { paintFloor } from './arena';
-import { NightNav } from './Navigation';
-import { Cue, Heading, Link } from './shared';
+import { FightNav, NightNav, Roster } from './Navigation';
+import { Cue, Link, go } from './shared';
 import { clock } from './raidCopy';
-import type { PlayerView } from './types';
+import type { NightAnswer, PlayerView } from './types';
 import { useAnswer } from './useAnswer';
 import './replay.css';
 
@@ -24,13 +24,13 @@ export function ReplayPage({ base, api, report, fight }: { base: string; api: st
   const { answer } = useAnswer<Ready>(`${api}/${report}/${fight}?replay=1`);
   const data = answer?.status === 'ready' ? answer : null;
   const night = base + '/' + report;
+  const { answer: roster } = useAnswer<Extract<NightAnswer, { status: 'ready' }>>(`${api}/${report}`);
+  const listing = roster?.status === 'ready' ? roster.night : undefined;
+  const pull = listing?.fights.find(f => f.id === Number(fight));
   return (
     <>
       <NightNav base={base} api={api} report={report} start={data?.start} />
-      <Heading text={data?.fight.name} />
-      <Link to={night + '/' + fight} title={data?.fight.name}>
-        raid view
-      </Link>
+      <FightNav base={base} report={report} night={listing} fight={Number(fight)} view="replay" title={data?.fight.name} />
       {answer?.status === 'ready' ? (
         <section className="replay">
           <nav aria-label="Pulls">
@@ -58,6 +58,7 @@ export function ReplayPage({ base, api, report, fight }: { base: string; api: st
       ) : (
         <Cue answer={answer} />
       )}
+      {pull?.kill && <div className="logs-slot"><Roster path={night + '/' + fight} fight={pull} /></div>}
     </>
   );
 }
@@ -199,8 +200,8 @@ function Playback({ data, path }: { data: Ready; path: string }) {
               key={track.id}
               className="replay-person"
               aria-label={player.name}
-              aria-pressed={focus === player.id}
-              onClick={() => setFocus(focus === player.id ? 0 : player.id)}
+              aria-pressed={fight.kill ? undefined : focus === player.id}
+              onClick={() => fight.kill ? go(path + '/' + player.id, fight.name) : setFocus(focus === player.id ? 0 : player.id)}
               style={{ ...classStyle(cls), left: X, top: Y, opacity: pos.stale && pos.alive ? 0.6 : 1 }}
             >
               {X !== left || Y !== top ? (
@@ -289,7 +290,7 @@ function Playback({ data, path }: { data: Ready; path: string }) {
         </p>
       )}
       <p className="logs-meta">
-        Tap a character to highlight them. Movement and boss health between samples are estimated. Faded markers show the last
+        {fight.kill ? 'Tap a character for their comparison.' : 'Tap a character to highlight them.'} Movement and boss health between samples are estimated. Faded markers show the last
         known position. Lines connect crowded markers to their locations. The ground is illustrative.
       </p>
       {tracks.some((t) => t.track.power.length > 0) && (
