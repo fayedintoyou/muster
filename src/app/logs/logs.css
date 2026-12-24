@@ -369,3 +369,6 @@
 .night-practice button, .practice-kill a { display:inline-flex; align-items:center; min-height:2.75rem; }
 .practice-kill { border-top:1px solid var(--line); margin-top:.65rem; padding-top:.5rem; overflow-wrap:anywhere; }
 .practice-kill p { font-size:var(--text-m); margin:.25rem 0; }
+
+.fight-links { margin: .2rem 0 .65rem; }
+.fight-links a[aria-current] { color: var(--lamp); text-decoration: none; }

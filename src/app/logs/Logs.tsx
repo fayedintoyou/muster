@@ -1,5 +1,5 @@
 import { ReplayPage } from './ReplayPage';
-import { FightNav, NightNav } from './Navigation';
+import { FightNav, NightNav, Roster } from './Navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Wordmark } from '../App';
 import { Comparison } from './Comparison';
@@ -11,7 +11,7 @@ import type { FightView, NightAnswer, NightsAnswer, NightView, Other } from './t
 import { useAnswer } from './useAnswer';
 import './logs.css';
 
-// /logs/<guild>/<key> is the guild's nights; a night and its kill are `?night=<report>&kill=<fight>` on that address,
+// /logs/<guild>/<key> lists nights. Older ?night=<report>&kill=<fight> links also open replay,
 // so back and forward move between them; /logs/<guild>/<key>/<report>/<fight>/<actor> is one comparison, and the
 // same address without the player is the raid's view of that fight.
 
@@ -36,7 +36,9 @@ export function Logs({ guild, pageKey }: { guild: string; pageKey: string }) {
   let view: ReactNode;
   if (parts.length === 2 && /^[A-Za-z0-9]{8,24}$/.test(parts[0]!) && /^\d{1,7}$/.test(parts[1]!)) {
     const [report, fight] = parts as [string, string];
-    view = url.searchParams.get('replay') === '1'
+    view = url.searchParams.get('players') === '1'
+      ? <NightPage key={report} base={base} api={api} code={report} kill={Number(fight)} />
+      : url.searchParams.get('replay') === '1'
       ? <ReplayPage key={`${report}/${fight}`} base={base} api={api} report={report} fight={fight} />
       : <RaidView key={`${report}/${fight}`} base={base} api={api} report={report} fight={fight} />;
   } else if (parts.length === 3) {
@@ -44,7 +46,9 @@ export function Logs({ guild, pageKey }: { guild: string; pageKey: string }) {
     const pick = url.searchParams.get('pick');
     view = <Comparison key={`${report}/${fight}/${actor}`} base={base} api={api} report={report} fight={fight} actor={actor} pick={pick === null || !/^\d{1,2}$/.test(pick) ? null : Number(pick)} />;
   } else if (night && /^[A-Za-z0-9]{8,24}$/.test(night)) {
-    view = <NightPage key={night} base={base} api={api} code={night} kill={kill > 0 ? kill : null} />;
+    view = Number.isInteger(kill) && kill > 0 && kill <= 9999999
+      ? <ReplayPage key={night + '/' + kill} base={base} api={api} report={night} fight={String(kill)} />
+      : <NightPage key={night} base={base} api={api} code={night} kill={null} />;
   } else {
     view = <NightsPage base={base} api={api} />;
   }
@@ -96,21 +100,12 @@ function NightPage({ base, api, code, kill }: { base: string; api: string; code:
   return (
     <>
       <NightNav base={base} api={api} report={code} start={ready?.start} heading={!fight} />
-      {fight && <FightNav base={base} report={code} night={ready ?? undefined} fight={fight.id} title={fight.name} />}
+      {fight && <FightNav view="players" base={base} report={code} night={ready ?? undefined} fight={fight.id} title={fight.name} />}
       <div className="logs-slot">
         {!ready ? (
           <Cue answer={answer as Other | null} />
         ) : fight ? (
-          <ul className="logs-list">
-            {fight.players.map((p) => (
-              <li key={p.id}>
-                <Link className="logs-row" to={`${base}/${code}/${fight.id}/${p.id}`} title={fight.name}>
-                  <span className="logs-name">{p.name}</span>
-                  <span className="logs-meta">{p.class}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <Roster path={`${base}/${code}/${fight.id}`} fight={fight} />
         ) : (
           <>
             <p className="logs-meta logs-sub">{ready.zoneName}</p>
@@ -141,14 +136,10 @@ function KillList({ base, night }: { base: string; night: NightView }) {
     <ul className="logs-list">
       {rows(night.fights).map((f) => (
         <li key={f.id} className="logs-fight">
-          {f.kill ? (
-            <Link className="logs-row" to={`${base}?night=${night.code}&kill=${f.id}`} title={f.name}>
-              <span className="logs-name">{f.name}</span>
-            </Link>
-          ) : (
-            <span className="logs-row off">{COPY.wipes(f.name, f.wipes)}</span>
-          )}
-          <Link to={`${base}/${night.code}/${f.id}?replay=1`} title={f.name}>replay</Link>
+          <Link className="logs-row" to={`${base}/${night.code}/${f.id}?replay=1`} title={f.name}>
+            <span className="logs-name">{f.kill ? f.name : COPY.wipes(f.name, f.wipes)}</span>
+            <span className="logs-meta" aria-hidden="true">replay</span>
+          </Link>
           <Link className="logs-raid-link" to={`${base}/${night.code}/${f.id}`} title={f.name}>
             {RAID.title}
           </Link>

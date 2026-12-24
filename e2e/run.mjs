@@ -258,6 +258,25 @@ async function boardChecks() {
     assert.equal(policy.includes('https://static.cloudflareinsights.com/beacon.min.js/'), path === '/', path);
   }
 
+  // A hub's state rides in its page, so the first load asks for nothing, and hostile text can't break out of it.
+  {
+    const evil = '</script><img src=x onerror="window.pwned=1"><!-- \u2028';
+    const post = (path, body) => fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const hub = await post('/api/polls', { title: evil, mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: 'America/Chicago', classes: ['mage'] });
+    await post(`/api/polls/${hub.id}/people`, { name: evil, cls: 'mage', specs: ['frost'] });
+    const html = await (await fetch(`${BASE}/e/${hub.id}`)).text();
+    assert.equal(html.split('<script type="application/json" id="hub-state">')[1].split('</script>')[0].includes('<'), false, 'no < inside the state');
+    const page = await browser.newPage();
+    watch(page, 'embedded state');
+    const reads = [];
+    page.on('request', (r) => /\/api\/polls\/[a-z0-9]+$/.test(r.url()) && reads.push(r.url()));
+    await page.goto(`${BASE}/e/${hub.id}`);
+    await page.waitForSelector('.hub-bar');
+    assert.deepEqual(reads, [], 'the first load needs no API read');
+    assert.deepEqual(await page.evaluate(() => [window.pwned ?? null, document.querySelector('img[src="x"]') === null, document.getElementById('hub-state') === null]), [null, true, true], 'nothing ran, and the state is taken');
+    await page.close();
+  }
+
   // The verification links must serve real text to a signed-out visitor, even without JavaScript.
   for (const width of [390, 1366]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, javaScriptEnabled: false });
@@ -1841,6 +1860,9 @@ async function boardChecks() {
   await p3.goto(`${BASE}/`);
   await p3.waitForTimeout(2500);
   await shot(p3, '08-home-desk');
+  // Close each extra tab once it's done with. Chrome draws a background tab slowly and Playwright waits for drawn
+  // frames before it clicks, so a tab left in front made every later step on p1 or p2 take seconds.
+  await p3.close();
 
   // ---- Seven nights in 15-minute slots on a phone: the densest common case ----
   const dense = await fetch(`${BASE}/api/polls`, {
@@ -2034,6 +2056,7 @@ async function boardChecks() {
   const satMaybe = await p4.$$eval('.paint .cell[data-key^="w6/"][data-mark="1"]', (els) => els.length);
   const visibleRows = Math.floor((844 - 12 - s0.y) / 31);
   assert.ok(satMaybe > visibleRows, `the drag kept painting past the first screen (${satMaybe} slots, ${visibleRows} visible)`);
+  await p4.close();
 
   // ---- Helping someone locked out, renaming, closing to new answers ----
   const joinPoll = (body) =>
@@ -2293,6 +2316,7 @@ async function boardChecks() {
   await p5.waitForSelector('.org-edit button:text("saved")');
   assert.equal(await p5.locator('.hub-name').innerText(), 'Launch week raids', 'editing renames the poll');
   await shot(p5, '11-dates-admin-desk');
+  await p5.close();
 
   // ---- A 24-hour weekly poll: empty hours fold on everyone, and best times crosses midnight ----
   const fullRes = await fetch(`${BASE}/api/polls`, {

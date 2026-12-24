@@ -118,9 +118,16 @@ the raid) present logs points the same way:
 
 ## Pull replays
 
-Open replay from the night or raid view for a kill or wipe. The fight URL and API use
+Selecting a kill or wipe on the night opens replay. Old `?night=…&kill=…` links open the same view.
+Use the fight links to move between replay, raid view and the kill roster (`?players=1`).
+Tap a marker on a kill to open the character comparison. The roster below the replay
+also works while positions load or when a replay is unavailable. Wipes have no comparisons.
+
+The fight URL and API use
 `?replay=1` behind the usual guild, report and encounter checks. Only this request queues a replay.
-The alarm reads up to 20 pages of 1,500 events, one page per run. A missing or stalled cursor,
+The alarm reads up to 20 pages of 1,500 friendly casts with resources, one page per run.
+The first page adds up to 1,500 damage taken samples and separate deaths and resurrections.
+The first cast request uses the fight ID alone. Later pages specify the cursor and fight end. A missing or stalled cursor,
 an oversize result or an unfinished final page leaves the summary available without playback.
 Derived tracks expire after ten minutes for recent reports and one day for settled ones.
 Expired entries are removed on the next alarm. Raw events are never saved.
@@ -329,7 +336,7 @@ end of slice 3.
    the player has; a median of 0; fewer than 7 of ten; a name group across two names; the order; one-of-ten mode.
 2. **The Worker.** `worker/logs/` (the Warcraft Logs module, `LogsObject` with its queue and alarm,
    routes), the vars, `wrangler.jsonc`, `npm run types`. `e2e/logs.mjs` (added to `together.mjs` and the
-   `integrations` job) starts a small server that plays Warcraft Logs with **made-up** fights in the
+   `craft-logs` job) starts a small server that plays Warcraft Logs with **made-up** fights in the
    real answers' shape, matching on the query's name and variables and counting requests. It checks, over
    the API only: a guild or key not in `LOGS_GUILDS` is refused; a comparison is queued, then ready; a
    second request for it makes no upstream request; the stand-in fails one request and the job is tried

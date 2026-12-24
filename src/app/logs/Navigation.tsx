@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { clock } from '../../core/logs/windfury';
 import { Heading, Link, day, go } from './shared';
 import { COPY } from './copy';
-import type { NightsAnswer, NightView } from './types';
+import type { FightView, NightsAnswer, NightView } from './types';
 import { useAnswer } from './useAnswer';
 
 interface Choice {
@@ -128,16 +128,48 @@ export function NightNav({ base, api, report, start, heading = false }: Route & 
   );
 }
 
-export function FightNav({ base, report, night, fight, actor, title, character }: {
+export function FightLinks({ path, view, kill, title }: {
+  path: string;
+  view: 'replay' | 'raid' | 'players' | 'character';
+  kill: boolean;
+  title?: string;
+}) {
+  return (
+    <nav className="logs-roster fight-links" aria-label="Fight views">
+      <Link to={path + '?replay=1'} current={view === 'replay'} title={title}>replay</Link>
+      <Link to={path} current={view === 'raid'} title={title}>raid view</Link>
+      {kill && <Link to={path + '?players=1'} current={view === 'players'} title={title}>{COPY.backToPlayers}</Link>}
+    </nav>
+  );
+}
+
+export function Roster({ path, fight }: { path: string; fight: Pick<FightView, 'name' | 'players'> }) {
+  return (
+    <ul className="logs-list">
+      {fight.players.map(p => (
+        <li key={p.id}>
+          <Link className="logs-row" to={path + '/' + p.id} title={fight.name}>
+            <span className="logs-name">{p.name}</span>
+            <span className="logs-meta">{p.class}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function FightNav({ base, report, night, fight, actor, title, character, view = 'character' }: {
   base: string;
   report: string;
   night: NightView | undefined;
   fight: number;
   actor?: number;
+  view?: 'replay' | 'raid' | 'players' | 'character';
   character?: string | undefined;
   title?: string | undefined;
 }) {
-  const kills = night?.fights.filter(f => f.kill && f.encounterID > 0) ?? [];
+  const kills = night?.fights.filter(f => (f.kill || f.id === fight) && f.encounterID > 0) ?? [];
+  const suffix = view === 'raid' ? '' : view === 'players' ? '?players=1' : '?replay=1';
   const current = kills.find(f => f.id === fight);
   const player = current?.players.find(p => p.id === actor);
   const name = character ?? player?.name;
@@ -145,14 +177,14 @@ export function FightNav({ base, report, night, fight, actor, title, character }
     <>
       {night && current && kills.length > 1 ? (
         <Picker heading label={current.name} kind="encounter" group="Encounters" caption={night.zoneName}
-          column="kill time" current={fight} choices={kills.map(f => {
+          column="duration" current={fight} choices={kills.map(f => {
             const playing = actor !== undefined && f.players.some(p => p.id === actor);
             const repeated = kills.some(other => other.id !== f.id && other.name === f.name);
             return {
               id: f.id, label: repeated ? `${f.name} (fight ${f.id})` : f.name,
               detail: clock(f.end - f.start),
-              hint: actor !== undefined && !playing ? 'choose a player' : undefined,
-              select: () => go(playing ? `${base}/${report}/${f.id}/${actor}${location.hash}` : `${base}?night=${report}&kill=${f.id}`, f.name),
+              hint: actor !== undefined && !playing ? 'open replay' : undefined,
+              select: () => go(playing ? `${base}/${report}/${f.id}/${actor}${location.hash}` : `${base}/${report}/${f.id}${suffix}`, f.name),
             };
           })} />
       ) : <Heading text={title ?? current?.name} />}
@@ -165,9 +197,9 @@ export function FightNav({ base, report, night, fight, actor, title, character }
                 select: () => go(`${base}/${report}/${fight}/${p.id}${location.hash}`, current.name),
               }))} />
           ) : name && <span>{name}</span>}
-          <Link to={`${base}?night=${report}&kill=${fight}`} title={current?.name ?? title}>{COPY.backToPlayers}</Link>
         </div>
       )}
+      <FightLinks path={`${base}/${report}/${fight}`} view={view} kill={current?.kill ?? (actor !== undefined || view === 'players')} title={current?.name ?? title} />
     </>
   );
 }

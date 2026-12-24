@@ -1,6 +1,6 @@
 import { after, start } from './runtime';
 import * as Effect from 'effect/Effect';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PollState } from '../core/types';
 import { type BotLink, LEAD_DAYS, NUDGE_HOURS, REMIND_MINUTES, channelOf, pingOf } from '../core/bot';
 import { POLL_RAID } from '../core/signup';
@@ -11,20 +11,19 @@ import { Announce, type AnnounceInput } from './Announce';
 import { useCopied } from './copy';
 import { DiscordIcon } from './icons';
 import { moveChoice } from './moveChoice';
+import type { Bot, BotInfo } from './useBot';
 
 // The organizer's Discord section: adding the bot to the server, connecting the channel raid posts go to
 // with a one-time code, and the guild's own choices once it's connected: how far ahead posts go up,
 // reminders, nudges for people who haven't answered, who each raid's posts ping, and, for each channel the bot
 // posts in, whether it gets a card for each raid night or one schedule message.
 
-type Info = Effect.Success<ReturnType<typeof api.bot>>;
-
 const remindLabel = (m: number) => (m === 0 ? 'no reminder' : m < 60 ? `${m} minutes before` : m === 60 ? 'an hour before' : `${m / 60} hours before`);
 const nudgeLabel = (h: number) => (h === 0 ? 'no nudge' : h < 24 ? `${h} hours before` : h === 24 ? 'a day before' : `${h / 24} days before`);
 
-export function DiscordPanel({ state, admin }: { state: PollState; admin: string }) {
+export function DiscordPanel({ state, admin, bot }: { state: PollState; admin: string; bot: Bot }) {
   const { poll } = state;
-  const [info, setInfo] = useState<Info | null>(null);
+  const { info, setInfo, load, loadError } = bot;
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -33,12 +32,9 @@ export function DiscordPanel({ state, admin }: { state: PollState; admin: string
   const reloadTimer = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => reloadTimer.current?.(), []);
 
-  const load = useCallback(() => Effect.match(api.bot(poll.id, admin), {
-    onSuccess: setInfo,
-    onFailure: err => setError(err.message),
-  }), [poll.id, admin]);
-
-  useEffect(() => start(load()), [load]);
+  useEffect(() => {
+    if (loadError) setError(loadError.message);
+  }, [loadError]);
 
   useEffect(() => {
     if (copied === 'command') setStatus('Discord connect command copied.');
@@ -198,7 +194,7 @@ function Connected({
   onDisconnect,
 }: {
   link: BotLink;
-  info: Info;
+  info: BotInfo;
   state: PollState;
   busy: boolean;
   error: string;

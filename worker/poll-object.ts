@@ -917,7 +917,8 @@ export class PollObject extends DurableObject<Env> {
     }
     person.updated = this.now();
     this.kv.put(`p:${person.id}`, person);
-    this.touch();
+    // Times alone show on no Discord post, so they need no redraw; undo this if a post ever shows marks.
+    if (Object.entries(input).some(([k, v]) => k !== 'marks' && v !== undefined)) this.touch();
     return { ok: true, person: publicPerson(person), version: this.bump() };
   }
 
@@ -3890,7 +3891,7 @@ export class PollObject extends DurableObject<Env> {
     return { title: poll.title, people: people.length, coming };
   }
 
-  /** A short summary for link previews. */
+  /** Whether the hub exists, and a short summary of it: sign-in asks before it starts. */
   async summary(): Promise<{ poll: Poll; count: number; people: number; raid: Raid | null; teams: Team[]; events: OneOff[] } | null> {
     const poll = this.poll();
     if (!poll) return null;

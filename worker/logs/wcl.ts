@@ -1,5 +1,5 @@
 import { addSamples, compact, startReplay, type ReplayStep } from '../../src/core/logs/replay';
-import { REPLAY } from '../../src/core/logs/queries';
+import { replayQuery } from '../../src/core/logs/queries';
 import { healingReview } from '../../src/core/logs/healing';
 import { guided, phases, targets, reconcileSegments, type Marker, type TargetAnswer } from '../../src/core/logs/targets';
 import { choices, type Choices, type GearPage } from '../../src/core/logs/gear';
@@ -485,13 +485,25 @@ export class Wcl {
 
   async replayPage(code: string, fight: Fight, previous?: ReplayStep): Promise<ReplayStep> {
     const from = previous?.from ?? fight.start;
-    const report = this.ownReport(await this.call(REPLAY, {
-      code, fights: [fight.id], from, first: !previous, well: !previous && fight.name === 'Well of Sorrow',
+    const report = this.ownReport(await this.call(replayQuery(!!previous), {
+      code, fights: [fight.id], ...(previous ? { from, end: fight.end } : {}), first: !previous, well: !previous && fight.name === 'Well of Sorrow',
     }));
     const page = report.events;
     if (!isObject(page) || !Array.isArray(page.data)) throw bad('missing replay events');
     const replay = previous?.replay ?? startReplay(report, fight);
     addSamples(replay, page.data, fight);
+    if (!previous) {
+      for (const key of ['deaths', 'revives'] as const) {
+        const life = report[key];
+        if (!isObject(life) || !Array.isArray(life.data) || life.nextPageTimestamp !== null) {
+          replay.incomplete = true;
+        } else addSamples(replay, life.data, fight);
+      }
+      for (const track of replay.tracks) track.life.sort((a, b) => a[0] - b[0]);
+      // Incoming hits are extra position observations. Cast pages cover the whole fight.
+      const hits = report.incoming;
+      if (isObject(hits) && Array.isArray(hits.data)) addSamples(replay, hits.data, fight);
+    }
     if (!previous && isObject(report.casts) && Array.isArray(report.casts.data)) {
       addSamples(replay, report.casts.data, fight, true);
     }
