@@ -513,6 +513,16 @@ try {
   assert.match(html, /3 characters logged/);
   assert.equal((await fetch(`${pageUrl.slice(0, -12)}aaaaaaaaaaaa`)).status, 404, 'a wrong key shows nothing');
   assert.equal((await fetch(`${BASE}/api/craft/g/${GUILD}/aaaaaaaaaaaa`)).status, 404);
+  // The page carries what the API answers, as an inert tag: even a name that tries to close it stays text, and a wrong key gets none.
+  const sentTag = (h) => /<script type="application\/json" id="guild-state">([\s\S]*?)<\/script>/.exec(h)?.[1];
+  assert.deepEqual(JSON.parse(sentTag(html)), await (await fetch(`${BASE}/api/craft/g/${GUILD}/${pagePath.slice(-12)}`)).json(), 'the tag is the API’s answer');
+  const hostile = '</script><img src=x onerror=alert(1)><!-- \u2028 x';
+  await run('officer', 'page', null, { title: hostile });
+  const hostileHtml = await (await fetch(pageUrl)).text();
+  assert.equal(JSON.parse(sentTag(hostileHtml)).guildName, hostile, 'a hostile name comes through as text');
+  assert.ok(!/<img src=x/.test(hostileHtml) && !sentTag(hostileHtml).includes('\u2028'), 'and opens nothing in the page');
+  await run('officer', 'page', null, { title: 'Lamplight Crafters' });
+  assert.equal(sentTag(await (await fetch(`${pageUrl.slice(0, -12)}aaaaaaaaaaaa`)).text()), undefined, 'a wrong key carries no data');
 
   // The recipe data is the pages' own chunk: the one every hub page loads must not hold it.
   const built = readdirSync(`${DIST}assets`).filter((f) => f.endsWith('.js'));
@@ -534,8 +544,11 @@ try {
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await desk.newPage();
   watch(page, 'desk');
+  const rosterAsks = [];
+  page.on('request', (r) => r.url().includes('/api/craft/g/') && rosterAsks.push(r.url()));
   await page.goto(pageUrl);
   await page.waitForSelector('h1.title:text("Lamplight Crafters")');
+  assert.equal(rosterAsks.length, 0, 'the first open asks the API for nothing: the page has the roster');
   assert.equal(await page.locator('.craft-prof[data-prof="tailoring"] li').count(), 2);
   assert.equal(await page.locator('.craft-prof.none').count(), 12 - 5, 'professions nobody has are shown dimmed');
   await shot(page, 'craft-01-guild-desk');

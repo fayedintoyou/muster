@@ -1893,6 +1893,9 @@ async function boardChecks() {
   await p4.waitForSelector('.save-state.saved');
   const denseMarks = await p4.$$eval('.paint .cell[data-mark="2"]', (els) => els.length);
   assert.equal(denseMarks, 5 * 8, 'dense drag filled five nights of two hours');
+  const check = p4.waitForResponse((r) => r.url().includes('?since='));
+  await p4.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal((await check).status(), 204, 'your own save doesn’t make the next check read the whole hub again');
 
   // Nights with the same hours and the same people make one best-times entry, copied as one line a night.
   const sameNights = {};

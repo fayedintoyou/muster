@@ -94,3 +94,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+# Fonts
+
+`src/app/fonts/` holds Fraunces (SIL Open Font License 1.1, copyright The Fraunces Project Authors) with its SOFT axis fixed at 100,
+made from `@fontsource-variable/fraunces` by `scripts/pin-font-soft.py`. The licence text is `src/app/fonts/OFL.txt`.

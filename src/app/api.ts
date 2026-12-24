@@ -7,6 +7,7 @@ import type { OneOff } from '../core/event';
 import type { Move, SignupStatus } from '../core/signup';
 import type { Absence } from '../core/absence';
 import type { GroupMove } from '../core/groups';
+import type { Roster } from '../core/crafting/types';
 import type { BotLink, BotSettings } from '../core/bot';
 
 export class ApiError extends Error {
@@ -50,6 +51,22 @@ function takeSentState(id: string): PollState | undefined {
     el?.remove();
     const state = JSON.parse(el?.textContent ?? '') as PollState;
     return state.poll.id === id ? state : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A guild's crafting page, as the Worker sent it in the HTML for the address being shown: taken once, and
+ *  only by the page that address opened (the tag carries no key; the document's own path is what it was
+ *  made for). Anything else asks. */
+const openedAt = typeof location === 'undefined' ? '' : location.pathname;
+export function takeSentRoster(id: string, key: string): Roster | undefined {
+  try {
+    const el = document.getElementById('guild-state');
+    el?.remove();
+    if (openedAt !== `/craft/${id}/${key}`) return undefined;
+    const roster = JSON.parse(el?.textContent ?? '') as Roster;
+    return Array.isArray(roster.characters) ? roster : undefined;
   } catch {
     return undefined;
   }
