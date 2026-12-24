@@ -3,11 +3,17 @@ import { Home } from './Home';
 import { PollPage } from './PollPage';
 
 // Few pages, so no router: '/' makes a poll, '/e/<id>' is one, and '/craft/…' is the two crafting pages, which load
-// as a chunk of their own so a hub's first load doesn't carry the recipe data.
-const Crafting = lazy(() =>
-  import('./crafting/Crafting').then(
-    (m) => ({ default: m.Crafting }),
+// as chunks of their own (each page carries only the recipe data it uses), so a hub's first load doesn't carry any.
+const GuildPage = lazy(() =>
+  import('./crafting/GuildPage').then(
+    (m) => ({ default: m.GuildPage }),
     // The chunk didn't arrive (offline, or a deploy replaced it): say so, rather than a blank page.
+    () => ({ default: CraftingUnavailable }),
+  ),
+);
+const EditPage = lazy(() =>
+  import('./crafting/EditPage').then(
+    (m) => ({ default: m.EditPage }),
     () => ({ default: CraftingUnavailable }),
   ),
 );
@@ -21,10 +27,10 @@ const Logs = lazy(() =>
 );
 
 function LogsUnavailable(_: { guild: string; pageKey: string }) {
-  return <CraftingUnavailable edit={false} id="" token="" />;
+  return <CraftingUnavailable />;
 }
 
-function CraftingUnavailable(_: { edit: boolean; id: string; token: string }) {
+function CraftingUnavailable() {
   return (
     <main className="page narrow">
       <Wordmark />
@@ -71,7 +77,11 @@ export function App() {
           </main>
         }
       >
-        <Crafting key={path} edit={Boolean(craft[1])} id={craft[2]} token={craft[3]} />
+        {craft[1] ? (
+          <EditPage key={path} id={craft[2]!} token={craft[3]!} />
+        ) : (
+          <GuildPage key={path} id={craft[2]!} pageKey={craft[3]!} />
+        )}
       </Suspense>
     );
   }
