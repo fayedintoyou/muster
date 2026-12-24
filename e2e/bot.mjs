@@ -3238,9 +3238,13 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    const opened = [];
+    page.on('request', (r) => r.method() === 'GET' && /^\/api\/polls\/[^/]+\/bot$/.test(new URL(r.url()).pathname) && opened.push(r.url()));
     await page.goto(`${BASE}/e/${pollId}#admin=${admin}`);
     await page.click('#tab-organizer');
     await page.waitForSelector('.org-discord .org-post');
+    await page.waitForLoadState('networkidle');
+    assert.equal(opened.length, 1, 'opening the guild tab asks the server about the bot once, for the Discord section and the calendar together');
     const discordText = await page.locator('.org-discord').innerText();
     assert.match(discordText, /Posting in #raids in Lamplight/);
     assert.equal(await page.locator('#org-tab-discord').getAttribute('aria-selected'), 'true', 'the discord view first');
