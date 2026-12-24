@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const startedAt = Date.now();
+let startedAt = Date.now();
 const POLL_RAID = 'raid';
 
 // Each part has its own Worker and Discord stand-in. Board and notices use the local
@@ -33,6 +33,7 @@ const inPart = (part) => ONLY === part;
 
 // One turn for the whole run: the parts it starts are inside it.
 await takeTurn();
+startedAt = Date.now();
 
 if (!ONLY) {
   // The driver: one process per part, output of each shown as the part ends, and the rest stopped at the first failure.

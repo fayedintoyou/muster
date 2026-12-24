@@ -19,7 +19,7 @@ const STALE = 45 * 60_000;
 
 const pause = ms => new Promise(next => setTimeout(next, ms));
 const say = line => process.stderr.write(`[turn] ${line}\n`);
-const startOf = pid => spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).stdout?.trim();
+const startOf = pid => spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 10_000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).stdout?.trim();
 const remove = file => { try { rmSync(file, { force: true }); } catch {} };
 const alive = ({ pid, started }) => {
   if (!(pid > 0)) return false;
