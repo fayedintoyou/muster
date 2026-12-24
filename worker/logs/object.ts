@@ -267,7 +267,6 @@ export class LogsObject extends DurableObject<Env> {
   private noteRate(rate: Rate, now: number) {
     this.setSetting('rate_spent', rate.pointsSpentThisHour);
     this.setSetting('rate_reset_at', Math.ceil(now + rate.pointsResetIn * 1000));
-    this.setSetting('rate_read_at', now);
   }
 
   /** Whether the job's cost fits the points rule. An unknown reading allows one job per run, to find out. */
@@ -426,7 +425,6 @@ export class LogsObject extends DurableObject<Env> {
   /** The nights list. Served as kept even when old; an old (or no) list is read again, by the alarm. */
   async nights(guild: number): Promise<NightsAnswer> {
     const now = Date.now();
-    this.setSetting('guild', guild);
     const listedAt = this.numSetting('list_at');
     const pending: Wanted[] = [];
     const failure = now - listedAt >= FRESH_MS ? this.ask('reports', 'reports', { guild }, now, pending) : undefined;
@@ -441,7 +439,6 @@ export class LogsObject extends DurableObject<Env> {
   /** One night: its fights and players. The report must be in the guild's kept list. */
   async night(guild: number, code: string): Promise<NightAnswer> {
     const now = Date.now();
-    this.setSetting('guild', guild);
     const pending: Wanted[] = [];
     const gate = this.inList(guild, code, now, pending);
     if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
@@ -479,7 +476,6 @@ export class LogsObject extends DurableObject<Env> {
     practice?: 'cached' | 'ranked',
   ): Promise<ComparisonAnswer | GearAnswer | TargetAnswer | PressesAnswer | PracticeSummary> {
     const now = Date.now();
-    this.setSetting('guild', guild);
     const pending: Wanted[] = [];
     const gate = this.inList(guild, code, now, pending);
     if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
@@ -625,7 +621,6 @@ export class LogsObject extends DurableObject<Env> {
   /** The guild's name for the page's link preview. With no list read yet, asks for it (one point, once). */
   async pageName(guild: number): Promise<string | null> {
     const now = Date.now();
-    this.setSetting('guild', guild);
     if (!this.numSetting('list_at') && !this.recentFailure('reports', now)) {
       this.addJob('reports', 'reports', { guild }, now);
       await this.wake(this.nextAlarm(now));
@@ -1070,7 +1065,6 @@ export class LogsObject extends DurableObject<Env> {
    *  The fight is checked against the kept report before anything is queued. See docs/logs-deeper.md. */
   async raid(guild: number, code: string, fightId: number): Promise<RaidAnswer> {
     const now = Date.now();
-    this.setSetting('guild', guild);
     const pending: Wanted[] = [];
     const gate = this.inList(guild, code, now, pending);
     if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
