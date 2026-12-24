@@ -1735,6 +1735,12 @@ try {
     await cardEdited(/can tank/, from);
     assert.equal((await submit(QUIN, panelId('note'), 'x'.repeat(5))).body.type, 7);
     assert.equal((await signupOf(quin)).note, 'xxxxx');
+    // Times alone show on no post: the page's version moves, and Discord hears nothing.
+    await quiet();
+    const [timesAt, timesFrom] = [await version(), sent.length];
+    await api('PUT', `${pApi}/people/${pia.person.id}`, { marks: { [`${tomorrow}/1200`]: 2 } }, bearer(pia));
+    await quiet();
+    assert.ok((await version()) > timesAt && sent.length === timesFrom, 'saving only times moves the version and sends nothing to Discord');
 
     // (f) A member's panel names who is out but keeps others' notes to themselves; an officer's shows the notes; standing the officer down shows on their next press.
     await api('PUT', `${pApi}/signups/${POLL_RAID}/${tomorrow}/${sol.person.id}`, { status: 'out', note: 'family thing' }, bearer(sol));
