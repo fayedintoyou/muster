@@ -37,6 +37,7 @@ import { useCopied } from './copy';
 import { Fold } from './Sheet';
 import { GLOW_GRADIENT } from './glow';
 import { type Membership, detectedZone, store } from './store';
+import { type Saved, withSaved } from './savedPerson';
 
 type Tab = 'raids' | 'availability' | 'teams' | 'organizer';
 type AvailView = 'mine' | 'group' | 'best';
@@ -194,6 +195,11 @@ export function PollPage({ id }: { id: string }) {
       if (!me) return next;
       return { ...next, people: next.people.map((p) => (p.id === me.id && p.updated < me.updated ? me : p)) };
     });
+  }, []);
+
+  const applySaved = useCallback((saved: Saved, times = false) => {
+    const seen = version.current;
+    setState((prev) => prev && withSaved(prev, seen, saved, times));
   }, []);
 
   useEffect(() => watch(() => {
@@ -390,9 +396,11 @@ export function PollPage({ id }: { id: string }) {
       saving.current = true;
       setSaveState('saving');
       try {
-        const { person } = await Effect.runPromise(api.save(id, who.personId, { token: who.token, admin: who.admin }, { marks }, keepalive));
-        mine.current = { id: person.id, updated: person.updated };
-        setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? person : p)) });
+        const saved = await Effect.runPromise(api.save(id, who.personId, { token: who.token, admin: who.admin }, { marks }, keepalive));
+        mine.current = { id: saved.person.id, updated: saved.person.updated };
+        applySaved(saved, true);
+        // Nothing else changed in between, so the page is up to date and the next check needn't read the hub again.
+        if (version.current !== undefined && saved.version === version.current + 1) version.current = saved.version;
         if (!pending.current) {
           setDraft(null);
           setSaveState('saved');
@@ -406,7 +414,7 @@ export function PollPage({ id }: { id: string }) {
         if (pending.current && !keepalive) saveTimer.current = after(300, () => void flush());
       }
     },
-    [id],
+    [id, applySaved],
   );
 
   useEffect(() => {
@@ -572,10 +580,11 @@ export function PollPage({ id }: { id: string }) {
     if (!me) return;
     lineSaved('roles');
     try {
-      const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { roles }));
+      const saved = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { roles }));
+      const { person } = saved;
       mine.current = { id: person.id, updated: person.updated };
       store.setLastRoles(roles);
-      setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
+      applySaved(saved);
     } catch (err) {
       lineLost('roles', err, () => void saveRoles(roles));
     }
@@ -588,14 +597,15 @@ export function PollPage({ id }: { id: string }) {
     if (details.note !== undefined && details.cls === undefined && details.note.trim() === me.note) return;
     if (details.spec !== undefined && details.spec.trim() === me.spec) return;
     try {
-      const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, details));
+      const saved = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, details));
+      const { person } = saved;
       mine.current = { id: person.id, updated: person.updated };
       if (details.spec !== undefined) store.setLastSpec(person.spec);
       if (person.cls) {
         store.setLastClass(person.cls);
         store.setLastSpecs(person.specs);
       }
-      setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
+      applySaved(saved);
     } catch (err) {
       lineLost(on, err, () => void saveDetail(details));
     }
@@ -849,9 +859,9 @@ export function PollPage({ id }: { id: string }) {
                         me={me}
                         classes={poll.classes}
                         onSave={async (alts) => {
-                          const { person } = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { alts }));
-                          mine.current = { id: person.id, updated: person.updated };
-                          setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) });
+                          const saved = await Effect.runPromise(api.save(id, me.id, { token: membership.token }, { alts }));
+                          mine.current = { id: saved.person.id, updated: saved.person.updated };
+                          applySaved(saved);
                         }}
                       />
                     )}
@@ -887,12 +897,9 @@ export function PollPage({ id }: { id: string }) {
                   token={membership.token}
                   discordOnly={poll.discordOnly}
                   appDiscord={appDiscord}
-                  onPerson={(person) => {
-                    mine.current = { id: person.id, updated: person.updated };
-                    setState(
-                      (prev) =>
-                        prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) },
-                    );
+                  onSaved={(saved) => {
+                    mine.current = { id: saved.person.id, updated: saved.person.updated };
+                    applySaved(saved);
                   }}
                   onLinked={async () => {
                     try {
@@ -1284,9 +1291,7 @@ export function PollPage({ id }: { id: string }) {
                 window.scrollTo(0, 0);
               }}
               onState={applyState}
-              onPerson={(person) =>
-                setState((prev) => prev && { ...prev, people: prev.people.map((p) => (p.id === person.id ? { ...person, marks: p.marks } : p)) })
-              }
+              onSaved={applySaved}
               onRemove={removePerson}
               onAbsences={setAbsencesFor}
             />
