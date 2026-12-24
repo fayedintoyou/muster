@@ -172,7 +172,8 @@ export function PollPage({ id }: { id: string }) {
 
   const version = useRef<number | undefined>(undefined);
   const mine = useRef<{ id?: string; updated: number }>({ id: membership.personId, updated: 0 });
-  /** The hub's version at your last saved times: a read from then on has marks at least as new as the page's. */
+  /** The hub's version at your last saved times: a read from then on has marks at least as new as the page's.
+   *  Not reset with `mine`: organizer access can arrive while an older read is still on its way. */
   const timesAt = useRef(0);
 
   const setMembership = useCallback(
@@ -180,7 +181,6 @@ export function PollPage({ id }: { id: string }) {
       store.setMembership(id, m);
       setMembershipState(m);
       mine.current = { id: m.personId, updated: 0 };
-      timesAt.current = 0;
     },
     [id],
   );
