@@ -3008,15 +3008,18 @@ export class PollObject extends DurableObject<Env> {
       await giveBack();
       return;
     }
+    // Read before this run writes its own: the run before failed too if it left its error, at most a retry or so ago.
+    const failedBefore = (this.kv.get<{ at: number }>('bot-error')?.at ?? 0) > now - 10 * 60_000;
     if (problem) this.note(problem);
     else this.kv.delete('bot-error');
     const undelivered = this.kv.get<{ at: number }>('bot-dm-error');
     if (undelivered && !noteFresh(undelivered.at, this.now())) this.kv.delete('bot-dm-error');
     next = nextRaidAlarm(now, problem, next, boardWake, headsUpWake);
-    // Cards left for lack of calls are worth coming straight back for only if some got through. With none, the next run
-    // would make the same calls to the same end, every 1.5 seconds for as long as Discord refused them, so the wait
-    // after an error stands. A post-now is good for a minute only, so it isn't kept waiting.
-    const stuck = cardShort && !progress && Boolean(problem) && !postNow;
+    // Cards left for lack of calls are worth coming straight back for only if some got through. With none, twice
+    // running, the next run would make the same calls to the same end, every 1.5 seconds for as long as Discord
+    // refused them, so the wait after an error stands. One short outage doesn't wait it out, and a post-now, good
+    // for a minute only, isn't kept waiting.
+    const stuck = cardShort && !progress && Boolean(problem) && failedBefore && !postNow;
     if (this.kv.get('bot-dirty') || (short && !stuck) || boardShort) next = Math.min(next, this.now() + this.brief(1500));
     // A post-now pressed while this run waited on Discord, and any message that came with it, set a wake this run's own
     // is about to replace: come back for them.

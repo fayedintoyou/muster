@@ -149,6 +149,9 @@ async function hub({ events = 30, teams = 6, connect = true } = {}) {
   return { object, store, teamIds, add, pass, join, change, cards, message, coming };
 }
 
+/** What a run leaves behind when something in it failed, `ago` before now. */
+const failedEarlier = (h: Awaited<ReturnType<typeof hub>>, ago = 0) => h.store.rows.set('bot-error', { message: 'Missing Permissions', at: Date.now() - ago });
+
 const edits = (from = 0) => discord.calls.filter((c) => c.method === 'PATCH' && c.at >= from);
 const got = (calls: Call[]) => new Set(calls.filter((c) => c.status === 200).map((c) => c.path));
 const posts = (text: string) => discord.calls.filter((c) => c.method === 'POST' && c.status === 200 && c.body.includes(text));
@@ -183,8 +186,8 @@ it.each([
   expect(h.cards()).toBeGreaterThan(31);
   discord.fail = (method) => (method === 'PATCH' ? failure : undefined);
   await h.change();
-  // At once, then every 5 minutes.
-  expect(await h.pass(HOUR)).toBeLessThanOrEqual(13);
+  // At once, once more, then every 5 minutes.
+  expect(await h.pass(HOUR)).toBeLessThanOrEqual(14);
   discord.fail = () => undefined;
   const restored = Date.now();
   await h.pass(5 * MINUTE);
@@ -213,6 +216,7 @@ it.each([
     if (bad.size < broken) bad.add(path);
     return bad.has(path) ? status : undefined;
   };
+  failedEarlier(h);
   await h.change();
   await h.pass(4 * SECOND);
   expect(got(edits()).size).toBe(h.cards() - broken);
@@ -229,6 +233,7 @@ it('goes on at once with messages there was no room for, though one of them fail
   for (const channel of channels)
     for (let i = 0; i < 5; i++) expect((await h.object.botAnnounce(ADMIN, { words: `word ${i}`, channel }, { guild: GUILD })).ok).toBe(true);
   discord.fail = (_method, path) => (path === `channels/${channels[0]}/messages` ? 403 : undefined);
+  failedEarlier(h);
   await h.pass(4 * SECOND);
   expect(posts('word ')).toHaveLength(35);
 });
@@ -243,6 +248,7 @@ it('keeps a post-now quick through a run in which every card call failed', async
   let dropped = 0;
   // Every call of the first run: an edit or a post, up to what one run may make.
   discord.fail = () => (dropped++ < 31 ? 'drop' : undefined);
+  failedEarlier(h);
   await h.change();
   expect((await h.object.botPostNow(ADMIN, { words: 'Sign up above' })).ok).toBe(true);
   await h.pass(10 * SECOND);
@@ -254,13 +260,20 @@ it('comes straight back for a change made while a failing run waited on Discord'
   const h = await hub();
   discord.fail = (method) => (method === 'PATCH' ? 403 : undefined);
   discord.during = () => h.change();
+  failedEarlier(h);
   await h.change();
   expect(await h.pass(4 * SECOND)).toBeGreaterThanOrEqual(2);
 });
 
 // ---- Notices that must be no later for it ----
 
-it('takes down a raid deleted just before its start, and says so, despite a failure on another card', async () => {
+it.each([
+  // [what fails, how many of the first run's calls, how long before it the last failure was]
+  ['a failure on another card', 503, 1, undefined],
+  ['a dropped connection', 'drop', 31, undefined],
+  ['Discord down', 503, 31, undefined],
+  ['a dropped connection, with an error left from days ago', 'drop', 31, 72 * HOUR],
+] as const)('takes down a raid deleted just before its start, and says so, despite %s', async (_name, failure, calls, stale) => {
   const h = await hub({ events: 29 });
   const at = Date.now() + 10 * MINUTE;
   const soon = await h.add(event('Soon', at));
@@ -270,7 +283,8 @@ it('takes down a raid deleted just before its start, and says so, despite a fail
   await h.pass(at - 20 * SECOND - Date.now());
   discord.calls = [];
   let failed = 0;
-  discord.fail = (method) => (method === 'PATCH' && failed++ === 0 ? 503 : undefined);
+  discord.fail = (method) => (method === 'PATCH' && failed++ < calls ? failure : undefined);
+  if (stale) failedEarlier(h, stale);
   expect((await h.object.deleteEvent(ADMIN, soon)).ok).toBe(true);
   await h.pass(5 * SECOND);
   expect(discord.calls.filter((c) => c.method === 'DELETE' && c.path.endsWith(card))).toHaveLength(1);
