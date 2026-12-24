@@ -176,6 +176,22 @@ function raidAnswer(op, v, state, out) {
   const readable = ref ? refIndex(v.code) !== 1 : Boolean(v.code && /^NightOneReport01$/.test(v.code));
   const unreadable = () => ({ reportData: { report: null }, ...out, private: true });
   switch (op) {
+    case 'Replay': {
+      const fight = v.fights[0];
+      const start = FIGHT_STARTS[fight];
+      const data = [];
+      for (let i = v.first ? 0 : 50; i < (v.first ? 50 : 100); i++) {
+        const timestamp = start + i * 1000;
+        const sample = { type: 'cast', timestamp, mapID: 0, resourceActor: 1, maxHitPoints: 100, hitPoints: 80 };
+        data.push({ ...sample, sourceID: ANA, x: 6000 + Math.round(1400*Math.cos(i/5)), y: 3000 + Math.round(1400*Math.sin(i/5)) });
+        data.push({ ...sample, type: 'damage', resourceActor: 2, sourceID: 300, targetID: FEN, x: 7200, y: 3900 });
+        data.push({ ...sample, sourceID: 300, x: 6000, y: 3000 });
+        if (i < 50) data.push({ ...sample, sourceID: DEV, x: 5100, y: 4100 });
+        if (i === 50) data.push({ type: 'death', timestamp, targetID: DEV });
+      }
+      return { reportData: { report: { ...raidBoss(fight),
+        events: { data: fight === 5 ? [] : data, nextPageTimestamp: v.first ? start + 50000 : null } } }, ...out };
+    }
     case 'RaidTaken':
     case 'RaidRefTaken':
       state.points += 2;
@@ -720,6 +736,18 @@ try {
   assert.equal(wcl.count('RaidRef'), 2, 'one reference a boss, not a fight: two wipes of one boss and a kill of another asked for two');
   assert.equal(wcl.count('RaidBuffs', (v) => v.fights[0] === 1), 1, 'three players’ buffs to a request');
 
+  const replayAt = fight => api(`/${NIGHT_ONE}/${fight}?replay=1`);
+  assert.equal((await replayAt(99)).status, 404);
+  assert.equal((await api('/UnknownReport01/1?replay=1')).status, 404);
+  assert.equal(wcl.count('Replay'), 0, 'opening summaries and invalid requests never fetch movement');
+  assert.equal((await replayAt(1)).status, 202);
+  let replay;
+  await waitUntil(async () => (replay = await replayAt(1)).body.status === 'ready', 'queued replay pages');
+  assert.deepEqual(replay.body.replay.tracks.find(t=>t.id===DEV).life, [[50000,false]]);
+  assert.deepEqual(replay.body.replay.tracks.find(t=>t.id===FEN).points[0], [0,-390,-720,80]);
+  assert.equal((await replayAt(1)).status, 200);
+  assert.equal(wcl.count('Replay'), 2, 'one read per page and no refetch');
+
   // 5. With 950 points spent, a kept comparison is still served and a new one waits with a reset time.
   wcl.state.spent = 950;
   assert.equal((await comparison(NIGHT_ONE, ANA)).body.status, 'ready', 'a kept comparison is served');
@@ -1055,6 +1083,24 @@ try {
   await wide.goto(raidUrl);
   await wide.waitForSelector('.raid-standing');
   await shot(wide, 'logs-raid-desk');
+  for (const device of [page, wide]) {
+    await device.getByRole('link', { name: 'watch replay' }).click();
+    await device.getByRole('button', { name: 'Ana Brightwell' }).waitFor();
+    await device.getByRole('button', { name: 'next death' }).click();
+    await device.getByText('Dev Hollowmere fell').waitFor();
+    assert.match(await device.locator('.replay-actions').innerText(), /0:50/);
+    assert.ok((await device.getByRole('link', { name: 'Dev Hollowmere' }).getAttribute('href')).endsWith('/1/'+DEV));
+    await device.getByText('−10s', { exact:true }).click();
+    assert.match(await device.locator('.replay-actions').innerText(), /0:40/);
+    await shot(device, device === page ? 'logs-replay-phone' : 'logs-replay-desk');
+    await device.getByRole('button', {name:'play', exact:true}).click();
+    await device.waitForFunction(()=>Number(document.querySelector('.replay input').value)>40500);
+  }
+  await page.goto(raidUrl.slice(0,-1)+'2?replay=1');
+  await page.getByRole('button', {name:'Ana Brightwell'}).click();
+  assert.equal(await page.locator('.replay p a').count(),0,'wipes do not link to comparisons');
+  await page.getByRole('link',{name:/pull 2/}).click();
+  await page.getByText('This pull has no recorded player positions.').waitFor();
   await wide.goto(`${shown.base}${base}/${NIGHT_ONE}/1/${ANA}?pick=1#consumables`);
   await wide.getByRole('button', { name: /Ana Brightwell.*change character/ }).click();
   await wide.getByRole('group', { name: 'Characters', exact: true }).getByRole('button', { name: /Dev Hollowmere/ }).click();

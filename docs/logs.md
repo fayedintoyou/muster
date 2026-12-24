@@ -114,8 +114,23 @@ the raid) present logs points the same way:
   players. Show the qualifying interval with the most melee hits, its target displacement and the
   same target outside the interval. This retrospective selection is exploratory. It is not a probability
   test, an estimate of eligible attacks, or a finding about a shaman’s performance.
-- The timeline, ability details and chat export share the same observations. Full events and coordinates
-  are discarded after processing. Wipes still require their own analysis.
+- The timeline, ability details and chat export share the same observations. Comparison sheets discard raw events and coordinates after processing.
+
+## Pull replays
+
+Open replay from the night or raid view for a kill or wipe. The fight URL and API use
+`?replay=1` behind the usual guild, report and encounter checks. Only this request queues a replay.
+The alarm reads up to 20 pages of 1,500 events, one page per run. A missing or stalled cursor,
+an oversize result or an unfinished final page leaves the summary available without playback.
+Derived tracks expire after ten minutes for recent reports and one day for settled ones.
+Expired entries are removed on the next alarm. Raw events are never saved.
+
+Coordinates belong to resourceActor and are stored in tenths of a yard relative to the game axes.
+Only the first map is drawn. A character appears at the first observation. Gaps above 3.5 seconds
+fade the last observation, and deaths stop interpolation until a resurrection and a fresh sample.
+The floor is schematic. Boss health uses the raid graph’s first boss series. Well of Sorrow shows
+Power Overwhelming stacks only when the aura events fit in one page. Kills link to comparisons.
+The browser tests in `e2e/logs.mjs` use fictional named characters and a paged Warcraft Logs stand-in.
 
 ## The budget
 
