@@ -16,6 +16,7 @@ import { auth, error, fromFailure, json } from './http';
 import { validateSettings } from '../src/core/validate';
 import { POLL_RAID } from '../src/core/signup';
 import { describePoll } from './describe';
+import { currentEvents } from '../src/core/event';
 import { botApi, interactions } from './bot';
 import { craftApi, craftPage } from './crafting/routes';
 import { logsApi, logsPage } from './logs/routes';
@@ -315,18 +316,29 @@ function escapeAttr(text: string): string {
 }
 
 /** A poll's page: the app's own HTML, with the poll's name and times in its tags so the link unfurls
- *  in Discord (and anywhere else) as something worth clicking. */
+ *  in Discord (and anywhere else) as something worth clicking. It also carries the state `GET /api/polls/<id>`
+ *  would give (the page's first read takes it instead of asking). Hub text is written by users: every `<`
+ *  and the two line separators are escaped, so nothing in it can close the script or open a comment. */
 const pollPage = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): Effect.fn.Return<Response> {
   const shell = yield* Effect.promise(() => env.ASSETS.fetch(new Request(new URL('/', url), request)));
   const id = url.pathname.split('/')[2] ?? '';
-  const summary = ID_PATTERN.test(id) ? yield* rpc(() => env.POLLS.getByName(id).summary()) : null;
+  const read = ID_PATTERN.test(id) ? yield* rpc(() => env.POLLS.getByName(id).read()) : null;
+  const state = read && read !== 'unchanged' ? read : null;
   const headers = new Headers(shell.headers);
   headers.set('cache-control', 'no-store');
   headers.set('x-robots-tag', 'noindex');
-  if (!summary) {
+  if (!state) {
     return new Response(shell.body, { status: 404, headers });
   }
   const focus = { raid: url.searchParams.get('raid'), night: url.searchParams.get('night') };
+  const summary = {
+    poll: state.poll,
+    count: state.people.filter((p) => Object.keys(p.marks).length > 0).length,
+    people: state.people.length,
+    raid: state.raid,
+    teams: state.teams,
+    events: currentEvents(state.events),
+  };
   const { title, description } = describePoll(summary, Date.now(), focus);
   const canonical = focus.raid ? `https://${url.host}/e/${id}${url.search}` : `https://${url.host}/e/${id}`;
   const ogImage = `https://${url.host}/og.png?v=2`;
@@ -345,6 +357,12 @@ const pollPage = Effect.fnUntraced(function* (request: Request, env: Env, url: U
     .on('meta[name="twitter:title"]', setContent(title))
     .on('meta[name="twitter:description"]', setContent(description))
     .on('meta[name="twitter:image"]', setContent(ogImage))
+    .on('body', {
+      element(el) {
+        const data = JSON.stringify(state).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+        el.append(`<script type="application/json" id="hub-state">${data}</script>`, { html: true });
+      },
+    })
     .transform(new Response(shell.body, { status: 200, headers }));
   return rewritten;
 });

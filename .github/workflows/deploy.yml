@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, board, guild, integrations]
+        suite: [unit, board, guild, bot, craft-logs]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,8 +75,11 @@ jobs:
           npm run test:addon
       - if: matrix.suite == 'board' || matrix.suite == 'guild'
         run: npm run build && node e2e/run.mjs ${{ matrix.suite }}
-      - if: matrix.suite == 'integrations'
-        run: npm run build && node e2e/together.mjs bot.mjs craft.mjs logs.mjs
+      # The bot's five parts each start a Worker, enough for one machine, so crafting and logs have their own.
+      - if: matrix.suite == 'bot'
+        run: npm run build && node e2e/bot.mjs
+      - if: matrix.suite == 'craft-logs'
+        run: npm run build && node e2e/together.mjs craft.mjs logs.mjs
       - uses: actions/upload-artifact@v4
         if: always() && matrix.suite != 'unit'
         with:

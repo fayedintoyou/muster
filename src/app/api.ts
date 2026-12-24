@@ -44,14 +44,30 @@ export function call<T>(path: string, init: RequestInit & { token?: string; admi
   });
 }
 
+function takeSentState(id: string): PollState | undefined {
+  try {
+    const el = document.getElementById('hub-state');
+    el?.remove();
+    const state = JSON.parse(el?.textContent ?? '') as PollState;
+    return state.poll.id === id ? state : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const api = {
   create(settings: PollSettings) {
     return call<{ id: string; admin: string }>('/api/polls', { method: 'POST', body: JSON.stringify(settings) });
   },
-  /** Resolves to undefined when nothing changed since `since`. */
+  /** Resolves to undefined when nothing changed since `since`. The page's first full read takes the state
+   *  the Worker put in the HTML (once); every other read asks. */
   read(id: string, since?: number) {
-    const query = since === undefined ? '' : `?since=${since}`;
-    return call<PollState | undefined>(`/api/polls/${id}${query}`);
+    return Effect.suspend(() => {
+      const sent = since === undefined ? takeSentState(id) : undefined;
+      if (sent) return Effect.succeed<PollState | undefined>(sent);
+      const query = since === undefined ? '' : `?since=${since}`;
+      return call<PollState | undefined>(`/api/polls/${id}${query}`);
+    });
   },
   update(id: string, admin: string, patch: Partial<PollSettings>) {
     return call<PollState>(`/api/polls/${id}`, { method: 'PATCH', admin, body: JSON.stringify(patch) });
