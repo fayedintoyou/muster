@@ -13,9 +13,12 @@
   fails on a raw call.
 - Renaming or replacing the Durable Object class needs a new entry in `migrations` in `wrangler.jsonc`.
   After changing bindings, run `npm run types`.
-- Before pushing: `npm test`, `npm run typecheck`, and `npm run test:e2e`. For any change to how a page
-  looks, look at the screenshots in `e2e/shots/` at phone and desktop sizes, and put taste calls in the
-  pull request for Faye rather than settling them.
+- Before pushing: `npm test`, `npm run typecheck`, and the browser suite for what you touched, alone:
+  `npm run build`, then `node e2e/run.mjs board` or `guild`, or `node e2e/bot.mjs`, `craft.mjs` or `logs.mjs`.
+  Leave the whole `npm run test:e2e` to the pull request: GitHub's machines run every suite there, free and in
+  about four minutes, and nothing merges without them. Run it here only for a change to the runner itself or to
+  what every suite stands on. For any change to how a page looks, look at the screenshots in `e2e/shots/` at
+  phone and desktop sizes, and put taste calls in the pull request for Faye rather than settling them.
 - The look follows the room (fayelore.com): `--night`, `--lamp`, `--moon`, lowercase controls. Fraunces
   for everything read or tapped; IBM Plex Mono only for the day and time labels of the grids and the share
   link. Nothing read is under 14px (those axis labels may be 12px), and the sizes are the `--text-*` and
