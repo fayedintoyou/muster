@@ -1,3 +1,5 @@
+import { addSamples, compact, startReplay, type ReplayStep } from '../../src/core/logs/replay';
+import { REPLAY } from '../../src/core/logs/queries';
 import { healingReview } from '../../src/core/logs/healing';
 import { guided, phases, targets, reconcileSegments, type Marker, type TargetAnswer } from '../../src/core/logs/targets';
 import { choices, type Choices, type GearPage } from '../../src/core/logs/gear';
@@ -479,6 +481,25 @@ export class Wcl {
       ...(debuffs ? { debuffs } : {}),
       ...(ranking !== undefined ? { ranking } : {}),
     };
+  }
+
+  async replayPage(code: string, fight: Fight, previous?: ReplayStep): Promise<ReplayStep> {
+    const from = previous?.from ?? fight.start;
+    const report = this.ownReport(await this.call(REPLAY, {
+      code, fights: [fight.id], from, first: !previous, well: !previous && fight.name === 'Well of Sorrow',
+    }));
+    const page = report.events;
+    if (!isObject(page) || !Array.isArray(page.data)) throw bad('missing replay events');
+    const replay = previous?.replay ?? startReplay(report, fight);
+    addSamples(replay, page.data, fight);
+    if (!previous && isObject(report.casts) && Array.isArray(report.casts.data)) {
+      addSamples(replay, report.casts.data, fight, true);
+    }
+    compact(replay);
+    const next = page.nextPageTimestamp;
+    const pages = (previous?.pages ?? 0) + 1;
+    if (next !== null && (!num(next) || next <= from || next > fight.end || pages >= 20)) replay.incomplete = true;
+    return { replay, pages, from: num(next) && !replay.incomplete ? next : 0 };
   }
 
   /** Step 3: the boss's health and casts. One page of events: a longer fight says so and draws no lanes. */

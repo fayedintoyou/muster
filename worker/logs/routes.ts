@@ -53,7 +53,7 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
   if (fight === undefined && actor === undefined) return respond(yield* rpc(() => object.night(guild, report)));
   if (fight === undefined || !SMALL_INT.test(fight)) return bad();
   // A fight without a player is the raid's view of it (docs/logs-deeper.md).
-  if (actor === undefined) return respond(yield* rpc(() => object.raid(guild, report, Number(fight))));
+  if (actor === undefined) return respond(yield* rpc(() => object.raid(guild, report, Number(fight), url.searchParams.get('replay') === '1')));
   if (!SMALL_INT.test(actor)) return bad();
   const picked = url.searchParams.get('pick');
   if (picked !== null && !PICK.test(picked)) return bad();

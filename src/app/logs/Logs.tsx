@@ -1,3 +1,4 @@
+import { ReplayPage } from './ReplayPage';
 import { FightNav, NightNav } from './Navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Wordmark } from '../App';
@@ -35,7 +36,9 @@ export function Logs({ guild, pageKey }: { guild: string; pageKey: string }) {
   let view: ReactNode;
   if (parts.length === 2 && /^[A-Za-z0-9]{8,24}$/.test(parts[0]!) && /^\d{1,7}$/.test(parts[1]!)) {
     const [report, fight] = parts as [string, string];
-    view = <RaidView key={`${report}/${fight}`} base={base} api={api} report={report} fight={fight} />;
+    view = url.searchParams.get('replay') === '1'
+      ? <ReplayPage key={`${report}/${fight}`} base={base} api={api} report={report} fight={fight} />
+      : <RaidView key={`${report}/${fight}`} base={base} api={api} report={report} fight={fight} />;
   } else if (parts.length === 3) {
     const [report, fight, actor] = parts as [string, string, string];
     const pick = url.searchParams.get('pick');
@@ -145,6 +148,7 @@ function KillList({ base, night }: { base: string; night: NightView }) {
           ) : (
             <span className="logs-row off">{COPY.wipes(f.name, f.wipes)}</span>
           )}
+          <Link to={`${base}/${night.code}/${f.id}?replay=1`} title={f.name}>replay</Link>
           <Link className="logs-raid-link" to={`${base}/${night.code}/${f.id}`} title={f.name}>
             {RAID.title}
           </Link>
