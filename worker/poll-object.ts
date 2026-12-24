@@ -440,24 +440,45 @@ export class PollObject extends DurableObject<Env> {
 
   /** Sign-ups for nights from yesterday on, by event key; older nights stay stored but aren't sent. */
   private signups(tz: string): Record<string, EventSignups> {
-    const from = dateKey(addDays(today(tz), -1));
-    const out: Record<string, EventSignups> = {};
-    for (const [key, value] of this.kv.list<EventSignups>({ prefix: 's:' })) {
-      const event = key.slice(2);
-      if (event.slice(event.indexOf('/') + 1) >= from) out[event] = value;
-    }
-    return out;
+    return this.recentNights<EventSignups>('s:', tz);
   }
 
   /** Groups for nights from yesterday on, by event key, as the organizer last left them. */
   private groups(tz: string): Record<string, Groups> {
+    return this.recentNights<Groups>('g:', tz);
+  }
+
+  /**
+   * The '<prefix><owner>/<night>' records for nights from yesterday on. Every night ever kept sits under its
+   * owner, so rather than reading them all this finds each owner in turn and reads only its recent nights;
+   * what comes back is the same, in the same order, as filtering a full list.
+   */
+  private recentNights<T>(prefix: string, tz: string): Record<string, T> {
     const from = dateKey(addDays(today(tz), -1));
-    const out: Record<string, Groups> = {};
-    for (const [key, value] of this.kv.list<Groups>({ prefix: 'g:' })) {
-      const event = key.slice(2);
-      if (event.slice(event.indexOf('/') + 1) >= from) out[event] = value;
+    const out: Record<string, T> = {};
+    let cursor = prefix;
+    for (;;) {
+      // The first record at or after the cursor; each list is finished before the next starts.
+      const first = [...this.kv.list<T>({ prefix, start: cursor, limit: 1 })][0];
+      if (!first) return out;
+      const [key, value] = first;
+      const event = key.slice(prefix.length);
+      const slash = event.indexOf('/');
+      if (slash < 0) {
+        // Not a night of any owner (none are written); judged whole, as a full list would.
+        if (event >= from) out[event] = value;
+        cursor = `${key}\0`;
+        continue;
+      }
+      const owner = event.slice(0, slash);
+      const end = `${prefix}${owner}0`; // '0' is the character after '/'
+      const recent = event.slice(slash + 1) >= from;
+      if (recent) out[event] = value;
+      // Then the rest of this owner's recent nights, skipping its old ones.
+      const start = recent ? `${key}\0` : `${prefix}${owner}/${from}`;
+      for (const [k, v] of this.kv.list<T>({ start, end })) out[k.slice(prefix.length)] = v;
+      cursor = end;
     }
-    return out;
   }
 
   /** Who's seated tonight and how many groups they make, with the night's groups laid over them. */
