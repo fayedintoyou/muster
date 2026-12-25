@@ -49,8 +49,7 @@ it('rejects stale, partial, wrong-owner, invalid, sparse and death-interrupted e
   expect(incomplete.power?.rage).toEqual([]);
 });
 
-function mage(missiles: number[], mana: Span[]) {
-  const spells = ['Arcane Blast','Arcane Wrath','Arcane Missiles','Evocation'];
+function mage(missiles: number[], mana: Span[], spells = ['Arcane Blast','Arcane Wrath','Arcane Missiles','Evocation']) {
   const times = [[3000,6000,13000,16000], [8000,18000], missiles, [22000]];
   const buffs = ['Missile Barrage','Clearcasting','Arcane Power'];
   const sheet = buildFacts({
@@ -75,6 +74,12 @@ it('compares observed Wrath intervals and Barrage overlap without assuming stack
   e.unavailable.push('casts and movement');
   expect(resourceReview('Mage','Arcane',sheet,e)?.cycles).toBeUndefined();
   expect(resourceReview('Mage','Fire',sheet,e)?.notes.some(n => n.title.includes('Barrage'))).toBe(false);
+});
+
+it('reads casts that carry a rank as the same spells', () => {
+  const { r } = mage([8000], [], ['Arcane Blast (Rank 5)', 'Arcane Wrath (Rank 4)', 'Arcane Missiles (Rank 7)', 'Evocation']);
+  expect(r.stats).toContain('4 Blast · 2 Wrath · 1 Missiles');
+  expect(r.cycles).toHaveLength(2);
 });
 
 it('does not turn an isolated low sample or an end-of-fight burn into early mana trouble', () => {

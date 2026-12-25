@@ -9,6 +9,7 @@ it('recognizes Arcane Power with Arcane Wrath without mistaking shared spells fo
   const arcane = casts('Fire Blast', 'Pyroblast', 'Arcane Wrath', 'Arcane Power');
   expect(fightSpec('Mage', 'Fire', arcane)).toBe('Arcane');
   expect(fightSpec('Mage', null, arcane)).toBe('Arcane');
+  expect(fightSpec('Mage', 'Fire', casts('Arcane Wrath (Rank 4)', 'Arcane Power'))).toBe('Arcane'); // some logs carry ranks
   expect(fightSpec('Mage', 'Fire', [...arcane, ...casts('Combustion')])).toBeNull();
   expect(fightSpec('Priest', 'Holy', arcane)).toBe('Holy');
   expect(fightSpec('Mage', null, casts('Arcane Missiles'))).toBeNull();

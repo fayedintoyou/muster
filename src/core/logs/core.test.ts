@@ -1,7 +1,7 @@
 import { preparationReview } from './preparation.ts';
 import { investigate, windText } from './windfury.ts';
 import { describe, expect, it } from 'vitest';
-import { buildFacts, FACTS_VERSION } from './facts.ts';
+import { buildFacts, FACTS_VERSION, plainSheet } from './facts.ts';
 import { compare } from './findings.ts';
 import { matchActor } from './players.ts';
 import { copyBundle, describeFinding, describeHeadline, describeLead, prepStatus, uses } from './words.ts';
@@ -141,6 +141,18 @@ describe('findings', () => {
     // the player's own two names are joined before the share is taken: 50% + overlapping 50% is not 100%
     const mine = sheet([], [{ name: 'Kings', guid: 1, bands: [band(0, 30000)] }, { name: 'Greater Kings', guid: 2, bands: [band(15000, 45000)] }]);
     expect(compare(mine, group, { tags }).rows.find((r) => r.name === 'Kings')?.player).toBe(0.75);
+  });
+
+  it('reads a name with a rank and without one as one row, so another’s totem is not the player’s gap', () => {
+    const tags: Tags = { spells: {}, groups: [], groupNames: ['Windfury Totem'] };
+    const group = ten(() => sheet([cast('Seal of Mud (Rank 5)', 8, 2)], [], 'dps', [cast('Windfury Totem (Rank 3)', 600, 14)]));
+    const c = compare(sheet([cast('Seal of Mud', 3, 1), cast('Seal of Mud (Rank 5)', 5, 2)]), group, { tags });
+    expect(c.rows.map((r) => [r.name, r.playerCount, r.medianCount])).toEqual([['Seal of Mud', 8, 8]]);
+    expect(c.findings).toEqual([]);
+    expect(c.damage.map((d) => [d.name, d.kind])).toEqual([['Windfury Totem', 'group']]);
+    expect(c.largestGaps).toEqual([]);
+    // Spell id 133 is Fireball's first rank and also an item's: that rank stays apart, so a mage's Fireball is no consumable.
+    expect(plainSheet(sheet([cast('Fireball (Rank 1)', 1, 133), cast('Fireball (Rank 11)', 8, 10151)])).casts.map((r) => r.name)).toEqual(['Fireball', 'Fireball (Rank 1)']);
   });
 
   it('keeps food damage out of the main ability gaps', () => {

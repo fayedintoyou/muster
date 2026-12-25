@@ -1,3 +1,6 @@
+import { consumableMeta } from './catalog.ts';
+import type { Evidence } from './evidence.ts';
+import { plainName } from './names.ts';
 import type { AbilityEntry, Outcomes, BuffFact, CastFact, FactSheet, FightTimes, Metric, OutputFact, Role, Span, Tables } from './types.ts';
 
 /** Raise when the fact sheet's own shape changes: kept sheets with an older number are fetched again. */
@@ -77,6 +80,82 @@ function outcomes(rows: AbilityEntry[]): Outcomes | undefined {
         ? r.missdetails.filter((d) => typeof d?.type === 'string' && valid(d.count)).map((d) => d.count + ' ' + d.type.toLowerCase())
         : [],
     ),
+  };
+}
+
+/** How a sheet's names are read: without their rank. The one exception is a ranked row the catalog takes for a consumable by
+ *  its spell id (133, Fireball's first rank, is also an item's): joined, it would make every Fireball a consumable. */
+export function rankless(sheet: Partial<Pick<FactSheet, 'casts' | 'output' | 'buffs'>>): (name: string) => string {
+  const apart = new Set(
+    [...(sheet.casts ?? []), ...(sheet.output ?? []), ...(sheet.buffs ?? [])]
+      .filter((r) => r.name !== plainName(r.name) && consumableMeta(r.ids ?? [], r.name))
+      .map((r) => r.name),
+  );
+  return (name) => (apart.has(name) ? name : plainName(name));
+}
+
+/** Rows renamed, those that then share a name added together, in name order. */
+function joined<T extends { name: string }>(rows: readonly T[], named: (name: string) => string, add: (a: T, b: T) => T): T[] {
+  const by = new Map<string, T>();
+  for (const r of rows) {
+    const row = { ...r, name: named(r.name) };
+    const kept = by.get(row.name);
+    by.set(row.name, kept ? add(kept, row) : row);
+  }
+  return [...by.values()].sort(byName);
+}
+
+const union = (a: readonly number[], b: readonly number[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
+const both = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+const addOutcomes = (a: Outcomes | undefined, b: Outcomes | undefined): Outcomes | undefined =>
+  a && b
+    ? {
+        hits: a.hits + b.hits,
+        ticks: a.ticks + b.ticks,
+        crits: both(a.crits, b.crits),
+        missed: both(a.missed, b.missed),
+        overheal: both(a.overheal, b.overheal),
+        misses: [...a.misses, ...b.misses],
+      }
+    : undefined;
+
+export function plainEvidence(e: Evidence, named: (name: string) => string): Evidence {
+  return {
+    ...e,
+    actions: joined(e.actions, named, (a, b) => ({ ...a, times: [...a.times, ...b.times].sort((x, y) => x - y) })),
+    buffs: joined(e.buffs, named, (a, b) => ({ ...a, spans: joinSpans([...a.spans, ...b.spans]) })),
+  };
+}
+
+type Ranked = Partial<Pick<FactSheet, 'casts' | 'output' | 'buffs' | 'evidence'>> & { fightSeconds: number };
+
+/**
+ * A kept sheet as everything that reads it wants it: one row a spell, its ranks joined. Done on reading, so sheets kept
+ * with ranked names need no refetch. Only `rankChecks` reads ranks, from the sheet as kept.
+ */
+export function plainSheet<T extends Ranked>(sheet: T): T {
+  const named = rankless(sheet);
+  return {
+    ...sheet,
+    ...(sheet.casts && {
+      casts: joined(sheet.casts, named, (a, b) => ({ ...a, ids: union(a.ids, b.ids), casts: a.casts + b.casts, perMinute: a.perMinute + b.perMinute })),
+    }),
+    ...(sheet.output && {
+      output: joined(sheet.output, named, (a, b) => ({
+        ...a,
+        ids: union(a.ids, b.ids),
+        total: a.total + b.total,
+        perSecond: a.perSecond + b.perSecond,
+        outcomes: addOutcomes(a.outcomes, b.outcomes),
+      })),
+    }),
+    ...(sheet.buffs && {
+      buffs: joined(sheet.buffs, named, (a, b) => {
+        const spans = joinSpans([...a.spans, ...b.spans]);
+        return { ...a, ids: union(a.ids, b.ids), spans, uptime: spanTotal(spans) / (sheet.fightSeconds * 1000) };
+      }),
+    }),
+    ...(sheet.evidence && { evidence: plainEvidence(sheet.evidence, named) }),
   };
 }
 

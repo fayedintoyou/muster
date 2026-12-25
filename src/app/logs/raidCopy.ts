@@ -1,7 +1,7 @@
 // Every interface word the raid's view adds. The sentences about the fight itself (the headline, the standing lines, the
 // findings) come from the API and are shown as sent.
 
-import type { MechanicKind } from '../../core/logs/raid';
+import { playersHitText, type MechanicKind } from '../../core/logs/raid';
 
 /** m:ss. */
 export const clock = (ms: number): string => {
@@ -49,7 +49,7 @@ export const RAID = {
   mechanics: 'what the boss did',
   aMinute: (n: string) => `${n} a minute`,
   damageAMinute: (n: string) => `${n} damage a minute`,
-  hitPlayers: (n: number) => plural(n, 'player') + ' hit',
+  hitPlayers: playersHitText,
   others: (perMinute: string, had: number, of: number) => `the fastest kills a median of ${perMinute} damage a minute, ${had} of ${of} took any`,
   noNote: 'not in the notes',
   handled: 'dispels and interrupts',
