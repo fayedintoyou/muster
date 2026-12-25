@@ -211,6 +211,8 @@ export function PollPage({ id }: { id: string }) {
     const first = version.current === undefined;
     return Effect.match(api.read(id, version.current), {
       onSuccess(next) {
+        // The hub answered, so an error from an earlier read no longer holds.
+        setFailure(null);
         // A local save can finish during a read. Never move the roster backwards.
         if (!next || (version.current !== undefined && next.version < version.current)) return;
         applyState(next);
@@ -218,6 +220,7 @@ export function PollPage({ id }: { id: string }) {
       },
       onFailure(err) {
         if (version.current === undefined || err.status === 404) setFailure(err);
+        return version.current === undefined && err.status !== 404; // ask again soon
       },
     });
   }, { interval: REFRESH_MS, idle: IDLE_MS }), [id, applyState]);

@@ -3,7 +3,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api, call } from './api';
 import { read, watch } from './runtime';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 it('interrupts an obsolete read without showing an error or publishing stale state', async () => {
   const receive = vi.fn();
@@ -69,4 +72,57 @@ it('supersedes a stale roster on visibility change and removes listeners on unmo
   }
   doc.dispatchEvent(new Event('visibilitychange'));
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+/** A visible page, its window, and a clock that stands still except where a test moves it. */
+function page() {
+  vi.useFakeTimers();
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const win = new EventTarget();
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('window', win);
+  const to = (state: 'visible' | 'hidden') => {
+    doc.visibilityState = state;
+    doc.dispatchEvent(new Event('visibilitychange'));
+  };
+  return { to, online: () => win.dispatchEvent(new Event('online')), pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+}
+
+const polling = { interval: 15_000, idle: 300_000 };
+
+it('asks once more, soon, after a first read that failed', async () => {
+  const { pass } = page();
+  const request = vi.fn(async () => Response.json({}, { status: 500 }));
+  vi.stubGlobal('fetch', request);
+  // As the hub page does: true while there is nothing to show but the error.
+  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess() {}, onFailure: () => true }), polling);
+  await pass(1_999);
+  expect(request).toHaveBeenCalledTimes(1);
+  await pass(1);
+  expect(request).toHaveBeenCalledTimes(2);
+  await pass(14_999); // failed again: only the usual interval from here
+  expect(request).toHaveBeenCalledTimes(2);
+  await pass(1);
+  expect(request).toHaveBeenCalledTimes(3);
+  stop();
+});
+
+it('fails a read whose body drops halfway, and reads again', async () => {
+  const { pass } = page();
+  const half = () => new ReadableStream({
+    start(body) { body.enqueue(new TextEncoder().encode('{"vers')); },
+    pull(body) { body.error(new TypeError('connection lost')); },
+  });
+  const request = vi.fn()
+    .mockImplementationOnce(async () => new Response(half()))
+    .mockImplementation(async () => Response.json({ version: 2 }));
+  vi.stubGlobal('fetch', request);
+  const receive = vi.fn();
+  const reject = vi.fn(() => true);
+  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess: receive, onFailure: reject }), polling);
+  await pass(2_000);
+  expect(reject).toHaveBeenCalledOnce();
+  expect(receive).toHaveBeenCalledExactlyOnceWith({ version: 2 });
+  expect(request).toHaveBeenCalledTimes(2);
+  stop();
 });

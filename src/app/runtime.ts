@@ -19,11 +19,15 @@ export function after(ms: number, action: () => void) {
 
 // Wait for each read to finish before starting the next interval. A slow connection
 // must still get its first roster. Returning to the tab supersedes any stale read.
-export function watch(load: () => Effect.Effect<void>, polling?: { interval: number; idle: number }) {
+export function watch(load: () => Effect.Effect<boolean | void>, polling?: { interval: number; idle: number }) {
   let active = Date.now();
   const touched = () => { active = Date.now(); };
   const loop = Effect.gen(function* () {
-    yield* load();
+    // True from a first read that failed: someone is looking at an error, so it gets one early retry.
+    if (yield* load()) {
+      yield* Effect.sleep(2_000);
+      yield* load();
+    }
     if (!polling) return;
     for (let tick = 1; ; tick++) {
       yield* Effect.sleep(polling.interval);
