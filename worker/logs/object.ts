@@ -16,8 +16,9 @@ import { raidLabel } from '../../src/core/logs/zones';
 import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import { buildPresses, castNames, describePresses, type Presses, type PressesView } from '../../src/core/logs/presses';
+import { sinceLast, type Since } from '../../src/core/logs/since';
 import { encounterNotes } from '../../src/core/logs/encounters';
-import { raiderNight, reviewNight, wantedFights, type NightIn, type NightReview, type RaiderNight } from '../../src/core/logs/night';
+import { ownBefore, raiderNight, reviewNight, wantedFights, type NightIn, type NightReview, type RaiderNight } from '../../src/core/logs/night';
 import {
   RAID_VERSION, REFERENCE_KILLS, buildRaidView, pullsOf, sheetComplete,
   type RaidProgress, type RaidReference, type RaidSheet, type RaidView, type RefProgress,
@@ -99,6 +100,7 @@ export interface NightReading {
   nextAt?: number;
 }
 export type ReviewAnswer = ({ status: 'ready'; review: NightReview } & NightReading) | Other;
+export type SinceAnswer = { status: 'ready'; since: Since } | Other;
 export type RaiderAnswer = ({ status: 'ready'; raider: RaiderNight } & NightReading) | Other;
 
 export interface ComparisonView {
@@ -515,12 +517,8 @@ export class LogsObject extends DurableObject<Env> {
       if (sheet) sheets.set(f.id, sheet);
       else later('raid', `raid/${code}/${f.id}`, { code, fight: f.id });
     }
-    const earlier: NightIn['earlier'] = [];
-    for (const r of this.keptList().filter((r) => r.start < report.start).sort((a, b) => b.start - a.start).slice(0, EARLIER_NIGHTS)) {
-      const kept = this.keptReport(r.code, now);
-      if (kept) earlier.push(kept);
-      else later('report', `report/${r.code}`, { code: r.code });
-    }
+    const { kept: earlier, unread } = this.earlierNights(report.start, now);
+    for (const r of unread) later('report', `report/${r}`, { code: r });
     if (raider === null) {
       for (const encounter of new Set(fights.filter((f) => f.kill).map((f) => f.encounterID))) {
         const reference = this.keptRef(encounter, now);
@@ -705,6 +703,48 @@ export class LogsObject extends DurableObject<Env> {
           + (resources ? ['','Resource review', ...resources.stats, ...resources.notes.map(n => n.title + ' · ' + n.detail)].join('\n') : ''),
       },
     };
+  }
+
+  /** One raider's kill beside their own kill of that boss on an earlier night: two sheets, and no ranked group. The page names
+   *  the night, so an answer is always about the date beside it, however many earlier nights are read meanwhile. */
+  async since(guild: number, code: string, fightId: number, actor: number, earlier: string): Promise<SinceAnswer> {
+    const now = Date.now();
+    const pending: Wanted[] = [];
+    const gate = this.inList(guild, code, now, pending);
+    if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
+    const report = this.keptReport(code, now);
+    if (!report?.fresh) return this.finish(pending, this.ask('report', `report/${code}`, { code }, now, pending), now);
+    const fight = report.fights.find((f) => f.id === fightId);
+    const listed = fight?.kill && fight.encounterID > 0 && fight.players.includes(actor) ? report.players.find((p) => p.id === actor) : undefined;
+    if (!fight || !listed) return { status: 'refused', code: 404, message: 'That player wasn’t in that kill.' };
+    const before = ownBefore({ earlier: this.earlierNights(report.start, now).kept.filter((r) => r.code === earlier) }, fight.encounterID, listed);
+    if (!before) return { status: 'refused', code: 404, message: 'No earlier kill of theirs is in the guild’s logs.' };
+    // One log may write spell ranks and the other not: both are read without them.
+    const [mine, then] = [this.keptSheet(code, fightId, actor, now), this.keptSheet(before.code, before.fight, before.actor, now)].map((s) => s && plainSheet(s));
+    if (!mine || !then) {
+      const missing = [...(mine ? [] : [{ code, fight: fightId, actor }]), ...(then ? [] : [{ code: before.code, fight: before.fight, actor: before.actor }])];
+      const key = (s: { code: string; fight: number; actor: number }) => `sheet/${s.code}/${s.fight}/${s.actor}`;
+      // If either can't be read there is nothing to compare, so the other isn't asked for.
+      const failure = missing.map((s) => this.recentFailure(key(s), now)).find(Boolean);
+      if (!failure) for (const s of missing) this.ask('sheet', key(s), s, now, pending);
+      return this.finish(pending, failure, now);
+    }
+    const spec = resolveSpec(listed.class, mine.fightSpec ?? null, mine.casts).spec;
+    const old = resolveSpec(listed.class, then.fightSpec ?? null, then.casts).spec;
+    if (!spec || !old) return { status: 'refused', code: 422, message: 'Their spec isn’t clear on one of the two kills.' };
+    if (spec !== old || mine.role !== then.role) return { status: 'refused', code: 422, message: `They played ${old} then and ${spec} now, so the two don’t compare.` };
+    return { status: 'ready', since: sinceLast(mine, then, { class: listed.class, spec, role: mine.role }) };
+  }
+
+  /** The guild's nights before a time, latest first: the ones kept, and the codes of those never read. */
+  private earlierNights(start: number, now: number): { kept: Kept[]; unread: string[] } {
+    const out: { kept: Kept[]; unread: string[] } = { kept: [], unread: [] };
+    for (const r of this.keptList().filter((r) => r.start < start).sort((a, b) => b.start - a.start).slice(0, EARLIER_NIGHTS)) {
+      const kept = this.keptReport(r.code, now);
+      if (kept) out.kept.push(kept);
+      else out.unread.push(r.code);
+    }
+    return out;
   }
 
   /** The guild's name for the page's link preview. With no list read yet, asks for it (one point, once). */

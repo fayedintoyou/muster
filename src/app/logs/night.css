@@ -16,3 +16,6 @@
 .night-raiders li { break-inside: avoid; }
 .night-raiders a, .night-mine { display: inline-flex; align-items: center; min-height: 2.75rem; overflow-wrap: anywhere; }
 .night-mine { font-size: var(--text-l); }
+.night-changes { padding: .4rem .25rem 0; max-width: 34rem; }
+.night-changes .logs-table { margin-bottom: .4rem; }
+.night-changes small { color: var(--muted); font-size: var(--text-s); }
