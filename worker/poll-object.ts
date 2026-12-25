@@ -1955,7 +1955,7 @@ export class PollObject extends DurableObject<Env> {
     }
     this.bumpGen();
     this.bumpConn();
-    for (const k of ['bot-auth-hold', 'bot-dm-error']) this.kv.delete(k);
+    for (const k of ['bot-auth-hold', 'bot-dm-error', 'bot-failing-since']) this.kv.delete(k);
     // A first connection is one schedule in its channel (or a card per night when the code asked for that); one with a link
     // before keeps its settings, and a main channel that had a schedule has one in the new channel too.
     const settings = before ? movedSettings(before.settings, before.channel, where.channel) : firstSettings(code.layout ?? 'board', where.channel);
@@ -1995,6 +1995,7 @@ export class PollObject extends DurableObject<Env> {
     if (Result.isFailure(checked)) return fail(400, checked.failure);
     const next = { ...link, settings: checked.success };
     this.saveBot(next);
+    this.kv.delete('bot-failing-since');
     // Only the end-to-end run, which can't move the date, sets the heads-up's clock.
     if (this.env.BOT_TEST_CLOCK === '1' && typeof (input as { digestClock?: unknown }).digestClock === 'number') {
       this.kv.put('digest-shift', (input as { digestClock: number }).digestClock);
@@ -2015,7 +2016,7 @@ export class PollObject extends DurableObject<Env> {
     // Boards come down (and the cards turned into pointers to them), best effort and after the disconnect: what is on the
     // list outlives the connection, and the alarm takes it down with the bot's own token.
     this.retireAllBoards();
-    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-words-error', 'bot-dm-hold', 'bot-auth-hold', 'bot-dm-error', 'bot-emojis']) this.kv.delete(k);
+    for (const k of ['bot', 'bot-code', 'bot-dirty', 'bot-outbox', 'bot-error', 'bot-origin', 'bot-post-now', 'bot-post-owners', 'bot-words-error', 'bot-dm-hold', 'bot-auth-hold', 'bot-dm-error', 'bot-emojis', 'bot-failing-since']) this.kv.delete(k);
     for (const prefix of ['c:', 'q:', 'dm:', 'words:']) for (const [k] of this.kv.list({ prefix })) this.kv.delete(k);
     this.bumpGen();
     this.bumpConn();
@@ -3034,19 +3035,24 @@ export class PollObject extends DurableObject<Env> {
       await giveBack();
       return;
     }
-    // Read before this run writes its own: the run before failed too if it left its error, at most a retry or so ago.
-    const failedBefore = (this.kv.get<{ at: number }>('bot-error')?.at ?? 0) > now - 10 * 60_000;
     if (problem) this.note(problem);
     else this.kv.delete('bot-error');
     const undelivered = this.kv.get<{ at: number }>('bot-dm-error');
     if (undelivered && !noteFresh(undelivered.at, this.now())) this.kv.delete('bot-dm-error');
     next = nextRaidAlarm(now, problem, next, boardWake, headsUpWake);
-    // Cards left for lack of calls are worth coming straight back for only if some got through. With none, twice
-    // running, the next run would make the same calls to the same end, every 1.5 seconds for as long as Discord
-    // refused them, so the wait after an error stands. One short outage doesn't wait it out, and a post-now, good
-    // for a minute only, isn't kept waiting.
-    const stuck = cardShort && !progress && Boolean(problem) && failedBefore && !postNow;
-    if (this.kv.get('bot-dirty') || (short && !stuck) || boardShort) next = Math.min(next, this.now() + this.brief(1500));
+    // Cards left for lack of calls after a run in which some failed and none got through would likely meet the same
+    // end at once. The longer that has gone on ('bot-failing-since'), the longer they wait: half as long as it has
+    // lasted, from the 1.5 seconds of any follow-up up to a minute inside START_GRACE, so that a start or an hour
+    // message can still go out once Discord is back. A post-now is good for a minute only, so it isn't kept waiting.
+    let lasted = 0;
+    if (progress || !problem) this.kv.delete('bot-failing-since');
+    else if (cardShort) {
+      let since = this.kv.get<number>('bot-failing-since');
+      if (since === undefined) this.kv.put('bot-failing-since', (since = this.now()));
+      lasted = postNow ? 0 : this.now() - since;
+    }
+    if (this.kv.get('bot-dirty') || boardShort) next = Math.min(next, this.now() + this.brief(1500));
+    if (short) next = Math.min(next, this.now() + Math.max(this.brief(1500), Math.min(START_GRACE - 60_000, lasted / 2)));
     // A post-now pressed while this run waited on Discord, and any message that came with it, set a wake this run's own
     // is about to replace: come back for them.
     const pressed = Boolean(this.kv.get('bot-post-now')) || [...this.kv.list<WordsRecord>({ prefix: 'words:' })].some(([k, r]) => wordsDue.get(k) !== r.at);
