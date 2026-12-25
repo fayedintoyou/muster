@@ -220,7 +220,7 @@ export function PollPage({ id }: { id: string }) {
       },
       onFailure(err) {
         if (version.current === undefined || err.status === 404) setFailure(err);
-        return version.current === undefined && err.status !== 404; // ask again soon
+        return err.status !== 404;
       },
     });
   }, { interval: REFRESH_MS, idle: IDLE_MS }), [id, applyState]);

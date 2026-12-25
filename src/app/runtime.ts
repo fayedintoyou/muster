@@ -18,37 +18,55 @@ export function after(ms: number, action: () => void) {
 }
 
 // Wait for each read to finish before starting the next interval. A slow connection
-// must still get its first roster. Returning to the tab, or to the network, supersedes
-// any stale read: one that hung on a lost connection would otherwise end the loop.
+// must still get its first roster. Returning to the tab supersedes any stale read.
+// `load` gives true for a read that failed and may work if asked again.
 export function watch(load: () => Effect.Effect<boolean | void>, polling?: { interval: number; idle: number }) {
   let active = Date.now();
   const touched = () => { active = Date.now(); };
+  let owed = false; // the latest read failed, or has yet to be answered
+  const read = Effect.gen(function* () {
+    owed = true;
+    owed = Boolean(yield* load());
+  });
+  let early = true;
   const loop = Effect.gen(function* () {
-    // True from a first read that failed: someone is looking at an error, so it gets one early retry.
-    if (yield* load()) {
+    yield* read;
+    // One early retry in a page's life: someone may be looking at an error.
+    if (owed && early) {
+      early = false;
       yield* Effect.sleep(2_000);
-      yield* load();
+      if (document.visibilityState === 'visible') yield* read;
     }
     if (!polling) return;
     for (let tick = 1; ; tick++) {
       yield* Effect.sleep(polling.interval);
       if (document.visibilityState !== 'visible') continue;
       if (Date.now() - active > polling.idle && tick % 4 !== 0) continue;
-      yield* load();
+      yield* read;
     }
   });
   let stop = start(loop);
   const restart = () => {
-    if (document.visibilityState !== 'visible') return;
     stop();
     stop = start(loop);
   };
   const visible = () => {
-    if (document.visibilityState === 'visible') touched();
+    if (document.visibilityState === 'visible') {
+      touched();
+      restart();
+    }
+  };
+  // Back on the network, a read that failed or hung (a hung one would end the loop) starts over. A page whose last
+  // read was answered waits for its next one. A connection that comes and goes gets one start in ten seconds, sooner
+  // than the loop's own next read, so it takes that read's place.
+  let back = -Infinity;
+  const online = () => {
+    if (document.visibilityState !== 'visible' || !owed || Date.now() - back < 10_000) return;
+    back = Date.now();
     restart();
   };
   document.addEventListener('visibilitychange', visible);
-  window.addEventListener('online', restart);
+  window.addEventListener('online', online);
   if (polling) {
     window.addEventListener('pointerdown', touched);
     window.addEventListener('keydown', touched);
@@ -56,7 +74,7 @@ export function watch(load: () => Effect.Effect<boolean | void>, polling?: { int
   return () => {
     stop();
     document.removeEventListener('visibilitychange', visible);
-    window.removeEventListener('online', restart);
+    window.removeEventListener('online', online);
     window.removeEventListener('pointerdown', touched);
     window.removeEventListener('keydown', touched);
   };

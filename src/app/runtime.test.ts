@@ -159,19 +159,39 @@ it('starts a hung read over when the network returns, once, and only for a page 
   expect(request).toHaveBeenCalledTimes(4);
 });
 
-it('reads once on coming back online, waited or not', async () => {
+it('asks nothing more of a page whose reads are answered when the network returns', async () => {
   const { online, pass } = page();
   const request = vi.fn(async () => new Response(null, { status: 204 }));
   vi.stubGlobal('fetch', request);
-  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess() {}, onFailure() {} }), polling);
+  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess() {}, onFailure: () => true }), polling);
   await pass(5_000);
+  for (let i = 0; i < 3; i++) online();
+  await pass(9_999);
   expect(request).toHaveBeenCalledTimes(1);
-  online();
-  await pass(0);
-  expect(request).toHaveBeenCalledTimes(2);
-  await pass(14_999);
-  expect(request).toHaveBeenCalledTimes(2);
   await pass(1);
-  expect(request).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenCalledTimes(2);
   stop();
+});
+
+it('asks little of a connection that comes and goes', async () => {
+  const { to, online, pass } = page();
+  const request = vi.fn(async () => { throw new TypeError('offline'); });
+  vi.stubGlobal('fetch', request);
+  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess() {}, onFailure: () => true }), { interval: 15_000, idle: Infinity });
+  await pass(0);
+  for (let i = 0; i < 1_200; i++) {
+    online();
+    online();
+    await pass(3_000);
+  }
+  // An hour of it: near what the loop asks by itself (240), not a read and a retry for each return (2,400).
+  expect(request.mock.calls.length).toBeLessThanOrEqual(310);
+  stop();
+  request.mockClear();
+  const hidden = watch(() => Effect.match(api.read('example', 1), { onSuccess() {}, onFailure: () => true }), polling);
+  await pass(1_000);
+  to('hidden');
+  await pass(60_000);
+  expect(request).toHaveBeenCalledTimes(1); // the early retry is for someone looking
+  hidden();
 });
