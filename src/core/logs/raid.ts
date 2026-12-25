@@ -218,6 +218,8 @@ export interface RaidProgress {
   sheet: RaidSheet;
   asked: { actor: number; name: string }[];
   done: number;
+  /** A full batch of players' buffs went unanswered: the rest are asked a few at a time. */
+  small?: boolean;
 }
 /** A reference half-read: the 50 in brief, the candidates, the one being read and the kills read so far. */
 export interface RefProgress {
@@ -225,9 +227,6 @@ export interface RefProgress {
   rows: RankRow[];
   candidates: Candidate[];
   cursor: number;
-  stage: 0 | 1;
-  /** The candidate's damage taken, once read, while its other tables are. */
-  part?: { taken: TakenRow[]; totalTaken: number };
   kills: RefKill[];
 }
 

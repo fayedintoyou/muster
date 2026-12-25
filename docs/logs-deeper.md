@@ -147,8 +147,10 @@ Job `raid/<code>/<fight>`, in steps, one request a run (`COST.raid = 16`), kept 
    and `table(dataType: Casts, hostilityType: Enemies)`, which names each enemy and each ability, so a cast
    event's ids can be named and the boss told from its adds. An incomplete events page drops the boss's
    lanes and says so.
-4. Each player's `Buffs` table by actor id, aliased, three players to a request, a request a run, for
-   consumables only (seven runs for 20 players, fourteen for Onyxia's 40).
+4. Each player's `Buffs` table by actor id, aliased, ten players to a request, a request a run, for
+   consumables only (two runs for 20 players, four for Onyxia's 40). The budget rule is checked for the ten
+   before they are asked. If a request for ten gets no answer (a 5xx, a timeout, a drop) or is refused as a
+   query, the rest of that fight is asked three at a time; a points refusal only waits.
 
 Each step's result is reduced to its derived values before it is written to progress, so no step carries
 raw tables forward. `costOf` gives each step's points; `COST.raid = 16` is a 20-player whole.
@@ -158,8 +160,9 @@ Job `raidref/<encounter>`, kept seven days:
 1. `fightRankings(metric: speed)`, first page: for each of the 50 kills its length, deaths, damage taken and
    its tanks/healers/melee/ranged counts.
 2. For the first three of those whose reports can be read (trying down to the tenth, each asked with
-   `partial` so a private report moves the cursor on instead of failing the job): steps 1 to 3 of a raid
-   job, a step a run, without the per-player buffs. These are "reference kills". About 6 points each.
+   `partial` so a private report moves the cursor on instead of failing the job): damage taken, dispels,
+   interrupts and the debuffs on the enemies, one request a kill, a kill a run. These are "reference kills".
+   About 5 points each.
    With fewer than three readable the reference is kept for an hour, not a week (`SHORT_GROUP_TTL_MS`'s
    reason), and the page says how many it has; with none, mechanics show no reference.
 

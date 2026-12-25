@@ -19,7 +19,7 @@ import { buildPresses, castNames, describePresses, type Presses, type PressesVie
 import { encounterNotes } from '../../src/core/logs/encounters';
 import {
   RAID_VERSION, REFERENCE_KILLS, buildRaidView, pullsOf, sheetComplete,
-  type RaidProgress, type RaidReference, type RaidSheet, type RaidView, type RefProgress,
+  type PrepRead, type RaidProgress, type RaidReference, type RaidSheet, type RaidView, type RefProgress,
 } from '../../src/core/logs/raid';
 import {
   copyBundle,
@@ -1067,8 +1067,10 @@ export class LogsObject extends DurableObject<Env> {
 
   /** A finished report's sheets are kept for good: a time no clock reaches. */
   private static readonly RAID_FOREVER = Number.MAX_SAFE_INTEGER;
-  /** Players' buffs asked for in one request: a request a run, and three tables is as much as a run parses. */
-  private static readonly RAID_BUFF_BATCH = 3;
+  /** Players' buffs asked for in one request, so a 40-player raid is four requests. */
+  private static readonly RAID_BUFF_BATCH = 10;
+  /** The size once Warcraft Logs has failed to answer a full batch of this reading. */
+  private static readonly RAID_SMALL_BATCH = 3;
 
   private keptRaid(code: string, fight: number, now: number): RaidSheet | undefined {
     const r = this.keptValue<RaidSheet>(`raid/${code}/${fight}`, now);
@@ -1123,15 +1125,19 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   /** The points of a raid job's next step. A raid is four steps (the tables, the dispels and ranking, the boss, then each
-   *  player's buffs a batch at a time); a reference is the rankings, then two requests for each kill read in detail. */
+   *  player's buffs a batch at a time); a reference is the rankings, then a request for each kill read in detail. */
   private raidStepCost(job: JobRow): number {
     if (job.kind === 'raidref') {
       const p = this.stepProgress<RefProgress>(job.key);
-      return !p || p.version !== RAID_VERSION ? 2 : p.stage === 0 ? 2 : 3;
+      return !p || p.version !== RAID_VERSION ? 2 : 5; // the rankings; then a kill's four tables
     }
     const p = this.stepProgress<RaidProgress>(job.key);
     if (!p || p.sheet.version !== RAID_VERSION) return 2;
-    return p.step === 1 ? 6 : p.step === 2 ? 3 : Math.min(LogsObject.RAID_BUFF_BATCH, p.asked.length - p.done);
+    return p.step === 1 ? 6 : p.step === 2 ? 3 : Math.min(this.buffBatch(p), p.asked.length - p.done);
+  }
+
+  private buffBatch(p: RaidProgress): number {
+    return p.small ? LogsObject.RAID_SMALL_BATCH : LogsObject.RAID_BUFF_BATCH;
   }
 
   /** Who was in the fight, in the report's order, with the roles the fight's own lineup gave where that is still kept. */
@@ -1176,8 +1182,18 @@ export class LogsObject extends DurableObject<Env> {
       Object.assign(next.sheet, await wcl.raidBoss(code, fight));
       next.step = 3;
     } else {
-      const batch = p.asked.slice(p.done, p.done + LogsObject.RAID_BUFF_BATCH);
-      const reads = batch.length ? await wcl.raidBuffs(code, fight, batch) : [];
+      const batch = p.asked.slice(p.done, p.done + this.buffBatch(p));
+      let reads: PrepRead[] = [];
+      try {
+        if (batch.length) reads = await wcl.raidBuffs(code, fight, batch);
+      } catch (e) {
+        if (p.small || !(e instanceof WclError) || (e.kind !== 'transient' && e.kind !== 'malformed')) throw e;
+        // A big query may be what failed (too slow, or refused): this reading goes on in small ones.
+        this.saveStep(job.key, { ...p, small: true });
+        console.error('logs buffs batch failed, asking fewer at a time', e.message);
+        if (e.kind === 'transient') throw e;
+        return;
+      }
       next.sheet.prep = [...(p.sheet.prep ?? []), ...reads];
       next.sheet.prepAsked = p.asked.length;
       next.step = 4;
@@ -1192,9 +1208,9 @@ export class LogsObject extends DurableObject<Env> {
     } else this.saveStep(job.key, next);
   }
 
-  /** A boss's reference: the 50 fastest kills in brief, then the first few whose reports can be read, a request each for
-   *  their damage taken and for their dispels, interrupts and debuffs. A report that can't be read (private, deleted, or in
-   *  another shape) moves the cursor to the next of the first ten, so no kill can hold the job. */
+  /** A boss's reference: the 50 fastest kills in brief, then the first few whose reports can be read, a request each. A report
+   *  that can't be read (private, deleted, or in another shape) moves the cursor to the next of the first ten, so no kill can
+   *  hold the job. */
   private async readRef(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
     const encounter = Number(args.encounter);
     if (!(encounter > 0)) throw new WclError('malformed', 'no boss for this reference');
@@ -1202,34 +1218,16 @@ export class LogsObject extends DurableObject<Env> {
     if (p && p.version !== RAID_VERSION) p = undefined;
     if (!p) {
       const { rows, candidates } = await wcl.fightRankings(encounter);
-      p = { version: RAID_VERSION, rows, candidates, cursor: 0, stage: 0, kills: [] };
+      p = { version: RAID_VERSION, rows, candidates, cursor: 0, kills: [] };
     } else {
       const c = p.candidates[p.cursor]!;
-      const skip = () => {
-        p!.cursor++;
-        p!.stage = 0;
-        delete p!.part;
-      };
       try {
-        if (p.stage === 0) {
-          const taken = await wcl.refTaken(c);
-          if (taken) {
-            p.part = { taken: taken.rows, totalTaken: taken.total };
-            p.stage = 1;
-          } else skip();
-        } else {
-          const rest = await wcl.refHandled(c);
-          if (rest?.handled && rest.debuffs && p.part) {
-            p.kills.push({ guild: c.guild, report: c.code, fight: c.fight, seconds: c.seconds, ...p.part, handled: rest.handled, debuffs: rest.debuffs });
-            p.cursor++;
-            p.stage = 0;
-            delete p.part;
-          } else skip();
-        }
+        const kill = await wcl.refKill(c);
+        if (kill) p.kills.push({ guild: c.guild, report: c.code, fight: c.fight, seconds: c.seconds, ...kill });
       } catch (e) {
         if (!(e instanceof WclError) || e.kind !== 'malformed') throw e;
-        skip();
       }
+      p.cursor++;
     }
     if (p.kills.length >= REFERENCE_KILLS || p.cursor >= p.candidates.length) {
       const now = Date.now();

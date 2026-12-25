@@ -26,10 +26,10 @@ import {
   reportZones,
 } from '../../src/core/logs/queries';
 import { FOREVER_RAID_ZONES } from '../../src/core/logs/zones';
-import { RAID_BOSS, RAID_REF, raidBuffs as buffsQuery, raidHandled as handledQuery, raidTaken as takenQuery } from '../../src/core/logs/queries';
+import { RAID_BOSS, RAID_HANDLED, RAID_REF, RAID_REF_KILL, RAID_TAKEN, raidBuffs as buffsQuery } from '../../src/core/logs/queries';
 import {
   reduceBossCasts, reduceBuffs, reduceDeaths, reduceDebuffs, reduceHandled, reduceHealth, reduceRanking, reduceRefRows, reduceTaken,
-  type Candidate, type PrepRead, type RaidSheet, type RankRow, type TakenRow,
+  type Candidate, type PrepRead, type RaidSheet, type RankRow, type RefKill,
 } from '../../src/core/logs/raid';
 import type { FactSheet, FightTimes, Metric, Role, Tables } from '../../src/core/logs/types';
 import { SUBREQUEST_CAP } from '../../src/core/outbox';
@@ -461,7 +461,7 @@ export class Wcl {
 
   /** Step 1: what damaged the raid, by ability, and who died. */
   async raidTaken(code: string, fight: Fight, lineup: { id: number; name: string }[]): Promise<Pick<RaidSheet, 'taken' | 'totalTaken' | 'deaths'>> {
-    const report = this.ownReport(await this.call(takenQuery(true), { code, fights: [fight.id] }, true));
+    const report = this.ownReport(await this.call(RAID_TAKEN, { code, fights: [fight.id] }, true));
     const taken = reduceTaken(pick(report, 'taken'));
     if (!taken) throw bad('the damage taken table');
     const deaths = reduceDeaths(pick(report, 'deaths'), fight.start, lineup);
@@ -471,7 +471,7 @@ export class Wcl {
   /** Step 2: dispels, interrupts, the debuffs on the enemies and Warcraft Logs' reading of this fight. A part that isn't the
    *  expected shape is left out of the answer. */
   async raidHandled(code: string, fight: Fight): Promise<Pick<RaidSheet, 'handled' | 'debuffs' | 'ranking'>> {
-    const report = this.ownReport(await this.call(handledQuery(true), { code, fights: [fight.id] }, true));
+    const report = this.ownReport(await this.call(RAID_HANDLED, { code, fights: [fight.id] }, true));
     const dispels = reduceHandled(pick(report, 'disp'), 'dispel');
     const interrupts = reduceHandled(pick(report, 'ints'), 'interrupt');
     const debuffs = reduceDebuffs(pick(report, 'debuffs'), (fight.end - fight.start) / 1000);
@@ -525,7 +525,7 @@ export class Wcl {
     };
   }
 
-  /** Step 4: a few players' buffs at the pull (three at most to a request). A player whose table can't be read is left out. */
+  /** Step 4: a few players' buffs at the pull. A player whose table can't be read is left out. */
   async raidBuffs(code: string, fight: Fight, who: readonly { actor: number; name: string }[]): Promise<PrepRead[]> {
     const vars: Record<string, unknown> = { code, fights: [fight.id] };
     who.forEach((p, i) => (vars[`a${i}`] = p.actor));
@@ -544,20 +544,16 @@ export class Wcl {
     return read;
   }
 
-  /** A reference kill's damage taken, asked with `partial` so a private or deleted report is `undefined`, not a failure. */
-  async refTaken(c: Candidate): Promise<{ rows: TakenRow[]; total: number } | undefined> {
-    const report = pick(await this.call(takenQuery(false), { code: c.code, fights: [c.fight] }, true), 'reportData', 'report');
-    return report === null || report === undefined ? undefined : reduceTaken(pick(report, 'taken'));
-  }
-
-  /** The rest of a reference kill: dispels, interrupts and debuffs on the enemies. */
-  async refHandled(c: Candidate): Promise<Pick<RaidSheet, 'handled' | 'debuffs'> | undefined> {
-    const report = pick(await this.call(handledQuery(false), { code: c.code, fights: [c.fight] }, true), 'reportData', 'report');
+  /** A reference kill in one request: damage taken, dispels, interrupts and the debuffs on the enemies. Asked with `partial`, so a
+   *  private or deleted report, or a part that can't be read, is `undefined`, not a failure. */
+  async refKill(c: Candidate): Promise<Pick<RefKill, 'taken' | 'totalTaken' | 'handled' | 'debuffs'> | undefined> {
+    const report = pick(await this.call(RAID_REF_KILL, { code: c.code, fights: [c.fight] }, true), 'reportData', 'report');
     if (report === null || report === undefined) return undefined;
+    const taken = reduceTaken(pick(report, 'taken'));
     const dispels = reduceHandled(pick(report, 'disp'), 'dispel');
     const interrupts = reduceHandled(pick(report, 'ints'), 'interrupt');
     const debuffs = reduceDebuffs(pick(report, 'debuffs'), c.seconds);
-    return dispels && interrupts && debuffs ? { handled: [...dispels, ...interrupts], debuffs } : undefined;
+    return taken && dispels && interrupts && debuffs ? { taken: taken.rows, totalTaken: taken.total, handled: [...dispels, ...interrupts], debuffs } : undefined;
   }
 }
 
