@@ -382,8 +382,9 @@ export function reduceDebuffs(table: unknown, seconds: number): DebuffUptime[] |
     if (!isObj(a) || !str(a.name) || !num(a.totalUptime)) return undefined;
     if (!isRaidDebuff(num(a.guid) ? a.guid : 0, a.name)) continue;
     const name = plainName(a.name); // one rank replacing another is one debuff kept up
-    fallback.set(name, Math.max(fallback.get(name) ?? 0, a.totalUptime));
     const list = spans.get(name) ?? [];
+    // One listed without its bands says only how long it was up, so it is a floor under what the bands show.
+    if (!Array.isArray(a.bands) || !a.bands.length) fallback.set(name, Math.max(fallback.get(name) ?? 0, a.totalUptime));
     if (Array.isArray(a.bands)) for (const b of a.bands) if (isObj(b) && num(b.startTime) && num(b.endTime) && b.endTime > b.startTime) list.push([b.startTime, b.endTime]);
     spans.set(name, list);
   }
@@ -396,7 +397,7 @@ export function reduceDebuffs(table: unknown, seconds: number): DebuffUptime[] |
       if (to > start) up += to - start;
       end = Math.max(end, to);
     }
-    const ms = list.length ? up : (fallback.get(name) ?? 0);
+    const ms = Math.max(up, fallback.get(name) ?? 0);
     const uptime = Math.min(1, ms / (seconds * 1000));
     if (uptime > 0) out.push({ name, uptime });
   }
