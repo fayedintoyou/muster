@@ -14,10 +14,10 @@ inside that.
 ## How it deploys
 
 Run `npm run test:quick` for calendar, raid size, request cancellation and alarm tests. PRs, main and manual
-runs split the checks across five jobs. The required `test` check waits for all five.
-After `npm run build`, run `node e2e/run.mjs board` or `node e2e/run.mjs guild` to repeat either
+runs split the checks across eight jobs. The required `test` check waits for all of them.
+After `npm run build`, run `node e2e/run.mjs board`, `hubs` or `guild` to repeat one
 browser job on its own. The complete local command, `npm run test:e2e`, builds once and runs board,
-guild, bot, crafting and logs in parallel on isolated local stores. With an explicit BASE, the two
+hubs, guild, bot, crafting and logs in parallel on isolated local stores. With an explicit BASE, the
 browser journeys share one run. Only use a disposable test target. The tests write data.
 For a lower-memory run use `npm run build && node e2e/run.mjs && node e2e/together.mjs bot.mjs craft.mjs logs.mjs`.
 

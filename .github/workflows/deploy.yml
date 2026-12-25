@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, board, guild, bot, craft-logs]
+        suite: [unit, board, hubs, guild, bot, bot-notices, craft, logs]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -73,13 +73,15 @@ jobs:
           npm run typecheck
           sudo apt-get install -y -q luajit
           npm run test:addon
-      - if: matrix.suite == 'board' || matrix.suite == 'guild'
+      - if: matrix.suite == 'board' || matrix.suite == 'hubs' || matrix.suite == 'guild'
         run: npm run build && node e2e/run.mjs ${{ matrix.suite }}
-      # The bot's five parts each start a Worker, enough for one machine, so crafting and logs have their own.
+      # The bot's parts each start a Worker. The longest, notices, has a machine of its own; a new part joins the rest.
       - if: matrix.suite == 'bot'
-        run: npm run build && node e2e/bot.mjs
-      - if: matrix.suite == 'craft-logs'
-        run: npm run build && node e2e/together.mjs craft.mjs logs.mjs
+        run: npm run build && node e2e/bot.mjs --except notices
+      - if: matrix.suite == 'bot-notices'
+        run: npm run build && E2E_ONLY=notices node e2e/bot.mjs
+      - if: matrix.suite == 'craft' || matrix.suite == 'logs'
+        run: npm run build && node e2e/${{ matrix.suite }}.mjs
       - uses: actions/upload-artifact@v4
         if: always() && matrix.suite != 'unit'
         with:

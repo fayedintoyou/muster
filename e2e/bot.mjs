@@ -18,7 +18,8 @@ let startedAt = Date.now();
 const POLL_RAID = 'raid';
 
 // Each part has its own Worker and Discord stand-in. Board and notices use the local
-// clock entry to cross raid boundaries. E2E_ONLY=<part> runs one part in isolation.
+// clock entry to cross raid boundaries. E2E_ONLY=<part> runs one part in isolation. `node e2e/bot.mjs --except notices`
+// runs the others: CI gives the longest part a machine of its own, and a new part joins the rest by itself.
 const PARTS = {
   cards: 'cards, taps and notices for the poll’s raids, then the guild tab in Chrome (it reads what they left)',
   queue: 'private messages, retries and the schedule board’s private panel',
@@ -28,6 +29,8 @@ const PARTS = {
 };
 const ONLY = process.env.E2E_ONLY;
 if (ONLY !== undefined && !(ONLY in PARTS)) throw new Error(`E2E_ONLY is one of ${Object.keys(PARTS).join(', ')}`);
+const EXCEPT = process.argv[2] === '--except' ? process.argv[3] : undefined;
+if (process.argv.length > 2 && !(EXCEPT in PARTS)) throw new Error(`--except takes one of ${Object.keys(PARTS).join(', ')}`);
 /** Whether this process runs the part. */
 const inPart = (part) => ONLY === part;
 
@@ -37,7 +40,7 @@ startedAt = Date.now();
 
 if (!ONLY) {
   // The driver: one process per part, output of each shown as the part ends, and the rest stopped at the first failure.
-  const children = Object.keys(PARTS).map((part) => {
+  const children = Object.keys(PARTS).filter((part) => part !== EXCEPT).map((part) => {
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, E2E_ONLY: part }, stdio: ['ignore', 'pipe', 'pipe'] });
     const mine = { part, child, out: '', started: Date.now() };
     child.stdout.on('data', (d) => (mine.out += d));

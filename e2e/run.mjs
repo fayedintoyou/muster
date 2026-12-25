@@ -17,7 +17,7 @@ import { takeTurn } from '../scripts/turn.mjs';
 await takeTurn();
 
 const suite = process.argv[2] ?? 'all';
-assert.ok(['all', 'board', 'guild'].includes(suite), 'expected board, guild or all');
+assert.ok(['all', 'board', 'hubs', 'guild'].includes(suite), 'expected board, hubs, guild or all');
 
 const CHROME =
   process.env.CHROME ??
@@ -243,7 +243,14 @@ const newPhone = () => browser.newContext({
   locale: 'en-US',
 });
 
-async function boardChecks() {
+const newDesk = () => browser.newContext({
+  viewport: { width: 1366, height: 900 },
+  timezoneId: 'Europe/Berlin',
+  locale: 'en-GB',
+});
+
+// Hubs that need nothing from the long journey in boardChecks, so CI runs them beside it.
+async function hubChecks() {
   // A file from another version isn't there, and nothing keeps that answer; the page's own files are kept for a year.
   {
     const gone = await fetch(`${BASE}/assets/index-gone.css`);
@@ -418,6 +425,309 @@ async function boardChecks() {
     }
     await page.close();
   }
+
+  // Returning visitors, past the first-time tour (boardChecks takes it).
+  const phone = await newPhone();
+  const desk = await newDesk();
+  for (const context of [phone, desk]) await context.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
+
+  // ---- Home on a desktop ----
+  const p3 = await desk.newPage();
+  watch(p3, 'desk-home');
+  await p3.goto(`${BASE}/`);
+  await p3.waitForTimeout(2500);
+  await shot(p3, '08-home-desk');
+  // Close each extra tab once it's done with. Chrome draws a background tab slowly and Playwright waits for drawn
+  // frames before it clicks, so a tab left in front made every later step on p1 or p2 take seconds.
+  await p3.close();
+
+  // ---- Seven nights in 15-minute slots on a phone: the densest common case ----
+  const dense = await fetch(`${BASE}/api/polls`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      title: 'Mythic+ pushes',
+      notes: '',
+      mode: 'weekly',
+      days: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'],
+      start: 19 * 60,
+      end: 120,
+      slot: 15,
+      tz: 'America/Chicago',
+      roles: [],
+      length: 120,
+    }),
+  }).then((r) => r.json());
+  const p4 = await phone.newPage();
+  watch(p4, 'phone-dense');
+  await p4.goto(`${BASE}/e/${dense.id}`);
+  // Saving a name before marking anything works too: the times then save as they're marked.
+  await p4.fill('#join-name', 'Faye');
+  await p4.click('button:text("save my times")');
+  await p4.waitForSelector('.mine-facts');
+  const cdp4 = await phone.newCDPSession(p4);
+  await touchDrag(p4, cdp4, '.paint .cell[data-key="w1/1200"]', '.paint .cell[data-key="w5/1305"]');
+  await p4.waitForSelector('.save-state.saved');
+  const denseMarks = await p4.$$eval('.paint .cell[data-mark="2"]', (els) => els.length);
+  assert.equal(denseMarks, 5 * 8, 'dense drag filled five nights of two hours');
+  const check = p4.waitForResponse((r) => r.url().includes('?since='));
+  await p4.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal((await check).status(), 204, 'your own save doesn’t make the next check read the whole hub again');
+
+  // Nights with the same hours and the same people make one best-times entry, copied as one line a night.
+  const sameNights = {};
+  for (const d of [1, 2, 3, 4, 5]) for (let m = 1200; m < 1320; m += 15) sameNights[`w${d}/${m}`] = 2;
+  await fetch(`${BASE}/api/polls/${dense.id}/people`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Bo', cls: 'mage', specs: ['frost'], marks: sameNights }),
+  });
+  await p4.reload();
+  await p4.waitForSelector('.hub-tabs');
+  await goTab(p4, 'best');
+  await p4.waitForSelector('.best-item');
+  const grouped = p4.locator('.best-item').first();
+  assert.match(await grouped.locator('h3').innerText(), /^Mon, Tue, Wed, Thu and Fri, /, 'the five same nights are one entry');
+  assert.equal(await p4.locator('.best-item').count(), 1, 'and the only one');
+  assert.equal(await grouped.locator('.best-classes').count(), 0, 'with everyone there, no repeat of the class list');
+  await grouped.locator('button:text("copy for discord")').click();
+  const nightsClip = await p4.evaluate(() => navigator.clipboard.readText());
+  assert.equal(nightsClip.split('\n').length, 5, `one discord line a night (got ${nightsClip})`);
+  await shot(p4, '09b-grouped-best-phone');
+
+  // A guild-sized list: eighteen more, each free a different two hours on a few nights.
+  for (let i = 0; i < 18; i++) {
+    const nights = [1, 2, 3, 4, 5, 6, 0].filter((_, d) => (i + d) % 3 !== 0);
+    const from = 1140 + (i % 6) * 30;
+    const keys = {};
+    for (const d of nights) for (let m = from; m < from + 120; m += 15) keys[`w${d}/${m}`] = 2;
+    await fetch(`${BASE}/api/polls/${dense.id}/people`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: `Raider${i + 1}`, marks: keys }),
+    });
+  }
+  await p4.reload();
+  await p4.waitForSelector('.hub-tabs');
+
+  // Scrolling down a grid taller than the phone keeps the nights in view, just under the tabs.
+  await goTab(p4, 'group');
+  assert.equal(await p4.locator('.heat-wrap').getAttribute('data-wide'), null, 'seven nights fit the phone across');
+  const barBottom = (await p4.locator('.hub-bar').boundingBox()).height;
+  await p4.locator('.heat .row-head').last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
+  const night = await p4.locator('.heat .col-head').first().boundingBox();
+  const firstRow = await p4.locator('.heat .cell').first().boundingBox();
+  assert.ok(firstRow.y + firstRow.height < barBottom, 'the first rows have scrolled away');
+  assert.ok(Math.abs(night.y - barBottom) < 3, `the nights stay just under the bar (${night.y} vs ${barBottom})`);
+  const onTop = await p4.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('.col-head') !== null, [night.x + night.width / 2, night.y + night.height / 2]);
+  assert.ok(onTop, 'over the cells scrolled under them');
+  await shot(p4, '09d-frozen-heads-phone', false);
+
+  // Down in the people list the big grid has gone, so a small copy holds under the tabs and traces whoever's shown.
+  assert.equal(await p4.locator('.heat-glance[data-shown]').count(), 0, 'no glance while the grid is in view');
+  await p4.locator('.people-list li').last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
+  await p4.waitForSelector('.heat-glance[data-shown]');
+  // Raider10 is free 7:30–9:30pm on four of the nights: 32 quarter hours.
+  await tap(p4, cdp4, '.people-list li:has-text("Raider10") .toggle:text("show")');
+  assert.equal(await p4.locator('.heat-glance[data-shown]').count(), 1, 'still shown after tapping show far down the list');
+  assert.equal(await p4.locator('.heat-glance-grid > [data-outline="2"]').count(), 32, 'the glance traces Raider10’s times');
+  assert.match(await p4.locator('.heat-glance-label').innerText(), /^Outlined: when Raider10 is free/);
+  await p4.waitForFunction(() => getComputedStyle(document.querySelector('.heat-glance')).opacity === '1');
+  await p4.waitForFunction(() => Math.abs(document.querySelector('.heat-glance').getBoundingClientRect().top - document.querySelector('.hub-bar').getBoundingClientRect().bottom) < 3);
+  await shot(p4, '09e-glance-phone', false);
+  // The names scroll on their own: going down the list leaves the page, and the glance, where they are.
+  const list = p4.locator('.people-list');
+  assert.ok(await list.evaluate((e) => e.scrollHeight > e.clientHeight), 'twenty names overflow their box');
+  const pageBefore = await p4.evaluate(() => scrollY);
+  await list.evaluate((e) => (e.scrollTop = 0));
+  await list.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  assert.equal(await p4.evaluate(() => scrollY), pageBefore, 'the page stays put');
+  assert.equal(await p4.locator('.heat-glance[data-shown]').count(), 1, 'and so does the glance');
+  await tap(p4, cdp4, '.heat-glance');
+  await p4.waitForFunction(
+    () => document.querySelector('.group-main').getBoundingClientRect().top >= document.querySelector('.hub-bar').getBoundingClientRect().bottom - 1,
+  );
+  assert.equal(
+    await p4.evaluate(() => document.elementFromPoint(40, document.querySelector('.group-hint').getBoundingClientRect().top + 6)?.closest('.group-hint') !== null),
+    true,
+    'back at the grid, the trace line isn’t under the bar',
+  );
+  await p4.waitForSelector('.heat-glance:not([data-shown])', { state: 'attached' });
+  await goTab(p4, 'mine');
+
+  // ---- A raid of 10: everyone takes one seat, in a role they play ----
+  const ten = await fetch(`${BASE}/api/polls`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      title: 'Barrow Deeps', notes: '', mode: 'weekly', days: ['w3'], start: 20 * 60, end: 23 * 60, slot: 30,
+      tz: 'America/Chicago', roles: ['tank', 'healer', 'dps'], classes: ['warrior', 'paladin', 'priest', 'mage'], length: 180, size: 10, makeup: { tank: 2, healer: 3 },
+    }),
+  }).then((r) => r.json());
+  const wed = (mark) => Object.fromEntries([1200, 1230, 1260, 1290, 1320, 1350].map((m) => [`w3/${m}`, mark]));
+  for (const [name, cls, specs, mark] of [
+    ['Ana', 'warrior', ['protection'], 2],
+    ['Ben', 'paladin', ['protection', 'retribution'], 2],
+    ['Cat', 'priest', ['holy'], 2],
+    ['Dan', 'mage', ['frost'], 1],
+  ]) {
+    await fetch(`${BASE}/api/polls/${ten.id}/people`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, cls, specs, marks: wed(mark) }),
+    });
+  }
+  // ---- Fourteen dates on a phone: too wide, so the grid scrolls in its own frame ----
+  const fortnight = Array.from({ length: 14 }, (_, i) => new Date(Date.UTC(2027, 0, 4 + i)).toISOString().slice(0, 10));
+  const wideRes = await fetch(`${BASE}/api/polls`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Two weeks', notes: '', mode: 'dates', days: fortnight, start: 19 * 60, end: 23 * 60, slot: 15, tz: 'America/Chicago', roles: [], length: 120 }),
+  }).then((r) => r.json());
+  await fetch(`${BASE}/api/polls/${wideRes.id}/people`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Ana', marks: { [`${fortnight[3]}/1200`]: 2, [`${fortnight[10]}/1260`]: 2 } }),
+  });
+  const p9 = await phone.newPage();
+  watch(p9, 'phone-wide');
+  await p9.goto(`${BASE}/e/${wideRes.id}`);
+  await goTab(p9, 'group');
+  const wideFrame = p9.locator('.heat-wrap');
+  await p9.waitForSelector('.heat-wrap[data-wide]');
+  assert.ok(await wideFrame.evaluate((e) => e.scrollWidth > e.clientWidth), 'the fortnight scrolls sideways in its frame');
+  assert.equal(await p9.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'not the page');
+  // Once the frame's top, and its nights, go under the tabs, the glance takes over.
+  assert.equal(await p9.locator('.heat-glance[data-shown]').count(), 0);
+  await p9.evaluate(() => scrollBy(0, document.querySelector('.heat-wrap').getBoundingClientRect().top - 20));
+  await p9.waitForSelector('.heat-glance[data-shown]');
+  await p9.close();
+
+  const p6 = await phone.newPage();
+  watch(p6, 'phone-seats');
+  await p6.goto(`${BASE}/e/${ten.id}`);
+  await p6.waitForSelector('.hub-tabs');
+  await goTab(p6, 'best');
+  await p6.waitForSelector('.best-item');
+  const seated = p6.locator('.best-item').first();
+  assert.match(await seated.locator('.best-count').innerText(), /4\s*\/10\s*seated, needs 2 healers, 4 dps/, 'a window says what the 10 still needs');
+  assert.match(await seated.locator('.roles-count').innerText(), /2\/2\s*tank\s+1\/3\s*healer\s+1\/5\s*dps/, 'seat by seat');
+  assert.equal(await seated.locator('.best-seating').innerText(), 'Counting Ben as tank, Dan only if needed.', 'and who the lineup counts on');
+  await shot(p6, '09c-seats-phone');
+  await p6.close();
+  await shot(p4, '09-dense-phone');
+
+  // Holding a drag at the bottom edge scrolls the page and keeps painting.
+  await p4.evaluate(() => window.scrollTo(0, 0));
+  await p4.click('.tool button:text("if needed")');
+  const startAt = await centre(p4, '.paint .cell[data-key="w6/1140"]');
+  await p4.evaluate(() => window.scrollTo(0, 0));
+  const scrolledFrom = await p4.evaluate(() => window.scrollY);
+  const s0 = await box(p4, '.paint .cell[data-key="w6/1140"]');
+  await touch(cdp4, 'touchStart', s0);
+  const edge = { x: s0.x, y: 844 - 12 };
+  for (let i = 1; i <= 6; i++) await touch(cdp4, 'touchMove', { x: s0.x, y: s0.y + ((edge.y - s0.y) * i) / 6 });
+  await p4.waitForTimeout(900);
+  await touch(cdp4, 'touchMove', edge);
+  await touch(cdp4, 'touchEnd');
+  const scrolledTo = await p4.evaluate(() => window.scrollY);
+  assert.ok(scrolledTo > scrolledFrom + 50, `edge scrolling moved the page (${scrolledFrom} → ${scrolledTo}, start ${JSON.stringify(startAt)})`);
+  await p4.waitForSelector('.save-state.saved');
+  const satMaybe = await p4.$$eval('.paint .cell[data-key^="w6/"][data-mark="1"]', (els) => els.length);
+  const visibleRows = Math.floor((844 - 12 - s0.y) / 31);
+  assert.ok(satMaybe > visibleRows, `the drag kept painting past the first screen (${satMaybe} slots, ${visibleRows} visible)`);
+  await p4.close();
+
+  // ---- Specific dates, made on a desktop with the calendar, then edited ----
+  const p5 = await desk.newPage();
+  watch(p5, 'desk-dates');
+  await p5.goto(`${BASE}/`);
+  await p5.fill('#poll-title', 'Launch week');
+  await p5.click('.segmented button:text("specific dates")');
+  await p5.click('button[aria-label="Next month"]');
+  for (const d of ['1', '2', '3', '8', '9']) await p5.click(`.calendar-day:text-is("${d}")`);
+  await p5.click('.segmented[aria-label="Raid size"] button:text("10 players")');
+  assert.equal(await p5.locator('.makeup-rest').innerText(), '5 dps', 'a 10 starts as 2 tanks, 3 healers and 5 dps');
+  await shot(p5, '10-dates-form-desk');
+  await p5.click('button:text("start the hub")');
+  await p5.waitForURL(/\/e\/[a-z0-9]{8}$/);
+  await p5.waitForSelector('.share-panel');
+  const heads = await p5.locator('.paint-wrap .col-head, .join').count();
+  assert.ok(heads > 0);
+  await p5.click('#tab-organizer');
+  await p5.click('#org-tab-hub');
+  await p5.click('.org-edit summary');
+  await p5.fill('.org-edit #poll-title', 'Launch week raids');
+  await p5.click('.org-edit button:text("save changes")');
+  await p5.waitForSelector('.org-edit button:text("saved")');
+  assert.equal(await p5.locator('.hub-name').innerText(), 'Launch week raids', 'editing renames the poll');
+  await shot(p5, '11-dates-admin-desk');
+  await p5.close();
+
+  // ---- A 24-hour weekly poll: empty hours fold on everyone, and best times crosses midnight ----
+  const fullRes = await fetch(`${BASE}/api/polls`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      title: 'All-day guild poll',
+      notes: '',
+      mode: 'weekly',
+      days: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'],
+      start: 0,
+      end: 0,
+      slot: 30,
+      tz: 'America/New_York',
+      realm: 'America/Chicago',
+      roles: ['tank', 'healer', 'dps'],
+      length: 180,
+    }),
+  }).then((r) => r.json());
+  const lateMarks = {
+    'w5/1140': 2, 'w5/1170': 2, 'w5/1200': 2, 'w5/1230': 2, 'w5/1260': 2, 'w5/1290': 2, 'w5/1320': 2, 'w5/1350': 2, 'w5/1380': 2, 'w5/1410': 2,
+    'w6/0': 2, 'w6/30': 2, 'w6/60': 2, 'w6/90': 2,
+  };
+  for (const [name, cls, specs] of [['Faye', 'paladin', ['protection']], ['Gwaka', 'warrior', ['protection']], ['Crimson', 'paladin', ['retribution']]]) {
+    await fetch(`${BASE}/api/polls/${fullRes.id}/people`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, cls, specs, marks: lateMarks }),
+    });
+  }
+  // Check desktop (Berlin zone, 24h aligned cleanly to viewer midnight) and phone (Eastern).
+  const fullPhone = await phone.newPage();
+  watch(fullPhone, 'full-phone');
+  await fullPhone.goto(`${BASE}/e/${fullRes.id}`);
+  await fullPhone.waitForSelector('#tab-group');
+  assert.equal(await fullPhone.locator('.topbar .zone-current').innerText(), 'Eastern time');
+  assert.equal(await fullPhone.locator('#tab-group').innerText(), 'everyone (3)', 'the 24-hour hub says how many have answered');
+  await fullPhone.click('#tab-group');
+  await fullPhone.waitForSelector('.heat .empty-band');
+  const foldedRows = await fullPhone.locator('.heat .row-head').count();
+  assert.ok(foldedRows < 48, `empty hours folded on everyone (saw ${foldedRows} rows)`);
+  await shot(fullPhone, '13-full-day-folded-phone');
+  await fullPhone.click('.heat .empty-band');
+  assert.equal(await fullPhone.locator('.heat .row-head').count(), 48, 'clicking show reveals all 48 half-hour rows');
+  await shot(fullPhone, '13b-full-day-expanded-phone');
+  await fullPhone.click('#tab-best');
+  await fullPhone.waitForSelector('.best-item');
+  assert.match(await fullPhone.locator('.best-item').first().innerText(), /Friday/, 'best times ranks Friday');
+
+  const fullDesk = await desk.newPage();
+  watch(fullDesk, 'full-desk');
+  await fullDesk.goto(`${BASE}/e/${fullRes.id}`);
+  await fullDesk.waitForSelector('#tab-group');
+  await fullDesk.click('#tab-group');
+  await fullDesk.waitForSelector('.heat .empty-band');
+  await shot(fullDesk, '13c-full-day-folded-desk');
+  // A desktop's frozen headings stop under the bar too, not behind it.
+  await fullDesk.click('.heat .empty-band');
+  await fullDesk.locator('.heat .row-head').last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
+  const [deskBar, deskHead] = await Promise.all(['.hub-bar', '.heat .col-head'].map((s) => fullDesk.locator(s).first().boundingBox()));
+  assert.ok(Math.abs(deskHead.y - (deskBar.y + deskBar.height)) < 3, `the nights stay just under the bar (${deskHead.y})`);
+
+}
+
+async function boardChecks() {
   // ---- A phone in New York makes the poll ----
   const phone = await newPhone();
   await phone.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
@@ -572,11 +882,7 @@ async function boardChecks() {
   assert.match(await p1.locator('.paint .row-head').first().innerText(), /^8pm/, 'and back to Eastern');
 
   // ---- A desktop in Berlin, 24-hour clock ----
-  const desk = await browser.newContext({
-    viewport: { width: 1366, height: 900 },
-    timezoneId: 'Europe/Berlin',
-    locale: 'en-GB',
-  });
+  const desk = await newDesk();
   await desk.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
   const p2 = await desk.newPage();
   watch(p2, 'desk');
@@ -1982,213 +2288,6 @@ async function boardChecks() {
   assert.match(html, /4 people · 2 teams · Next raid:/);
   assert.match(html, /\/og\.png\?v=2/);
 
-  // ---- Home on a desktop ----
-  const p3 = await desk.newPage();
-  watch(p3, 'desk-home');
-  await p3.goto(`${BASE}/`);
-  await p3.waitForTimeout(2500);
-  await shot(p3, '08-home-desk');
-  // Close each extra tab once it's done with. Chrome draws a background tab slowly and Playwright waits for drawn
-  // frames before it clicks, so a tab left in front made every later step on p1 or p2 take seconds.
-  await p3.close();
-
-  // ---- Seven nights in 15-minute slots on a phone: the densest common case ----
-  const dense = await fetch(`${BASE}/api/polls`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      title: 'Mythic+ pushes',
-      notes: '',
-      mode: 'weekly',
-      days: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'],
-      start: 19 * 60,
-      end: 120,
-      slot: 15,
-      tz: 'America/Chicago',
-      roles: [],
-      length: 120,
-    }),
-  }).then((r) => r.json());
-  const p4 = await phone.newPage();
-  watch(p4, 'phone-dense');
-  await p4.goto(`${BASE}/e/${dense.id}`);
-  // Saving a name before marking anything works too: the times then save as they're marked.
-  await p4.fill('#join-name', 'Faye');
-  await p4.click('button:text("save my times")');
-  await p4.waitForSelector('.mine-facts');
-  const cdp4 = await phone.newCDPSession(p4);
-  await touchDrag(p4, cdp4, '.paint .cell[data-key="w1/1200"]', '.paint .cell[data-key="w5/1305"]');
-  await p4.waitForSelector('.save-state.saved');
-  const denseMarks = await p4.$$eval('.paint .cell[data-mark="2"]', (els) => els.length);
-  assert.equal(denseMarks, 5 * 8, 'dense drag filled five nights of two hours');
-  const check = p4.waitForResponse((r) => r.url().includes('?since='));
-  await p4.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  assert.equal((await check).status(), 204, 'your own save doesn’t make the next check read the whole hub again');
-
-  // Nights with the same hours and the same people make one best-times entry, copied as one line a night.
-  const sameNights = {};
-  for (const d of [1, 2, 3, 4, 5]) for (let m = 1200; m < 1320; m += 15) sameNights[`w${d}/${m}`] = 2;
-  await fetch(`${BASE}/api/polls/${dense.id}/people`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Bo', cls: 'mage', specs: ['frost'], marks: sameNights }),
-  });
-  await p4.reload();
-  await p4.waitForSelector('.hub-tabs');
-  await goTab(p4, 'best');
-  await p4.waitForSelector('.best-item');
-  const grouped = p4.locator('.best-item').first();
-  assert.match(await grouped.locator('h3').innerText(), /^Mon, Tue, Wed, Thu and Fri, /, 'the five same nights are one entry');
-  assert.equal(await p4.locator('.best-item').count(), 1, 'and the only one');
-  assert.equal(await grouped.locator('.best-classes').count(), 0, 'with everyone there, no repeat of the class list');
-  await grouped.locator('button:text("copy for discord")').click();
-  const nightsClip = await p4.evaluate(() => navigator.clipboard.readText());
-  assert.equal(nightsClip.split('\n').length, 5, `one discord line a night (got ${nightsClip})`);
-  await shot(p4, '09b-grouped-best-phone');
-
-  // A guild-sized list: eighteen more, each free a different two hours on a few nights.
-  for (let i = 0; i < 18; i++) {
-    const nights = [1, 2, 3, 4, 5, 6, 0].filter((_, d) => (i + d) % 3 !== 0);
-    const from = 1140 + (i % 6) * 30;
-    const keys = {};
-    for (const d of nights) for (let m = from; m < from + 120; m += 15) keys[`w${d}/${m}`] = 2;
-    await fetch(`${BASE}/api/polls/${dense.id}/people`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: `Raider${i + 1}`, marks: keys }),
-    });
-  }
-  await p4.reload();
-  await p4.waitForSelector('.hub-tabs');
-
-  // Scrolling down a grid taller than the phone keeps the nights in view, just under the tabs.
-  await goTab(p4, 'group');
-  assert.equal(await p4.locator('.heat-wrap').getAttribute('data-wide'), null, 'seven nights fit the phone across');
-  const barBottom = (await p4.locator('.hub-bar').boundingBox()).height;
-  await p4.locator('.heat .row-head').last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
-  const night = await p4.locator('.heat .col-head').first().boundingBox();
-  const firstRow = await p4.locator('.heat .cell').first().boundingBox();
-  assert.ok(firstRow.y + firstRow.height < barBottom, 'the first rows have scrolled away');
-  assert.ok(Math.abs(night.y - barBottom) < 3, `the nights stay just under the bar (${night.y} vs ${barBottom})`);
-  const onTop = await p4.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('.col-head') !== null, [night.x + night.width / 2, night.y + night.height / 2]);
-  assert.ok(onTop, 'over the cells scrolled under them');
-  await shot(p4, '09d-frozen-heads-phone', false);
-
-  // Down in the people list the big grid has gone, so a small copy holds under the tabs and traces whoever's shown.
-  assert.equal(await p4.locator('.heat-glance[data-shown]').count(), 0, 'no glance while the grid is in view');
-  await p4.locator('.people-list li').last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
-  await p4.waitForSelector('.heat-glance[data-shown]');
-  // Raider10 is free 7:30–9:30pm on four of the nights: 32 quarter hours.
-  await tap(p4, cdp4, '.people-list li:has-text("Raider10") .toggle:text("show")');
-  assert.equal(await p4.locator('.heat-glance[data-shown]').count(), 1, 'still shown after tapping show far down the list');
-  assert.equal(await p4.locator('.heat-glance-grid > [data-outline="2"]').count(), 32, 'the glance traces Raider10’s times');
-  assert.match(await p4.locator('.heat-glance-label').innerText(), /^Outlined: when Raider10 is free/);
-  await p4.waitForFunction(() => getComputedStyle(document.querySelector('.heat-glance')).opacity === '1');
-  await p4.waitForFunction(() => Math.abs(document.querySelector('.heat-glance').getBoundingClientRect().top - document.querySelector('.hub-bar').getBoundingClientRect().bottom) < 3);
-  await shot(p4, '09e-glance-phone', false);
-  // The names scroll on their own: going down the list leaves the page, and the glance, where they are.
-  const list = p4.locator('.people-list');
-  assert.ok(await list.evaluate((e) => e.scrollHeight > e.clientHeight), 'twenty names overflow their box');
-  const pageBefore = await p4.evaluate(() => scrollY);
-  await list.evaluate((e) => (e.scrollTop = 0));
-  await list.evaluate((e) => (e.scrollTop = e.scrollHeight));
-  assert.equal(await p4.evaluate(() => scrollY), pageBefore, 'the page stays put');
-  assert.equal(await p4.locator('.heat-glance[data-shown]').count(), 1, 'and so does the glance');
-  await tap(p4, cdp4, '.heat-glance');
-  await p4.waitForFunction(
-    () => document.querySelector('.group-main').getBoundingClientRect().top >= document.querySelector('.hub-bar').getBoundingClientRect().bottom - 1,
-  );
-  assert.equal(
-    await p4.evaluate(() => document.elementFromPoint(40, document.querySelector('.group-hint').getBoundingClientRect().top + 6)?.closest('.group-hint') !== null),
-    true,
-    'back at the grid, the trace line isn’t under the bar',
-  );
-  await p4.waitForSelector('.heat-glance:not([data-shown])', { state: 'attached' });
-  await goTab(p4, 'mine');
-
-  // ---- A raid of 10: everyone takes one seat, in a role they play ----
-  const ten = await fetch(`${BASE}/api/polls`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      title: 'Barrow Deeps', notes: '', mode: 'weekly', days: ['w3'], start: 20 * 60, end: 23 * 60, slot: 30,
-      tz: 'America/Chicago', roles: ['tank', 'healer', 'dps'], classes: ['warrior', 'paladin', 'priest', 'mage'], length: 180, size: 10, makeup: { tank: 2, healer: 3 },
-    }),
-  }).then((r) => r.json());
-  const wed = (mark) => Object.fromEntries([1200, 1230, 1260, 1290, 1320, 1350].map((m) => [`w3/${m}`, mark]));
-  for (const [name, cls, specs, mark] of [
-    ['Ana', 'warrior', ['protection'], 2],
-    ['Ben', 'paladin', ['protection', 'retribution'], 2],
-    ['Cat', 'priest', ['holy'], 2],
-    ['Dan', 'mage', ['frost'], 1],
-  ]) {
-    await fetch(`${BASE}/api/polls/${ten.id}/people`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, cls, specs, marks: wed(mark) }),
-    });
-  }
-  // ---- Fourteen dates on a phone: too wide, so the grid scrolls in its own frame ----
-  const fortnight = Array.from({ length: 14 }, (_, i) => new Date(Date.UTC(2027, 0, 4 + i)).toISOString().slice(0, 10));
-  const wideRes = await fetch(`${BASE}/api/polls`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ title: 'Two weeks', notes: '', mode: 'dates', days: fortnight, start: 19 * 60, end: 23 * 60, slot: 15, tz: 'America/Chicago', roles: [], length: 120 }),
-  }).then((r) => r.json());
-  await fetch(`${BASE}/api/polls/${wideRes.id}/people`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Ana', marks: { [`${fortnight[3]}/1200`]: 2, [`${fortnight[10]}/1260`]: 2 } }),
-  });
-  const p9 = await phone.newPage();
-  watch(p9, 'phone-wide');
-  await p9.goto(`${BASE}/e/${wideRes.id}`);
-  await goTab(p9, 'group');
-  const wideFrame = p9.locator('.heat-wrap');
-  await p9.waitForSelector('.heat-wrap[data-wide]');
-  assert.ok(await wideFrame.evaluate((e) => e.scrollWidth > e.clientWidth), 'the fortnight scrolls sideways in its frame');
-  assert.equal(await p9.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'not the page');
-  // Once the frame's top, and its nights, go under the tabs, the glance takes over.
-  assert.equal(await p9.locator('.heat-glance[data-shown]').count(), 0);
-  await p9.evaluate(() => scrollBy(0, document.querySelector('.heat-wrap').getBoundingClientRect().top - 20));
-  await p9.waitForSelector('.heat-glance[data-shown]');
-  await p9.close();
-
-  const p6 = await phone.newPage();
-  watch(p6, 'phone-seats');
-  await p6.goto(`${BASE}/e/${ten.id}`);
-  await p6.waitForSelector('.hub-tabs');
-  await goTab(p6, 'best');
-  await p6.waitForSelector('.best-item');
-  const seated = p6.locator('.best-item').first();
-  assert.match(await seated.locator('.best-count').innerText(), /4\s*\/10\s*seated, needs 2 healers, 4 dps/, 'a window says what the 10 still needs');
-  assert.match(await seated.locator('.roles-count').innerText(), /2\/2\s*tank\s+1\/3\s*healer\s+1\/5\s*dps/, 'seat by seat');
-  assert.equal(await seated.locator('.best-seating').innerText(), 'Counting Ben as tank, Dan only if needed.', 'and who the lineup counts on');
-  await shot(p6, '09c-seats-phone');
-  await p6.close();
-  await shot(p4, '09-dense-phone');
-
-  // Holding a drag at the bottom edge scrolls the page and keeps painting.
-  await p4.evaluate(() => window.scrollTo(0, 0));
-  await p4.click('.tool button:text("if needed")');
-  const startAt = await centre(p4, '.paint .cell[data-key="w6/1140"]');
-  await p4.evaluate(() => window.scrollTo(0, 0));
-  const scrolledFrom = await p4.evaluate(() => window.scrollY);
-  const s0 = await box(p4, '.paint .cell[data-key="w6/1140"]');
-  await touch(cdp4, 'touchStart', s0);
-  const edge = { x: s0.x, y: 844 - 12 };
-  for (let i = 1; i <= 6; i++) await touch(cdp4, 'touchMove', { x: s0.x, y: s0.y + ((edge.y - s0.y) * i) / 6 });
-  await p4.waitForTimeout(900);
-  await touch(cdp4, 'touchMove', edge);
-  await touch(cdp4, 'touchEnd');
-  const scrolledTo = await p4.evaluate(() => window.scrollY);
-  assert.ok(scrolledTo > scrolledFrom + 50, `edge scrolling moved the page (${scrolledFrom} → ${scrolledTo}, start ${JSON.stringify(startAt)})`);
-  await p4.waitForSelector('.save-state.saved');
-  const satMaybe = await p4.$$eval('.paint .cell[data-key^="w6/"][data-mark="1"]', (els) => els.length);
-  const visibleRows = Math.floor((844 - 12 - s0.y) / 31);
-  assert.ok(satMaybe > visibleRows, `the drag kept painting past the first screen (${satMaybe} slots, ${visibleRows} visible)`);
-  await p4.close();
-
   // ---- Helping someone locked out, renaming, closing to new answers ----
   const joinPoll = (body) =>
     fetch(`${BASE}/api/polls/${pollId}/people`, {
@@ -2422,93 +2521,6 @@ async function boardChecks() {
     await p2.waitForSelector('.hub-tabs');
     await p2.waitForFunction((id) => !JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
   }
-
-  // ---- Specific dates, made on a desktop with the calendar, then edited ----
-  const p5 = await desk.newPage();
-  watch(p5, 'desk-dates');
-  await p5.goto(`${BASE}/`);
-  await p5.fill('#poll-title', 'Launch week');
-  await p5.click('.segmented button:text("specific dates")');
-  await p5.click('button[aria-label="Next month"]');
-  for (const d of ['1', '2', '3', '8', '9']) await p5.click(`.calendar-day:text-is("${d}")`);
-  await p5.click('.segmented[aria-label="Raid size"] button:text("10 players")');
-  assert.equal(await p5.locator('.makeup-rest').innerText(), '5 dps', 'a 10 starts as 2 tanks, 3 healers and 5 dps');
-  await shot(p5, '10-dates-form-desk');
-  await p5.click('button:text("start the hub")');
-  await p5.waitForURL(/\/e\/[a-z0-9]{8}$/);
-  await p5.waitForSelector('.share-panel');
-  const heads = await p5.locator('.paint-wrap .col-head, .join').count();
-  assert.ok(heads > 0);
-  await p5.click('#tab-organizer');
-  await p5.click('#org-tab-hub');
-  await p5.click('.org-edit summary');
-  await p5.fill('.org-edit #poll-title', 'Launch week raids');
-  await p5.click('.org-edit button:text("save changes")');
-  await p5.waitForSelector('.org-edit button:text("saved")');
-  assert.equal(await p5.locator('.hub-name').innerText(), 'Launch week raids', 'editing renames the poll');
-  await shot(p5, '11-dates-admin-desk');
-  await p5.close();
-
-  // ---- A 24-hour weekly poll: empty hours fold on everyone, and best times crosses midnight ----
-  const fullRes = await fetch(`${BASE}/api/polls`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      title: 'All-day guild poll',
-      notes: '',
-      mode: 'weekly',
-      days: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w0'],
-      start: 0,
-      end: 0,
-      slot: 30,
-      tz: 'America/New_York',
-      realm: 'America/Chicago',
-      roles: ['tank', 'healer', 'dps'],
-      length: 180,
-    }),
-  }).then((r) => r.json());
-  const lateMarks = {
-    'w5/1140': 2, 'w5/1170': 2, 'w5/1200': 2, 'w5/1230': 2, 'w5/1260': 2, 'w5/1290': 2, 'w5/1320': 2, 'w5/1350': 2, 'w5/1380': 2, 'w5/1410': 2,
-    'w6/0': 2, 'w6/30': 2, 'w6/60': 2, 'w6/90': 2,
-  };
-  for (const [name, cls, specs] of [['Faye', 'paladin', ['protection']], ['Gwaka', 'warrior', ['protection']], ['Crimson', 'paladin', ['retribution']]]) {
-    await fetch(`${BASE}/api/polls/${fullRes.id}/people`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, cls, specs, marks: lateMarks }),
-    });
-  }
-  // Check desktop (Berlin zone, 24h aligned cleanly to viewer midnight) and phone (Eastern).
-  const fullPhone = await phone.newPage();
-  watch(fullPhone, 'full-phone');
-  await fullPhone.goto(`${BASE}/e/${fullRes.id}`);
-  await fullPhone.waitForSelector('#tab-group');
-  assert.equal(await fullPhone.locator('.topbar .zone-current').innerText(), 'Eastern time');
-  assert.equal(await fullPhone.locator('#tab-group').innerText(), 'everyone (3)', 'the 24-hour hub says how many have answered');
-  await fullPhone.click('#tab-group');
-  await fullPhone.waitForSelector('.heat .empty-band');
-  const foldedRows = await fullPhone.locator('.heat .row-head').count();
-  assert.ok(foldedRows < 48, `empty hours folded on everyone (saw ${foldedRows} rows)`);
-  await shot(fullPhone, '13-full-day-folded-phone');
-  await fullPhone.click('.heat .empty-band');
-  assert.equal(await fullPhone.locator('.heat .row-head').count(), 48, 'clicking show reveals all 48 half-hour rows');
-  await shot(fullPhone, '13b-full-day-expanded-phone');
-  await fullPhone.click('#tab-best');
-  await fullPhone.waitForSelector('.best-item');
-  assert.match(await fullPhone.locator('.best-item').first().innerText(), /Friday/, 'best times ranks Friday');
-
-  const fullDesk = await desk.newPage();
-  watch(fullDesk, 'full-desk');
-  await fullDesk.goto(`${BASE}/e/${fullRes.id}`);
-  await fullDesk.waitForSelector('#tab-group');
-  await fullDesk.click('#tab-group');
-  await fullDesk.waitForSelector('.heat .empty-band');
-  await shot(fullDesk, '13c-full-day-folded-desk');
-  // A desktop's frozen headings stop under the bar too, not behind it.
-  await fullDesk.click('.heat .empty-band');
-  await fullDesk.locator('.heat .row-head').last().evaluate((e) => e.scrollIntoView({ block: 'end' }));
-  const [deskBar, deskHead] = await Promise.all(['.hub-bar', '.heat .col-head'].map((s) => fullDesk.locator(s).first().boundingBox()));
-  assert.ok(Math.abs(deskHead.y - (deskBar.y + deskBar.height)) < 3, `the nights stay just under the bar (${deskHead.y})`);
 
   console.log(`ok: ${pollUrl}`);
   return p1;
@@ -3115,8 +3127,9 @@ try {
   // The local full run keeps its returning phone. The independent guild job starts
   // with just the completed tour and seeds the same member through seedGuild.
   let page;
-  if (suite !== 'guild') page = await boardChecks();
-  if (suite !== 'board') {
+  if (suite === 'all' || suite === 'hubs') await hubChecks();
+  if (suite === 'all' || suite === 'board') page = await boardChecks();
+  if (suite === 'all' || suite === 'guild') {
     if (!page) {
       page = await (await newPhone()).newPage();
       watch(page, 'guild phone');

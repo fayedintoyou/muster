@@ -11,13 +11,11 @@ await takeTurn();
 
 const started = Date.now();
 const files = process.argv.slice(2);
-// An explicit BASE shares state. Keep both browser journeys in one process in that case.
-if (process.env.BASE && files.includes('board') && files.includes('guild')) {
-  files.splice(files.indexOf('guild'), 1);
-  files[files.indexOf('board')] = 'run.mjs';
-}
+// An explicit BASE shares state. Keep the browser journeys in one process in that case.
+const suites = ['board', 'hubs', 'guild'];
+if (process.env.BASE && suites.every((s) => files.includes(s))) files.splice(0, files.length, 'run.mjs', ...files.filter((f) => !suites.includes(f)));
 const children = files.map((file) => {
-  const suite = file === 'board' || file === 'guild';
+  const suite = suites.includes(file);
   const script = suite ? 'run.mjs' : file;
   const child = spawn(process.execPath, [fileURLToPath(new URL(script, import.meta.url)), ...(suite ? [file] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
   const mine = { file, child, out: '', started: Date.now() };

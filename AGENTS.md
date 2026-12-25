@@ -14,7 +14,7 @@
 - Renaming or replacing the Durable Object class needs a new entry in `migrations` in `wrangler.jsonc`.
   After changing bindings, run `npm run types`.
 - Before pushing: `npm test`, `npm run typecheck`, and the browser suite for what you touched, alone:
-  `npm run build`, then `node e2e/run.mjs board` or `guild`, or `node e2e/bot.mjs`, `craft.mjs` or `logs.mjs`.
+  `npm run build`, then `node e2e/run.mjs board`, `hubs` or `guild`, or `node e2e/bot.mjs`, `craft.mjs` or `logs.mjs`.
   Leave the whole `npm run test:e2e` to the pull request: GitHub's machines run every suite there, free and in
   about four minutes, and nothing merges without them. Run it here only for a change to the runner itself or to
   what every suite stands on. For any change to how a page looks, look at the screenshots in `e2e/shots/` at
