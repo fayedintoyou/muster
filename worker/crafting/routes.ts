@@ -1,6 +1,6 @@
 import { rpc } from '../rpc';
 import * as Effect from 'effect/Effect';
-import { json, jsonForScript } from '../http';
+import { escapeAttr, json, jsonForScript } from '../http';
 import { origin } from '../bot';
 import { craftAdmin } from './admin';
 import { isProfessionId } from '../../src/core/crafting/professions';
@@ -66,10 +66,6 @@ export const craftApi = Effect.fnUntraced(function* (request: Request, env: Env,
   return json({ ...result, view: yield* rpc(() => g.editView(key)) });
 });
 
-function escapeAttr(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 /**
  * /craft/…: the app's own page. A checklist link gets only the headers; a guild's page also gets its name and
  * counts in every tag a link preview reads, so it unfurls as itself and not with a hub's title or picture.
@@ -102,7 +98,7 @@ export const craftPage = Effect.fnUntraced(function* (request: Request, env: Env
     },
   });
   return new HTMLRewriter()
-    .on('title', { element: (el) => void el.setInnerContent(`${title} · muster`) })
+    .on('title', { element: (el) => void el.setInnerContent(`${title.toWellFormed()} · muster`) })
     .on('meta[name="description"]', setContent(description))
     .on('meta[property="og:title"]', setContent(title))
     .on('meta[property="og:description"]', setContent(description))

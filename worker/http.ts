@@ -16,6 +16,12 @@ export function jsonForScript(value: unknown): string {
   return JSON.stringify(value).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
+/** Text for a tag's attribute. HTMLRewriter throws on half an emoji (a name cut at its limit), so that becomes the
+ *  usual replacement mark; a page's title takes the same `toWellFormed`. */
+export function escapeAttr(text: string): string {
+  return text.toWellFormed().replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 export function error(status: number, message: string, extra: object = {}): Response {
   return json({ error: message, ...extra }, status);
 }

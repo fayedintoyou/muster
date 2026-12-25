@@ -32,14 +32,17 @@ export type Validation<T> = Result.Result<T, string>;
 const ok = Result.succeed;
 const fail = Result.fail;
 
+/** Cut to `max`, dropping the half an emoji leaves when the limit falls in the middle of it. */
+const cutTo = (text: string, max: number) => text.slice(0, max).replace(/[\ud800-\udbff]$/, '');
+
 export function cleanText(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, max);
+  return cutTo(value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim(), max);
 }
 
 /** Single-line text with runs of whitespace collapsed. */
 export function cleanLine(value: unknown, max: number): string {
-  return cleanText(value, max * 2).replace(/\s+/g, ' ').slice(0, max).trim();
+  return cutTo(cleanText(value, max * 2).replace(/\s+/g, ' '), max).trim();
 }
 
 export function nameKey(name: string): string {
