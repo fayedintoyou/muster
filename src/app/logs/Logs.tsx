@@ -6,8 +6,8 @@ import { Comparison } from './Comparison';
 import { RaidView } from './RaidView';
 import { Cue, Heading, Link, day } from './shared';
 import { COPY } from './copy';
-import { RAID } from './raidCopy';
-import type { FightView, NightAnswer, NightsAnswer, NightView, Other } from './types';
+import { NightReview, RaiderPage } from './NightReview';
+import type { NightAnswer, NightsAnswer, Other } from './types';
 import { useAnswer } from './useAnswer';
 import './logs.css';
 
@@ -33,6 +33,7 @@ export function Logs({ guild, pageKey }: { guild: string; pageKey: string }) {
   const parts = url.pathname.slice(base.length).split('/').filter(Boolean);
   const night = url.searchParams.get('night');
   const kill = Number(url.searchParams.get('kill'));
+  const raider = url.searchParams.get('raider');
   let view: ReactNode;
   if (parts.length === 2 && /^[A-Za-z0-9]{8,24}$/.test(parts[0]!) && /^\d{1,7}$/.test(parts[1]!)) {
     const [report, fight] = parts as [string, string];
@@ -48,7 +49,9 @@ export function Logs({ guild, pageKey }: { guild: string; pageKey: string }) {
   } else if (night && /^[A-Za-z0-9]{8,24}$/.test(night)) {
     view = Number.isInteger(kill) && kill > 0 && kill <= 9999999
       ? <ReplayPage key={night + '/' + kill} base={base} api={api} report={night} fight={String(kill)} />
-      : <NightPage key={night} base={base} api={api} code={night} kill={null} />;
+      : raider && /^\d{1,7}$/.test(raider)
+        ? <RaiderPage key={`${night}/${raider}`} base={base} api={api} code={night} raider={Number(raider)} />
+        : <NightPage key={night} base={base} api={api} code={night} kill={null} />;
   } else {
     view = <NightsPage base={base} api={api} />;
   }
@@ -107,44 +110,9 @@ function NightPage({ base, api, code, kill }: { base: string; api: string; code:
         ) : fight ? (
           <Roster path={`${base}/${code}/${fight.id}`} fight={fight} />
         ) : (
-          <>
-            <p className="logs-meta logs-sub">{ready.zoneName}</p>
-            <KillList base={base} night={ready} />
-          </>
+          <NightReview route={{ base, api, code }} night={ready} />
         )}
       </div>
     </>
-  );
-}
-
-/** The night's kills, with the wipes between them: consecutive wipes of one boss are one row. */
-function rows(fights: FightView[]): { id: number; name: string; kill: boolean; wipes: number }[] {
-  const out: { id: number; name: string; kill: boolean; wipes: number }[] = [];
-  for (const f of fights) {
-    const last = out[out.length - 1];
-    // A run of wipes is one row, and its raid view is the last of them.
-    if (!f.kill && last && !last.kill && last.name === f.name) {
-      last.wipes++;
-      last.id = f.id;
-    } else out.push({ id: f.id, name: f.name, kill: f.kill, wipes: 1 });
-  }
-  return out;
-}
-
-function KillList({ base, night }: { base: string; night: NightView }) {
-  return (
-    <ul className="logs-list">
-      {rows(night.fights).map((f) => (
-        <li key={f.id} className="logs-fight">
-          <Link className="logs-row" to={`${base}/${night.code}/${f.id}?replay=1`} title={f.name}>
-            <span className="logs-name">{f.kill ? f.name : COPY.wipes(f.name, f.wipes)}</span>
-            <span className="logs-meta" aria-hidden="true">replay</span>
-          </Link>
-          <Link className="logs-raid-link" to={`${base}/${night.code}/${f.id}`} title={f.name}>
-            {RAID.title}
-          </Link>
-        </li>
-      ))}
-    </ul>
   );
 }

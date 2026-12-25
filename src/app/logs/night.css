@@ -1,0 +1,18 @@
+/* A night read as a whole, and one raider's part in it. A row a boss, between rules; what was said of it sits under its name. */
+
+.night .logs-headline { max-width: 34rem; }
+.night-progress { margin: 0 0 1rem; }
+.night-boss { padding-bottom: .7rem; }
+.night-boss .logs-row { flex-wrap: nowrap; padding-bottom: .25rem; }
+.night-boss .logs-name { font-size: var(--text-l); }
+.night-boss > p { margin: 0; padding: .15rem .25rem; max-width: 34rem; }
+.night-boss > .night-guide { color: var(--muted); }
+.night-time { flex: none; display: inline-flex; align-items: baseline; gap: .6rem; font-variant-numeric: tabular-nums; }
+.night-time small { color: var(--muted); font-size: var(--text-s); }
+.night .logs-findings strong { font-weight: 500; font-size: var(--text-l); }
+.night .logs-findings p { margin: .2rem 0 0; }
+.night-share { margin: 1.25rem 0 0; }
+.night-raiders { list-style: none; margin: 0; padding: 0; columns: 10rem auto; column-gap: 1.5rem; }
+.night-raiders li { break-inside: avoid; }
+.night-raiders a, .night-mine { display: inline-flex; align-items: center; min-height: 2.75rem; overflow-wrap: anywhere; }
+.night-mine { font-size: var(--text-l); }

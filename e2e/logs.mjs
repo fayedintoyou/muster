@@ -817,14 +817,37 @@ try {
   assert.equal(await page.locator('.logs-list a').count(), 3 + BARRIERS.length, 'the guild’s nights');
   assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
   await shot(page, 'logs-01-nights-phone');
+  // The night read as a whole: a row a boss, filled in by jobs that give way to anything asked for meanwhile.
+  const asked = (op, fight) => wcl.count(op, (v) => v.code === NIGHT_ONE && v.fights?.[0] === fight);
+  const firstReads = { taken: asked('RaidTaken', 2), buffs: asked('RaidBuffs', 2) };
   await page.click(`a[href*="${NIGHT_ONE}"]`);
-  await page.waitForSelector('.logs-list a:has-text("wipe")');
-  assert.equal(await page.locator('.logs-list a.logs-row').count(), 4, 'kills and wipes open directly');
+  await page.waitForSelector('.night-boss:has-text("2 wipes")');
   assert.deepEqual(
-    await page.locator('.logs-raid-link').evaluateAll((links) => links.map((a) => a.getAttribute('href').split('/').pop())),
-    ['1', '5', '3', '4'],
-    'each kill has a raid view, and a run of two wipes links to the last of them',
+    await page.locator('.night-boss a.logs-row').evaluateAll((links) => links.map((a) => a.getAttribute('href').split('/').pop())),
+    ['1?replay=1', '5?replay=1', '3?replay=1', '4?replay=1'],
+    'a row a boss, opening its kill, or the last of its wipes',
   );
+  await waitUntil(async () => (await askShown(`/${NIGHT_ONE}?review=1`)).body.refreshing === false, 'the whole night to be read');
+  await page.waitForSelector('.night-boss:has-text("One death, at 0:50 to Chain Lightning.")');
+  await page.getByText(/fights read/).waitFor({ state: 'detached' });
+  await shot(page, 'logs-night-phone');
+  await page.getByRole('button', { name: 'copy a summary for Discord' }).click();
+  await page.getByRole('button', { name: 'copied' }).waitFor();
+  assert.doesNotMatch(await page.evaluate(() => navigator.clipboard.readText()), /Hollowmere|Stonemere|Brightwell|Ashgrove/, 'the words for Discord name nobody');
+  assert.deepEqual([asked('RaidTaken', 2) - firstReads.taken, asked('RaidBuffs', 2) - firstReads.buffs], [1, 0], 'a wipe is read without the players’ buffs');
+  let whole;
+  await waitUntil(async () => (whole = await askShown(`/${NIGHT_ONE}/2`)).body.status === 'ready', 'the wipe’s own raid view');
+  assert.ok(whole.body.prep.length, 'and asking for the wipe itself reads them');
+  assert.deepEqual([asked('RaidTaken', 2) - firstReads.taken, asked('RaidBuffs', 2) - firstReads.buffs], [1, 1], 'from where the short read stopped');
+  const settled = wcl.requests.length;
+  assert.equal((await askShown(`/${NIGHT_ONE}?review=1`)).body.refreshing, false);
+  assert.equal(wcl.requests.length, settled, 'a night that is read asks for nothing more');
+  assert.equal((await askShown(`/${NIGHT_ONE}?raider=99`)).status, 404);
+  await page.getByRole('link', { name: 'Dev Hollowmere' }).click();
+  await page.getByText('Died at 0:50 to Chain Lightning.').waitFor();
+  await shot(page, 'logs-raider-phone');
+  await page.goBack();
+  await page.locator('.night-mine').getByText('Dev Hollowmere').waitFor();
   await page.click('.logs-list a:has-text("Test Boss")');
   assert.match(page.url(), /\/1\?replay=1$/, 'the fight opens its replay before choosing a player');
   await page.locator('.replay-field').waitFor();
@@ -1207,9 +1230,13 @@ try {
   await wide.locator('.logs-list a').first().waitFor();
   assert.ok(wide.url().endsWith(base));
   await shot(wide, 'logs-nights-desk');
+  await wide.click(`a[href*="${NIGHT_ONE}"]`);
+  await wide.waitForSelector('.night-raiders a');
+  await shot(wide, 'logs-night-desk');
+  await wide.goBack();
   await wide.click(`a[href*="${MIXED}"]`);
   await wide.locator('.logs-sub').filter({ hasText: 'Onyxia · Hyjal Summit' }).waitFor();
-  assert.match(await wide.getByRole('link', { name: 'Onyxia', exact: true }).getAttribute('href'), /\/2\?replay=1$/);
+  assert.match(await wide.getByRole('link', { name: /^Onyxia/ }).first().getAttribute('href'), /\/2\?replay=1$/);
   await wide.locator('.logs-list a:has-text("Bandalar")').waitFor();
   await wide.goto(shown.base + base + healPath);
   await wide.getByText(/No effective healing was recorded/).waitFor();

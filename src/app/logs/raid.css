@@ -103,11 +103,6 @@
   .raid-deaths li { grid-template-columns: 3rem minmax(0, 1fr); }
 }
 
-/* The night's kills and wipes: the boss, and a link to its raid view beside it. */
-.logs-fight { display: flex; align-items: center; justify-content: space-between; gap: 0 1rem; }
-.logs-fight .logs-row { flex: 1 1 auto; min-width: 0; }
-.logs-raid-link { flex: none; display: inline-flex; align-items: center; min-height: 2.75rem; font-size: var(--text-m); }
-
 /* The standing bar's key: shapes, not only colours. */
 .raid-key { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem 1.1rem; margin: 1rem 0 0; }
 .raid-key .item { display: inline-flex; align-items: center; gap: .4rem; }

@@ -71,7 +71,14 @@
     "mechanics": [
       { "ability": "Boulder Toss", "kind": "avoidable", "response": "A line in front of Basaltus that will likely kill anyone it hits; step out of the line." },
       { "ability": "Chaotic Attack", "kind": "position", "response": "Hits random players with a 10-yard splash; the raid spreads about 10 yards." },
-      { "ability": "Avalanche Wave", "kind": "unavoidable", "response": "Raid-wide physical damage and a knock-up that is mostly ignored; healers heal through it." }
+      { "ability": "Avalanche Wave", "kind": "unavoidable", "response": "Raid-wide physical damage and a knock-up that is mostly ignored; healers heal through it." },
+      { "ability": "Chaos Brand", "kind": "tank", "response": "The tank leaves fire where they stand; the tank keeps moving, away from the raid." },
+      { "ability": "Fel Fire", "kind": "avoidable", "response": "The patches Chaos Brand leaves on the floor; do not stand in them." },
+      { "ability": "Fel Kindling", "kind": "dispel", "response": "A magic debuff that also burns those nearby; dispel it at once." },
+      { "ability": "Curse of the Mountain", "kind": "dispel", "response": "A curse that roots a player, often before Boulder Toss; decurse it quickly." },
+      { "ability": "Phasic Rend", "kind": "tank", "response": "A stacking debuff on the tank that damages the raid when it falls off; watch the stacks." },
+      { "ability": "Prismatic Aegis", "kind": "unavoidable", "response": "A shield that damages the raid while it lasts; break it fast and heal through." },
+      { "ability": "Arcane Bloom", "kind": "dispel", "response": "Explodes when dispelled; the player leaves the raid first, then is dispelled." }
     ]
   },
   "3340": {
@@ -84,7 +91,9 @@
       { "ability": "Storm Leap", "kind": "position", "response": "Lands on a random target with a 10-yard splash; the raid stays spread, since stacking just before it can be deadly." },
       { "ability": "Ricochet", "kind": "position", "response": "Bounces between random targets; ranged spread at least 11 yards and melee split into two groups at maximum range." },
       { "ability": "Rupture", "kind": "swap", "response": "A stacking bleed on the current target; the tanks swap every 2 to 3 stacks." },
-      { "ability": "Lightning Aura", "kind": "unavoidable", "response": "Continuous damage within 10 yards of Stormwraith; healing carries it." }
+      { "ability": "Lightning Aura", "kind": "unavoidable", "response": "Continuous damage within 10 yards of Stormwraith; healing carries it." },
+      { "ability": "Rain of Arrows", "kind": "avoidable", "response": "Arrows fall around a random player; move out of the area at once." },
+      { "ability": "Charged Shot", "kind": "swap", "response": "A 4-second cast that hits the tank hard, knocks back and wipes threat; the other tank taunts during the cast." }
     ]
   },
   "3341": {
@@ -222,6 +231,36 @@
       { "ability": "Cleave", "kind": "tank", "response": "Hits the front and chains to those near it; the boss faces away and melee stand at the sides." },
       { "ability": "Flame Breath", "kind": "tank", "response": "A heavy fire cone on the tank; only the tank stands in front." },
       { "ability": "Bellowing Roar", "ids": [22686], "kind": "position", "response": "Fears everyone in the arena; priests keep Fear Ward on the main tank, a shaman drops Tremor Totem and a warrior uses Berserker Rage." }
+    ]
+  },
+  "3490": {
+    "name": "Sonya Darkhallow",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/the-barrow-deeps/sonya-darkhallow" },
+      { "label": "Umbral Market", "url": "https://umbralmarket.com/forever/guides/barrow-deeps/sonya-darkhallow" }
+    ],
+    "mechanics": [
+      { "ability": "Forceful Kick", "kind": "position", "response": "Knocks the tank back just before Shadow Strike; the tank stands with their back to a wall." },
+      { "ability": "Shadow Strike", "kind": "swap", "response": "Cuts the tank's armour by 95%; the other tank taunts at once after every one." },
+      { "ability": "Fan of Knives", "kind": "position", "response": "Bleeds those around where Sonya lands; ranged and healers stay spread and the bled are healed." },
+      { "ability": "Blink", "kind": "position", "response": "Sonya jumps to a player; stay spread, and in the dark move away as soon as she does." },
+      { "ability": "Shadow Barrage", "kind": "avoidable", "response": "In the dark she teleports to a player and hits around her; the group moves along the outer wall each time, then regroups." },
+      { "ability": "Shadow Pool", "kind": "avoidable", "response": "Left by each Shadow Barrage and stays; do not stand in it, and use a new part of the room." },
+      { "ability": "Deepening Shadows", "kind": "unavoidable", "response": "Ticks on everyone during the darkness; be at full health before it and heal through." }
+    ]
+  },
+  "3485": {
+    "name": "Ravus and Darlissa",
+    "sources": [
+      { "label": "Method", "url": "https://www.method.gg/wow-forever/raids/the-barrow-deeps/ravus-and-darlissa" },
+      { "label": "Umbral Market", "url": "https://umbralmarket.com/forever/guides/barrow-deeps/ravus-and-darlissa" }
+    ],
+    "mechanics": [
+      { "ability": "Ravish", "kind": "tank", "response": "A very heavy hit on both tanks; keep them topped and use defensives." },
+      { "ability": "Passion Nova", "kind": "position", "response": "Hits everyone within 30 yards of the casting boss; stay within reach of one boss only and top the raid up." },
+      { "ability": "Out With a Bang", "kind": "position", "response": "Two players are marked; they run to the room's edge, away from others, before it goes off." },
+      { "ability": "Wicked Discharge", "kind": "avoidable", "response": "The pool Out With a Bang leaves; do not stand in it." },
+      { "ability": "Primal Attraction", "kind": "adds", "response": "A charmed player walks to a boss; slow or stun them and damage them to half health at once." }
     ]
   }
 }

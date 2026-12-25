@@ -17,6 +17,7 @@ import { rankingMetric } from '../../src/core/logs/queries';
 import type { Comparison, FactSheet, Role } from '../../src/core/logs/types';
 import { buildPresses, castNames, describePresses, type Presses, type PressesView } from '../../src/core/logs/presses';
 import { encounterNotes } from '../../src/core/logs/encounters';
+import { raiderNight, reviewNight, wantedFights, type NightIn, type NightReview, type RaiderNight } from '../../src/core/logs/night';
 import {
   RAID_VERSION, REFERENCE_KILLS, buildRaidView, pullsOf, sheetComplete,
   type RaidProgress, type RaidReference, type RaidSheet, type RaidView, type RefProgress,
@@ -86,6 +87,19 @@ interface Kept extends ListedReport {
   fresh: boolean;
 }
 export type NightAnswer = { status: 'ready'; night: NightView } | Other;
+/** How much of a night's reading is in, and whether the rest is on its way (docs/logs-night.md). */
+export interface NightReading {
+  /** Fights whose raid sheet is in, of the boss fights that night. */
+  read: { done: number; of: number };
+  /** More is being fetched: the page asks again. */
+  refreshing: boolean;
+  /** When the hour's points are why the rest waits: when they reset. */
+  resetAt?: number;
+  /** When the queue next runs, if something holds it up: there is nothing new to ask for until then. */
+  nextAt?: number;
+}
+export type ReviewAnswer = ({ status: 'ready'; review: NightReview } & NightReading) | Other;
+export type RaiderAnswer = ({ status: 'ready'; raider: RaiderNight } & NightReading) | Other;
 
 export interface ComparisonView {
   resources?: Omit<ResourceReport, 'points'>;
@@ -143,6 +157,13 @@ const MIN_GROUP = 7;
 const GROUP_SIZE = 10;
 /** A run takes a job only while the hour's points spent plus the job's cost stay within this. */
 const POINTS_RULE = 900;
+/** A job a night's page asked for ahead of anyone opening it (`later` in its args) runs only while the hour is under this, so
+ *  opening a night never spends what a raider's own comparison needs. */
+const LATER_POINTS_RULE = 600;
+/** How long a `later` job may wait. It goes quietly: nobody was told to wait for it, and the next visit asks again. */
+const LATER_MAX_AGE_MS = DAY_MS;
+/** Earlier nights read for "last time", latest first. */
+const EARLIER_NIGHTS = 8;
 // `presses`, `raid` and `raidref` are done in steps like a group: these are a whole job's estimate, and `costOf` gives a step's.
 // A raid is 2 + 6 + 3 + a point a player (31 for 20 players); a reference is 2 + 5 for each of three kills (17).
 const COST: Record<JobKind, number> = { reports: 24, report: 3, sheet: 28, group: 41, gear: 5, equipment: 2, targets: 12, presses: 15, raid: 31, raidref: 17, replay: 9 };
@@ -273,26 +294,37 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   /** Whether the job's cost fits the points rule. An unknown reading allows one job per run, to find out. */
-  private affords(cost: number, now: number): boolean {
-    const r = this.reading(now);
-    return r ? r.spent + cost <= POINTS_RULE : true;
+  private affords(job: JobRow, now: number): boolean {
+    return this.budgetResetFor(job, now) === undefined;
   }
 
   /** When the points free up for the job at the head of the queue, if they are why it waits. */
   private budgetResetFor(job: JobRow, now: number): number | undefined {
     const r = this.reading(now);
-    return r && r.spent + this.costOf(job) > POINTS_RULE ? r.resetAt : undefined;
+    return r && r.spent + this.costOf(job) > (isLater(job) ? LATER_POINTS_RULE : POINTS_RULE) ? r.resetAt : undefined;
   }
 
   // ---------- the queue ----------
 
+  /** The next job: the oldest somebody is waiting for, else the oldest `later` one. Everything that asks what the queue will do
+   *  next (the run, the next alarm, why a request waits) asks this. */
   private head(): JobRow | undefined {
-    return this.sql.exec<JobRow>('SELECT * FROM jobs ORDER BY id LIMIT 1').toArray()[0];
+    return this.sql.exec<JobRow>("SELECT * FROM jobs ORDER BY COALESCE(json_extract(args, '$.later'), 0), id LIMIT 1").toArray()[0];
   }
 
-  /** Adds a job unless one with this key is already queued. */
+  /** Adds a job unless one with this key is already queued. A `later` one somebody now waits for stops being `later`, in place,
+   *  so what it has read so far is kept. */
   private addJob(kind: JobKind, key: string, args: object, now: number): void {
     this.sql.exec('INSERT OR IGNORE INTO jobs (key, kind, args, added) VALUES (?, ?, ?, ?)', key, kind, JSON.stringify(args), now);
+    if (!('later' in args)) {
+      this.sql.exec("UPDATE jobs SET args = json_remove(args, '$.later'), added = ? WHERE key = ? AND json_extract(args, '$.later') IS NOT NULL", now, key);
+    }
+  }
+
+  /** Whether the job is still one nobody waits for. Read again after a fetch: a request may have asked for it meanwhile. */
+  private stillLater(id: number): boolean {
+    const job = this.sql.exec<JobRow>('SELECT * FROM jobs WHERE id = ?', id).toArray()[0];
+    return !!job && isLater(job);
   }
 
   private recentFailure(key: string, now: number): string | undefined {
@@ -457,6 +489,58 @@ export class LogsObject extends DurableObject<Env> {
     }
     const failure = this.ask('report', `report/${code}`, { code }, now, pending);
     return this.finish(pending, failure, now);
+  }
+
+  /**
+   * A night read as a whole (docs/logs-night.md), or one raider's part in it. Ready as soon as the report is kept, with the
+   * fights read so far; what is missing is asked for as `later` jobs, which give way to anything somebody is waiting for.
+   */
+  async review(guild: number, code: string, raider: number | null): Promise<ReviewAnswer | RaiderAnswer> {
+    const now = Date.now();
+    const pending: Wanted[] = [];
+    const gate = this.inList(guild, code, now, pending);
+    if (gate !== 'in') return 'wait' in gate ? this.finish(pending, gate.wait, now) : gate;
+    const report = this.keptReport(code, now);
+    // A raid still running is read again every ten minutes; the page keeps what it has while that happens.
+    const failure = report?.fresh ? undefined : this.ask('report', `report/${code}`, { code }, now, pending);
+    if (!report) return this.finish(pending, failure, now);
+    if (raider !== null && !report.players.some((p) => p.id === raider)) return { status: 'refused', code: 404, message: 'That player wasn’t on that night.' };
+
+    const later = (kind: JobKind, key: string, args: object) => void this.ask(kind, key, { ...args, later: 1 }, now, pending);
+    const sheets = new Map<number, RaidSheet>();
+    const references = new Map<number, RaidReference>();
+    const fights = wantedFights(report.fights);
+    for (const f of fights) {
+      const sheet = this.keptRaid(code, f.id, now) ?? (f.kill ? undefined : this.keptBrief(code, f.id, now)?.sheet);
+      if (sheet) sheets.set(f.id, sheet);
+      else later('raid', `raid/${code}/${f.id}`, { code, fight: f.id });
+    }
+    const earlier: NightIn['earlier'] = [];
+    for (const r of this.keptList().filter((r) => r.start < report.start).sort((a, b) => b.start - a.start).slice(0, EARLIER_NIGHTS)) {
+      const kept = this.keptReport(r.code, now);
+      if (kept) earlier.push(kept);
+      else later('report', `report/${r.code}`, { code: r.code });
+    }
+    if (raider === null) {
+      for (const encounter of new Set(fights.filter((f) => f.kill).map((f) => f.encounterID))) {
+        const reference = this.keptRef(encounter, now);
+        if (reference) references.set(encounter, reference);
+        else later('raidref', `raidref/${encounter}`, { encounter });
+      }
+    }
+    const input: NightIn = { code, start: report.start, fights: report.fights, players: report.players, sheets, references, earlier };
+    const head = pending.length ? this.head() : undefined;
+    const resetAt = head && this.budgetResetFor(head, now);
+    const nextAt = head && this.nextAlarm(now);
+    const reading: NightReading = { read: { done: sheets.size, of: fights.length }, refreshing: pending.length > 0, ...(resetAt ? { resetAt } : {}), ...(nextAt !== undefined && nextAt > now ? { nextAt } : {}) };
+    if (raider === null) {
+      const review = reviewNight(input);
+      await this.wake(this.nextAlarm(now));
+      return { status: 'ready', review, ...reading };
+    }
+    const mine = raiderNight(input, raider);
+    await this.wake(this.nextAlarm(now));
+    return mine ? { status: 'ready', raider: mine, ...reading } : { status: 'refused', code: 404, message: 'That player was on no boss fight that night.' };
   }
 
   /** Whether the report is one of the guild's. With no list kept yet, asks for it (and waits); never for an unknown code. */
@@ -663,7 +747,7 @@ export class LogsObject extends DurableObject<Env> {
     const job = this.head();
     if (!job) return;
     if (wcl.fetches + WORST_FETCHES[job.kind] > SUBREQUEST_CAP) return;
-    if (!this.affords(this.costOf(job), now)) return;
+    if (!this.affords(job, now)) return;
     await this.execute(job, wcl);
   }
 
@@ -673,7 +757,13 @@ export class LogsObject extends DurableObject<Env> {
     this.sql.exec('DELETE FROM kept WHERE until <= ?', now);
     this.sql.exec('DELETE FROM ranked_groups WHERE fetched < ?', now - GROUP_TTL_MS);
     this.sql.exec('DELETE FROM failed WHERE at < ?', now - FAIL_MEMORY_MS);
-    for (const job of this.sql.exec<JobRow>('SELECT * FROM jobs WHERE added < ?', now - MAX_JOB_AGE_MS).toArray()) this.drop(job, GAVE_UP, now);
+    for (const job of this.sql.exec<JobRow>('SELECT * FROM jobs WHERE added < ?', now - MAX_JOB_AGE_MS).toArray()) {
+      if (!isLater(job)) this.drop(job, GAVE_UP, now);
+      else if (job.added < now - LATER_MAX_AGE_MS) {
+        this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id);
+        this.sql.exec('DELETE FROM group_progress WHERE key = ?', job.key);
+      }
+    }
   }
 
   /** Runs one job. True when the run should stop (Warcraft Logs is down, out of points or refusing us). */
@@ -1072,9 +1162,16 @@ export class LogsObject extends DurableObject<Env> {
   /** Players' buffs asked for in one request: a request a run, and three tables is as much as a run parses. */
   private static readonly RAID_BUFF_BATCH = 3;
 
-  private keptRaid(code: string, fight: number, now: number): RaidSheet | undefined {
+  /** A fight's sheet. One from a report that can still change is kept a day for the night's reading; `within` asks for a newer. */
+  private keptRaid(code: string, fight: number, now: number, within = Infinity): RaidSheet | undefined {
     const r = this.keptValue<RaidSheet>(`raid/${code}/${fight}`, now);
-    return r && r.value.version === RAID_VERSION ? r.value : undefined;
+    return r && r.value.version === RAID_VERSION && now - r.fetched < within ? r.value : undefined;
+  }
+  /** A wipe read short for the night's page: the job's progress up to the players' buffs. It is not a sheet and has its own key,
+   *  so the raid's view can't take it for one; the fight's full job starts from it. */
+  private keptBrief(code: string, fight: number, now: number): RaidProgress | undefined {
+    const r = this.keptValue<RaidProgress>(`raidbrief/${code}/${fight}`, now);
+    return r && r.value.sheet.version === RAID_VERSION ? r.value : undefined;
   }
   private keptRef(encounter: number, now: number): RaidReference | undefined {
     const r = this.keptValue<RaidReference>(`raidref/${encounter}`, now);
@@ -1103,7 +1200,7 @@ export class LogsObject extends DurableObject<Env> {
         players: report.players.filter(p => fight.players.includes(p.id)),
         pulls: pullsOf(report.fights, fight.encounterID) };
     }
-    const sheet = this.keptRaid(code, fightId, now);
+    const sheet = this.keptRaid(code, fightId, now, now - report.end > FINAL_AFTER_MS ? Infinity : FRESH_MS);
     const reference = this.keptRef(fight.encounterID, now);
     const failure = sheet ? undefined : this.ask('raid', `raid/${code}/${fightId}`, { code, fight: fightId }, now, pending);
     // A fight that failed lately is answered as that, and queues nothing else.
@@ -1124,6 +1221,15 @@ export class LogsObject extends DurableObject<Env> {
     };
   }
 
+  /** Where a fight's raid job is: its own progress, else (once the report can't change) what a short read of a wipe left. The
+   *  points and the run both ask this, so a step costs what it was counted as. */
+  private raidProgress(key: string, code: string, fight: number, now: number): RaidProgress | undefined {
+    const p = this.stepProgress<RaidProgress>(key);
+    if (p && p.sheet.version === RAID_VERSION) return p;
+    const report = this.keptReport(code, now);
+    return report && now - report.end > FINAL_AFTER_MS ? this.keptBrief(code, fight, now) : undefined;
+  }
+
   /** The points of a raid job's next step. A raid is four steps (the tables, the dispels and ranking, the boss, then each
    *  player's buffs a batch at a time); a reference is the rankings, then two requests for each kill read in detail. */
   private raidStepCost(job: JobRow): number {
@@ -1131,8 +1237,9 @@ export class LogsObject extends DurableObject<Env> {
       const p = this.stepProgress<RefProgress>(job.key);
       return !p || p.version !== RAID_VERSION ? 2 : p.stage === 0 ? 2 : 3;
     }
-    const p = this.stepProgress<RaidProgress>(job.key);
-    if (!p || p.sheet.version !== RAID_VERSION) return 2;
+    const { code, fight } = JSON.parse(job.args) as { code: string; fight: number };
+    const p = this.raidProgress(job.key, code, fight, Date.now());
+    if (!p) return 2;
     return p.step === 1 ? 6 : p.step === 2 ? 3 : Math.min(LogsObject.RAID_BUFF_BATCH, p.asked.length - p.done);
   }
 
@@ -1155,8 +1262,8 @@ export class LogsObject extends DurableObject<Env> {
     const fight = report?.fights.find((f) => f.id === Number(args.fight));
     if (!report || !fight || fight.encounterID <= 0) throw new WclError('malformed', 'the fight this reading is for is not kept');
 
-    let p = this.stepProgress<RaidProgress>(job.key);
-    if (p && p.sheet.version !== RAID_VERSION) p = undefined;
+    const p = this.raidProgress(job.key, code, fight.id, now);
+    const settled = now - report.end > FINAL_AFTER_MS;
     if (!p) {
       const lineup = this.raidLineup(report, fight, now);
       const got = await wcl.raidTaken(code, fight, lineup);
@@ -1188,9 +1295,15 @@ export class LogsObject extends DurableObject<Env> {
     if (next.step >= 3 && next.done >= next.asked.length) {
       const kept = Date.now();
       // Kept for good once the report is old, unless a part is missing: then an hour, and it is read again.
-      const whole = kept - report.end > FINAL_AFTER_MS ? LogsObject.RAID_FOREVER : kept + FRESH_MS;
+      const whole = kept - report.end > FINAL_AFTER_MS ? LogsObject.RAID_FOREVER : kept + DAY_MS;
       const until = sheetComplete(next.sheet) ? whole : Math.min(whole, kept + HOUR);
-      this.commit(job, () => this.keep(`raid/${code}/${fight.id}`, next.sheet, until, kept));
+      this.commit(job, () => {
+        this.keep(`raid/${code}/${fight.id}`, next.sheet, until, kept);
+        this.sql.exec('DELETE FROM kept WHERE key = ?', `raidbrief/${code}/${fight.id}`);
+      });
+    } else if (next.step === 3 && next.done === 0 && !fight.kill && this.stillLater(job.id)) {
+      const kept = Date.now();
+      this.commit(job, () => this.keep(`raidbrief/${code}/${fight.id}`, next, settled ? LogsObject.RAID_FOREVER : kept + DAY_MS, kept));
     } else this.saveStep(job.key, next);
   }
 
@@ -1241,6 +1354,9 @@ export class LogsObject extends DurableObject<Env> {
     } else this.saveStep(job.key, p);
   }
 }
+
+/** Whether a job was asked for ahead of anyone opening what it reads. */
+const isLater = (job: Pick<JobRow, 'args'>): boolean => (JSON.parse(job.args) as { later?: unknown }).later === 1;
 
 /** A group half-read: the ranked players, how far down them the actors have been asked about, the matched ones whose
  *  sheets are still to read, and the sheets read so far. */
