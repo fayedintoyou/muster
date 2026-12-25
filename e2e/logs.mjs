@@ -187,7 +187,7 @@ function raidAnswer(op, v, state, out) {
         const timestamp = start + i * 1000;
         const sample = { type: 'cast', timestamp, mapID: fight === 3 && i === 1 ? 4 : 0, resourceActor: 1, maxHitPoints: 100, hitPoints: 80 };
         data.push({ ...sample, sourceID: ANA, x: 6000 + Math.round(1400*Math.cos(i/5)), y: 3000 + Math.round(1400*Math.sin(i/5)) });
-        data.push({ ...sample, type: 'damage', resourceActor: 2, sourceID: 300, targetID: FEN, x: 7200, y: 3900 });
+        data.push({ ...sample, type: 'damage', resourceActor: 2, sourceID: 300, targetID: FEN, x: 7200, y: 3900, hitPoints: i === 13 ? 8 : 80 });
         data.push({ ...sample, sourceID: 300, x: 6000, y: 3000 });
         if (i < 50) data.push({ ...sample, sourceID: DEV, x: 5100, y: 4100 });
 
@@ -857,7 +857,8 @@ try {
   assert.ok(!/\d/.test(listed.join(' ')), 'the list of players has no numbers');
   await page.getByRole('button', { name: 'pause', exact: true }).click();
   await shot(page, 'logs-02-kill-phone');
-  await page.getByRole('button',{name:'Ana Brightwell'}).click();
+  await page.getByRole('button',{name:'Ana Brightwell', exact:true}).click();
+  await page.getByRole('link',{name:'open comparison'}).click();
   await page.waitForURL(`**/${NIGHT_ONE}/1/${ANA}`);
   await page.waitForSelector('.logs-wait'); // fetching ten ranked kills to compare with
   await page.waitForSelector('.review-score');
@@ -1124,16 +1125,85 @@ try {
   await shot(wide, 'logs-raid-desk');
   for (const device of [page, wide]) {
     await device.getByRole('link', { name: 'replay', exact:true }).click();
-    await device.getByRole('button', { name: 'Ana Brightwell' }).waitFor();
-    await device.getByRole('button', { name: 'next death' }).click();
-    await device.getByText('Dev Hollowmere fell').waitFor();
-    assert.match(await device.locator('.replay-actions').innerText(), /0:50/);
-    assert.ok((await device.locator('.replay').getByRole('link', { name: 'Dev Hollowmere' }).getAttribute('href')).endsWith('/1/'+DEV));
-    await device.getByText('−10s', { exact:true }).click();
-    assert.match(await device.locator('.replay-actions').innerText(), /0:40/);
+    const at = () => device.locator('.replay-seek input').evaluate((el) => Number(el.value));
+    const pause = () => device.getByRole('button', { name: 'pause', exact: true }).click();
+    const marker = (name) => device.getByRole('button', { name, exact: true });
+    const names = () => device.locator('.replay-name').evaluateAll((els) => els.filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => el.textContent));
+    await marker('Ana Brightwell').waitFor();
+    await pause();
+    assert.deepEqual(await device.locator('.replay-moments li').allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' '))),
+      ['0:13 Fen Ashgrove seen at 8% after Chain Lightning', '0:50 Dev Hollowmere died']);
+    await device.getByRole('button', { name: /Fen Ashgrove seen at 8%/ }).click();
+    await waitUntil(async () => (await names()).includes('Fen Ashgrove'), 'a name for low health');
+    await pause();
+    const heard = await at();
+    assert.ok(heard > 12_500 && heard < 18_000, 'a moment plays from six seconds before it');
+    assert.match(await device.locator('.replay-caption .on').innerText(), /^Chain Lightning Bounces to five players/);
+    await device.getByRole('button', { name: 'next moment' }).click();
+    await waitUntil(async () => (await names()).includes('Dev Hollowmere'), 'a name for who is dying');
+    await pause();
+    assert.ok((await at()) >= 50_000);
+    assert.ok(await device.getByRole('button', { name: 'next moment' }).isDisabled());
+    await marker('Dev Hollowmere').focus();
+    await device.keyboard.press('Enter');
+    const followed = device.locator('.replay-follow');
+    assert.match(await followed.innerText(), /Dev Hollowmere[\s\S]*died at 0:50/);
+    assert.ok((await followed.getByRole('link', { name: 'open comparison' }).getAttribute('href')).endsWith('/1/' + DEV));
+    await device.getByText('−10s', { exact: true }).click();
+    assert.doesNotMatch(await followed.innerText(), /died/, 'going back while following');
+    assert.deepEqual(await names(), ['Dev Hollowmere']);
     await shot(device, device === page ? 'logs-replay-phone' : 'logs-replay-desk');
-    await device.getByRole('button', {name:'play', exact:true}).click();
-    await device.waitForFunction(()=>Number(document.querySelector('.replay input').value)>40500);
+    await marker('Dev Hollowmere').click();
+    await followed.getByText('Tap a marker').waitFor();
+    assert.deepEqual(await names(), []);
+    const stopped = await at();
+    await device.getByRole('button', { name: 'play', exact: true }).click();
+    await waitUntil(async () => (await at()) > stopped + 300, 'playing on');
+  }
+  // A wipe-sized pull made from the same answer: 27 players on one spot or near it, fifteen dying together, one never seen.
+  const crowd = (url) => url.searchParams.get('replay') === '1' && url.pathname.startsWith('/api/logs/');
+  for (const [device, width] of [[page, 320], [page, 390], [wide, 0]]) {
+    await device.route(crowd, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const like = body.players[0];
+      body.players = Array.from({ length: 27 }, (_, i) => ({ ...like, id: 1000 + i, name: `Longname Raider${String.fromCharCode(65 + i)}`, class: ['Mage', 'Priest', 'Druid', 'Shaman'][i % 4] }));
+      const boss = body.replay.tracks.find((t) => t.id === 300);
+      body.replay.tracks = [boss, ...body.players.map((p, i) => ({
+        id: p.id, power: [], life: i < 15 ? [[60_000 + i * 100, false]] : [],
+        points: i === 26 ? [] : Array.from({ length: 95 }, (_, n) => [n * 1000, boss.points[0][1] + (i % 9) * 45 - 180, boss.points[0][2] + Math.floor(i / 9) * 14 + n, i === 20 && n === 30 ? 9 : 90]),
+      }))];
+      await route.fulfill({ response, json: body });
+    });
+    const before = device.viewportSize();
+    if (width) await device.setViewportSize({ width, height: 740 });
+    await device.goto(`${raidUrl}?replay=1&t=61.6&who=1016`);
+    await device.getByRole('button', { name: 'pause', exact: true }).click();
+    assert.match(await device.locator('.replay-moments').innerText(), /15 died/);
+    assert.match(await device.locator('.replay-call').innerText(), /15 died/);
+    const boxes = await device.locator('.replay-field').evaluate((field) => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, name: el.textContent }; };
+      return [box(field), ...[...field.querySelectorAll('.replay-name')].filter((el) => getComputedStyle(el).visibility === 'visible').map(box)];
+    });
+    const [inside, ...shown] = boxes;
+    assert.ok(shown.some((n) => n.name === 'Longname RaiderQ'), 'who the address follows is named');
+    assert.ok(shown.length > 1);
+    for (const [i, n] of shown.entries()) {
+      assert.ok(n.l >= inside.l && n.r <= inside.r && n.t >= inside.t && n.b <= inside.b, `${n.name} stays in the field`);
+      for (const o of shown.slice(i + 1)) assert.ok(n.r <= o.l || o.r <= n.l || n.b <= o.t || o.b <= n.t, `${n.name} and ${o.name} don’t overlap`);
+    }
+    const tall = () => device.locator('.replay-stage').evaluate((el) => el.offsetHeight);
+    const height = await tall();
+    await shot(device, `logs-replay-crowd-${width || 'desk'}`);
+    await device.getByRole('button', { name: 'follow Longname Raider[', exact: true }).click();
+    await device.getByText('no positions in this pull').waitFor();
+    assert.equal(await tall(), height, 'following someone moves nothing');
+    await device.goto(`${raidUrl}?replay=1&t=9999&who=77`);
+    await device.getByRole('button', { name: 'pause', exact: true }).click();
+    assert.ok(await device.locator('.replay-seek input').evaluate((el) => Number(el.value) < 20_000), 'a time past the end is ignored');
+    await device.getByText('Tap a marker').waitFor();
+    await device.unroute(crowd);
+    if (width) await device.setViewportSize(before);
   }
   await page.goto(shown.base + base + '?night=' + NIGHT_ONE + '&kill=1');
   await page.locator('.replay-field').waitFor();
@@ -1143,8 +1213,10 @@ try {
   await views.getByText('raid view').click();
   await page.locator('.raid-standing').waitFor();
   await page.goto(raidUrl.slice(0,-1)+'2?replay=1');
-  await page.getByRole('button', {name:'Ana Brightwell'}).click();
-  assert.equal(await page.locator('.replay p a').count(),0,'wipes do not link to comparisons');
+  await page.getByRole('button', { name: 'pause', exact: true }).click();
+  await page.getByRole('button', {name:'Ana Brightwell', exact:true}).click();
+  await page.getByText('stop following').waitFor();
+  assert.equal(await page.locator('.replay-follow a, .replay-players a').count(),0,'wipes do not link to comparisons');
   await page.getByRole('link',{name:/pull 2/}).click();
   await page.getByText('This pull has no recorded player positions.').waitFor();
   await page.goto(raidUrl.slice(0,-1)+'3?replay=1');
