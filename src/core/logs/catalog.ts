@@ -117,8 +117,12 @@ export function rotationMatches(cls: string, casts: readonly { name: string; cas
   });
 }
 
+/** Spell ids the item data also uses that are a class's own spell: 133 is Fireball's first rank, and never says "consumable". */
+const CLASS_SPELL_IDS = new Set([133]);
+
 export function consumableMeta(ids: readonly number[], name: string): ConsumableMeta | null {
   for (const id of [...ids].sort((a, b) => a - b)) {
+    if (CLASS_SPELL_IDS.has(id)) continue;
     const hit = DATA.consumables[String(id)];
     if (hit) return hit;
   }

@@ -65,7 +65,7 @@ describe('what is left out, merged, and absent', () => {
     const target = (name: string, type = 'Mage') => ({ name, type });
     const taken = reduceTaken({ data: { entries: [
       { name: 'Slam', guid: 5, total: 90, hitCount: 3, actorType: 'Boss', targets: [target('A'), target('B'), target('Pet', 'Pet')] },
-      { name: 'Slam', guid: 5, total: 10, hitCount: 1, actorType: 'Boss', targets: [target('B'), target('C')] },
+      { name: 'Slam (Rank 2)', guid: 5, total: 10, hitCount: 1, actorType: 'Boss', targets: [target('B'), target('C')] },
       { name: 'Demonic Rune', guid: 6, total: 10, hitCount: 1, actorType: 'Shaman', targets: [target('S', 'Shaman')] },
       { name: 'Rot', guid: 7, total: 50, tickCount: 9, sources: [{ type: 'Warrior' }, { type: 'Druid' }], targets: [target('A')] },
       { name: 'Rot', guid: 8, total: 40, tickCount: 3, sources: [{ name: 'Test Boss', type: 'Boss' }, { type: 'Warrior' }], targets: [target('D')] },
@@ -156,7 +156,7 @@ describe('the readings', () => {
     ]);
   });
   it('joins a debuff’s bands across enemies and ranks, and leaves out one with no uptime; an empty ranking is an answer', () => {
-    const faerie = (guid: number, bands: [number, number][]) => ({ name: 'Faerie Fire', guid, totalUptime: 0, bands: bands.map(([startTime, endTime]) => ({ startTime, endTime })) });
+    const faerie = (guid: number, bands: [number, number][]) => ({ name: guid === 9907 ? 'Faerie Fire (Rank 4)' : 'Faerie Fire', guid, totalUptime: 0, bands: bands.map(([startTime, endTime]) => ({ startTime, endTime })) });
     const out = reduceDebuffs({ data: { auras: [faerie(9907, [[0, 30_000], [20_000, 40_000]]), faerie(9908, [[60_000, 80_000]]), { name: 'Sunder Armor', guid: 11597, totalUptime: 0, bands: [] }] } }, 100);
     expect(out).toEqual([{ name: 'Faerie Fire', uptime: 0.6 }]);
     expect(reduceRefRows({ rankings: [] })).toEqual({ rows: [], candidates: [] });
@@ -219,9 +219,9 @@ describe('the findings a raid leader would raise', () => {
       view({ sheet: sheet({ debuffs: ours ? [{ name: 'Faerie Fire', uptime: ours }] : [] }), reference: reference(sap(3, 1000, theirs)), ...over }).words.findings.find((f) => f.startsWith('Faerie Fire'));
     expect(made(0.89, 0.5)).toBeUndefined();
     expect(made(0.9, 0.71)).toBeUndefined();
-    expect(made(0.9, 0.7)).toBe('Faerie Fire was on the boss 70% of the fight; 90% on the fastest kills.');
+    expect(made(0.9, 0.7)).toBe('Faerie Fire was up 70% of the fight; 90% on the fastest kills.');
     expect(made(0.95, 0)).toBeUndefined(); // never up here: maybe nobody in this raid brings it
-    expect(made(0.95, 0.001)).toBe('Faerie Fire was on the boss under 1% of the fight; 95% on the fastest kills.');
+    expect(made(0.95, 0.001)).toBe('Faerie Fire was up under 1% of the fight; 95% on the fastest kills.');
     expect(made(0.95, 0.5, { reference: reference(sap(1, 1000, 0.95)) })).toBeUndefined(); // only one reference kill had it
     expect(made(0.95, 0.5, wipe(sheet({ debuffs: [{ name: 'Faerie Fire', uptime: 0.5 }] }), 30))).toBeUndefined(); // a wipe of 30 s
   });

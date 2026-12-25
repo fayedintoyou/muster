@@ -292,14 +292,15 @@ export function reduceTaken(table: unknown): { rows: TakenRow[]; total: number }
     if (e.total === 0 || !source) continue;
     const hits = (num(e.hitCount) ? e.hitCount : 0) + (num(e.tickCount) ? e.tickCount : 0);
     const names = (Array.isArray(e.targets) ? e.targets : []).filter((t): t is Obj => isObj(t) && str(t.name) && !(str(t.type) && NOT_A_PLAYER.has(t.type))).map((t) => t.name as string);
-    const row = merged.get(e.name);
+    const ability = plainName(e.name); // ranks of one ability are one row, so its players are counted once
+    const row = merged.get(ability);
     if (row) {
       if (e.total > row.total) row.id = num(e.guid) ? e.guid : row.id;
       row.total += e.total;
       row.hits += hits;
       names.forEach((n) => row.hit.add(n));
       if (source === 'enemy') row.source = 'enemy';
-    } else merged.set(e.name, { ability: e.name, id: num(e.guid) ? e.guid : 0, total: e.total, hits, players: 0, source, hit: new Set(names) });
+    } else merged.set(ability, { ability, id: num(e.guid) ? e.guid : 0, total: e.total, hits, players: 0, source, hit: new Set(names) });
   }
   const rows = [...merged.values()]
     .map(({ hit, ...r }) => ({ ...r, players: hit.size }))
@@ -380,10 +381,11 @@ export function reduceDebuffs(table: unknown, seconds: number): DebuffUptime[] |
   for (const a of auras) {
     if (!isObj(a) || !str(a.name) || !num(a.totalUptime)) return undefined;
     if (!isRaidDebuff(num(a.guid) ? a.guid : 0, a.name)) continue;
-    fallback.set(a.name, Math.max(fallback.get(a.name) ?? 0, a.totalUptime));
-    const list = spans.get(a.name) ?? [];
+    const name = plainName(a.name); // one rank replacing another is one debuff kept up
+    fallback.set(name, Math.max(fallback.get(name) ?? 0, a.totalUptime));
+    const list = spans.get(name) ?? [];
     if (Array.isArray(a.bands)) for (const b of a.bands) if (isObj(b) && num(b.startTime) && num(b.endTime) && b.endTime > b.startTime) list.push([b.startTime, b.endTime]);
-    spans.set(a.name, list);
+    spans.set(name, list);
   }
   const out: DebuffUptime[] = [];
   for (const [name, list] of spans) {
@@ -835,7 +837,7 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   for (const d of rated ? debuffs : []) {
     // Never up here is left to the table: the raid may have nobody who can put it up.
     if (d.uptime === 0 || d.reference === null || d.others < DEBUFF_MIN_KILLS || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
-    findings.push(`${d.name} was on the boss ${uptimeText(d.uptime)} of the fight; ${Math.round(d.reference * 100)}% on the fastest kills.`);
+    findings.push(`${d.name} was up ${uptimeText(d.uptime)} of the fight; ${Math.round(d.reference * 100)}% on the fastest kills.`);
   }
   for (const p of prep) {
     if (p.of > 0 && p.had < p.of * PREP_MIN_SHARE) findings.push(`${p.had} of ${p.of} had ${SLOT_PHRASE[p.slot]} at the pull.`);

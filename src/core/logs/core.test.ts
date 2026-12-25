@@ -1,3 +1,4 @@
+import { consumableMeta } from './catalog.ts';
 import { preparationReview } from './preparation.ts';
 import { investigate, windText } from './windfury.ts';
 import { describe, expect, it } from 'vitest';
@@ -151,8 +152,9 @@ describe('findings', () => {
     expect(c.findings).toEqual([]);
     expect(c.damage.map((d) => [d.name, d.kind])).toEqual([['Windfury Totem', 'group']]);
     expect(c.largestGaps).toEqual([]);
-    // Spell id 133 is Fireball's first rank and also an item's: that rank stays apart, so a mage's Fireball is no consumable.
-    expect(plainSheet(sheet([cast('Fireball (Rank 1)', 1, 133), cast('Fireball (Rank 11)', 8, 10151)])).casts.map((r) => r.name)).toEqual(['Fireball', 'Fireball (Rank 1)']);
+    // Spell id 133 is Fireball's first rank and also an item's: a mage's Fireball is no consumable, whichever side writes ranks.
+    expect(plainSheet(sheet([cast('Fireball (Rank 1)', 1, 133), cast('Fireball (Rank 11)', 8, 10151)])).casts.map((r) => r.name)).toEqual(['Fireball']);
+    expect(consumableMeta([133, 10151], 'Fireball')).toBeNull();
   });
 
   it('keeps food damage out of the main ability gaps', () => {
