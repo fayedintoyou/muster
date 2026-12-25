@@ -1,6 +1,7 @@
 import type { FactSheet, FightTimes, Span } from './types.ts';
 import { median } from './findings.ts';
 import { clock } from './windfury.ts';
+import { plainSheet } from './facts.ts';
 
 interface Event {
   type: string;
@@ -262,7 +263,7 @@ export function buildEvidence(
   if (swings && wind) {
     result.lull = sharedLull(swings, wind, start);
     if (roster.find((p) => p.id === actor)?.class === 'Paladin' && own.length) {
-      const holy = sheet.output.find((o) => o.name === 'Holy Strike')?.outcomes?.hits;
+      const holy = plainSheet(sheet).output.find((o) => o.name === 'Holy Strike')?.outcomes?.hits;
       result.opportunities =
         `${own.length} damaging normal swings` +
         (holy != null ? ` and ${holy} landed Holy Strikes` : '') +

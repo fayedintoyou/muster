@@ -6,6 +6,7 @@
 
 import { consumableMeta, isRaidDebuff } from './catalog.ts';
 import { noteFor, type EncounterNotes } from './encounters.ts';
+import { plainName } from './names.ts';
 
 export type MechanicKind = 'avoidable' | 'unavoidable' | 'tank' | 'interrupt' | 'dispel' | 'adds' | 'position' | 'swap' | 'enrage';
 
@@ -291,14 +292,15 @@ export function reduceTaken(table: unknown): { rows: TakenRow[]; total: number }
     if (e.total === 0 || !source) continue;
     const hits = (num(e.hitCount) ? e.hitCount : 0) + (num(e.tickCount) ? e.tickCount : 0);
     const names = (Array.isArray(e.targets) ? e.targets : []).filter((t): t is Obj => isObj(t) && str(t.name) && !(str(t.type) && NOT_A_PLAYER.has(t.type))).map((t) => t.name as string);
-    const row = merged.get(e.name);
+    const ability = plainName(e.name); // ranks of one ability are one row, so its players are counted once
+    const row = merged.get(ability);
     if (row) {
       if (e.total > row.total) row.id = num(e.guid) ? e.guid : row.id;
       row.total += e.total;
       row.hits += hits;
       names.forEach((n) => row.hit.add(n));
       if (source === 'enemy') row.source = 'enemy';
-    } else merged.set(e.name, { ability: e.name, id: num(e.guid) ? e.guid : 0, total: e.total, hits, players: 0, source, hit: new Set(names) });
+    } else merged.set(ability, { ability, id: num(e.guid) ? e.guid : 0, total: e.total, hits, players: 0, source, hit: new Set(names) });
   }
   const rows = [...merged.values()]
     .map(({ hit, ...r }) => ({ ...r, players: hit.size }))
@@ -307,12 +309,13 @@ export function reduceTaken(table: unknown): { rows: TakenRow[]; total: number }
   return { rows, total };
 }
 
-/** Rows of one ability name added together (a sheet kept before names were merged may have two). */
+/** Rows of one ability added together, its ranks too (and a sheet kept before names were merged may have two of one name). */
 function mergeTaken(rows: readonly TakenRow[]): TakenRow[] {
   const by = new Map<string, TakenRow>();
   for (const r of rows) {
-    const row = by.get(r.ability);
-    if (!row) by.set(r.ability, { ...r });
+    const ability = plainName(r.ability);
+    const row = by.get(ability);
+    if (!row) by.set(ability, { ...r, ability });
     else {
       if (r.total > row.total) row.id = r.id;
       row.total += r.total;
@@ -378,10 +381,11 @@ export function reduceDebuffs(table: unknown, seconds: number): DebuffUptime[] |
   for (const a of auras) {
     if (!isObj(a) || !str(a.name) || !num(a.totalUptime)) return undefined;
     if (!isRaidDebuff(num(a.guid) ? a.guid : 0, a.name)) continue;
-    fallback.set(a.name, Math.max(fallback.get(a.name) ?? 0, a.totalUptime));
-    const list = spans.get(a.name) ?? [];
+    const name = plainName(a.name); // one rank replacing another is one debuff kept up
+    fallback.set(name, Math.max(fallback.get(name) ?? 0, a.totalUptime));
+    const list = spans.get(name) ?? [];
     if (Array.isArray(a.bands)) for (const b of a.bands) if (isObj(b) && num(b.startTime) && num(b.endTime) && b.endTime > b.startTime) list.push([b.startTime, b.endTime]);
-    spans.set(a.name, list);
+    spans.set(name, list);
   }
   const out: DebuffUptime[] = [];
   for (const [name, list] of spans) {
@@ -570,7 +574,33 @@ export function echoes(deaths: readonly Death[]): boolean[] {
 /** A rate a minute; none for a fight with no length. */
 const rate = (n: number, seconds: number) => (seconds > 0 ? n / (seconds / 60) : 0);
 const perMinuteOf = (rows: readonly TakenRow[], ability: string, seconds: number) =>
-  rate(rows.filter((r) => r.ability === ability).reduce((n, r) => n + r.total, 0), seconds);
+  rate(rows.filter((r) => plainName(r.ability) === ability).reduce((n, r) => n + r.total, 0), seconds);
+
+/** Counts of dispels and interrupts by type and ability, ranks added together. */
+function handledCounts(rows: readonly HandledRow[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const h of rows) {
+    const key = `${h.type}/${plainName(h.ability)}`;
+    out.set(key, (out.get(key) ?? 0) + h.count);
+  }
+  return out;
+}
+
+/** Debuff uptimes by name. Two ranks in one sheet keep the larger: only uptimes are kept, so they can't be added. */
+function uptimes(rows: readonly DebuffUptime[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const d of rows) out.set(plainName(d.name), Math.max(out.get(plainName(d.name)) ?? 0, d.uptime));
+  return out;
+}
+
+/** The boss's casts by ability, ranks together, the most cast first. */
+function joinedCasts(casts: readonly BossCast[]): BossCast[] {
+  const by = new Map<string, number[]>();
+  for (const c of casts) by.set(plainName(c.ability), [...(by.get(plainName(c.ability)) ?? []), ...c.times]);
+  return [...by]
+    .map(([ability, times]) => ({ ability, times: times.sort((a, b) => a - b) }))
+    .sort((a, b) => b.times.length - a.times.length || byName(a.ability, b.ability));
+}
 
 export function buildRaidView(input: RaidInput): RaidView {
   const { sheet, reference, notes, fight } = input;
@@ -634,8 +664,10 @@ export function buildRaidView(input: RaidInput): RaidView {
   else {
     const echo = echoes(sheet.deaths);
     deaths = sheet.deaths.map((d, i) => {
-      const note = d.by ? noteOf(d.by) : undefined;
-      return { ...d, ...(note ? { kind: note.kind } : {}), ...(echo[i] ? { echo: true as const } : {}) };
+      const by = d.by && plainName(d.by);
+      const note = by ? noteOf(by) : undefined;
+      const hits = d.hits.map((h) => ({ ...h, ability: plainName(h.ability) }));
+      return { ...d, by, hits, ...(note ? { kind: note.kind } : {}), ...(echo[i] ? { echo: true as const } : {}) };
     });
   }
 
@@ -643,16 +675,15 @@ export function buildRaidView(input: RaidInput): RaidView {
   let handled: RaidView['handled'] = [];
   if (!sheet.handled) unavailable.push('Dispels and interrupts couldn’t be read.');
   else {
-    const mine = new Map(sheet.handled.map((h) => [`${h.type}/${h.ability}`, h.count]));
-    const keys = new Set([...mine.keys()]);
-    const rateOf = (key: string, k: RefKill) => rate(k.handled.find((h) => `${h.type}/${h.ability}` === key)?.count ?? 0, k.seconds);
-    for (const k of kills) for (const h of k.handled) keys.add(`${h.type}/${h.ability}`);
+    const mine = handledCounts(sheet.handled);
+    const theirs = kills.map((k) => ({ seconds: k.seconds, counts: handledCounts(k.handled) }));
+    const keys = new Set([...mine.keys(), ...theirs.flatMap((k) => [...k.counts.keys()])]);
     handled = [...keys]
       .map((key) => {
         const [type, ...rest] = key.split('/') as [HandledRow['type'], ...string[]];
         const ability = rest.join('/');
         const count = mine.get(key) ?? 0;
-        return { type, ability, count, perMinute: rate(count, sheet.seconds), reference: kills.length ? median(kills.map((k) => rateOf(key, k))) : null };
+        return { type, ability, count, perMinute: rate(count, sheet.seconds), reference: kills.length ? median(theirs.map((k) => rate(k.counts.get(key) ?? 0, k.seconds))) : null };
       })
       .filter((h) => h.count > 0 || (h.reference ?? 0) > 0)
       .map((h) => {
@@ -666,27 +697,34 @@ export function buildRaidView(input: RaidInput): RaidView {
   let debuffs: RaidView['debuffs'] = [];
   if (!sheet.debuffs) unavailable.push('The boss’s debuffs couldn’t be read.');
   else {
-    const mine = new Map(sheet.debuffs.map((d) => [d.name, d.uptime]));
-    const refOf = (name: string) => median(kills.map((k) => k.debuffs.find((d) => d.name === name)?.uptime ?? 0));
+    const mine = uptimes(sheet.debuffs);
+    const theirs = kills.map((k) => uptimes(k.debuffs));
+    const refOf = (name: string) => median(theirs.map((m) => m.get(name) ?? 0));
     const names = new Set(mine.keys());
-    for (const k of kills) for (const d of k.debuffs) if (refOf(d.name) > 0) names.add(d.name);
+    for (const m of theirs) for (const name of m.keys()) if (refOf(name) > 0) names.add(name);
     const shortfall = (d: RaidView['debuffs'][number]) => (d.reference === null ? 0 : d.reference - d.uptime);
     // The ones furthest under the reference first, then the rest by name.
     debuffs = [...names]
       .sort(byName)
-      .map((name) => ({ name, uptime: mine.get(name) ?? 0, reference: kills.length ? refOf(name) : null, others: kills.filter((k) => k.debuffs.some((d) => d.name === name && d.uptime > 0)).length }))
+      .map((name) => ({ name, uptime: mine.get(name) ?? 0, reference: kills.length ? refOf(name) : null, others: theirs.filter((m) => (m.get(name) ?? 0) > 0).length }))
       .filter((d) => Math.round(d.uptime * 100) > 0 || Math.round((d.reference ?? 0) * 100) > 0) // nothing worth a row of 0%
       .sort((a, b) => Math.max(0, shortfall(b)) - Math.max(0, shortfall(a)));
   }
 
   // The chart: the boss's health, and its notable casts.
+  // With several bosses the line is one of them, and a couple of samples of it say nothing about the fight: none is drawn.
+  const unclear = !!sheet.extraBosses && !!sheet.health && sheet.health.length < 3;
   if (!sheet.health) unavailable.push('The boss’s health couldn’t be read.');
-  else if (sheet.extraBosses) unavailable.push(`The fight has ${sheet.extraBosses === 1 ? 'another boss' : `${sheet.extraBosses} more bosses`}; only the first one’s health is drawn.`);
+  else if (sheet.extraBosses) {
+    const more = sheet.extraBosses === 1 ? 'another boss' : `${sheet.extraBosses} more bosses`;
+    unavailable.push(`The fight has ${more}${unclear ? ', so no health line is drawn.' : '; only the first one’s health is drawn.'}`);
+  }
   let bossCasts: RaidView['bossCasts'] = [];
   if (!sheet.casts) unavailable.push(sheet.castsWhy === 'incomplete' ? 'The boss’s casts came in more than one page, so they aren’t drawn.' : 'The boss’s casts couldn’t be read.');
   else {
-    const top = new Set(sheet.casts.slice(0, TOP_CASTS).map((c) => c.ability));
-    bossCasts = sheet.casts
+    const casts = joinedCasts(sheet.casts);
+    const top = new Set(casts.slice(0, TOP_CASTS).map((c) => c.ability));
+    bossCasts = casts
       .filter((c) => top.has(c.ability) || noteOf(c.ability))
       .slice(0, MAX_LANES)
       .map((c) => {
@@ -714,7 +752,7 @@ export function buildRaidView(input: RaidInput): RaidView {
     fight,
     standing,
     pulls: input.pulls,
-    health: sheet.health ?? [],
+    health: unclear ? [] : (sheet.health ?? []),
     bossCasts,
     mechanics,
     deaths,
@@ -740,6 +778,8 @@ const plain = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 /** A slot as a sentence has it. */
 export const SLOT_PHRASE = { flask: 'a flask', elixir: 'an elixir', food: 'food' } as const;
 const many = (n: number, one: string, other = `${one}s`) => `${n} ${n === 1 ? one : other}`;
+/** Warcraft Logs lists no more than five of a row's targets, so five or more is only the least it can have been. */
+export const playersHitText = (n: number) => (n >= 5 ? `${n} or more players hit` : `${many(n, 'player')} hit`);
 
 /** The sentences for a view, in the order the page and the bundle use them. Templates only: the same view gives the same words. */
 export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
@@ -761,39 +801,21 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   const their = (n: number) => (n === 1 ? 'the fastest kill’s' : `the ${n} fastest kills’`);
   const rated = fight.kill || fight.seconds >= MIN_WIPE_SECONDS;
 
-  // Composition against the fastest kills' median, a fact when it differs by a whole tank or healer or more.
-  const composition: string[] = [];
-  if (fight.kill && f) {
-    for (const [role, ours, typical] of [['tank', standing.ours.tanks, f.tanks], ['healer', standing.ours.healers, f.healers]] as const) {
-      const diff = ours - typical;
-      if (Math.abs(diff) < 1 - EPS) continue;
-      if (Number.isInteger(diff)) {
-        const n = Math.abs(diff);
-        composition.push(`${n === 1 ? 'One' : n} ${diff > 0 ? 'more' : 'fewer'} ${n === 1 ? role : `${role}s`} than ${their(f.count)} median (${ours} against ${plain(typical)}).`);
-      } else composition.push(`${many(ours, role)} against ${their(f.count)} median of ${plain(typical)}.`);
-    }
-  }
   const deathsFinding = fight.kill && !!f && standing.ours.deaths !== null && counted >= f.deaths + DEATHS_OVER_MEDIAN;
   if (fight.kill && f) {
     lines.push(`Kill time ${length}; ${f.count === 1 ? 'the fastest logged kill ran' : `the ${f.count} fastest logged kills ran`} ${clock(f.seconds[0] * 1000)} to ${clock(f.seconds[2] * 1000)}, median ${clock(f.seconds[1] * 1000)}.`);
     // A finding says the same as its line with more, so it replaces the line when it is raised.
     if (standing.ours.deaths !== null && !deathsFinding) lines.push(`${many(counted, 'death')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.deaths)}.`);
-    // Dropped only when both roles have a finding, so neither count goes unsaid.
-    if (composition.length < 2) lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.tanks)} and ${plain(f.healers)}.`);
+    lines.push(`${many(standing.ours.tanks, 'tank')} and ${many(standing.ours.healers, 'healer')}; the median of ${f.count === 1 ? 'that kill' : 'those kills'} was ${plain(f.tanks)} and ${plain(f.healers)}.`);
   }
-  if (fight.kill && standing.ours.damageTaken !== null) lines.push(`Damage taken, tanks excluded: ${group(standing.ours.damageTaken)}.`);
 
-  // Findings, in the order a raid leader would raise them. Kills only for the deaths findings and composition; the rest wherever
-  // the reference exists.
+  // Findings, in the order a raid leader would raise them. Kills only for the deaths finding; the rest wherever the reference
+  // exists.
   const findings: string[] = [];
   const firstDeath = deaths.find((d) => !d.echo);
   if (deathsFinding && f) {
     const first = firstDeath ? ` The first was at ${clock(firstDeath.at)}${firstDeath.by ? `, to ${firstDeath.by}` : ''}.` : '';
     findings.push(`${many(counted, 'death')}; ${f.count === 1 ? `${they(f.count)} had ${plain(f.deaths)}` : `${their(f.count)} median was ${plain(f.deaths)}`}.${first}`);
-  }
-  // Compared on the clock the page shows, so a death listed at 2:30 is not "after 2:30".
-  if (fight.kill && f && firstDeath && Math.floor(firstDeath.at / 1000) > Math.floor(f.seconds[2])) {
-    findings.push(`${counted === 1 ? 'The death' : 'Every death'} came after ${clock(f.seconds[2] * 1000)}, by when ${they(f.count)} had ended.`);
   }
   for (const m of mechanics.filter((x) => x.finding)) {
     const r = m.reference!;
@@ -803,8 +825,9 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   }
   const avoidable = deaths.filter((d) => d.kind === 'avoidable' && !d.echo);
   if (avoidable.length) {
-    const one = new Set(avoidable.map((d) => d.by)).size === 1;
-    findings.push(counted === 1 ? 'The death came from an ability a guide calls avoidable.' : `${avoidable.length} of the ${counted} deaths came from ${one ? 'an ability' : 'abilities'} a guide calls avoidable.`);
+    const to = new Intl.ListFormat('en-GB').format(new Set(avoidable.map((d) => d.by!)));
+    const who = counted === 1 ? 'The death was' : `${avoidable.length} of the ${counted} deaths ${avoidable.length === 1 ? 'was' : 'were'}`;
+    findings.push(`${who} to ${to}, which a guide calls avoidable.`);
   }
   for (const m of rated ? mechanics : []) {
     const r = m.reference;
@@ -812,15 +835,13 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
     findings.push(`${m.ability} did ${group(m.perMinute)} damage a minute; median ${group(r.perMinute)} on ${r.of} of the fastest kills.`);
   }
   for (const d of rated ? debuffs : []) {
-    if (d.reference === null || d.others < DEBUFF_MIN_KILLS || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
-    const there = `${Math.round(d.reference * 100)}% on the fastest kills`;
-    const here = d.uptime === 0 ? null : uptimeText(d.uptime);
-    findings.push(here === null ? `${d.name} was not on the boss; ${there}.` : `${d.name} was on the boss ${here} of the fight; ${there}.`);
+    // Never up here is left to the table: the raid may have nobody who can put it up.
+    if (d.uptime === 0 || d.reference === null || d.others < DEBUFF_MIN_KILLS || d.reference < DEBUFF_REFERENCE_MIN - EPS || d.reference - d.uptime < DEBUFF_SHORTFALL - EPS) continue;
+    findings.push(`${d.name} was up ${uptimeText(d.uptime)} of the fight; ${Math.round(d.reference * 100)}% on the fastest kills.`);
   }
   for (const p of prep) {
     if (p.of > 0 && p.had < p.of * PREP_MIN_SHARE) findings.push(`${p.had} of ${p.of} had ${SLOT_PHRASE[p.slot]} at the pull.`);
   }
-  findings.push(...composition);
 
   const bundle: string[] = [`${fight.name}: ${headline}`, ...findings, ...lines];
   const real = deaths.filter((d) => !d.echo);
@@ -828,7 +849,7 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   if (mechanics.length) {
     bundle.push(
       `Boss damage a minute: ${mechanics
-        .map((m) => `${m.ability} ${group(m.perMinute)}, ${many(m.playersHit, 'player')} hit${m.reference ? `, fastest kills ${group(m.reference.perMinute)}` : ''}${m.note ? `, ${m.note.kind}` : ''}`)
+        .map((m) => `${m.ability} ${group(m.perMinute)}, ${playersHitText(m.playersHit)}${m.reference ? `, fastest kills ${group(m.reference.perMinute)}` : ''}${m.note ? `, ${m.note.kind}` : ''}`)
         .join('; ')}.`,
     );
   }

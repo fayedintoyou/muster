@@ -1,4 +1,5 @@
 import type { Evidence } from './evidence.ts';
+import { plainSheet, plainEvidence, rankless } from './facts.ts';
 import type { FactSheet, Span } from './types.ts';
 import { clock } from './windfury.ts';
 
@@ -37,7 +38,9 @@ function capRuns(points: Span[]) {
   return runs.filter(r => r.length >= 3 && r.at(-1)![0] - r[0][0] >= 3000);
 }
 
-export function resourceReview(cls: string, spec: string, sheet: Sheet, e: Evidence): ResourceReport | undefined {
+export function resourceReview(cls: string, spec: string, kept: Sheet, seen: Evidence): ResourceReport | undefined {
+  const sheet = plainSheet(kept);
+  const e = plainEvidence(seen, rankless(kept));
   const warrior = cls === 'Warrior';
   const arcane = cls === 'Mage' && spec === 'Arcane';
   const kind = warrior || (cls === 'Druid' && sheet.role === 'tank') ? 'rage'

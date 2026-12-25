@@ -1,5 +1,6 @@
 import { rotationMatches, specGuide } from './catalog.ts';
 import type { Role } from './types.ts';
+import { plainName } from './names.ts';
 
 // Reading players out of Warcraft Logs' answers. Pure, so the trial script and the Worker use the same rules.
 
@@ -45,7 +46,7 @@ export function parsePlayerDetails(details: unknown, singleFight = false): Playe
 // mismatch can veto a comparison, but is not itself proof of a different build.
 export function resolveSpec(cls: string, recorded: string | null, casts: readonly { name: string; casts: number }[]) {
   const matches = rotationMatches(cls, casts);
-  const used = (name: string) => casts.some((cast) => cast.name === name && cast.casts > 0);
+  const used = (name: string) => casts.some((cast) => plainName(cast.name) === name && cast.casts > 0);
   const arcane = cls === 'Mage' && used('Arcane Power') && used('Arcane Wrath');
   if (matches.length > 1 || (arcane && used('Combustion'))) {
     return { spec: null, note: 'The casts point to conflicting builds on this kill.' };

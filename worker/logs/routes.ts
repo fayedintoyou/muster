@@ -1,6 +1,6 @@
 import { allowed } from './access';
 import * as Effect from 'effect/Effect';
-import { json } from '../http';
+import { escapeAttr, json } from '../http';
 import { origin } from '../bot';
 import { rpc } from '../rpc';
 
@@ -80,10 +80,6 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
   );
 });
 
-function escapeAttr(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 /**
  * /logs/…: the app's own page, never indexed. A guild's page gets a preview title of "raid logs · <guild name>" and a
  * line that names no player and no finding, whatever the address goes on to say.
@@ -109,7 +105,7 @@ export const logsPage = Effect.fnUntraced(function* (request: Request, env: Env,
     },
   });
   return new HTMLRewriter()
-    .on('title', { element: (el) => void el.setInnerContent(`${title} · muster`) })
+    .on('title', { element: (el) => void el.setInnerContent(`${title.toWellFormed()} · muster`) })
     .on('meta[name="description"]', setContent(description))
     .on('meta[property="og:title"]', setContent(title))
     .on('meta[property="og:description"]', setContent(description))

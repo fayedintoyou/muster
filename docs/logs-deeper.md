@@ -187,10 +187,11 @@ Read beside the reference:
 - **Standing** (kills only; a wipe shows its length and where the boss's health stopped, beside nothing).
   Kill time against the 50 fastest (their fastest, median, slowest), and Warcraft Logs' own speed percentile
   over every logged kill ("faster than 27% of 3,788 logged kills"). Deaths against the 50's median. Tanks
-  and healers against the 50's medians. Damage taken is shown for our kill as the report's rankings give it
-  (excluding tanks) and is not compared: the two rankings do not say they count it the same way.
+  and healers against the 50's medians, as counts and never as a finding. Damage taken is not said on its own:
+  the two rankings do not say they count it the same way, so there is nothing to put beside it.
 - **Mechanics.** Each damaging boss ability, largest first: the raid's damage per minute from it, players
-  hit, and the reference kills' median per minute. Each row carries its kind and the expected response from
+  hit (Warcraft Logs lists at most five targets, so five or more is said as "or more"), and the reference
+  kills' median per minute. Each row carries its kind and the expected response from
   the encounter notes when the notes have that ability, and "not in the notes" when they don't.
   A finding, on kills only, when the notes call it avoidable, at least two of the reference kills took any,
   and the raid took at least twice their median per minute (and at least 1% of all damage taken).
@@ -203,7 +204,10 @@ Read beside the reference:
   `docs/logs.md`'s rules or the notes give a marker the log confirms.
 - **What the group brought.** Flask, elixir, food: how many of the raid had each at the pull, and, in a
   disclosure, who did not, in the report's own order (on the page only: the copy bundle carries the counts). Debuffs on the boss the WoWSims raid list names (from
-  the catalog, as `raidDebuffs`): uptime here and in the reference kills.
+  the catalog, as `raidDebuffs`): uptime here and in the reference kills. One never up here is no finding.
+- **Names.** Some logs carry a spell's rank and some don't, so everything is matched without "(Rank N)"
+  (`plainName`), when a kept sheet is read. Only the healer's rank check reads ranks.
+- A fight with several bosses draws the first one's health, and none when that is under three samples.
 - **Across the night's pulls** (no fetch: the night already lists them): every pull of this boss in the
   report, in order, with its length and the boss's health at the end, as a small chart. Each links to its
   own raid view.

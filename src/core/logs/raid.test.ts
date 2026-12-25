@@ -65,7 +65,7 @@ describe('what is left out, merged, and absent', () => {
     const target = (name: string, type = 'Mage') => ({ name, type });
     const taken = reduceTaken({ data: { entries: [
       { name: 'Slam', guid: 5, total: 90, hitCount: 3, actorType: 'Boss', targets: [target('A'), target('B'), target('Pet', 'Pet')] },
-      { name: 'Slam', guid: 5, total: 10, hitCount: 1, actorType: 'Boss', targets: [target('B'), target('C')] },
+      { name: 'Slam (Rank 2)', guid: 5, total: 10, hitCount: 1, actorType: 'Boss', targets: [target('B'), target('C')] },
       { name: 'Demonic Rune', guid: 6, total: 10, hitCount: 1, actorType: 'Shaman', targets: [target('S', 'Shaman')] },
       { name: 'Rot', guid: 7, total: 50, tickCount: 9, sources: [{ type: 'Warrior' }, { type: 'Druid' }], targets: [target('A')] },
       { name: 'Rot', guid: 8, total: 40, tickCount: 3, sources: [{ name: 'Test Boss', type: 'Boss' }, { type: 'Warrior' }], targets: [target('D')] },
@@ -89,7 +89,6 @@ describe('what is left out, merged, and absent', () => {
     expect(sheetComplete(sheet())).toBe(true);
     expect(sheetComplete(sheet({ health: undefined }))).toBe(false);
     expect(sheetComplete(sheet({ prepAsked: 3 }))).toBe(false); // some players' buffs were not read
-    expect(view({ sheet: sheet({ extraBosses: 1 }) }).unavailable).toContain('The fight has another boss; only the first one’s health is drawn.');
   });
   it('says how many players’ preparation, and how many reference kills, were read; an empty ranking gets one notice', () => {
     const v = view({ sheet: sheet({ prepAsked: 5 }), reference: reference([refKill(1, [])]) });
@@ -114,7 +113,7 @@ describe('what is left out, merged, and absent', () => {
     const s = sheet({ deaths: [death(10_000, 1), death(20_000, 2), death(30_000, 3)], ranking: { speed: { percent: 27, of: 3788 }, deaths: 3, damageTaken: 1234, tanks: null, healers: null } });
     const v = view({ sheet: s });
     expect(v.words.headline).toBe('Killed in 1:00, faster than 27% of 3,788 logged kills.');
-    expect(v.words.standing).toEqual(['Kill time 1:00; the 4 fastest logged kills ran 1:40 to 2:30, median 1:40.', '3 deaths; the median of those kills was 2.', '2 tanks and 4 healers; the median of those kills was 2 and 4.', 'Damage taken, tanks excluded: 1,234.']);
+    expect(v.words.standing).toEqual(['Kill time 1:00; the 4 fastest logged kills ran 1:40 to 2:30, median 1:40.', '3 deaths; the median of those kills was 2.', '2 tanks and 4 healers; the median of those kills was 2 and 4.']);
     expect(view({ sheet: s, reference: reference([], [fast[0]!]) }).words.standing[0]).toBe('Kill time 1:00; the fastest logged kill ran 1:40 to 1:40, median 1:40.');
     expect(v.prep.find((p) => p.slot === 'flask')).toEqual({ slot: 'flask', had: 1, of: 2, without: [{ actor: 2, name: 'Bo' }] });
     expect(v.words.bundle).toContain('flask 1 of 2');
@@ -157,7 +156,7 @@ describe('the readings', () => {
     ]);
   });
   it('joins a debuff’s bands across enemies and ranks, and leaves out one with no uptime; an empty ranking is an answer', () => {
-    const faerie = (guid: number, bands: [number, number][]) => ({ name: 'Faerie Fire', guid, totalUptime: 0, bands: bands.map(([startTime, endTime]) => ({ startTime, endTime })) });
+    const faerie = (guid: number, bands: [number, number][]) => ({ name: guid === 9907 ? 'Faerie Fire (Rank 4)' : 'Faerie Fire', guid, totalUptime: 0, bands: bands.map(([startTime, endTime]) => ({ startTime, endTime })) });
     const out = reduceDebuffs({ data: { auras: [faerie(9907, [[0, 30_000], [20_000, 40_000]]), faerie(9908, [[60_000, 80_000]]), { name: 'Sunder Armor', guid: 11597, totalUptime: 0, bands: [] }] } }, 100);
     expect(out).toEqual([{ name: 'Faerie Fire', uptime: 0.6 }]);
     expect(reduceRefRows({ rankings: [] })).toEqual({ rows: [], candidates: [] });
@@ -184,7 +183,7 @@ describe('deaths: one counted number', () => {
     expect(v.deaths.map((d) => d.echo)).toEqual([undefined, undefined, undefined, undefined, true]);
     expect(v.standing.ours.deaths).toBe(4);
     expect(v.words.standing[1]).toBe('4 deaths; the median of those kills was 2.');
-    expect(v.words.findings).toContain('4 of the 4 deaths came from an ability a guide calls avoidable.');
+    expect(v.words.findings).toContain('4 of the 4 deaths were to Flame Wave, which a guide calls avoidable.');
     expect(v.words.bundle).toContain('Deaths (4): 0:20 P1, Flame Wave; 0:30 P2');
     // More than 20 s later, or with a killing blow: a second death.
     expect(view({ sheet: sheet({ deaths: [death(20_000, 1), death(50_000, 1, null)] }) }).deaths[1]!.echo).toBeUndefined();
@@ -193,17 +192,11 @@ describe('deaths: one counted number', () => {
   it('uses the rankings’ figure only when the deaths were not read', () => {
     expect(view({ sheet: sheet({ deaths: undefined, ranking: ranking(7) }) }).standing.ours.deaths).toBe(7);
   });
-  it('raises the late deaths on the clock the page shows, in the singular for one', () => {
-    const late = (at: number, n = 1) => lines({ sheet: sheet({ ranking: ranking(2), deaths: Array.from({ length: n }, (_, i) => death(at + i, i + 1, null)) }) }).find((f) => /came after/.test(f));
-    expect(late(150_900)).toBeUndefined(); // listed at 2:30, so not "after 2:30"
-    expect(late(151_000)).toBe('The death came after 2:30, by when the 4 fastest kills had ended.');
-    expect(late(151_000, 2)).toBe('Every death came after 2:30, by when the 4 fastest kills had ended.');
-  });
-  it('writes the avoidable-deaths line for one death, one ability, and several', () => {
+  it('names the abilities on the avoidable-deaths line, for one death, one ability, and several', () => {
     const avoid = (...by: string[]) => view({ sheet: sheet({ deaths: by.map((b, i) => death(1000 * (i + 1), i + 1, b)) }) }).words.findings.find((f) => /avoidable\.$/.test(f));
-    expect(avoid('Flame Wave')).toBe('The death came from an ability a guide calls avoidable.');
-    expect(avoid('Flame Wave', 'Flame Wave', 'Flame Wave')).toBe('3 of the 3 deaths came from an ability a guide calls avoidable.');
-    expect(avoid('Flame Wave', 'Sap Charge')).toBe('1 of the 2 deaths came from an ability a guide calls avoidable.');
+    expect(avoid('Flame Wave')).toBe('The death was to Flame Wave, which a guide calls avoidable.');
+    expect(avoid('Flame Wave', 'Flame Wave', 'Flame Wave')).toBe('3 of the 3 deaths were to Flame Wave, which a guide calls avoidable.');
+    expect(avoid('Flame Wave', 'Sap Charge')).toBe('1 of the 2 deaths was to Flame Wave, which a guide calls avoidable.');
   });
 });
 
@@ -226,11 +219,11 @@ describe('the findings a raid leader would raise', () => {
       view({ sheet: sheet({ debuffs: ours ? [{ name: 'Faerie Fire', uptime: ours }] : [] }), reference: reference(sap(3, 1000, theirs)), ...over }).words.findings.find((f) => f.startsWith('Faerie Fire'));
     expect(made(0.89, 0.5)).toBeUndefined();
     expect(made(0.9, 0.71)).toBeUndefined();
-    expect(made(0.9, 0.7)).toBe('Faerie Fire was on the boss 70% of the fight; 90% on the fastest kills.');
-    expect(made(0.95, 0)).toBe('Faerie Fire was not on the boss; 95% on the fastest kills.');
-    expect(made(0.95, 0.001)).toBe('Faerie Fire was on the boss under 1% of the fight; 95% on the fastest kills.');
-    expect(made(0.95, 0, { reference: reference(sap(1, 1000, 0.95)) })).toBeUndefined(); // only one reference kill had it
-    expect(made(0.95, 0, wipe(sheet(), 30))).toBeUndefined(); // a wipe of 30 s
+    expect(made(0.9, 0.7)).toBe('Faerie Fire was up 70% of the fight; 90% on the fastest kills.');
+    expect(made(0.95, 0)).toBeUndefined(); // never up here: maybe nobody in this raid brings it
+    expect(made(0.95, 0.001)).toBe('Faerie Fire was up under 1% of the fight; 95% on the fastest kills.');
+    expect(made(0.95, 0.5, { reference: reference(sap(1, 1000, 0.95)) })).toBeUndefined(); // only one reference kill had it
+    expect(made(0.95, 0.5, wipe(sheet({ debuffs: [{ name: 'Faerie Fire', uptime: 0.5 }] }), 30))).toBeUndefined(); // a wipe of 30 s
   });
   it('lists boss debuffs by how far under the reference they are, counts the kills that had each, and skips a row of 0%', () => {
     const kills = [0.99, 0.95, 0.2].map((upTime, i) => refKill(i + 1, [], [{ name: 'Faerie Fire', uptime: upTime }, { name: 'Sunder Armor', uptime: i ? 0.9 : 0.8 }]));
@@ -245,24 +238,61 @@ describe('the findings a raid leader would raise', () => {
     expect(made(10)).toEqual([]);
     expect(made(9)).toEqual(['9 of 20 had a flask at the pull.', '9 of 20 had an elixir at the pull.', '9 of 20 had food at the pull.']);
   });
-  it('raises composition when we differ from the median by a whole tank or healer, and keeps the plain line while one role is unsaid', () => {
-    const at = (healers: number, rows = fast) => view({ reference: reference(sap(), rows), sheet: sheet({ ranking: ranking(2, healers) }) });
-    const note = (v: ReturnType<typeof at>) => v.words.findings.filter((f) => /median/.test(f) && /healer/.test(f));
-    expect(note(at(4))).toEqual([]);
-    expect(at(4).words.standing.some((l) => /tanks? and/.test(l))).toBe(true);
-    expect(note(at(5))).toEqual(['One more healer than the 4 fastest kills’ median (5 against 4).']);
-    expect(note(at(3))).toEqual(['One fewer healer than the 4 fastest kills’ median (3 against 4).']);
-    expect(note(at(5, [fast[0]!]))).toEqual(['One more healer than the fastest kill’s median (5 against 4).']);
-    expect(at(5).words.standing.some((l) => /tanks? and/.test(l))).toBe(true);
-    const half = [5, 5, 4, 4].map((healers) => ({ seconds: 100, deaths: 2, tanks: 2, healers })); // median 4.5
-    expect(note(at(5, half))).toEqual([]); // under a whole healer from a median that no count can equal
-    expect(note(at(6, half))).toEqual(['6 healers against the 4 fastest kills’ median of 4.5.']);
-    expect(note(view({ ...wipe(sheet({ ranking: ranking(2, 6) })) }))).toEqual([]);
+  it('states the tanks and healers in the standing and never as a finding, and no damage taken on its own', () => {
+    const v = view({ reference: reference(sap()), sheet: sheet({ ranking: { ...ranking(2, 9), damageTaken: 5000 } }) });
+    expect(v.words.findings.some((f) => /healer|tank/.test(f))).toBe(false);
+    expect(v.words.standing).toContain('2 tanks and 9 healers; the median of those kills was 2 and 4.');
+    expect(v.words.standing.some((l) => /Damage taken/.test(l))).toBe(false);
   });
   it('puts them in order after the headline in the chat bundle', () => {
-    const v = view({ reference: reference(sap(3, 1000, 0.95)), sheet: sheet({ ranking: ranking(9, 6), deaths: Array.from({ length: 9 }, (_, i) => death(160_000 + i, i + 1)), debuffs: [], prep: prepOf(3), prepAsked: 20, taken: [row('Sap Charge', 3000)], totalTaken: 3000 }) });
-    expect(v.words.findings.map((f) => f.split(' ')[0])).toEqual(['9', 'Every', '9', 'Sap', 'Faerie', '3', '3', '3', '2']);
-    expect(v.words.bundle.split('\n').slice(1, 10)).toEqual(v.words.findings);
+    const v = view({ reference: reference(sap(3, 1000, 0.95)), sheet: sheet({ ranking: ranking(9, 6), deaths: Array.from({ length: 9 }, (_, i) => death(160_000 + i, i + 1)), debuffs: [{ name: 'Faerie Fire', uptime: 0.5 }], prep: prepOf(3), prepAsked: 20, taken: [row('Sap Charge', 3000)], totalTaken: 3000 }) });
+    expect(v.words.findings.map((f) => f.split(' ')[0])).toEqual(['9', '9', 'Sap', 'Faerie', '3', '3', '3']);
+    expect(v.words.bundle.split('\n').slice(1, 8)).toEqual(v.words.findings);
+  });
+});
+
+describe('spell ranks and what a log can’t say', () => {
+  // Some logs carry "(Rank N)" on a name and some don't: neither side of a comparison may read the other's as missing.
+  const debuffed = (ours: RaidSheet['debuffs'], theirs: RefKill['debuffs']) =>
+    view({ sheet: sheet({ debuffs: ours }), reference: reference([1, 2, 3].map((n) => refKill(n, [], theirs))) });
+
+  it('joins debuffs, damage rows, dispels, casts and deaths without their rank, whichever side carries it', () => {
+    for (const [mine, theirs] of [['Sunder Armor (Rank 5)', 'Sunder Armor'], ['Sunder Armor', 'Sunder Armor (Rank 5)']] as const) {
+      const v = debuffed([{ name: mine, uptime: 0.93 }], [{ name: theirs, uptime: 0.99 }]);
+      expect(v.debuffs).toEqual([{ name: 'Sunder Armor', uptime: 0.93, reference: 0.99, others: 3 }]);
+      expect(v.words.findings.some((f) => f.startsWith('Sunder Armor'))).toBe(false);
+    }
+    // Two ranks in one sheet: only uptimes are kept, so the larger stands, never their sum.
+    expect(debuffed([{ name: 'Sunder Armor (Rank 4)', uptime: 0.3 }, { name: 'Sunder Armor', uptime: 0.5 }], []).debuffs[0]!.uptime).toBe(0.5);
+    const v = view({
+      sheet: sheet({
+        taken: [row('Flame Wave (Rank 2)', 1500), row('Flame Wave', 500)],
+        handled: [{ type: 'dispel', ability: 'Sap Charge (Rank 1)', count: 2 }, { type: 'dispel', ability: 'Sap Charge', count: 1 }],
+        casts: [{ ability: 'Flame Wave (Rank 2)', times: [9000] }, { ability: 'Flame Wave', times: [3000] }],
+        deaths: [death(10_000, 1, 'Flame Wave (Rank 2)', [{ ability: 'Flame Wave (Rank 2)', amount: 5 }])],
+      }),
+      reference: reference([1, 2, 3].map((n) => ({ ...refKill(n, [row('Flame Wave (Rank 3)', 1000)]), handled: [{ type: 'dispel' as const, ability: 'Sap Charge (Rank 2)', count: 6 }] }))),
+    });
+    expect(v.mechanics.map((m) => [m.ability, m.perMinute, m.reference?.perMinute, m.note?.kind])).toEqual([['Flame Wave', 2000, 1000, 'avoidable']]);
+    expect(v.handled.map((h) => [h.ability, h.count, h.reference])).toEqual([['Sap Charge', 3, 6]]);
+    expect(v.bossCasts.map((c) => [c.ability, c.times])).toEqual([['Flame Wave', [3000, 9000]]]);
+    expect(v.deaths[0]).toMatchObject({ by: 'Flame Wave', kind: 'avoidable', hits: [{ ability: 'Flame Wave', amount: 5 }] });
+    expect(view({ reference: undefined, sheet: sheet({ debuffs: [{ name: 'Sunder Armor (Rank 5)', uptime: 0.4 }] }) }).debuffs).toEqual([{ name: 'Sunder Armor', uptime: 0.4, reference: null, others: 0 }]);
+  });
+
+  it('reads a target list of five as a floor', () => {
+    const hit = (players: number) => view({ sheet: sheet({ taken: [{ ...row('Flame Wave', 2000), players }] }) }).words.bundle;
+    expect(hit(4)).toContain(', 4 players hit,');
+    expect(hit(5)).toContain(', 5 or more players hit,');
+  });
+
+  it('draws no health line of a few samples when the fight has several bosses, and says so', () => {
+    const v = view({ sheet: sheet({ extraBosses: 4 }) });
+    expect(v.health).toEqual([]);
+    expect(v.unavailable).toContain('The fight has 4 more bosses, so no health line is drawn.');
+    const drawn = view({ sheet: sheet({ extraBosses: 1, health: [[0, 100], [30_000, 50], [60_000, 0]] }) });
+    expect(drawn.health).toHaveLength(3);
+    expect(drawn.unavailable).toContain('The fight has another boss; only the first one’s health is drawn.');
   });
 });
 

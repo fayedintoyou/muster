@@ -2,6 +2,7 @@
 // `scripts/logs/catalog.mjs`). No React, DOM or Worker APIs.
 
 import rawCatalog from './catalog.json' with { type: 'json' };
+import { plainName } from './names.ts';
 import type { ConsumableMode, ConsumableSlot, Role } from './types.ts';
 
 export interface ConsumableMeta {
@@ -106,7 +107,8 @@ const signatures = Object.entries(DATA.specs).map(([key, guide]) => {
 });
 
 export function rotationMatches(cls: string, casts: readonly { name: string; casts: number }[]) {
-  const counts = new Map(casts.map((c) => [c.name, c.casts]));
+  const counts = new Map<string, number>();
+  for (const c of casts) counts.set(plainName(c.name), (counts.get(plainName(c.name)) ?? 0) + c.casts);
   return signatures.flatMap((s) => {
     if (s.cls !== norm(cls)) return [];
     const cooldown = s.cooldowns.find((name) => (counts.get(name) ?? 0) > 0);
@@ -115,8 +117,12 @@ export function rotationMatches(cls: string, casts: readonly { name: string; cas
   });
 }
 
+/** Spell ids the item data also uses that are a class's own spell: 133 is Fireball's first rank, and never says "consumable". */
+const CLASS_SPELL_IDS = new Set([133]);
+
 export function consumableMeta(ids: readonly number[], name: string): ConsumableMeta | null {
   for (const id of [...ids].sort((a, b) => a - b)) {
+    if (CLASS_SPELL_IDS.has(id)) continue;
     const hit = DATA.consumables[String(id)];
     if (hit) return hit;
   }
@@ -132,7 +138,7 @@ export function isRaidBuff(ids: readonly number[], name: string): boolean {
 
 /** Whether an aura on an enemy is one the simulator's raid setup lists. A rank can have another id, so the name counts. */
 export function isRaidDebuff(id: number, name: string): boolean {
-  return RAID_DEBUFF_IDS.has(id) || RAID_DEBUFF_NAMES.has(name);
+  return RAID_DEBUFF_IDS.has(id) || RAID_DEBUFF_NAMES.has(plainName(name));
 }
 
 export function isExternalBuff(name: string, role?: Role): boolean {

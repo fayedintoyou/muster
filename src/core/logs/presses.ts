@@ -7,6 +7,7 @@
 // ability was available: the lines say what was cast and when.
 
 import { consumableMeta, gearMeta, specGuide, type SpecGuide } from './catalog.ts';
+import { plainSheet, rankless } from './facts.ts';
 import { gate, median, TAGS } from './findings.ts';
 import type { FactSheet, Role, Span } from './types.ts';
 import { clock } from './windfury.ts';
@@ -257,14 +258,17 @@ function isPress(name: string, ids: readonly number[], guide: SpecGuide | null):
   return !gearMeta(ids, name, { guide, isCast: true });
 }
 
-function sideOf(presses: Presses, sheet: FactSheet, guide: SpecGuide | null): Side {
+function sideOf(presses: Presses, kept: FactSheet, guide: SpecGuide | null): Side {
+  // Presses kept for a member carry ranked names; they are read the way the sheet is.
+  const sheet = plainSheet(kept);
+  const names = presses.names.map(rankless(kept));
   const ids = new Map(sheet.casts.map((c) => [c.name, c.ids] as const));
-  const keep = presses.names.map((n) => isPress(n, ids.get(n) ?? [], guide));
+  const keep = names.map((n) => isPress(n, ids.get(n) ?? [], guide));
   const casts = new Map<string, number[]>();
   const order: Side['order'] = [];
   for (const [ms, i] of presses.at) {
     if (!keep[i]) continue;
-    const name = presses.names[i]!;
+    const name = names[i]!;
     const list = casts.get(name) ?? [];
     list.push(ms);
     casts.set(name, list);

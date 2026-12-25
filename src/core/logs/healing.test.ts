@@ -35,4 +35,6 @@ it('combines ranks per player before the median, including deliberate downrankin
     ({ name: 'Flash of Light (Rank ' + (i ? 6 : 4) + ')', casts, perMinute: casts, ids: [i] })) });
   expect(rankChecks(player(4, 3), [player(1, 9), player(8, 2), player(1, 1)])[0].text).toContain('7.0 vs 10.0');
   expect(rankChecks(player(0, 7), [player(1, 9)])).toEqual([]);
+  const unranked = { ...fact, casts: [{ name: 'Flash of Light', casts: 30, perMinute: 30, ids: [2] }] };
+  expect(rankChecks(player(4, 3), [player(1, 9), player(8, 2), player(1, 1), player(0, 11), unranked])[0].text).toContain('7.0 vs 10.0'); // a log without ranks counts in the pace
 });

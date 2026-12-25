@@ -1,4 +1,5 @@
 import type { FactSheet, FightTimes } from './types.ts';
+import { plainName } from './names.ts';
 
 export const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
@@ -126,7 +127,7 @@ export function investigate(
     }
   }
   casts.sort((a, b) => a - b);
-  const aura = sheet.buffs.find((b) => b.name === 'Windfury Totem');
+  const aura = sheet.buffs.find((b) => plainName(b.name) === 'Windfury Totem');
   if ((!swings.length && !own && !aura) || (!wind.length && !aura)) return null;
   const before = swings.filter((t) => t < first).length;
   const observed = own
