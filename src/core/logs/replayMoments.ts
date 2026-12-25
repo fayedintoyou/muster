@@ -47,20 +47,22 @@ function lowsOf(track: Track): { at: number; health: number }[] {
   const deaths = deathsOf(track);
   const out: { at: number; health: number }[] = [];
   let dip: { at: number; health: number } | undefined;
-  let last = 0;
-  const close = (until: number) => {
-    if (dip && !deaths.some((d) => d >= dip!.at && d <= until)) out.push(dip);
-    dip = undefined;
-  };
+  let died = 0; // deaths passed so far: a dip belongs to one life, and one that life never came back from is that death's
   for (const [at, , , health] of track.points) {
+    while (died < deaths.length && deaths[died]! <= at) {
+      died++;
+      dip = undefined;
+    }
     // Nothing is left to survive at 0, and a body's samples are not a dip.
     if (!health || track.life.findLast(([ms]) => ms <= at)?.[1] === false) continue;
     if (health <= LOW) {
       if (!dip || health < dip.health) dip = { at, health };
-      last = at;
-    } else if (health > RECOVERED) close(at);
+    } else if (health > RECOVERED && dip) {
+      out.push(dip);
+      dip = undefined;
+    }
   }
-  close(last + DEATHS_WITHIN);
+  if (dip && died === deaths.length) out.push(dip);
   return out;
 }
 
@@ -79,14 +81,17 @@ function runs<T extends { at: number }>(all: T[], within: number): T[][] {
 export function replayMoments(replay: Replay, players: readonly number[]): Moment[] {
   const tracks = replay.tracks.filter((t) => players.includes(t.id));
   const casts = replay.casts.flatMap((c) => c.times.map((at) => ({ at, ability: c.ability }))).sort((a, b) => a.at - b.at);
-  const moment = (kind: Moment['kind'], run: { at: number; id: number }[]): Moment => {
-    const at = run[0]!.at;
+  const moment = (kind: Moment['kind'], run: { at: number; id: number }[], at = run[0]!.at): Moment => {
     const cast = casts.findLast((c) => c.at <= at && at - c.at <= CAST_WITHIN);
     return { at, kind, who: [...new Set(run.map((r) => r.id))], ...(cast ? { after: cast.ability } : {}) };
   };
   const died = runs(tracks.flatMap((t) => deathsOf(t).map((at) => ({ at, id: t.id }))), DEATHS_WITHIN).map((run) => moment('died', run));
   const low = runs(tracks.flatMap((t) => lowsOf(t).map((l) => ({ ...l, id: t.id }))), LOWS_WITHIN)
-    .map((run) => ({ ...moment('low', run), health: Math.min(...run.map((r) => r.health)) }))
+    .map((run) => {
+      // The time and the cast before it go with the reading that is quoted.
+      const lowest = run.reduce((a, b) => (b.health < a.health ? b : a));
+      return { ...moment('low', run, lowest.at), health: lowest.health };
+    })
     .sort((a, b) => a.health - b.health || a.at - b.at);
   return [...died, ...low].slice(0, MOST).sort((a, b) => a.at - b.at);
 }

@@ -18,7 +18,12 @@ it('merges deaths within ten seconds, names one alone and says what was cast in 
 it('counts a dip once at its lowest, only for someone who lived through it', () => {
   expect(words(replay([track(1, [], [[1000, 16], [2000, 15], [3000, 20], [4000, 8], [6000, 60], [30_000, 12], [31_000, 90]])]))).toEqual(['4 P1 seen at 8%', '30 P1 seen at 12%']);
   expect(words(replay([track(1, [[5000, false]], [[4000, 8]])]))).toEqual(['5 P1 died']);
-  expect(words(replay([track(1, [], [[1000, 9], [2000, 80]]), track(2, [], [[6000, 5], [7000, 80]]), track(3, [], [[6001, 5], [7000, 80]])]))).toEqual(['1 2 seen at 15% or under', '6.001 P3 seen at 5%']);
+  // Each life on its own: a dip before a death doesn't hide the one after a resurrection, nor count as survived.
+  expect(words(replay([track(1, [[2000, false], [6000, true]], [[1000, 5], [7000, 10], [8000, 80]])]))).toEqual(['2 P1 died', '7 P1 seen at 10%']);
+  expect(words(replay([track(1, [[12_000, false], [20_000, true]], [[1000, 8], [21_000, 90]])]))).toEqual(['12 P1 died']);
+  const casts = [{ ability: 'A', times: [6000] }, { ability: 'B', times: [14_000] }];
+  expect(words(replay([track(1, [], [[10_000, 12], [11_000, 90], [15_000, 2]])], casts))).toEqual(['15 P1 seen at 2% after B']);
+  expect(words(replay([track(1, [], [[1000, 9], [2000, 80]]), track(2, [], [[6000, 5], [7000, 80]]), track(3, [], [[6001, 5], [7000, 80]])]))).toEqual(['6 2 seen at 15% or under', '6.001 P3 seen at 5%']);
 });
 
 it('keeps six in time order, deaths before dips, and none for a quiet pull', () => {
