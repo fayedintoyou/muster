@@ -35,6 +35,7 @@ const NIGHT_ONE = 'NightOneReport01'; // the night with Ana's kill
 const NIGHT_TWO = 'NightTwoReport02'; // the night with Bo's kill (a healer: a group nobody has fetched)
 const MIXED = 'MixedRaidNight01';
 const TRASH = 'TrashOnlyNight01';
+const OLDER = 'OlderKillNight01'; // the same kill as NIGHT_TWO's, weeks before
 const UNLISTED = 'NotInTheList0001';
 const BARRIERS = ['BarrierNight0001', 'BarrierNight0002', 'BarrierNight0003', 'BarrierNight0004']; // listed nights with nothing in them: asking for one makes the Worker fetch once, in order
 const BOSS = 3486; // exercise the Totemic Resurgence split
@@ -225,7 +226,7 @@ async function fakeWcl() {
   const rate = () => ({ limitPerHour: 1000, pointsSpentThisHour: state.spent ?? state.points, pointsResetIn: 3500 });
   // Each night a week before the last, so the page's list has different days to show.
   const WEEK = 7 * 86_400_000;
-  const weeksAgo = { [MIXED]: 6, [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3, [BARRIERS[2]]: 4, [BARRIERS[3]]: 5 };
+  const weeksAgo = { [MIXED]: 6, [NIGHT_ONE]: 0, [NIGHT_TWO]: 1, [BARRIERS[0]]: 2, [BARRIERS[1]]: 3, [BARRIERS[2]]: 4, [BARRIERS[3]]: 5, [OLDER]: 7 };
   const night = (code, title) => ({
     code, title, startTime: REPORT_START - (weeksAgo[code] ?? 0) * WEEK, endTime: REPORT_END - (weeksAgo[code] ?? 0) * WEEK, zone: code === MIXED || code === TRASH ? null : { id: 3002, name: 'Test Summit' },
   });
@@ -252,6 +253,7 @@ async function fakeWcl() {
       { id: FEN, name: 'Fen Ashgrove', subType: 'Druid', server: 'Madeupvale' },
     ],
     ...Object.fromEntries(BARRIERS.map((b) => [b, []])),
+    [OLDER]: [{ id: BO, name: 'Bo Tideford', subType: 'Paladin', server: 'Madeupvale' }],
     [NIGHT_TWO]: [{ id: BO, name: 'Bo Tideford', subType: 'Paladin', server: 'Madeupvale' }],
   };
   const details = {
@@ -290,7 +292,7 @@ async function fakeWcl() {
     switch (op) {
       case 'Reports':
         state.points += 1;
-        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night'), ...BARRIERS.map((b) => night(b, 'Quiet night')), night(MIXED, 'Onyxia'), night(TRASH, 'Onyxia')] } }, ...out };
+        return { guildData: { guild: { name: 'Brightwell Company' } }, reportData: { reports: { data: [night(NIGHT_ONE, 'First night'), night(NIGHT_TWO, 'Second night'), ...BARRIERS.map((b) => night(b, 'Quiet night')), night(MIXED, 'Onyxia'), night(OLDER, 'Older night'), night(TRASH, 'Onyxia')] } }, ...out };
       case 'ReportZones': {
         const codes = Object.values(v);
         state.points += codes.length;
@@ -313,11 +315,13 @@ async function fakeWcl() {
           roster.dps[0].specs = [{ spec: 'Frost', count: 2 }, { spec: 'Fire', count: 1 }];
           return { reportData: { report: { playerDetails: { data: { playerDetails: roster } } } }, ...out };
         }
-        return { reportData: { report: { playerDetails: { data: { playerDetails: details[v.code === MIXED ? NIGHT_TWO : v.code] } } } }, ...out };
+        return { reportData: { report: { playerDetails: { data: { playerDetails: details[v.code === MIXED || v.code === OLDER ? NIGHT_TWO : v.code] } } } }, ...out };
       case 'Sheet': {
         state.points += 3;
-        const healer = v.code === NIGHT_TWO;
+        const healer = v.code === NIGHT_TWO || v.code === OLDER;
         const report = asSheet(tables(FIGHT_LENGTH, 0.2, healer, true), healer);
+        // Back then Bo had no elixir.
+        if (v.code === OLDER) report.buffs.data.auras = report.buffs.data.auras.filter((a) => !/Elixir/.test(a.name));
         if (healer) {
           const page = data => ({ data, nextPageTimestamp: null });
           const hit = t => ({ timestamp: FIGHT_START + t, sourceID: 300, targetID: BO, abilityGameID: 50, type: 'damage', amount: 2000, hitPoints: 2100, maxHitPoints: 6000, resourceActor: 2 });
@@ -814,7 +818,7 @@ try {
   const page = await open(phone);
   await page.goto(`${shown.base}${base}`);
   await page.waitForSelector('.logs-list a');
-  assert.equal(await page.locator('.logs-list a').count(), 3 + BARRIERS.length, 'the guild’s nights');
+  assert.equal(await page.locator('.logs-list a').count(), 4 + BARRIERS.length, 'the guild’s nights');
   assert.match(await page.locator('.logs-list a').first().getAttribute('href'), new RegExp(NIGHT_ONE), 'the most recent night first');
   await shot(page, 'logs-01-nights-phone');
   // The night read as a whole: a row a boss, filled in by jobs that give way to anything asked for meanwhile.
@@ -1238,6 +1242,16 @@ try {
   await wide.locator('.logs-sub').filter({ hasText: 'Onyxia · Hyjal Summit' }).waitFor();
   assert.match(await wide.getByRole('link', { name: /^Onyxia/ }).first().getAttribute('href'), /\/2\?replay=1$/);
   await wide.locator('.logs-list a:has-text("Bandalar")').waitFor();
+  // A raider's own last kill of the boss, read only when asked for.
+  const sheets = wcl.count('Sheet', (v) => v.code === OLDER);
+  await page.goto(`${shown.base}${base}?night=${NIGHT_TWO}&raider=${BO}`);
+  await page.getByRole('button', { name: 'what changed' }).waitFor();
+  assert.equal(wcl.count('Sheet', (v) => v.code === OLDER), sheets);
+  await page.getByRole('button', { name: 'what changed' }).click();
+  await page.locator('.night-changes tr:has-text("Greater Arcane Elixir")').waitFor();
+  assert.deepEqual(await page.locator('.night-changes tr:has-text("Greater Arcane Elixir") td').allInnerTexts(), ['not seen', 'on']);
+  assert.equal(wcl.count('Sheet', (v) => v.code === OLDER), sheets + 1);
+  await shot(page, 'logs-since-phone');
   await wide.goto(shown.base + base + healPath);
   await wide.getByText(/No effective healing was recorded/).waitFor();
   await wide.getByText('more damage windows').click();
