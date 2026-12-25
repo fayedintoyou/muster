@@ -49,7 +49,7 @@ it('a debuff is a job for next time on three kills under the reference, whatever
   const references = new Map(kills.map((k) => [k.encounterID, reference]));
   const at = (uptime: number, over: Partial<RaidSheet> = {}) => sheet({ debuffs: [{ name: 'Faerie Fire', uptime }], ...over });
   const next = (last: RaidSheet) => reviewNight(night(kills, [[1, at(0.2)], [2, at(0.5)], [3, last]], { references })).next;
-  expect(next(at(0.7))).toEqual([{ kind: 'debuff', title: 'Faerie Fire', text: 'On the boss 20% to 70% of the fight on 3 kills. The fastest kills had it up 95%.' }]);
+  expect(next(at(0.7))).toEqual([{ kind: 'debuff', title: 'Faerie Fire', text: 'Up 20% to 70% of the fight on 3 kills. The fastest kills had it up 95%.' }]);
   expect(next(at(0.8))).toEqual([]);
   expect(next(at(0.2, { extraBosses: 1 }))).toEqual([]);
 });

@@ -65,7 +65,7 @@ raiders, which is the report's own order with class only. The last raider chosen
 
 ## 5. The replay teaches (page work, slice C)
 
-Moments to jump to (deaths within ten seconds merged; survivors seen under 15% health); a caption with the
+Moments to jump to (deaths within ten seconds merged; survivors seen at 15% health or under); a caption with the
 guide's line for the cast that is landing; follow one person; names only for whoever is followed, dying or low; `&t=<seconds>`
 starts it there.
 

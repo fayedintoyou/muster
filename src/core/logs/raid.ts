@@ -6,6 +6,7 @@
 
 import { consumableMeta, isRaidDebuff } from './catalog.ts';
 import { noteFor, type EncounterNotes } from './encounters.ts';
+import { momentOf, momentText, type Moment } from './ending.ts';
 import { plainName } from './names.ts';
 
 export type MechanicKind = 'avoidable' | 'unavoidable' | 'tank' | 'interrupt' | 'dispel' | 'adds' | 'position' | 'swap' | 'enrage';
@@ -83,6 +84,8 @@ export interface RaidView {
   bossCasts: { ability: string; note?: MechanicNote; times: number[] }[];
   mechanics: MechanicRow[];
   deaths: Death[];
+  /** The ten seconds that held the most deaths, when they held enough of the raid to say so (ending.ts). */
+  moment: Moment | null;
   /** Dispels and interrupts by ability: how many here, and the reference kills' median a minute. */
   handled: { type: 'dispel' | 'interrupt'; ability: string; note?: MechanicNote; count: number; /** A minute, here. */ perMinute: number; reference: number | null }[];
   prep: Prep[];
@@ -756,6 +759,7 @@ export function buildRaidView(input: RaidInput): RaidView {
     bossCasts,
     mechanics,
     deaths,
+    moment: momentOf(deaths.filter((d) => !d.echo), sheet.roles.tanks + sheet.roles.healers + sheet.roles.dps),
     handled,
     prep,
     debuffs,
@@ -812,6 +816,8 @@ export function raidWords(v: Omit<RaidView, 'words'>): RaidView['words'] {
   // Findings, in the order a raid leader would raise them. Kills only for the deaths finding; the rest wherever the reference
   // exists.
   const findings: string[] = [];
+  // A wipe starts with the moment that held most of its deaths.
+  if (!fight.kill && v.moment) findings.push(`${momentText(v.moment)}.`);
   const firstDeath = deaths.find((d) => !d.echo);
   if (deathsFinding && f) {
     const first = firstDeath ? ` The first was at ${clock(firstDeath.at)}${firstDeath.by ? `, to ${firstDeath.by}` : ''}.` : '';

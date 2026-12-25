@@ -240,7 +240,7 @@ function debuffJobs(input: NightIn, kills: readonly KillRead[]): NextItem[] {
     const mids = short.map((s) => s.mid).sort((a, b) => a - b);
     const span = (v: number[]) => (uptimeText(v[0]!) === uptimeText(v[v.length - 1]!) ? uptimeText(v[0]!) : `${uptimeText(v[0]!)} to ${uptimeText(v[v.length - 1]!)}`);
     jobs.push({ kind: 'debuff', title: name, count: short.length, gap: short.reduce((n, s) => n + s.mid - s.ours, 0),
-      text: `On the boss ${span(ours)} of the fight on ${short.length} kills. The fastest kills had it up ${span(mids)}.` });
+      text: `Up ${span(ours)} of the fight on ${short.length} kills. The fastest kills had it up ${span(mids)}.` });
   }
   return jobs.sort((a, b) => b.count - a.count || b.gap - a.gap || byName(a.title, b.title)).slice(0, 1).map(({ kind, title, text }) => ({ kind, title, text }));
 }
