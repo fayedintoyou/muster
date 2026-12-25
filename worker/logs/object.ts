@@ -9,7 +9,7 @@ import type { GearAnswer, GearPage, Choices } from '../../src/core/logs/gear';
 import { EVIDENCE_VERSION, describeSources, evidenceText, type Evidence, type Detail } from '../../src/core/logs/evidence';
 import { windText } from '../../src/core/logs/windfury';
 import { DurableObject } from 'cloudflare:workers';
-import { FACTS_VERSION } from '../../src/core/logs/facts';
+import { FACTS_VERSION, plainSheet } from '../../src/core/logs/facts';
 import { compare } from '../../src/core/logs/findings';
 import { resolveSpec, matchActor, type PlayerInfo } from '../../src/core/logs/players';
 import { raidLabel } from '../../src/core/logs/zones';
@@ -502,8 +502,10 @@ export class LogsObject extends DurableObject<Env> {
     }
 
     // Gear, individual picks and the full comparison must all use this kill's build.
-    const sheet = this.keptSheet(code, fightId, actor, now);
-    if (!sheet) return this.finish(pending, this.ask('sheet', `sheet/${code}/${fightId}/${actor}`, { code, fight: fightId, actor }, now, pending), now);
+    const kept = this.keptSheet(code, fightId, actor, now);
+    if (!kept) return this.finish(pending, this.ask('sheet', `sheet/${code}/${fightId}/${actor}`, { code, fight: fightId, actor }, now, pending), now);
+    // Every reading below is of a sheet with its ranks joined, so the page's names agree; only the rank check reads them as kept.
+    const sheet = plainSheet(kept);
     const { spec, note } = resolveSpec(listed.class, sheet.fightSpec ?? null, sheet.casts);
     if (!spec) return { status: 'refused', code: 422, message: `${note ?? `Couldn’t confirm ${listed.name}’s spec on this kill.`} No rotation or gear advice is shown.` };
     const player = { ...listed, role: sheet.role, spec };
@@ -539,7 +541,7 @@ export class LogsObject extends DurableObject<Env> {
 
     const groupKey = `group3/${fight.encounterID}/${player.class}/${player.spec}/${player.role}`;
     const group = this.keptGroup(groupKey, now);
-    const members = group?.members;
+    const members = group?.members.map((m) => ({ ...m, sheet: plainSheet(m.sheet) }));
     // Inspect one kill per request. A second, explicit pass can request missing groups.
     if (practice && (members || practice === 'cached')) {
       const resources = resourceReview(player.class, spec, sheet, sheet.evidence!);
@@ -578,7 +580,7 @@ export class LogsObject extends DurableObject<Env> {
     const against = pick === null ? members.map((m) => m.sheet) : [members[pick]!.sheet];
     const evidence = sheet.evidence!;
     const healing = evidence.healing;
-    if (healing && player.class === 'Paladin' && spec === 'Holy') healing.ranks = rankChecks(sheet, members.map(m => m.sheet));
+    if (healing && player.class === 'Paladin' && spec === 'Holy') healing.ranks = rankChecks(kept, group.members.map(m => m.sheet));
     const resources = resourceReview(player.class, spec, sheet, evidence);
     const details = describeSources(sheet, against);
     const result = compare(sheet, against, { picked: pick !== null, class: player.class, spec: player.spec });

@@ -1,3 +1,4 @@
+import { plainName } from './names.ts';
 import type { Evidence } from './evidence.ts';
 import type { FactSheet, FightTimes } from './types.ts';
 import { encounterNotes, noteFor } from './encounters.ts';
@@ -144,10 +145,11 @@ export function rankChecks(sheet: FactSheet, peers: FactSheet[]): HealingReview[
     const ranks = [...new Set(theirs.flat().map(c => Number(rank.exec(c.name)![2])))].sort((a,b) => b-a);
     const common = ranks.find(r => theirs.filter(rows => rows.some(c => c.name === spell + ' (Rank ' + r + ')')).length >= gate(peers.length));
     if (!common || !ours.some(c => Number(rank.exec(c.name)![2]) < common)) continue;
-    const pace = (rows: typeof ours) => rows.reduce((sum, c) => sum + c.perMinute, 0);
+    // The pace counts every cast of the spell, a log's that writes no ranks among them.
+    const pace = (s: FactSheet) => s.casts.filter(c => plainName(c.name) === spell).reduce((sum, c) => sum + c.perMinute, 0);
     const uses = ours.map(c => c.casts + ' at rank ' + rank.exec(c.name)![2]).join(', ');
     const count = theirs.filter(rows => rows.some(c => c.name === spell + ' (Rank ' + common + ')')).length;
-    out.push({ spell, text: `${spell} · ${uses}. ${count} of ${peers.length} ranked players used rank ${common}. All ranks combined, ${pace(ours).toFixed(1)} vs ${median(theirs.map(pace)).toFixed(1)} casts/min.` });
+    out.push({ spell, text: `${spell} · ${uses}. ${count} of ${peers.length} ranked players used rank ${common}. All ranks combined, ${pace(sheet).toFixed(1)} vs ${median(peers.map(pace)).toFixed(1)} casts/min.` });
   }
   return out;
 }

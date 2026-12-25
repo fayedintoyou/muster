@@ -2,7 +2,7 @@ import { preparationReview } from './preparation.ts';
 import { gate } from './threshold.ts';
 export { gate, GATE_SHARE_PERCENT } from './threshold.ts';
 import { consumableMeta, gearMeta, isExternalBuff, isRaidBuff, isSpecOwn, specGuide, type SpecGuide } from './catalog.ts';
-import { joinSpans, spanTotal } from './facts.ts';
+import { joinSpans, plainSheet, spanTotal } from './facts.ts';
 import { buildRotation } from './rotation.ts';
 import tagsData from './tags.json' with { type: 'json' };
 import type { Comparison, ConsumableMode, ConsumableSlot, DamageRow, FactSheet, Finding, Kind, Span, Tags } from './types.ts';
@@ -192,10 +192,12 @@ const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? 
  * Same input, same output and order.
  */
 export function compare(
-  player: FactSheet,
-  group: readonly FactSheet[],
+  kept: FactSheet,
+  keptGroup: readonly FactSheet[],
   opts: { tags?: Tags; picked?: boolean; class?: string; spec?: string } = {},
 ): Comparison {
+  const player = plainSheet(kept);
+  const group = keptGroup.map(plainSheet);
   const useCatalog = opts.tags === undefined;
   const tags = opts.tags ?? TAGS;
   const guide = useCatalog ? specGuide(opts.class, opts.spec) : null;
