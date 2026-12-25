@@ -285,7 +285,7 @@ async function boardChecks() {
   {
     const post = (path, body) => fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
     const hub = await post('/api/polls', { title: 'Back again', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: 'America/Chicago', classes: ['mage'] });
-    await post(`/api/polls/${hub.id}/people`, { name: 'Ann', cls: 'mage', specs: ['frost'] });
+    const ann = await post(`/api/polls/${hub.id}/people`, { name: 'Ann', cls: 'mage', specs: ['frost'] });
     const context = await browser.newContext();
     const page = await context.newPage();
     page.on('pageerror', (e) => errors.push(`back again: ${e.message}`)); // the refused reads are meant
@@ -380,6 +380,22 @@ async function boardChecks() {
     await shown(hubBar); // the next timed read is 15 s off
     await counted();
     assert.equal(reads, 3, 'one read on coming back online');
+
+    // Discord is asked once who this is. The hub changing before the answer comes doesn't lose it.
+    const held = Promise.withResolvers();
+    await page.route((url) => url.pathname === `/api/polls/${hub.id}/discord/sync`, async (route) => {
+      await held.promise;
+      await route.fulfill({ json: { ready: true, user: { id: '1', name: 'ann' }, outcome: 'signedin', person: ann.person.id, token: ann.token } });
+    });
+    await leave();
+    syncs = 0;
+    await page.goBack();
+    await shown(hubBar);
+    await post(`/api/polls/${hub.id}/people`, { name: 'Bea', cls: 'mage', specs: ['frost'] });
+    await nextRead();
+    assert.equal(syncs, 1, 'asked, and not answered yet');
+    held.resolve();
+    await shown(page.getByText('Signed in with Discord.'));
     await context.close();
   }
 

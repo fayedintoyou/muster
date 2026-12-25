@@ -232,8 +232,10 @@ export function PollPage({ id }: { id: string }) {
 
   // Apply the browser's app-wide Discord session to this hub: sign in automatically, auto-link an existing
   // unlinked row on this hub, or pre-attach Discord for joining without a second OAuth redirect.
+  // Asked once, so the answer must still count after the hub changes meanwhile: only a different hub or person drops it.
+  const opened = Boolean(state);
   useEffect(() => {
-    if (!state || discordSynced.current) return;
+    if (!opened || discordSynced.current) return;
     discordSynced.current = true;
     let alive = true;
     let unlinkedHere = false;
@@ -275,7 +277,7 @@ export function PollPage({ id }: { id: string }) {
     return () => {
       alive = false;
     };
-  }, [state, id, fromDiscord, membership, me?.discord, setMembership, applyState]);
+  }, [opened, id, fromDiscord, membership, setMembership, applyState]);
 
   // An owner or an officer organizes from their own Discord sign-in: an owner as the maker, an officer until
   // they're stood down. Whoever holds the private link and is signed in with Discord becomes an owner, so

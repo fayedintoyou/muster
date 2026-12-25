@@ -173,6 +173,24 @@ it('asks nothing more of a page whose reads are answered when the network return
   stop();
 });
 
+it('starts over a read that hung on a connection lost again at once', async () => {
+  const { online, pass } = page();
+  const request = vi.fn((_path, _init) => new Promise<Response>(() => {}));
+  vi.stubGlobal('fetch', request);
+  const receive = vi.fn();
+  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess: receive, onFailure: () => true }), polling);
+  await pass(20_000);
+  online();
+  await pass(3_000);
+  request.mockImplementation(async () => Response.json({ version: 2 }));
+  online(); // too soon to start over now, and the read under way will never be answered
+  await pass(0);
+  expect(request).toHaveBeenCalledTimes(2);
+  await pass(7_000);
+  expect(receive).toHaveBeenCalledExactlyOnceWith({ version: 2 });
+  stop();
+});
+
 it('asks little of a connection that comes and goes', async () => {
   const { to, online, pass } = page();
   const request = vi.fn(async () => { throw new TypeError('offline'); });
@@ -184,8 +202,8 @@ it('asks little of a connection that comes and goes', async () => {
     online();
     await pass(3_000);
   }
-  // An hour of it: near what the loop asks by itself (240), not a read and a retry for each return (2,400).
-  expect(request.mock.calls.length).toBeLessThanOrEqual(310);
+  // An hour of it: not far from what the loop asks by itself (240), not a read and a retry for each return (2,400).
+  expect(request.mock.calls.length).toBeLessThanOrEqual(370);
   stop();
   request.mockClear();
   const hidden = watch(() => Effect.match(api.read('example', 1), { onSuccess() {}, onFailure: () => true }), polling);

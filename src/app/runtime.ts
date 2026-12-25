@@ -60,8 +60,15 @@ export function watch(load: () => Effect.Effect<boolean | void>, polling?: { int
   // read was answered waits for its next one. A connection that comes and goes gets one start in ten seconds, sooner
   // than the loop's own next read, so it takes that read's place.
   let back = -Infinity;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
   const online = () => {
-    if (document.visibilityState !== 'visible' || !owed || Date.now() - back < 10_000) return;
+    if (waiting !== undefined || document.visibilityState !== 'visible' || !owed) return;
+    const wait = back + 10_000 - Date.now();
+    if (wait > 0) {
+      // Too soon after the last: looked at again then, since the read may hang and nothing else would.
+      waiting = setTimeout(() => { waiting = undefined; online(); }, wait);
+      return;
+    }
     back = Date.now();
     restart();
   };
@@ -73,6 +80,7 @@ export function watch(load: () => Effect.Effect<boolean | void>, polling?: { int
   }
   return () => {
     stop();
+    clearTimeout(waiting);
     document.removeEventListener('visibilitychange', visible);
     window.removeEventListener('online', online);
     window.removeEventListener('pointerdown', touched);
