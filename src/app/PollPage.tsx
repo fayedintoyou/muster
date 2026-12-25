@@ -267,7 +267,8 @@ export function PollPage({ id }: { id: string }) {
           setDiscordNote('Signed in with Discord.');
         } else if (res.outcome === 'linked' && !me?.discord) {
           const fresh = await Effect.runPromise(api.read(id));
-          if (alive && fresh) applyState(fresh);
+          // As the timed reads do: never back to an older roster than the one shown.
+          if (alive && fresh && fresh.version >= (version.current ?? 0)) applyState(fresh);
           setDiscordNote(`Linked to Discord as ${res.user.name}.`);
         } else if (res.outcome === 'none' && !membership.personId && res.as && res.ticket) {
           setDiscordJoin({ name: res.as, ticket: res.ticket });

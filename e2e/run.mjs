@@ -391,7 +391,9 @@ async function boardChecks() {
       await held.promise;
       await route.fulfill({ json: { ready: true, user: { id: '1', name: 'ann' }, outcome: 'signedin', person: ann.person.id, token: ann.token } });
     });
+    await page.clock.resume(); // a click waits for frames, which a paused clock doesn't give
     await leave();
+    await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 60_000));
     syncs = 0;
     await page.goBack();
     await shown(hubBar);
