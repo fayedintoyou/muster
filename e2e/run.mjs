@@ -284,6 +284,127 @@ async function boardChecks() {
     await page.close();
   }
 
+  // Gone home and back, a hub's state is no longer in the page, so it is asked for. A read that fails then must not
+  // leave its error up once a later one succeeds. The page's clock stands still except where this moves it.
+  {
+    const post = (path, body) => fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const hub = await post('/api/polls', { title: 'Back again', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: 'America/Chicago', classes: ['mage'] });
+    const ann = await post(`/api/polls/${hub.id}/people`, { name: 'Ann', cls: 'mage', specs: ['frost'] });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.on('pageerror', (e) => errors.push(`back again: ${e.message}`)); // the refused reads are meant
+    const answers = []; // statuses for the next reads; after those, the Worker's own
+    let reads = 0, syncs = 0;
+    page.on('request', (r) => {
+      const { pathname } = new URL(r.url());
+      if (pathname === `/api/polls/${hub.id}`) reads++;
+      if (pathname === `/api/polls/${hub.id}/discord/sync`) syncs++;
+    });
+    await page.route((url) => url.pathname === `/api/polls/${hub.id}`, (route) => {
+      const status = answers.shift();
+      return status ? route.fulfill({ status, json: { error: 'Not just now.' } }) : route.fallback();
+    });
+    // The clock moves a millisecond per look while waiting, too little to reach any of the page's waits.
+    const shown = async (locator) => {
+      for (let i = 0; i < 2000 && !(await locator.count()); i++) await page.clock.runFor(1);
+      await locator.waitFor();
+    };
+    // Moves the clock on until the page's next timed read has been answered.
+    const nextRead = async () => {
+      const before = reads;
+      const answer = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/polls/${hub.id}`);
+      for (let i = 0; i < 40 && reads === before; i++) await page.clock.runFor(500);
+      await answer;
+      await page.clock.runFor(100); // and the page takes it in
+    };
+    // A request made now is reported after any the page made before it, so the count is then complete.
+    const counted = () => page.evaluate(() => fetch('/favicon.svg').then(() => 0, () => 0));
+    const hubBar = page.locator('.hub-bar');
+    const heading = (text) => page.locator('h1', { hasText: text });
+    const selected = () => page.locator('[aria-selected="true"], [aria-pressed="true"]').allInnerTexts();
+    const remembered = () => page.evaluate((id) => JSON.stringify({ ...localStorage }).includes(id), hub.id);
+    const leave = async () => {
+      await page.locator('a.hub-name').click();
+      await page.locator('.street').waitFor();
+      await page.evaluate(() => localStorage.clear());
+    };
+    await page.clock.install();
+    await page.goto(`${BASE}/e/${hub.id}?view=availability&chart=group`);
+    await hubBar.waitFor();
+    const atOnce = await selected();
+    await leave();
+    await page.clock.pauseAt(new Date(Date.now() + 60_000));
+
+    answers.push(500);
+    reads = syncs = 0;
+    await page.goBack();
+    await shown(heading('Couldn’t open the chart'));
+    await page.clock.runFor(1000);
+    await counted();
+    assert.equal(reads, 1, 'the retry waits');
+    await page.clock.runFor(1500);
+    await shown(hubBar);
+    assert.equal(reads, 2, 'one early retry');
+    assert.deepEqual(await selected(), atOnce, 'the recovered page opens where one loaded at once does');
+    assert.equal(await remembered(), true, 'and the hub is remembered');
+    assert.equal(syncs, 1, 'and Discord is asked about once');
+
+    answers.push(500);
+    await nextRead();
+    assert.equal(await hubBar.count(), 1, 'a failed read after a good one stays quiet');
+    answers.push(404);
+    await nextRead();
+    await shown(heading('No availability chart here'));
+    await nextRead();
+    await shown(hubBar);
+    assert.equal(reads, 5, 'one read each time');
+
+    await leave();
+    answers.push(404);
+    reads = 0;
+    await page.goBack();
+    await shown(heading('No availability chart here'));
+    await page.clock.runFor(5000);
+    await counted();
+    assert.equal(reads, 1, 'a missing hub gets no early retry');
+
+    await page.clock.resume();
+    await page.goto(`${BASE}/e/${hub.id}`);
+    await hubBar.waitFor();
+    await leave();
+    await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 60_000));
+    await context.setOffline(true);
+    reads = 0;
+    await page.goBack();
+    await shown(heading('Couldn’t open the chart'));
+    await page.clock.runFor(3000);
+    await counted();
+    assert.equal(reads, 2, 'the read and its retry, both with no network');
+    await context.setOffline(false);
+    await shown(hubBar); // the next timed read is 15 s off
+    await counted();
+    assert.equal(reads, 3, 'one read on coming back online');
+
+    // Discord is asked once who this is. The hub changing before the answer comes doesn't lose it.
+    const held = Promise.withResolvers();
+    await page.route((url) => url.pathname === `/api/polls/${hub.id}/discord/sync`, async (route) => {
+      await held.promise;
+      await route.fulfill({ json: { ready: true, user: { id: '1', name: 'ann' }, outcome: 'signedin', person: ann.person.id, token: ann.token } });
+    });
+    await page.clock.resume(); // a click waits for frames, which a paused clock doesn't give
+    await leave();
+    await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 60_000));
+    syncs = 0;
+    await page.goBack();
+    await shown(hubBar);
+    await post(`/api/polls/${hub.id}/people`, { name: 'Bea', cls: 'mage', specs: ['frost'] });
+    await nextRead();
+    assert.equal(syncs, 1, 'asked, and not answered yet');
+    held.resolve();
+    await shown(page.getByText('Signed in with Discord.'));
+    await context.close();
+  }
+
   // The verification links must serve real text to a signed-out visitor, even without JavaScript.
   for (const width of [390, 1366]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, javaScriptEnabled: false });
