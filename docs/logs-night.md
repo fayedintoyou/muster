@@ -27,10 +27,10 @@ From a raid sheet's deaths (echoes left out), boss casts, health and lineup size
   and a quarter of the lineup. "15 of 27 died within 1 second from 6:23, 15 of them to Flame Breath." The ability is named only when it
   dealt at least half the killing blows there.
 - Otherwise the first death, and nothing about what decided the pull.
-- **The next pull:** when the same ability was cast in the next read pull of that boss and nobody died to it: "Next pull it
+- **The next pull:** when the pull straight after it was read whole, met the same ability and nobody died to it at any point: "Next pull it
   came at 7:00 and nobody died to it."
-- **The wall:** at least three wipes on one boss ending within five points of each other. Not on a boss whose sheet has
-  several health bars, nor any wipe recorded at 1% or less.
+- **The wall:** at least three wipes on one boss ending within five points of each other. Only once a pull of that boss
+  has been read, and not on one with several health bars, nor any wipe recorded at 1% or less.
 - Said as "died to", "within", "from". Never "because".
 
 ## 3. The night (`src/core/logs/night.ts`, pure)
@@ -43,9 +43,10 @@ From a raid sheet's deaths (echoes left out), boss casts, health and lineup size
 - **Since last time:** the latest earlier night in the guild's list with a kill of that boss: kill time and pulls, both nights.
   Raid size is printed when it differs. From kept reports only, so no points.
 - **For next time:** at most three, in this order: a boss still unkilled with its wall or moment; a boss debuff at least 20
-  points under the reference on three or more kills (the reference being 90% or more on each), which names the job and never a person; an ability a guide calls avoidable
+  points under the reference on three or more kills (the reference being 90% or more on each), which names the job and never a person, and
+  skips fights with several bosses, where one target's debuff can't cover them all; an ability a guide calls avoidable
   that killed on two or more bosses or three or more people; flask-or-elixir or food missing for over a third of the raid on
-  at least half the kills read. Debuffs never seen on any fight that night are left out: they may not be available to the raid.
+  at least half the kills read, with two or more read. Debuffs never seen on any fight that night are left out: they may not be available to the raid.
 - **Words for Discord:** four short lines, no names of people, copied by a button.
 
 ## 4. One raider's night
@@ -55,11 +56,12 @@ raiders, which is the report's own order with class only. The last raider chosen
 
 - Kills they were in, each linking to its comparison; their death there, if any (when, to what, what the guide asks); no
   consumables where missing.
-- **One thing**, the first that holds: the same ability killed them on two or more kills; they died on two or more kills;
-  neither flask nor elixir, or no food, on at least three kills and 60% of those read. Else "Nothing repeated across these kills."
-  A death inside a mass moment (section 2) or in a kill's last five seconds is listed and never counted as a habit.
+- **One thing**, the first that holds: the same named ability (never Melee) killed them on two or more kills; they died on two or more kills;
+  neither flask nor elixir, or no food, recorded on at least three kills and 60% of those read. Else "No deaths on 9 kills." when that is so, else nothing.
+  A death with no recorded cause, one inside any ten seconds that qualify as a moment (section 2), or one in a kill's last five
+  seconds is listed and never counted as a habit.
 - **Their own last kill** of the boss: earlier night's kill time beside this one, from kept reports, matched by
-  name and class. Then, on the comparison page, `?pick=last` compares with that kill's sheet instead of the ranked group.
+  name and class among those in the fight, and only when that is one person. Then, on the comparison page, `?pick=last` compares with that kill's sheet instead of the ranked group.
 
 ## 5. The replay teaches (page work, slice C)
 
@@ -70,14 +72,24 @@ starts it there.
 ## Fetching
 
 - Opening a night queues a `raid` job for each boss fight not kept and a `raidref` for each boss killed. They carry `later: true` in the job's args.
-- **Later jobs give way.** The queue's head is the oldest job that is not `later`, else the oldest that is. Jobs keep
-  their progress per key, so one can be passed over between steps. Asking for that fight itself clears `later`.
+- **Later jobs give way.** The queue's head is the oldest job that is not `later`, else the oldest that is; the
+  run, the next alarm and the waiting answer all use that one choice. Jobs keep
+  their progress per key, so one can be passed over between steps. Asking for that fight itself clears `later` in place,
+  and a run reads the flag again after each fetch. A later job waits up to a day, and going out of date is not a failure.
 - Later jobs run only while the hour's points are under 600 of the 900 rule, so opening a night can't lock a raider out.
-- **Wipes are read short:** a later job for a wipe stops before the per-player buffs (11 points, not 31) and is kept as `brief`.
-  Opening that wipe's raid view resumes the same job from there.
+- **Wipes are read short:** a later job for a wipe stops before the per-player buffs (11 points, not 31). What it has is kept as
+  the job's own progress under `raidbrief/…`, which the raid's view never reads as a sheet. Opening that wipe's raid view
+  starts its job from there.
 - A job that failed lately is skipped and counted as unread; the night is still `ready`.
-- A night of 9 kills and 2 wipes is about 300 points, once, plus 17 a boss a week for the references.
-- The finished answer for a settled report is kept a day under `review/<code>`, so polls stop parsing eleven sheets.
+- A night of 9 kills and 2 wipes is about 300 points once, and up to 17 a boss a week for the references (460 on a first opening).
+- A sheet from a report under six hours old is kept a day for the night's reading, while the raid's view still wants one under ten
+  minutes old, so leaving the page open during a raid reads each fight once.
+- Earlier nights never opened are read too (3 points each, the eight latest), so "last time" has something to say.
+- The answer is worked out on each request and never cached: eleven sheets and nine references are about 220 KB to parse.
+
+Reviewed before building by GPT-6.3 Astra (2026-12-24): not ready, 4 high and 3 medium findings, folded in above (promotion and
+expiry of later jobs, resuming a short read, a stale cached answer, Melee and causeless deaths read as habits, walls and pulls not
+yet read, matching a raider between reports, the points of a first opening).
 
 ## Slices
 

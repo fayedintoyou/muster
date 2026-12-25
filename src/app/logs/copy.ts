@@ -24,7 +24,6 @@ export const COPY = {
   medianOf: (count: number) => `median of ${count}`,
   pairText: (name: string, you: string, them: string, picked: string | null) => `${name}: ${you} against ${picked === null ? 'a median of' : `${picked}’s`} ${them}`,
   noNights: 'No raid nights in the guild’s latest reports.',
-  wipes: (boss: string, count: number) => `${boss} · ${count} ${count === 1 ? 'wipe' : 'wipes'}`,
   noSpec: 'no spec recorded',
   noFindings: (picked: string | null) => `Nothing stood out against ${picked ?? 'the group'}.`,
   notYoursAlone: 'group and other buffs',

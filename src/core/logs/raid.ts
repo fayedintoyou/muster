@@ -563,7 +563,7 @@ export const uptimeText = (share: number) => (share > 0 && Math.round(share * 10
 /** A second death entry for a player within this long of their last, with no killing blow and no hits: a priest's Spirit of
  *  Redemption ending, not a second death. It is shown, muted, and left out of every count of our deaths on the page. */
 const ECHO_WITHIN_MS = 20_000;
-function echoes(deaths: readonly Death[]): boolean[] {
+export function echoes(deaths: readonly Death[]): boolean[] {
   return deaths.map((d, i) => d.by === null && d.hits.length === 0 && deaths.slice(0, i).some((p) => p.actor === d.actor && d.at - p.at >= 0 && d.at - p.at <= ECHO_WITHIN_MS));
 }
 

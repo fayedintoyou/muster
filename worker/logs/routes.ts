@@ -8,6 +8,7 @@ import { rpc } from '../rpc';
 //   /logs/<guild>/<key>[/<report>/<fight>/<actor>]       the page's shell, served noindex
 //   /api/logs/<guild>/<key>                              the guild's nights
 //   /api/logs/<guild>/<key>/<report>                     one night: its fights and players, no numbers
+//   /api/logs/<guild>/<key>/<report>?review=1            that night read as a whole; ?raider=<actor>, one raider's part in it
 //   /api/logs/<guild>/<key>/<report>/<fight>             the raid's view of one fight, kill or wipe
 //   /api/logs/<guild>/<key>/<report>/<fight>/<actor>     one comparison (?pick=<n>, from 0, compares with one of the ten;
 //                                                        ?gear=1, ?targets=1 and ?presses=1 ask for one more reading of it)
@@ -50,7 +51,12 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
   if (report === undefined) return respond(yield* rpc(() => object.nights(guild)));
   const bad = () => json({ status: 'refused', message: 'That address isn’t one of this page’s.' }, 404);
   if (!REPORT_CODE.test(report) || rest.length) return bad();
-  if (fight === undefined && actor === undefined) return respond(yield* rpc(() => object.night(guild, report)));
+  if (fight === undefined && actor === undefined) {
+    const raider = url.searchParams.get('raider');
+    if (raider !== null && !SMALL_INT.test(raider)) return bad();
+    if (raider !== null || url.searchParams.get('review') === '1') return respond(yield* rpc(() => object.review(guild, report, raider === null ? null : Number(raider))));
+    return respond(yield* rpc(() => object.night(guild, report)));
+  }
   if (fight === undefined || !SMALL_INT.test(fight)) return bad();
   // A fight without a player is the raid's view of it (docs/logs-deeper.md).
   if (actor === undefined) return respond(yield* rpc(() => object.raid(guild, report, Number(fight), url.searchParams.get('replay') === '1')));
