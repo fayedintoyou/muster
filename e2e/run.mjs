@@ -430,6 +430,7 @@ async function hubChecks() {
   const phone = await newPhone();
   const desk = await newDesk();
   for (const context of [phone, desk]) await context.addInitScript(() => localStorage.setItem('muster:tour', 'done'));
+  await phone.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
 
   // ---- Home on a desktop ----
   const p3 = await desk.newPage();
