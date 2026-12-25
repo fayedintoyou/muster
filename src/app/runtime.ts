@@ -18,7 +18,8 @@ export function after(ms: number, action: () => void) {
 }
 
 // Wait for each read to finish before starting the next interval. A slow connection
-// must still get its first roster. Returning to the tab supersedes any stale read.
+// must still get its first roster. Returning to the tab, or to the network, supersedes
+// any stale read: one that hung on a lost connection would otherwise end the loop.
 export function watch(load: () => Effect.Effect<boolean | void>, polling?: { interval: number; idle: number }) {
   let active = Date.now();
   const touched = () => { active = Date.now(); };
@@ -37,14 +38,17 @@ export function watch(load: () => Effect.Effect<boolean | void>, polling?: { int
     }
   });
   let stop = start(loop);
+  const restart = () => {
+    if (document.visibilityState !== 'visible') return;
+    stop();
+    stop = start(loop);
+  };
   const visible = () => {
-    if (document.visibilityState === 'visible') {
-      touched();
-      stop();
-      stop = start(loop);
-    }
+    if (document.visibilityState === 'visible') touched();
+    restart();
   };
   document.addEventListener('visibilitychange', visible);
+  window.addEventListener('online', restart);
   if (polling) {
     window.addEventListener('pointerdown', touched);
     window.addEventListener('keydown', touched);
@@ -52,6 +56,7 @@ export function watch(load: () => Effect.Effect<boolean | void>, polling?: { int
   return () => {
     stop();
     document.removeEventListener('visibilitychange', visible);
+    window.removeEventListener('online', restart);
     window.removeEventListener('pointerdown', touched);
     window.removeEventListener('keydown', touched);
   };

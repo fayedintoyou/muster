@@ -126,3 +126,52 @@ it('fails a read whose body drops halfway, and reads again', async () => {
   expect(request).toHaveBeenCalledTimes(2);
   stop();
 });
+
+it('starts a hung read over when the network returns, once, and only for a page on screen', async () => {
+  const { to, online, pass } = page();
+  const hang = Promise.withResolvers<Response>();
+  const request = vi.fn((_path, _init) => hang.promise);
+  vi.stubGlobal('fetch', request);
+  const receive = vi.fn();
+  const reject = vi.fn();
+  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess: receive, onFailure: reject }), polling);
+  await pass(60_000);
+  expect(request).toHaveBeenCalledTimes(1); // hung: the loop is stuck behind it
+  to('hidden');
+  online();
+  await pass(1_000);
+  expect(request).toHaveBeenCalledTimes(1);
+  to('visible');
+  await pass(1_000);
+  expect(request).toHaveBeenCalledTimes(2);
+  request.mockImplementation(async () => Response.json({ version: 2 }));
+  online(); // while a read is under way
+  await pass(1_000);
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(request.mock.calls.slice(0, 2).map(([, init]) => init.signal.aborted)).toEqual([true, true]);
+  expect(receive).toHaveBeenCalledExactlyOnceWith({ version: 2 });
+  expect(reject).not.toHaveBeenCalled();
+  await pass(15_000); // one loop, not two
+  expect(request).toHaveBeenCalledTimes(4);
+  stop();
+  online();
+  await pass(60_000);
+  expect(request).toHaveBeenCalledTimes(4);
+});
+
+it('reads once on coming back online, waited or not', async () => {
+  const { online, pass } = page();
+  const request = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal('fetch', request);
+  const stop = watch(() => Effect.match(api.read('example', 1), { onSuccess() {}, onFailure() {} }), polling);
+  await pass(5_000);
+  expect(request).toHaveBeenCalledTimes(1);
+  online();
+  await pass(0);
+  expect(request).toHaveBeenCalledTimes(2);
+  await pass(14_999);
+  expect(request).toHaveBeenCalledTimes(2);
+  await pass(1);
+  expect(request).toHaveBeenCalledTimes(3);
+  stop();
+});

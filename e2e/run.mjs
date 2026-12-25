@@ -363,6 +363,23 @@ async function boardChecks() {
     await page.clock.runFor(5000);
     await counted();
     assert.equal(reads, 1, 'a missing hub gets no early retry');
+
+    await page.clock.resume();
+    await page.goto(`${BASE}/e/${hub.id}`);
+    await hubBar.waitFor();
+    await leave();
+    await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 60_000));
+    await context.setOffline(true);
+    reads = 0;
+    await page.goBack();
+    await shown(heading('Couldn’t open the chart'));
+    await page.clock.runFor(3000);
+    await counted();
+    assert.equal(reads, 2, 'the read and its retry, both with no network');
+    await context.setOffline(false);
+    await shown(hubBar); // the next timed read is 15 s off
+    await counted();
+    assert.equal(reads, 3, 'one read on coming back online');
     await context.close();
   }
 
