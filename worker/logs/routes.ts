@@ -11,7 +11,8 @@ import { rpc } from '../rpc';
 //   /api/logs/<guild>/<key>/<report>?review=1            that night read as a whole; ?raider=<actor>, one raider's part in it
 //   /api/logs/<guild>/<key>/<report>/<fight>             the raid's view of one fight, kill or wipe
 //   /api/logs/<guild>/<key>/<report>/<fight>/<actor>     one comparison (?pick=<n>, from 0, compares with one of the ten;
-//                                                        ?gear=1, ?targets=1 and ?presses=1 ask for one more reading of it)
+//                                                        ?gear=1, ?targets=1 and ?presses=1 ask for one more reading of it;
+//                                                        ?since=1 sets it beside their own last kill of that boss instead)
 // <guild> is a Warcraft Logs guild id. Which guilds, and the key each one's page needs, is `LOGS_GUILDS`, a secret of
 // `id:key` pairs: a pair that doesn't match gets "this page doesn't exist", before anything else is looked at.
 // Every answer is either the data, a waiting state (what is being fetched, and when the budget is why, the reset
@@ -61,6 +62,7 @@ export const logsApi = Effect.fnUntraced(function* (request: Request, env: Env, 
   // A fight without a player is the raid's view of it (docs/logs-deeper.md).
   if (actor === undefined) return respond(yield* rpc(() => object.raid(guild, report, Number(fight), url.searchParams.get('replay') === '1')));
   if (!SMALL_INT.test(actor)) return bad();
+  if (url.searchParams.get('since') === '1') return respond(yield* rpc(() => object.since(guild, report, Number(fight), Number(actor))));
   const picked = url.searchParams.get('pick');
   if (picked !== null && !PICK.test(picked)) return bad();
   return respond(

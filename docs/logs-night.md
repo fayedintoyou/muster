@@ -61,7 +61,9 @@ raiders, which is the report's own order with class only. The last raider chosen
   A death with no recorded cause, one inside any ten seconds that qualify as a moment (section 2), or one in a kill's last five
   seconds is listed and never counted as a habit.
 - **Their own last kill** of the boss: earlier night's kill time beside this one, from kept reports, matched by
-  name and class among those in the fight, and only when that is one person. Then, on the comparison page, `?pick=last` compares with that kill's sheet instead of the ranked group.
+  name and class among those in the fight, and only when that is one person. On request, "what changed"
+  (`?since=1` on that kill's comparison address) reads both kills' sheets (56 points at most) and shows what moved: lasting
+  consumables, then the spec's own casts (damage dealers only) and buffs. No ranked group, and nothing when the spec or role differs.
 
 ## 5. The replay teaches (page work, slice C)
 
@@ -94,5 +96,5 @@ yet read, matching a raider between reports, the points of a first opening).
 ## Slices
 
 A. Section 1. B. Sections 2 to 4 and fetching. C. Section 5. D. Encounter notes for the bosses that have none, from named guides only.
-`pick=last` is last and may be its own pull request. Few tests: one core file for the rules at their thresholds, one API check (a
+`?since=1` is its own pull request. Few tests: one core file for the rules at their thresholds, one API check (a
 later job gives way; a brief wipe is completed on asking; the second read fetches nothing), one browser journey.

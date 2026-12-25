@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { momentOf, momentText, wallOf } from './ending.ts';
 import { raiderNight, reviewNight, type NightIn } from './night.ts';
+import { sinceLast } from './since.ts';
+import type { FactSheet } from './types.ts';
 import type { Death, RaidReference, RaidSheet } from './raid.ts';
 
 // Core tests because the rules are the product and have thresholds a browser journey can't reach. Every name is made up.
@@ -70,4 +72,19 @@ it('last time is that raider’s own kill, matched only when one person in it ha
   expect(mine([{ id: 9, name: 'Raider 1', class: 'Rogue' }]).before).toBeNull();
   expect(mine([8, 9].map((id) => ({ id, name: 'Raider 1', class: 'Mage' }))).before).toBeNull();
   expect(mine([]).read).toBe(false);
+});
+
+it('beside their own last kill: the spec’s casts and lasting consumables that moved, and a healer’s casts never', () => {
+  const kill = (casts: [string, number][], buffs: [string, number, number][]): FactSheet => ({
+    version: 1, role: 'dps', metric: 'damage', fightSeconds: 200, perSecond: 500.4, castsPerMinute: 0, output: [],
+    casts: casts.map(([name, perMinute]) => ({ name, ids: [1], casts: 1, perMinute })),
+    buffs: buffs.map(([name, id, uptime]) => ({ name, ids: [id], uptime, spans: [] })),
+  });
+  const then = kill([['Fireball', 10], ['Scorch', 2], ['Somebody’s Toy', 1]], []);
+  const now = kill([['Fireball', 12.4], ['Scorch', 3], ['Somebody’s Toy', 9]], [['Greater Arcane Elixir', 17539, 1], ['Blessing of Kings', 20217, 1]]);
+  expect(sinceLast(now, then, { class: 'Mage', spec: 'Fire', role: 'dps' })).toEqual({
+    output: { metric: 'damage', then: 500, now: 500 }, seconds: { then: 200, now: 200 },
+    changes: [{ name: 'Greater Arcane Elixir', unit: null, then: 'not seen', now: 'on' }, { name: 'Scorch', unit: 'a minute', then: '2.0', now: '3.0' }],
+  });
+  expect(sinceLast(now, then, { class: 'Mage', spec: 'Fire', role: 'healer' }).changes.map((c) => c.name)).toEqual(['Greater Arcane Elixir']);
 });

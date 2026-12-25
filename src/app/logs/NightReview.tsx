@@ -4,6 +4,7 @@ import { clock } from '../../core/logs/raid';
 import { useCopied } from '../copy';
 import { NightNav } from './Navigation';
 import { Cue, Heading, Link, day } from './shared';
+import type { Since } from '../../core/logs/since';
 import type { NightAnswer, Other } from './types';
 import { useAnswer } from './useAnswer';
 import './night.css';
@@ -184,11 +185,7 @@ export function RaiderPage({ base, api, code, raider }: Route & { raider: number
                     {k.death?.guide && <p className="night-guide">{k.death.guide}</p>}
                     {k.lacked && <p>{k.lacked}</p>}
                     {!k.read && <p className="logs-meta">{answer.refreshing ? 'Still being read.' : 'Deaths and consumables couldn’t be read.'}</p>}
-                    {k.before && (
-                      <p className="logs-meta">
-                        Last kill logged, {day(k.before.start)}: <Link to={`${base}/${k.before.code}/${k.before.fight}/${k.before.actor}`} title={k.name}>{clock(k.before.seconds * 1000)}</Link>
-                      </p>
-                    )}
+                    {k.before && <LastKill source={`${api}/${code}/${k.fight}/${raider}?since=1`} date={day(k.before.start)} seconds={k.before.seconds} />}
                   </li>
                 ))}
               </ul>
@@ -197,5 +194,41 @@ export function RaiderPage({ base, api, code, raider }: Route & { raider: number
         )}
       </div>
     </>
+  );
+}
+
+/** A raider's own last kill of the boss. What changed is read only when asked for: it takes both kills' casts and buffs. */
+function LastKill({ source, date, seconds }: { source: string; date: string; seconds: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <p className="logs-meta">
+        {date}: {clock(seconds * 1000)}. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>what changed</button>
+      </p>
+      {open && <Changes source={source} date={date} />}
+    </>
+  );
+}
+
+function Changes({ source, date }: { source: string; date: string }) {
+  const { answer } = useAnswer<{ status: 'ready'; since: Since }>(source);
+  if (answer?.status !== 'ready') return <div className="night-changes"><Cue answer={answer as Other | null} /></div>;
+  const { output, changes } = answer.since;
+  const per = (n: number) => n.toLocaleString('en-US');
+  return (
+    <div className="night-changes">
+      <table className="logs-table">
+        <thead>
+          <tr><td /><th scope="col">{date}</th><th scope="col">this kill</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">{output.metric} a second</th><td>{per(output.then)}</td><td>{per(output.now)}</td></tr>
+          {changes.map((c) => (
+            <tr key={c.name}><th scope="row">{c.name}{c.unit && <small> {c.unit}</small>}</th><td>{c.then}</td><td>{c.now}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      {!changes.length && <p className="logs-meta">Casts and buffs were much the same.</p>}
+    </div>
   );
 }
