@@ -705,8 +705,9 @@ export class LogsObject extends DurableObject<Env> {
     };
   }
 
-  /** One raider's kill beside their own last kill of that boss: two sheets, and no ranked group. */
-  async since(guild: number, code: string, fightId: number, actor: number): Promise<SinceAnswer> {
+  /** One raider's kill beside their own kill of that boss on an earlier night: two sheets, and no ranked group. The page names
+   *  the night, so an answer is always about the date beside it, however many earlier nights are read meanwhile. */
+  async since(guild: number, code: string, fightId: number, actor: number, earlier: string): Promise<SinceAnswer> {
     const now = Date.now();
     const pending: Wanted[] = [];
     const gate = this.inList(guild, code, now, pending);
@@ -716,13 +717,18 @@ export class LogsObject extends DurableObject<Env> {
     const fight = report.fights.find((f) => f.id === fightId);
     const listed = fight?.kill && fight.encounterID > 0 && fight.players.includes(actor) ? report.players.find((p) => p.id === actor) : undefined;
     if (!fight || !listed) return { status: 'refused', code: 404, message: 'That player wasn’t in that kill.' };
-    const before = ownBefore({ earlier: this.earlierNights(report.start, now).kept }, fight.encounterID, listed);
+    const before = ownBefore({ earlier: this.earlierNights(report.start, now).kept.filter((r) => r.code === earlier) }, fight.encounterID, listed);
     if (!before) return { status: 'refused', code: 404, message: 'No earlier kill of theirs is in the guild’s logs.' };
-    const mine = this.keptSheet(code, fightId, actor, now);
-    const then = this.keptSheet(before.code, before.fight, before.actor, now);
-    let failure = mine ? undefined : this.ask('sheet', `sheet/${code}/${fightId}/${actor}`, { code, fight: fightId, actor }, now, pending);
-    if (!then) failure ??= this.ask('sheet', `sheet/${before.code}/${before.fight}/${before.actor}`, { code: before.code, fight: before.fight, actor: before.actor }, now, pending);
-    if (!mine || !then) return this.finish(pending, failure, now);
+    // One log may write spell ranks and the other not: both are read without them.
+    const [mine, then] = [this.keptSheet(code, fightId, actor, now), this.keptSheet(before.code, before.fight, before.actor, now)].map((s) => s && plainSheet(s));
+    if (!mine || !then) {
+      const missing = [...(mine ? [] : [{ code, fight: fightId, actor }]), ...(then ? [] : [{ code: before.code, fight: before.fight, actor: before.actor }])];
+      const key = (s: { code: string; fight: number; actor: number }) => `sheet/${s.code}/${s.fight}/${s.actor}`;
+      // If either can't be read there is nothing to compare, so the other isn't asked for.
+      const failure = missing.map((s) => this.recentFailure(key(s), now)).find(Boolean);
+      if (!failure) for (const s of missing) this.ask('sheet', key(s), s, now, pending);
+      return this.finish(pending, failure, now);
+    }
     const spec = resolveSpec(listed.class, mine.fightSpec ?? null, mine.casts).spec;
     const old = resolveSpec(listed.class, then.fightSpec ?? null, then.casts).spec;
     if (!spec || !old) return { status: 'refused', code: 422, message: 'Their spec isn’t clear on one of the two kills.' };

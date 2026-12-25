@@ -185,7 +185,7 @@ export function RaiderPage({ base, api, code, raider }: Route & { raider: number
                     {k.death?.guide && <p className="night-guide">{k.death.guide}</p>}
                     {k.lacked && <p>{k.lacked}</p>}
                     {!k.read && <p className="logs-meta">{answer.refreshing ? 'Still being read.' : 'Deaths and consumables couldn’t be read.'}</p>}
-                    {k.before && <LastKill source={`${api}/${code}/${k.fight}/${raider}?since=1`} date={day(k.before.start)} seconds={k.before.seconds} />}
+                    {k.before && <LastKill key={k.before.code} source={`${api}/${code}/${k.fight}/${raider}?since=${k.before.code}`} date={day(k.before.start)} seconds={k.before.seconds} />}
                   </li>
                 ))}
               </ul>
@@ -228,7 +228,7 @@ function Changes({ source, date }: { source: string; date: string }) {
           ))}
         </tbody>
       </table>
-      {!changes.length && <p className="logs-meta">Casts and buffs were much the same.</p>}
+      {!changes.length && <p className="logs-meta">Nothing else compared here moved much.</p>}
     </div>
   );
 }
