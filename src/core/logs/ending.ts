@@ -23,6 +23,7 @@ export interface Moment {
   /** ms from the pull: the first and last of its deaths. */
   at: number;
   until: number;
+  /** People who died, each once however often they did. */
   deaths: number;
   /** Players in the fight. */
   of: number;
@@ -40,14 +41,21 @@ export function realDeaths(sheet: Pick<RaidSheet, 'deaths'>): Death[] {
 
 export const lineupOf = (sheet: Pick<RaidSheet, 'roles'>): number => sheet.roles.tanks + sheet.roles.healers + sheet.roles.dps;
 
+/** The people who died in the ten seconds from a death: each one's first death there. */
+function within(first: Death, deaths: readonly Death[]): Death[] {
+  const seen = new Set<number>();
+  return deaths.filter((d) => d.at >= first.at && d.at - first.at < MOMENT_MS && !seen.has(d.actor) && !!seen.add(d.actor));
+}
+const enough = (n: number, of: number) => n >= Math.max(MOMENT_MIN_DEATHS, of * MOMENT_MIN_SHARE);
+
 /** The ten seconds that held the most deaths, the earliest of equals; null when no ten seconds held enough of the raid. */
 export function momentOf(deaths: readonly Death[], of: number): Moment | null {
   let best: Death[] = [];
-  deaths.forEach((d, i) => {
-    const near = deaths.slice(i).filter((x) => x.at - d.at < MOMENT_MS);
+  deaths.forEach((d) => {
+    const near = within(d, deaths);
     if (near.length > best.length) best = near;
   });
-  if (best.length < Math.max(MOMENT_MIN_DEATHS, of * MOMENT_MIN_SHARE)) return null;
+  if (!enough(best.length, of)) return null;
   const top = mostCommon(best.map((d) => d.by));
   const named = top && top.count >= best.length * MOMENT_NAMED_SHARE ? top : null;
   return { at: best[0]!.at, until: best[best.length - 1]!.at, deaths: best.length, of, by: named?.name ?? null, byCount: named?.count ?? 0 };
@@ -55,10 +63,7 @@ export function momentOf(deaths: readonly Death[], of: number): Moment | null {
 
 /** Whether a death fell in any ten seconds that qualify as a moment: the raid's death, not a person's. */
 export function inMoment(d: Death, deaths: readonly Death[], of: number): boolean {
-  return deaths.some((first) => {
-    const near = deaths.filter((x) => x.at >= first.at && x.at - first.at < MOMENT_MS);
-    return near.includes(d) && near.length >= Math.max(MOMENT_MIN_DEATHS, of * MOMENT_MIN_SHARE);
-  });
+  return deaths.some((first) => d.at >= first.at && d.at - first.at < MOMENT_MS && enough(within(first, deaths).length, of));
 }
 
 /** The ability behind most of these killing blows, the first by name of equals; null when the log named none. */
@@ -84,9 +89,10 @@ export function wallOf(pulls: readonly Pull[], severalBars: boolean): { count: n
   return best.length >= WALL_MIN_WIPES ? { count: best.length, low: Math.min(...best), high: Math.max(...best) } : null;
 }
 
-/** When a later pull met the same ability and nobody died to it: the first cast of it there, in ms. */
+/** When a later pull met the same ability and nobody died to it: the first cast of it there, in ms. A death with no recorded
+ *  cause could have been to it, so then nothing is said. */
 export function survived(ability: string, next: { deaths: readonly Death[]; casts?: readonly BossCast[] | undefined }): number | null {
-  if (next.deaths.some((d) => d.by && plainName(d.by) === ability)) return null;
+  if (next.deaths.some((d) => !d.by || plainName(d.by) === ability)) return null;
   const times = next.casts?.find((c) => plainName(c.ability) === ability)?.times;
   return times?.length ? Math.min(...times) : null;
 }

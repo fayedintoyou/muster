@@ -95,6 +95,8 @@ export interface NightReading {
   refreshing: boolean;
   /** When the hour's points are why the rest waits: when they reset. */
   resetAt?: number;
+  /** When the queue next runs, if something holds it up: there is nothing new to ask for until then. */
+  nextAt?: number;
 }
 export type ReviewAnswer = ({ status: 'ready'; review: NightReview } & NightReading) | Other;
 export type RaiderAnswer = ({ status: 'ready'; raider: RaiderNight } & NightReading) | Other;
@@ -529,7 +531,8 @@ export class LogsObject extends DurableObject<Env> {
     const input: NightIn = { code, start: report.start, fights: report.fights, players: report.players, sheets, references, earlier };
     const head = pending.length ? this.head() : undefined;
     const resetAt = head && this.budgetResetFor(head, now);
-    const reading: NightReading = { read: { done: sheets.size, of: fights.length }, refreshing: pending.length > 0, ...(resetAt ? { resetAt } : {}) };
+    const nextAt = head && this.nextAlarm(now);
+    const reading: NightReading = { read: { done: sheets.size, of: fights.length }, refreshing: pending.length > 0, ...(resetAt ? { resetAt } : {}), ...(nextAt !== undefined && nextAt > now ? { nextAt } : {}) };
     if (raider === null) {
       const review = reviewNight(input);
       await this.wake(this.nextAlarm(now));
@@ -1218,6 +1221,15 @@ export class LogsObject extends DurableObject<Env> {
     };
   }
 
+  /** Where a fight's raid job is: its own progress, else (once the report can't change) what a short read of a wipe left. The
+   *  points and the run both ask this, so a step costs what it was counted as. */
+  private raidProgress(key: string, code: string, fight: number, now: number): RaidProgress | undefined {
+    const p = this.stepProgress<RaidProgress>(key);
+    if (p && p.sheet.version === RAID_VERSION) return p;
+    const report = this.keptReport(code, now);
+    return report && now - report.end > FINAL_AFTER_MS ? this.keptBrief(code, fight, now) : undefined;
+  }
+
   /** The points of a raid job's next step. A raid is four steps (the tables, the dispels and ranking, the boss, then each
    *  player's buffs a batch at a time); a reference is the rankings, then two requests for each kill read in detail. */
   private raidStepCost(job: JobRow): number {
@@ -1225,8 +1237,9 @@ export class LogsObject extends DurableObject<Env> {
       const p = this.stepProgress<RefProgress>(job.key);
       return !p || p.version !== RAID_VERSION ? 2 : p.stage === 0 ? 2 : 3;
     }
-    const p = this.stepProgress<RaidProgress>(job.key);
-    if (!p || p.sheet.version !== RAID_VERSION) return 2;
+    const { code, fight } = JSON.parse(job.args) as { code: string; fight: number };
+    const p = this.raidProgress(job.key, code, fight, Date.now());
+    if (!p) return 2;
     return p.step === 1 ? 6 : p.step === 2 ? 3 : Math.min(LogsObject.RAID_BUFF_BATCH, p.asked.length - p.done);
   }
 
@@ -1249,10 +1262,8 @@ export class LogsObject extends DurableObject<Env> {
     const fight = report?.fights.find((f) => f.id === Number(args.fight));
     if (!report || !fight || fight.encounterID <= 0) throw new WclError('malformed', 'the fight this reading is for is not kept');
 
-    let p = this.stepProgress<RaidProgress>(job.key);
-    if (p && p.sheet.version !== RAID_VERSION) p = undefined;
+    const p = this.raidProgress(job.key, code, fight.id, now);
     const settled = now - report.end > FINAL_AFTER_MS;
-    p ??= settled ? this.keptBrief(code, fight.id, now) : undefined;
     if (!p) {
       const lineup = this.raidLineup(report, fight, now);
       const got = await wcl.raidTaken(code, fight, lineup);
