@@ -23,6 +23,7 @@
 }
 .replay-info {
   justify-content: space-between;
+  min-height: 1.5rem;
   margin: 1rem 0 0.4rem;
 }
 .replay-field {
@@ -57,39 +58,51 @@
     radial-gradient(circle, #fff, #4ad6ff 16%, transparent 48%, #076ab9),
     repeating-conic-gradient(#04406e 0deg, #6cfaff 40deg, #146495 60deg);
 }
+.replay-person,
+.replay-boss {
+  top: 0;
+  left: 0;
+}
+/* The button is a finger wide; the ring is what's drawn. Where markers crowd, the field gives a tap to the nearest. */
 .replay-person {
   position: absolute;
-  transform: translate(-50%, -50%);
-  background: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
   padding: 0;
+  background: none;
   border: none;
+  border-radius: 50%;
   color: var(--class, var(--lamp));
   cursor: pointer;
-  height: 34px;
-  min-width: 42px;
-  width: max-content;
-  font-size: var(--text-s);
+}
+.replay-person.dead {
+  z-index: -1;
 }
 .replay-person[aria-pressed='true'],
-.replay-person:focus-visible,
-.replay-person:hover {
+.replay-person:focus-visible {
   z-index: 2;
+}
+.replay-person:focus-visible {
+  outline-offset: -4px;
 }
 .replay-person[aria-pressed='true'] span {
   outline: 2px solid var(--lamp);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 .replay-person span,
-.replay-person span i {
+.replay-person i {
   display: grid;
   place-items: center;
   border-radius: 50%;
   width: 28px;
   height: 28px;
-  margin: auto;
-  position: relative;
 }
-.replay-person span i {
+.replay-person span {
+  background: var(--ring);
+}
+.replay-person i {
   width: 23px;
   height: 23px;
   background: #061520;
@@ -99,35 +112,55 @@
   width: 17px;
   height: 17px;
 }
-.replay-person strong,
+.replay-person .cross {
+  display: none;
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: #ff9a90;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+.replay-person.dead .cross {
+  display: block;
+}
+.replay-person.dead .icon {
+  display: none;
+}
 .replay-person b {
   position: absolute;
-  color: inherit;
-  text-shadow: 0 1px 2px #000;
-  background: #061520cf;
+  top: 0;
+  left: 28px;
+  padding: 0 0.2rem;
+  font-size: var(--text-s);
+  color: white;
+  background: #7045a8;
   border-radius: 0.3rem;
 }
-.replay-person strong {
-  display: block;
-  position: relative;
-  margin-top: 2px;
-  white-space: nowrap;
+.replay-person b:empty {
+  display: none;
 }
-.replay-person b {
-  top: -7px;
-  left: calc(50% + 6px);
-  background: #7045a8;
-  color: white;
-  padding: 0 0.2rem;
-}
-.replay-lead {
+.replay-lines.over,
+.replay-name,
+.replay-call {
+  z-index: 3;
   pointer-events: none;
+}
+.replay-name {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  height: 1px;
-  background: currentColor;
-  transform-origin: left;
+  top: 0;
+  left: 0;
+  max-width: calc(100% - 8px);
+  padding: 0 0.3rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-s);
+  line-height: 22px;
+  color: var(--class, var(--lamp));
+  background: #061520e6;
+  border-radius: 0.3rem;
+  visibility: hidden;
 }
 .replay-call {
   position: absolute;
@@ -159,4 +192,133 @@
 }
 .replay p {
   margin-top: 1rem;
+}
+
+.replay-moments {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: 0 1.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.replay-moments button {
+  display: flex;
+  gap: 0.7rem;
+  align-items: baseline;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 0;
+  background: none;
+  border: 0;
+  font-size: var(--text-m);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.replay-moments span:first-child {
+  flex: none;
+  min-width: 2.2rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.replay-moments span:last-child {
+  text-decoration: underline;
+  text-decoration-color: var(--brass);
+  text-underline-offset: 3px;
+}
+.replay-moments button:hover span:last-child {
+  color: var(--lamp);
+  text-decoration-color: var(--lamp);
+}
+.replay-stage {
+  scroll-margin: 0.5rem;
+}
+/* Every caption of the pull sits in one cell, so the tallest keeps the room and nothing below moves. */
+.replay-caption {
+  display: grid;
+  margin-top: 0.5rem;
+  font-size: var(--text-m);
+  line-height: 1.4;
+}
+.replay-caption > div {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.replay-caption > .on {
+  visibility: visible;
+}
+.replay .replay-caption p {
+  margin: 0;
+}
+.replay-caption p + p {
+  padding-top: 0.25rem;
+}
+.replay-caption strong {
+  margin-right: 0.25rem;
+  color: var(--lamp);
+  font-weight: 500;
+}
+.replay-follow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+  min-height: 2.75rem;
+  margin-top: 0.5rem;
+  font-size: var(--text-m);
+}
+.replay-follow .who,
+.replay-follow .what {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 1.25rem;
+}
+.replay-follow .who {
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+.replay-follow .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* play and pause, and each speed, take the same room. */
+.replay-actions .button.primary {
+  min-width: 3.9rem;
+}
+.replay-actions .button:last-of-type {
+  min-width: 3rem;
+}
+.replay-follow a,
+.replay-follow .text-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0;
+}
+.replay-players {
+  max-width: 40rem;
+  margin-top: 1.25rem;
+}
+.replay-players li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+}
+/* On a phone the name and the links keep a line each, and when they were last seen stands in for the spec. */
+@media (max-width: 560px) {
+  .replay-follow {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    min-height: 4.4rem;
+  }
+  .replay-follow .who {
+    line-height: 1.65rem;
+  }
+  .replay-follow .told .spec {
+    display: none;
+  }
 }

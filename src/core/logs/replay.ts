@@ -127,7 +127,22 @@ export function position(track: Track, time: number) {
     y: a[2] + fraction * ((b?.[2] ?? a[2]) - a[2]),
     alive,
     stale: at - a[0] > MAX_GAP,
-    hp: a[3],
+    // A sample without health keeps the last one read, while that is recent enough to stand for now.
+    hp: track.points.findLast((p) => p[0] <= at && p[3] !== null && at - p[0] <= Math.max(MAX_GAP, at - a[0]) && p[0] >= (life?.[1] ? life[0] : 0))?.[3] ?? null,
     power: alive ? power?.[1] : 0,
   };
+}
+
+/** A track's path between two times, as the lines that can be drawn: broken at gaps, deaths and resurrections. */
+export function trail(track: Track, from: number, to: number): [x: number, y: number][][] {
+  const lines: [number, number][][] = [];
+  let last = -Infinity;
+  for (const at of [from, ...track.points.map((p) => p[0]).filter((ms) => ms > from && ms < to), to]) {
+    const pos = position(track, at);
+    if (!pos?.alive || pos.stale) continue;
+    if (lines.length && continuous(track, last, at)) lines.at(-1)!.push([pos.x, pos.y]);
+    else lines.push([[pos.x, pos.y]]);
+    last = at;
+  }
+  return lines.filter((l) => l.length > 1);
 }

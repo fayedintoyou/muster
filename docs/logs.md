@@ -120,8 +120,15 @@ the raid) present logs points the same way:
 
 Selecting a kill or wipe on the night opens replay. Old `?night=…&kill=…` links open the same view.
 Use the fight links to move between replay, raid view and the kill roster (`?players=1`).
-Tap a marker on a kill to open the character comparison. The roster below the replay
-also works while positions load or when a replay is unavailable. Wipes have no comparisons.
+Tap a marker, or `follow` in the list below, to follow someone: the others dim, their last ten seconds are drawn and
+a kill links to their comparison. The names in the list link there too, also while positions load or when a replay is
+unavailable. Wipes have no comparisons.
+
+`&t=<seconds>` starts the replay there and `&who=<actor>` follows that person; a value that doesn't fit the pull is ignored.
+The moments above the field (`src/core/logs/replayMoments.ts`) are deaths within ten seconds of the first, and people seen at
+15% health or under who lived: at most six, deaths first, in time order. The cast named with one is what came in the
+five seconds before, not a cause. The caption below the field is the guide's line for a noted cast (`encounters.json`).
+Names show for whoever is followed, dying or under 25%, six at most, and are left out where they would overlap.
 
 The fight URL and API use
 `?replay=1` behind the usual guild, report and encounter checks. Only this request queues a replay.
