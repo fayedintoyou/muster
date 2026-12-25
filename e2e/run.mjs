@@ -269,6 +269,10 @@ async function boardChecks() {
     await post(`/api/polls/${hub.id}/people`, { name: evil, cls: 'mage', specs: ['frost'] });
     const html = await (await fetch(`${BASE}/e/${hub.id}`)).text();
     assert.equal(html.split('<script type="application/json" id="hub-state">')[1].split('</script>')[0].includes('<'), false, 'no < inside the state');
+    // A name cut at its limit in the middle of an emoji, as one sent that way is stored, still opens.
+    const cut = await post('/api/polls', { title: `${'x'.repeat(79)}\u{1f525}`, mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: 'America/Chicago', classes: ['mage'] });
+    const half = await post('/api/polls', { title: 'ha\ud83dlf', mode: 'weekly', days: ['w4'], start: 1200, end: 1380, slot: 30, tz: 'America/Chicago', classes: ['mage'] });
+    assert.deepEqual(await Promise.all([cut, half].map(async (h) => (await fetch(`${BASE}/e/${h.id}`)).status)), [200, 200], 'half an emoji in a hub’s name doesn’t break its page');
     const page = await browser.newPage();
     watch(page, 'embedded state');
     const reads = [];

@@ -12,7 +12,7 @@ import {
   discordSync,
   discordTicket,
 } from './discord';
-import { auth, error, fromFailure, json, jsonForScript } from './http';
+import { auth, error, escapeAttr, fromFailure, json, jsonForScript } from './http';
 import { validateSettings } from '../src/core/validate';
 import { POLL_RAID } from '../src/core/signup';
 import { describePoll } from './describe';
@@ -311,10 +311,6 @@ const api = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): 
   return error(405, 'Method not allowed.');
 });
 
-function escapeAttr(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 /** A poll's page: the app's own HTML, with the poll's name and times in its tags so the link unfurls
  *  in Discord (and anywhere else) as something worth clicking. It also carries the state `GET /api/polls/<id>`
  *  would give (the page's first read takes it instead of asking). Hub text is written by users: every `<`
@@ -348,7 +344,7 @@ const pollPage = Effect.fnUntraced(function* (request: Request, env: Env, url: U
     },
   });
   const rewritten = new HTMLRewriter()
-    .on('title', { element: (el) => void el.setInnerContent(`${title} · muster`) })
+    .on('title', { element: (el) => void el.setInnerContent(`${title.toWellFormed()} · muster`) })
     .on('meta[name="description"]', setContent(description))
     .on('meta[property="og:title"]', setContent(title))
     .on('meta[property="og:description"]', setContent(description))
