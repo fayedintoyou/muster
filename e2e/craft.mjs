@@ -19,6 +19,9 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { COMMAND, HELP_TOPICS } from '../worker/crafting/commands.ts';
 import { typeCheck, typeReport } from './type.mjs';
+import { takeTurn } from '../scripts/turn.mjs';
+
+await takeTurn();
 
 const CHROME =
   process.env.CHROME ??
