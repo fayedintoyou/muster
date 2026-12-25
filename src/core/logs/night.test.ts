@@ -24,6 +24,7 @@ it('a moment needs three deaths and a quarter of the raid within ten seconds, an
   expect(momentText(momentOf(three, 12)!)).toBe('3 of 12 died within ten seconds from 1:00, 2 of them to Nova');
   expect(momentOf(three, 13)).toBeNull();
   expect(momentOf([three[0]!, three[1]!, died(70_000, 'Nova', 3)], 10)).toBeNull();
+  expect(momentOf([died(1000, 'A', 1), died(4000, 'A', 2), died(9000, 'A', 1)], 10)).toBeNull(); // two people, one of them twice
   expect(momentOf([died(1000, 'A', 1), died(1000, 'B', 2), died(1000, 'C', 3)], 10)!.by).toBeNull();
 });
 
@@ -42,7 +43,7 @@ it('says the next pull survived an ability only when that very pull was read, me
   const line = (after: RaidSheet | undefined) => reviewNight(night(fights, [[1, wipe], ...(after ? [[2, after] as [number, RaidSheet]] : [])])).bosses[0]!.lines[0]!;
   const casts = [{ ability: 'Nova', times: [90_000, 70_000] }];
   expect(line(sheet({ casts }))).toEqual({ text: 'First pull: 4 of 10 died within a second from 1:00, all to Nova. Next pull it came at 1:10 and nobody died to it.', spot: { fight: 1, t: 54 } });
-  for (const after of [undefined, sheet(), sheet({ casts, deaths: [died(150_000, 'Nova')] })]) expect(line(after).text).not.toMatch(/Next pull/);
+  for (const after of [undefined, sheet(), sheet({ casts, deaths: [died(150_000, 'Nova')] }), sheet({ casts, deaths: [died(150_000, null)] })]) expect(line(after).text).not.toMatch(/Next pull/);
 });
 
 it('a debuff is a job for next time on three kills under the reference, whatever rank either log writes', () => {
@@ -54,6 +55,13 @@ it('a debuff is a job for next time on three kills under the reference, whatever
   expect(next(at(0.7))).toEqual([{ kind: 'debuff', title: 'Faerie Fire', text: 'Up 20% to 70% of the fight on 3 kills. The fastest kills had it up 95%.' }]);
   expect(next(at(0.8))).toEqual([]);
   expect(next(at(0.2, { extraBosses: 1 }))).toEqual([]);
+});
+
+it('raises preparation only from kills whose whole raid was read', () => {
+  const bare = sheet().prep!.map((p) => ({ ...p, flask: false }));
+  const next = (prep: RaidSheet['prep']) => reviewNight(night([fight(1, 1), fight(2, 2)], [[1, sheet({ prep })], [2, sheet({ prep })]])).next;
+  expect(next(bare).map((n) => n.text)).toEqual(['About 100% of the raid had neither recorded at the pull on 2 of the 2 kills read.']);
+  expect(next(bare.slice(0, 9))).toEqual([]);
 });
 
 it('one raider: what repeats, leaving out Melee, unknown causes, the raid’s own moments and a kill’s last seconds', () => {
@@ -72,6 +80,8 @@ it('last time is that raider’s own kill, matched only when one person in it ha
   expect(mine([{ id: 9, name: 'Raider 1', class: 'Rogue' }]).before).toBeNull();
   expect(mine([8, 9].map((id) => ({ id, name: 'Raider 1', class: 'Mage' }))).before).toBeNull();
   expect(mine([]).read).toBe(false);
+  const twice = { code: 'NightEarlier0001', start: 1_000, fights: [{ ...fight(4, 1), players: [2] }, fight(5, 1, true, 0, 300)], players: [{ id: 1, name: 'Raider 1', class: 'Mage' }] };
+  expect(raiderNight(night([fight(1, 1)], [], { earlier: [twice] }), 1)!.kills[0]!.before).toMatchObject({ fight: 5 });
 });
 
 it('beside their own last kill: the spec’s casts and lasting consumables that moved, and a healer’s casts never', () => {

@@ -51,8 +51,8 @@ export function useAnswer<A extends { status: string }>(url: string): Read<A> {
         } else if (body.status === 'ready') {
           next = body as unknown as A;
           kept.set(url, next);
-          // What is still being read may be waiting for the hour's points: then there is nothing new until they reset.
-          if (body.refreshing === true) again = Math.max(POLL_MS, (Number(body.resetAt) || 0) - Date.now() + 1000);
+          // What is still being read may be held up (the hour's points, a retry): then there is nothing new until `nextAt`.
+          if (body.refreshing === true) again = Math.max(POLL_MS, (Number(body.nextAt) || 0) - Date.now() + 1000);
         } else {
           const message = body.message ?? body.error;
           const status = body.status === 'not-set-up' || body.status === 'unreadable' ? body.status : 'refused';

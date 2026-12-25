@@ -271,7 +271,8 @@ function avoidableDeaths(input: NightIn, fights: readonly FightIn[]): NextItem[]
 
 /** Consumables a large part of the raid lacked on at least half the kills read. */
 function prepGaps(kills: readonly KillRead[]): NextItem[] {
-  const read = kills.filter(({ sheet }) => sheet.prep?.length);
+  // Only kills whose every player was read: a share of a few is not a share of the raid.
+  const read = kills.filter(({ sheet }) => sheet.prep?.length && sheet.prep.length >= lineupOf(sheet));
   const gap = (lacks: (p: NonNullable<RaidSheet['prep']>[number]) => boolean) => {
     const rows = read.map(({ sheet }) => ({ n: sheet.prep!.filter(lacks).length, of: sheet.prep!.length })).filter((r) => r.n > r.of * PREP_LACK);
     return read.length >= PREP_MIN_KILLS && rows.length >= read.length / 2 ? { kills: rows.length, share: rows.reduce((n, r) => n + r.n / r.of, 0) / rows.length } : null;
@@ -357,9 +358,10 @@ function oneThing(habits: readonly { f: FightIn; d: Death }[], prep: { noDrink: 
 /** The raider's own latest earlier kill of a boss: the one player of that name and class who was in it. */
 export function ownBefore(input: Pick<NightIn, 'earlier'>, encounter: number, player: Pick<PlayerIn, 'name' | 'class'>): RaiderKill['before'] {
   for (const night of input.earlier) {
-    const kill = bossFights(night.fights).find((f) => f.kill && f.encounterID === encounter);
-    const same = kill ? night.players.filter((p) => p.name === player.name && p.class === player.class && kill.players.includes(p.id)) : [];
-    if (kill && same.length === 1) return { code: night.code, start: night.start, fight: kill.id, seconds: (kill.end - kill.start) / 1000, actor: same[0]!.id };
+    for (const kill of bossFights(night.fights).filter((f) => f.kill && f.encounterID === encounter).reverse()) {
+      const same = night.players.filter((p) => p.name === player.name && p.class === player.class && kill.players.includes(p.id));
+      if (same.length === 1) return { code: night.code, start: night.start, fight: kill.id, seconds: (kill.end - kill.start) / 1000, actor: same[0]!.id };
+    }
   }
   return null;
 }
