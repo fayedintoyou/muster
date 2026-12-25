@@ -1069,7 +1069,7 @@ export class LogsObject extends DurableObject<Env> {
   private static readonly RAID_FOREVER = Number.MAX_SAFE_INTEGER;
   /** Players' buffs asked for in one request, so a 40-player raid is four requests. */
   private static readonly RAID_BUFF_BATCH = 10;
-  /** The size once Warcraft Logs has failed to answer a full batch of this reading. */
+  /** The size for the rest of a reading once a request for more players than this has failed it. */
   private static readonly RAID_SMALL_BATCH = 3;
 
   private keptRaid(code: string, fight: number, now: number): RaidSheet | undefined {
@@ -1125,11 +1125,11 @@ export class LogsObject extends DurableObject<Env> {
   }
 
   /** The points of a raid job's next step. A raid is four steps (the tables, the dispels and ranking, the boss, then each
-   *  player's buffs a batch at a time); a reference is the rankings, then a request for each kill read in detail. */
+   *  player's buffs a batch at a time); a reference is the rankings, then two requests for each kill read in detail. */
   private raidStepCost(job: JobRow): number {
     if (job.kind === 'raidref') {
       const p = this.stepProgress<RefProgress>(job.key);
-      return !p || p.version !== RAID_VERSION ? 2 : 5; // the rankings; then a kill's four tables
+      return !p || p.version !== RAID_VERSION ? 2 : p.stage === 0 ? 2 : 3;
     }
     const p = this.stepProgress<RaidProgress>(job.key);
     if (!p || p.sheet.version !== RAID_VERSION) return 2;
@@ -1183,17 +1183,27 @@ export class LogsObject extends DurableObject<Env> {
       next.step = 3;
     } else {
       const batch = p.asked.slice(p.done, p.done + this.buffBatch(p));
+      const big = batch.length > LogsObject.RAID_SMALL_BATCH;
+      // A big query may be what failed (too slow, or refused): this reading goes on in small ones.
+      const smaller = (why: string) => {
+        console.error('logs buffs batch failed, asking fewer at a time', why);
+        this.saveStep(job.key, { ...p, small: true });
+      };
       let reads: PrepRead[] = [];
       try {
         if (batch.length) reads = await wcl.raidBuffs(code, fight, batch);
       } catch (e) {
-        if (p.small || !(e instanceof WclError) || (e.kind !== 'transient' && e.kind !== 'malformed')) throw e;
-        // A big query may be what failed (too slow, or refused): this reading goes on in small ones.
-        this.saveStep(job.key, { ...p, small: true });
-        console.error('logs buffs batch failed, asking fewer at a time', e.message);
+        if (!big || !(e instanceof WclError) || (e.kind !== 'transient' && e.kind !== 'malformed')) throw e;
+        // The answer is lost, and the points' reading with it: the players asked about count as spent until an answer
+        // says otherwise (one that came back with a reading replaces this at the end of the run).
+        const reading = this.reading(Date.now());
+        if (reading) this.setSetting('rate_spent', reading.spent + batch.length);
+        smaller(e.message);
         if (e.kind === 'transient') throw e;
         return;
       }
+      // Not one table readable says more about the request than about that many players.
+      if (big && !reads.length) return smaller('no player readable');
       next.sheet.prep = [...(p.sheet.prep ?? []), ...reads];
       next.sheet.prepAsked = p.asked.length;
       next.step = 4;
@@ -1208,9 +1218,9 @@ export class LogsObject extends DurableObject<Env> {
     } else this.saveStep(job.key, next);
   }
 
-  /** A boss's reference: the 50 fastest kills in brief, then the first few whose reports can be read, a request each. A report
-   *  that can't be read (private, deleted, or in another shape) moves the cursor to the next of the first ten, so no kill can
-   *  hold the job. */
+  /** A boss's reference: the 50 fastest kills in brief, then the first few whose reports can be read, a request each for
+   *  their damage taken and for their dispels, interrupts and debuffs. A report that can't be read (private, deleted, or in
+   *  another shape) moves the cursor to the next of the first ten, so no kill can hold the job. */
   private async readRef(wcl: Wcl, job: JobRow, args: Record<string, unknown>): Promise<void> {
     const encounter = Number(args.encounter);
     if (!(encounter > 0)) throw new WclError('malformed', 'no boss for this reference');
@@ -1218,16 +1228,34 @@ export class LogsObject extends DurableObject<Env> {
     if (p && p.version !== RAID_VERSION) p = undefined;
     if (!p) {
       const { rows, candidates } = await wcl.fightRankings(encounter);
-      p = { version: RAID_VERSION, rows, candidates, cursor: 0, kills: [] };
+      p = { version: RAID_VERSION, rows, candidates, cursor: 0, stage: 0, kills: [] };
     } else {
       const c = p.candidates[p.cursor]!;
+      const skip = () => {
+        p!.cursor++;
+        p!.stage = 0;
+        delete p!.part;
+      };
       try {
-        const kill = await wcl.refKill(c);
-        if (kill) p.kills.push({ guild: c.guild, report: c.code, fight: c.fight, seconds: c.seconds, ...kill });
+        if (p.stage === 0) {
+          const taken = await wcl.refTaken(c);
+          if (taken) {
+            p.part = { taken: taken.rows, totalTaken: taken.total };
+            p.stage = 1;
+          } else skip();
+        } else {
+          const rest = await wcl.refHandled(c);
+          if (rest?.handled && rest.debuffs && p.part) {
+            p.kills.push({ guild: c.guild, report: c.code, fight: c.fight, seconds: c.seconds, ...p.part, handled: rest.handled, debuffs: rest.debuffs });
+            p.cursor++;
+            p.stage = 0;
+            delete p.part;
+          } else skip();
+        }
       } catch (e) {
         if (!(e instanceof WclError) || e.kind !== 'malformed') throw e;
+        skip();
       }
-      p.cursor++;
     }
     if (p.kills.length >= REFERENCE_KILLS || p.cursor >= p.candidates.length) {
       const now = Date.now();

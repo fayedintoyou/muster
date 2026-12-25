@@ -169,25 +169,24 @@ export function pressEvents(n: number): string {
 }
 // ---------- the raid's view (docs/logs-deeper.md): one request a step, a few points each ----------
 
-const TAKEN = 'taken: table(fightIDs:$fights, dataType:DamageTaken, viewBy:Ability)';
-const HANDLED = `disp: table(fightIDs:$fights, dataType:Dispels)
-    ints: table(fightIDs:$fights, dataType:Interrupts)
-    debuffs: table(fightIDs:$fights, dataType:Debuffs, hostilityType:Enemies)`;
-const raidQuery = (name: string, fields: string) => `query ${name}($code:String!, $fights:[Int]) {
+/** Step 1: what damaged the raid, by ability, and (for our own fight) who died. A reference kill is asked without the deaths
+ *  it would throw away. Variables: code (String), fights ([Int]). */
+export const raidTaken = (deaths: boolean) => `query ${deaths ? 'RaidTaken' : 'RaidRefTaken'}($code:String!, $fights:[Int]) {
   reportData { report(code:$code) {
-    ${fields}
+    taken: table(fightIDs:$fights, dataType:DamageTaken, viewBy:Ability)${deaths ? '\n    deaths: table(fightIDs:$fights, dataType:Deaths)' : ''}
   } }
   ${RATE}
 }`;
 
-/** Step 1: what damaged the raid, by ability, and who died. Variables: code (String), fights ([Int]). */
-export const RAID_TAKEN = raidQuery('RaidTaken', `${TAKEN}\n    deaths: table(fightIDs:$fights, dataType:Deaths)`);
-
-/** Step 2: dispels, interrupts and the debuffs on the enemies, and Warcraft Logs' reading of the fight. */
-export const RAID_HANDLED = raidQuery('RaidHandled', `${HANDLED}\n    rankings(fightIDs:$fights)`);
-
-/** A reference kill, one request: the same without the deaths and the rankings, which it would throw away. */
-export const RAID_REF_KILL = raidQuery('RaidRefKill', `${TAKEN}\n    ${HANDLED}`);
+/** Step 2: dispels, interrupts and the debuffs on the enemies, and (for our own kill) Warcraft Logs' reading of the fight. */
+export const raidHandled = (rankings: boolean) => `query ${rankings ? 'RaidHandled' : 'RaidRefHandled'}($code:String!, $fights:[Int]) {
+  reportData { report(code:$code) {
+    disp: table(fightIDs:$fights, dataType:Dispels)
+    ints: table(fightIDs:$fights, dataType:Interrupts)
+    debuffs: table(fightIDs:$fights, dataType:Debuffs, hostilityType:Enemies)${rankings ? '\n    rankings(fightIDs:$fights)' : ''}
+  } }
+  ${RATE}
+}`;
 
 /** Step 3: the boss's health, the enemies' cast events (one page of 1000), and the enemies' Casts table, which names each
  *  enemy and its abilities and tells the boss from its adds. */

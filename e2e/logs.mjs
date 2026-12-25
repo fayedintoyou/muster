@@ -199,14 +199,13 @@ function raidAnswer(op, v, state, out) {
         events: { data: fight === 5 ? [] : data.filter(e => e.type === 'cast'), nextPageTimestamp: v.first ? start + 50000 : null } } }, ...out };
     }
     case 'RaidTaken':
+    case 'RaidRefTaken':
       state.points += 2;
       return readable ? { reportData: { report: raidTaken(v.code, v.fights[0]) }, ...out } : unreadable();
     case 'RaidHandled':
+    case 'RaidRefHandled':
       state.points += 3;
-      return readable ? { reportData: { report: raidHandled(v.code, v.fights[0], true) }, ...out } : unreadable();
-    case 'RaidRefKill':
-      state.points += 5;
-      return readable ? { reportData: { report: { ...raidTaken(v.code, v.fights[0]), ...raidHandled(v.code, v.fights[0], false) } }, ...out } : unreadable();
+      return readable ? { reportData: { report: raidHandled(v.code, v.fights[0], op === 'RaidHandled') }, ...out } : unreadable();
     case 'RaidBoss':
       state.points += 3;
       return { reportData: { report: raidBoss(v.fights[0]) }, ...out };
@@ -709,8 +708,8 @@ try {
   assert.equal(k.standing.fastest.count, 12);
   assert.deepEqual(k.standing.fastest.seconds.map(Math.round), [150, 178, 205]);
   assert.deepEqual(k.reference.map((r) => r.report), [refCode(0), refCode(2), refCode(3)], 'the private report was skipped, the next three read');
-  assert.equal(wcl.count('RaidRefKill', (v) => v.code === refCode(1)), 1, 'and asked about once');
-  assert.equal(wcl.count('RaidTaken', (v) => v.code === refCode(0)) + wcl.count('RaidRefKill', (v) => v.code === refCode(0)), 1, 'a reference kill is one request');
+  assert.equal(wcl.count('RaidRefTaken', (v) => v.code === refCode(1)), 1, 'and asked about once');
+  assert.equal(wcl.count('RaidTaken', (v) => v.code === refCode(0)), 0, 'a reference kill is asked for its damage taken and not its deaths');
   assert.deepEqual(k.mechanics.map((m) => m.ability), ['Chain Lightning', 'Melee', 'Flame Nova'], 'boss damage, largest first, without the player’s rune');
   assert.equal(Math.round(k.mechanics[0].perMinute), 12_000);
   assert.equal(k.mechanics[0].note.kind, 'position', 'a kind comes from the notes');
