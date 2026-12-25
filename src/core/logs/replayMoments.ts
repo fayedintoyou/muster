@@ -82,7 +82,8 @@ export function replayMoments(replay: Replay, players: readonly number[]): Momen
   const tracks = replay.tracks.filter((t) => players.includes(t.id));
   const casts = replay.casts.flatMap((c) => c.times.map((at) => ({ at, ability: c.ability }))).sort((a, b) => a.at - b.at);
   const moment = (kind: Moment['kind'], run: { at: number; id: number }[], at = run[0]!.at): Moment => {
-    const cast = casts.findLast((c) => c.at <= at && at - c.at <= CAST_WITHIN);
+    // For several people the cast has to come before the first of them, or "after" would be untrue of some.
+    const cast = casts.findLast((c) => c.at <= (new Set(run.map((r) => r.id)).size > 1 ? run[0]!.at : at) && at - c.at <= CAST_WITHIN);
     return { at, kind, who: [...new Set(run.map((r) => r.id))], ...(cast ? { after: cast.ability } : {}) };
   };
   const died = runs(tracks.flatMap((t) => deathsOf(t).map((at) => ({ at, id: t.id }))), DEATHS_WITHIN).map((run) => moment('died', run));

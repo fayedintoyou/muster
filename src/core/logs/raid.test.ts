@@ -159,6 +159,8 @@ describe('the readings', () => {
     const faerie = (guid: number, bands: [number, number][]) => ({ name: guid === 9907 ? 'Faerie Fire (Rank 4)' : 'Faerie Fire', guid, totalUptime: 0, bands: bands.map(([startTime, endTime]) => ({ startTime, endTime })) });
     const out = reduceDebuffs({ data: { auras: [faerie(9907, [[0, 30_000], [20_000, 40_000]]), faerie(9908, [[60_000, 80_000]]), { name: 'Sunder Armor', guid: 11597, totalUptime: 0, bands: [] }] } }, 100);
     expect(out).toEqual([{ name: 'Faerie Fire', uptime: 0.6 }]);
+    const bare = { ...faerie(9907, []), totalUptime: 90_000 };
+    expect(reduceDebuffs({ data: { auras: [bare, faerie(9908, [[90_000, 100_000]])] } }, 100)).toEqual([{ name: 'Faerie Fire', uptime: 0.9 }]);
     expect(reduceRefRows({ rankings: [] })).toEqual({ rows: [], candidates: [] });
     expect(reduceRefRows({ rankings: [{ nothing: true }] })).toBeUndefined();
   });

@@ -21,6 +21,8 @@ it('counts a dip once at its lowest, only for someone who lived through it', () 
   // Each life on its own: a dip before a death doesn't hide the one after a resurrection, nor count as survived.
   expect(words(replay([track(1, [[2000, false], [6000, true]], [[1000, 5], [7000, 10], [8000, 80]])]))).toEqual(['2 P1 died', '7 P1 seen at 10%']);
   expect(words(replay([track(1, [[12_000, false], [20_000, true]], [[1000, 8], [21_000, 90]])]))).toEqual(['12 P1 died']);
+  const between = [{ ability: 'Blast', times: [4000] }];
+  expect(words(replay([track(1, [], [[1000, 12], [2000, 90]]), track(2, [], [[6000, 5], [7000, 90]])], between))).toEqual(['6 2 seen at 15% or under']);
   const casts = [{ ability: 'A', times: [6000] }, { ability: 'B', times: [14_000] }];
   expect(words(replay([track(1, [], [[10_000, 12], [11_000, 90], [15_000, 2]])], casts))).toEqual(['15 P1 seen at 2% after B']);
   expect(words(replay([track(1, [], [[1000, 9], [2000, 80]]), track(2, [], [[6000, 5], [7000, 80]]), track(3, [], [[6001, 5], [7000, 80]])]))).toEqual(['6 2 seen at 15% or under', '6.001 P3 seen at 5%']);
