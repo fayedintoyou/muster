@@ -57,12 +57,15 @@ export function weekdayName(weekday: number, style: 'short' | 'long' = 'short'):
   return f.format(new Date(Date.UTC(2023, 0, 1 + weekday)));
 }
 
+// Kept like the weekdays': a poll of dates labels every cell with one, on every render.
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
 export function formatDate(date: YMD, style: 'short' | 'long' = 'short'): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: style === 'short' ? 'short' : 'long',
-    day: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(date.y, date.m - 1, date.d)));
+  let f = dateFormats.get(style);
+  if (!f) {
+    f = new Intl.DateTimeFormat(undefined, { month: style, day: 'numeric', timeZone: 'UTC' });
+    dateFormats.set(style, f);
+  }
+  return f.format(new Date(Date.UTC(date.y, date.m - 1, date.d)));
 }
 
 /** "Tue Dec 22", from a date's key. */
