@@ -211,6 +211,8 @@ export function PollPage({ id }: { id: string }) {
     const first = version.current === undefined;
     return Effect.match(api.read(id, version.current), {
       onSuccess(next) {
+        // The hub answered, so an error from an earlier read no longer holds.
+        setFailure(null);
         // A local save can finish during a read. Never move the roster backwards.
         if (!next || (version.current !== undefined && next.version < version.current)) return;
         applyState(next);
@@ -218,6 +220,7 @@ export function PollPage({ id }: { id: string }) {
       },
       onFailure(err) {
         if (version.current === undefined || err.status === 404) setFailure(err);
+        return err.status !== 404;
       },
     });
   }, { interval: REFRESH_MS, idle: IDLE_MS }), [id, applyState]);
@@ -229,8 +232,10 @@ export function PollPage({ id }: { id: string }) {
 
   // Apply the browser's app-wide Discord session to this hub: sign in automatically, auto-link an existing
   // unlinked row on this hub, or pre-attach Discord for joining without a second OAuth redirect.
+  // Asked once, so the answer must still count after the hub changes meanwhile: only a different hub or person drops it.
+  const opened = Boolean(state);
   useEffect(() => {
-    if (!state || discordSynced.current) return;
+    if (!opened || discordSynced.current) return;
     discordSynced.current = true;
     let alive = true;
     let unlinkedHere = false;
@@ -262,7 +267,8 @@ export function PollPage({ id }: { id: string }) {
           setDiscordNote('Signed in with Discord.');
         } else if (res.outcome === 'linked' && !me?.discord) {
           const fresh = await Effect.runPromise(api.read(id));
-          if (alive && fresh) applyState(fresh);
+          // As the timed reads do: never back to an older roster than the one shown.
+          if (alive && fresh && fresh.version >= (version.current ?? 0)) applyState(fresh);
           setDiscordNote(`Linked to Discord as ${res.user.name}.`);
         } else if (res.outcome === 'none' && !membership.personId && res.as && res.ticket) {
           setDiscordJoin({ name: res.as, ticket: res.ticket });
@@ -272,7 +278,7 @@ export function PollPage({ id }: { id: string }) {
     return () => {
       alive = false;
     };
-  }, [state, id, fromDiscord, membership, me?.discord, setMembership, applyState]);
+  }, [opened, id, fromDiscord, membership, setMembership, applyState]);
 
   // An owner or an officer organizes from their own Discord sign-in: an owner as the maker, an officer until
   // they're stood down. Whoever holds the private link and is signed in with Discord becomes an owner, so
