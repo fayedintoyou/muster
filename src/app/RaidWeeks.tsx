@@ -12,7 +12,7 @@ import { eventKey } from '../core/signup';
 import { addDays, dateKey, localTime, weekdayOf, zonedInstant } from '../core/time';
 import { AbsencesContext } from './Absences';
 import { RoleSeats } from './Roster';
-import { rosterOf, shortWords } from './Signups';
+import { OutNames, rosterOf, shortWords } from './Signups';
 import { Street } from './Street';
 
 export type WeekNight = { owner: string; night: RaidNight; of: RaidOf; title: string; eligible: boolean };
@@ -201,6 +201,7 @@ export function RaidWeeks({
                           {n.eligible ? (said?.seat ? `${said.answer}, ${said.seat}` : said?.answer) : 'team only'}
                         </span>
                       )}
+                      {!n.night.off && <OutNames ids={r.out} people={state.people} className="raid-out" />}
                     </button>
                   </li>
                 );

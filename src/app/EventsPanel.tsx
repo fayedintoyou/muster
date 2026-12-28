@@ -24,7 +24,7 @@ import { discordTimestamps, nextOccurrence } from '../core/occurrence';
 import { api } from './api';
 import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
-import { EventPanel, SignupButtons, StandbyNote, needs, rosterOf, shortWords, useRoster } from './Signups';
+import { ClashWarning, EventPanel, OutNames, SignupButtons, StandbyNote, needs, rosterOf, shortWords, useRoster } from './Signups';
 import { AbsencesContext } from './Absences';
 import { RequestList, RequestsContext, useRequests } from './GuestRequests';
 import './raids.css';
@@ -469,6 +469,7 @@ function RaidCard({
           )
         )}
       </div>
+      {me && <ClashWarning state={state} of={of} night={night} me={me} zone={zone} />}
       <div id={bodyId} className="raid-body" hidden={!open}>
         {children({ night, nights, onPick: setPicked, sending })}
       </div>
@@ -902,6 +903,8 @@ function NextRaid({
           onState={onState}
         />
       </div>
+      <ClashWarning state={state} of={of} night={night} me={me} zone={zone} />
+      <OutNames ids={r.out} people={state.people} className="next-out" />
       <p className="next-foot">
         <span>
           {size ? `${ready.seated}/${size} seated` : `${ready.seated} coming`}
