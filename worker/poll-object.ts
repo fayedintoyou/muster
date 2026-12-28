@@ -1414,15 +1414,13 @@ export class PollObject extends DurableObject<Env> {
     const teams = this.teams();
     const i = teams.findIndex((t) => t.id === teamId);
     if (i < 0) return fail(404, 'That team doesn’t exist any more.');
-    if (input === null) {
-      teams[i] = { ...teams[i], raid: null };
-    } else {
-      const checked = validateRaid(input, poll);
-      if (Result.isFailure(checked)) return fail(400, checked.failure);
-      teams[i] = { ...teams[i], raid: { ...checked.success, version: (teams[i].raid?.version ?? 0) + 1 } };
-    }
+    const checked = input === null ? null : validateRaid(input, poll);
+    if (checked && Result.isFailure(checked)) return fail(400, checked.failure);
+    // The hub revision survives an unlock. Reusing version 1 on relock could revive
+    // an old Discord decision button for a different start time on the same date.
+    const version = this.bump();
+    teams[i] = { ...teams[i], raid: checked ? { ...checked.success, version } : null };
     this.kv.put('teams', teams);
-    this.bump();
     this.touch();
     return { ok: true, state: this.state()! };
   }

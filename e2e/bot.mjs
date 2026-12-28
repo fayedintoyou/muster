@@ -1026,6 +1026,17 @@ try {
   assert.match((await menu(ANA, idOf(confirm, 'Confirm decline'))).content, /no longer pending/);
   assert.ok(labels(await menu(ANA)).includes('Guest requests (0)'));
   assert.deepEqual(sent.slice(beforeAnswers).filter((m) => m.method === 'POST'), [], 'no posts and no DMs');
+
+  // Unlocking a team's own raid used to reset its version on the next lock.
+  const teamRaid = `/api/polls/${pollId}/teams/${closed.id}/raid`;
+  await api('PUT', `${guestRoot}/${guestKey}/${cy.person.id}`, { action: 'request' }, asCy);
+  const beforeUnlock = idOf(await menu(ANA, 'r:guests'), 'Approve');
+  await api('DELETE', teamRaid, undefined, adminHeaders);
+  await api('PUT', teamRaid, { start: `${days[2]}/1215`, minutes: 120 }, adminHeaders);
+  const relocked = await menu(ANA, beforeUnlock);
+  assert.match(relocked.content, /raid has changed/);
+  assert.match((await menu(ANA, idOf(relocked, 'Approve'))).content, /Approved \*\*Cy\*\*/);
+
   await api('DELETE', `/api/polls/${pollId}/officers/${ana.person.id}`, undefined, adminHeaders);
   for (const { id } of [first, second]) await api('DELETE', `/api/polls/${pollId}/events/${id}`, undefined, adminHeaders);
 
