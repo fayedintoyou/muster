@@ -75,6 +75,7 @@
 .raid-full { display: grid; justify-items: start; gap: 0.35rem; font-size: var(--text-m); }
 .raid-mine { text-align: right; font-size: var(--text-m); color: var(--muted); }
 .raid-mine[data-answered] { color: var(--ink); }
+.raid-out { grid-column: 2 / -1; grid-row: 2; min-width: 0; font-size: var(--text-s); color: var(--muted); overflow-wrap: anywhere; }
 .raid-row[data-off] .raid-row-name { text-decoration: line-through; color: var(--muted); }
 .raid-back, .events > .text-button { justify-self: start; }
 .raid-alone { gap: 0.6rem; }
@@ -85,12 +86,14 @@
   .raid-row { grid-template-columns: 3.1rem minmax(0, 1fr) auto; }
   .raid-full { grid-column: 2 / -1; grid-row: 2; }
   .raid-mine { grid-column: 3; grid-row: 1; max-width: 7rem; }
+  .raid-out { grid-row: 3; }
   /* A phone has the list; the switch shows only to take someone off a calendar they chose earlier. */
   .raid-view:not([data-calendar]) { display: none; }
 }
 /* On a phone your answer goes under, and the raid's name keeps the width. */
 @media (max-width: 480px) {
   .raid-row .raid-mine { grid-column: 2 / -1; grid-row: 3; max-width: none; text-align: left; }
+  .raid-row .raid-out { grid-row: 4; }
 }
 .raid-alone :is(.raid-head, .raid-title, .raid-summary, .raid-body, .raid-answer) { padding-left: 0; margin-left: 0; }
 

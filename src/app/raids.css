@@ -34,6 +34,7 @@
 .next-buttons .segmented button { justify-content: center; min-width: 3.25rem; min-height: 2.75rem; }
 .next-buttons select { min-height: 2.75rem; }
 .next-buttons .error { flex-basis: 100%; margin: 0; }
+.next-out { display: block; margin-top: 0.6rem; font-size: var(--text-m); color: var(--muted); overflow-wrap: anywhere; }
 .next-foot {
   display: flex;
   flex-wrap: wrap;
