@@ -294,7 +294,7 @@ describe('the private panel', () => {
     const text = JSON.stringify(msg);
     expect(text).toContain('tank1');
     expect(text).toContain('30m late');
-    expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|Bring fire|Roster as of|private view/);
+    expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|Bring fire|Roster as of|Private copy|updates automatically/);
     // Who is out is named on the card itself, once, and not counted again in the footer.
     expect(msg.embeds?.[0]).toMatchObject({ description: expect.stringContaining('**❌ Out 1**　🏹 dps3'), footer: { text: 'Maybe 1' } });
     expect(text.match(/Out 1/g)).toHaveLength(1);
@@ -342,12 +342,16 @@ describe('the private panel', () => {
     const msg = eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false }, NOW, [{ id: 'team', name: 'Murky' }]);
     expect(msg.embeds?.[0]).toMatchObject({
       title: 'Murky · Barrow Deeps',
-      description: expect.stringContaining(`Roster as of <t:${NOW / 1000}:R>`),
+      description: expect.stringContaining(`Private copy · Roster as of <t:${NOW / 1000}:R>`),
     });
-    expect(JSON.stringify(msg)).toContain('private view of the same raid. You only need to sign up once.');
+    const text = JSON.stringify(msg);
+    expect(text).toContain('same raid. Your signup counts once.');
+    expect(text).toContain('public post updates automatically and keeps its original date');
+    expect(text).toContain('This copy doesn’t update on its own. Tap **Refresh roster**');
     const guest = eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false,
       team: { members: [], size: 10, makeup: {}, closed: true } }, NOW);
-    expect(JSON.stringify(guest)).not.toContain('sign up once');
+    expect(JSON.stringify(guest)).not.toContain('Your signup counts once');
+    expect(JSON.stringify(guest)).toContain('Tap **Refresh**');
     expect((guest.components as Row[])[0].components.map(c => c.label)).toEqual(['Request a spot', 'Refresh', 'View on Muster']);
     // Only one team may be up next, but the joint event has the same title in both places.
     const linked = [{ id: 'one', name: 'Ash' }, { id: 'two', name: 'Beech' }];

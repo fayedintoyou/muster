@@ -655,8 +655,12 @@ function renderNight(input: PanelInput, { now, teamName, linked, teams, featured
   const mine = standing(input);
   const blocked = viewer && !maySignUp(input.team, event, viewer);
   if (!featured && entry.state !== 'off') {
-    lines.splice(1, 0, `**Roster as of <t:${Math.floor(now / 1000)}:R>**`,
-      blocked ? 'This is your private view of the same raid.' : 'This is your private view of the same raid. You only need to sign up once.');
+    lines.splice(1, 0,
+      `**Private copy · Roster as of <t:${Math.floor(now / 1000)}:R>**`,
+      'Both messages show the same raid.' + (blocked || !viewer ? '' : ' Your signup counts once.'),
+      'The public post updates automatically and keeps its original date.',
+      `This copy doesn’t update on its own. Tap **${blocked ? 'Refresh' : 'Refresh roster'}** for current signups and roles.`,
+    );
   }
   const own = viewer && !blocked ? signups[viewer] : undefined;
   const guestText = input.guestStatus === 'pending' ? 'Waiting for an organizer to approve your request.'
