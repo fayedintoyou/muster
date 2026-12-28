@@ -583,8 +583,8 @@ const STANDING_TEXT: Record<Standing, string> = {
 };
 
 /** The night's details and buttons, only for whoever opened it. */
-export function eventPanel(input: PanelInput): DiscordMessage {
-  return renderNight(input);
+export function eventPanel(input: PanelInput, now = Date.now(), linked: NightTeam[] = [], teams: Team[] = []): DiscordMessage {
+  return renderNight(input, { now, teamName: linked.map(t => t.name).join(' & '), linked, teams, featured: false });
 }
 
 // Stable across restarts and independent of which teams happen to have a raid this week.
@@ -595,8 +595,16 @@ function teamColor(team: string): number {
   return colors[hash % colors.length];
 }
 
+type NightTeam = Pick<Team, 'id' | 'name' | 'parent'>;
+
 /** A public night has no viewer, officer privileges, notes or private panel controls. */
-export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, now: number, linked: Pick<Team, 'id' | 'name' | 'parent'>[] = [], teams: Team[] = []): DiscordMessage {
+export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, now: number, linked: NightTeam[] = [], teams: Team[] = []): DiscordMessage {
+  return renderNight({ ...input, viewer: null, officer: false, ask: false, detail: undefined }, { now, teamName: team, linked, teams, featured: true });
+}
+
+function renderNight(input: PanelInput, { now, teamName, linked, teams, featured }: {
+  now: number; teamName: string; linked: NightTeam[]; teams: Team[]; featured: boolean;
+}): DiscordMessage {
   // A parent and its own subgroup can both be linked for signup eligibility.
   // Only shorten cards where the event already identifies that subgroup.
   if (linked.length === 1 || linked.length === 2) {
@@ -606,13 +614,9 @@ export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'de
       const name = child.name.toLowerCase().startsWith(parent.name.toLowerCase() + ' ')
         ? child.name.slice(parent.name.length).trim() : child.name;
       input = { ...input, entry: { ...input.entry, name } };
-      team = name;
+      teamName = name;
     }
   }
-  return renderNight({ ...input, viewer: null, officer: false, ask: false, detail: undefined }, { team, now });
-}
-
-function renderNight(input: PanelInput, featured?: { team: string; now: number }): DiscordMessage {
   const { entry, poll, people, event, viewer, officer } = input;
   const s = Math.floor(entry.start / 1000);
   const e = Math.floor(entry.end / 1000);
@@ -620,7 +624,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
   const lines = [`<t:${s}:F> – <t:${e}:t> (<t:${s}:R>)${server}`, ...(input.detail ?? []).map(plain).filter((d) => d !== '?')];
   let footer = '';
   if (featured) {
-    const live = entry.start <= featured.now && featured.now < entry.end;
+    const live = entry.start <= now && now < entry.end;
     const restricted = entry.only ? plain(entry.only) + ' only' : '';
     const needs = needsText(entry);
     const seats = entry.size ? `${entry.seated}/${entry.size}` : '';
@@ -648,13 +652,17 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
   const fields: { name: string; inline?: boolean; text?: string; lines?: string[] }[] = [];
   const mine = standing(input);
   const blocked = viewer && !maySignUp(input.team, event, viewer);
+  if (!featured && entry.state !== 'off') {
+    lines.splice(1, 0, `**Roster as of <t:${Math.floor(now / 1000)}:R>**`,
+      'This is your private view of the same raid. You only need to sign up once.');
+  }
   const own = viewer && !blocked ? signups[viewer] : undefined;
   const guestText = input.guestStatus === 'pending' ? 'Waiting for an organizer to approve your request.'
     : input.guestStatus === 'declined' ? 'An organizer declined your request for this night.'
     : 'Ask an organizer to let you sign up for this night.';
   // Late is an answer of its own: the sentence says so, as the pressed button does.
   const late = own?.status === 'late' && (mine === 'seated' || mine === 'standby') ? `You’re coming${own.late ? ` ${own.late}m late` : ' late'}, ${mine === 'seated' ? 'with a seat' : 'on standby'}.` : null;
-  if (featured === undefined) fields.push({ name: 'Your answer', text: blocked ? guestText : (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
+  if (!featured) fields.push({ name: 'Your answer', text: blocked ? guestText : (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
 
   if (entry.selection === 'open') {
     const r = roster(people, event, input.raid, input.team, poll, null);
@@ -668,7 +676,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
         inline: !featured,
       });
     }
-    if (featured !== undefined) {
+    if (featured) {
       const counts = [r.standby.length && `Standby ${r.standby.length}`, r.tentative.length && `Maybe ${r.tentative.length}`];
       footer = counts.filter(Boolean).join(' · ');
     } else {
@@ -681,7 +689,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
       const heading = entry.published ? 'Roster' : 'Picked so far (only officers see this)';
       fields.push({ name: `${heading} ${c.picked.length}${entry.size ? `/${entry.size}` : ''}`, lines: c.picked.map((p) => name(p.id)) });
       if (c.standby.length) {
-        if (featured !== undefined) footer = `Standby ${c.standby.length}`;
+        if (featured) footer = `Standby ${c.standby.length}`;
         else fields.push({ name: `Standby ${c.standby.length}`, lines: c.standby.map(name) });
       }
     }
@@ -701,7 +709,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
 
   const id = (press: Press | 'refresh' | 'ask' | 'request') => {
     const key = panelId(entry.poll, entry.owner, entry.night, press);
-    return featured === undefined ? key : 'f:' + key.slice(2);
+    return !featured ? key : 'f:' + key.slice(2);
   };
   const on = (status: SignupStatus) => (own?.status === status ? STYLE.success : status === 'out' ? STYLE.secondary : STYLE.primary);
   const curated = entry.selection === 'curated';
@@ -722,7 +730,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
               answer('late', 'late', '⏰'),
               answer('tentative', 'maybe', '❓'),
               answer('out', curated ? 'can’t' : 'out', '❌'),
-              ...(featured !== undefined ? [{ type: BUTTON, style: STYLE.secondary, label: 'Details', custom_id: id('refresh') }] : []),
+              { type: BUTTON, style: STYLE.secondary, label: featured ? 'Details' : 'Refresh roster', custom_id: id('refresh') },
             ],
           },
           {
@@ -751,7 +759,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
     ] });
   }
   // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
-  const team = featured && plain(featured.team);
+  const team = teamName && plain(teamName);
   const nameText = plain(entry.name);
   const prefix = team && !nameText.toLowerCase().startsWith(team.toLowerCase() + ' ') && nameText.toLowerCase() !== team.toLowerCase() ? team + ' · ' : '';
   const title = clip((entry.state === 'off' ? 'Called off: ' : prefix) + nameText, 256);
@@ -780,18 +788,18 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
     left -= value.length;
   });
   return {
-    ...(featured === undefined ? { flags: EPHEMERAL } : {}),
+    ...(!featured ? { flags: EPHEMERAL } : {}),
     embeds: [
       {
         title,
         description,
         ...(featured ? { url: input.url } : {}),
-        color: featured ? teamColor(featured.team) : LAMP,
+        color: featured ? teamColor(teamName) : LAMP,
         ...(footer ? { footer: { text: footer } } : {}),
         fields: fields.map((f, i) => ({ name: f.name, value: f.text ?? values.get(i)!, ...(f.inline ? { inline: true } : {}) })),
       },
     ],
-    components: featured === undefined ? components : components.slice(0, 1),
+    components: !featured ? components : components.slice(0, 1),
     allowed_mentions: { parse: [] },
   };
 }

@@ -2437,7 +2437,7 @@ export class PollObject extends DurableObject<Env> {
       // one the alarm last stored. With neither, plain ones are drawn.
       emojis: discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis') ?? undefined,
       url,
-    });
+    }, this.now(), r.teams, r.teams?.length === 1 && r.teams[0].parent ? this.teams() : []);
   }
 
   /** The panel as an update to the message that held an ask or an older panel: the ask's words and the old roster don't linger. */
