@@ -3,10 +3,10 @@ import { type ReactNode, useContext, useState } from 'react';
 import type { Person, Poll, PollState } from '../core/types';
 import { type RaidOf, teamNamesOf } from '../core/event';
 import type { RaidNight } from '../core/raid';
-import { formatDate, plural, weekdayName } from '../core/format';
+import { formatDate, formatRange, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
 import { LATE_STEPS, SIGNUP_NOTE_MAX, type EventSignups, type Move, type Roster, type Signup, type SignupStatus, type Usually, eventKey, leadSpec, maySignUp, playing } from '../core/signup';
-import { rosterFor } from '../core/clash';
+import { clashesFor, rosterFor } from '../core/clash';
 import type { Seating } from '../core/seating';
 import { type Absence, awayOn } from '../core/absence';
 import { type Fill, candidates, readiness } from '../core/readiness';
@@ -139,6 +139,41 @@ const REASON_WORDS: Record<Fill['reason'], string> = {
 function nightLabel(instant: number, zone: string): string {
   const t = localTime(instant, zone);
   return `${weekdayName(t.weekday, 'short')} ${formatDate(t, 'short')}`;
+}
+
+/** Who has said they're out, by main name, on a card that doesn't show its roster. */
+export function OutNames({ ids, people, className }: { ids: string[]; people: Person[]; className: string }) {
+  if (ids.length === 0) return null;
+  const names = ids.map((id) => people.find((p) => p.id === id)?.name ?? 'someone');
+  return (
+    <span className={className}>
+      {ids.length} out: {names.join(', ')}
+    </span>
+  );
+}
+
+/** Only for you: the other raids you're in or late for that run over this one. Both sign-ups stand. */
+export function ClashWarning({ state, of, night, me, zone }: { state: PollState; of: RaidOf; night: RaidNight; me: Person; zone: string }) {
+  const event = state.signups[eventKey(of.owner, night.night)];
+  const status = event?.people[me.id]?.status;
+  const coming = !night.off && (status === 'in' || status === 'late') && maySignUp(of.seats, event, me.id);
+  const others = coming ? clashesFor(state, of.owner, night, me.id) : [];
+  // The live region stays in the page, so a warning that appears is read out.
+  return (
+    <div role="status">
+      {others.length > 0 && (
+        <p className="signup-clash">
+          This overlaps {others.length > 1 ? 'other raids' : 'another raid'} you’re signed up for:
+          {others.map((o) => (
+            <span key={eventKey(o.owner, o.night)} className="signup-clash-night">
+              <b>{o.name}</b>, {nightLabel(o.start, zone)}, {formatRange(o.start, o.end, zone)}
+            </span>
+          ))}
+          {others.length > 1 ? 'All' : 'Both'} sign-ups are saved.
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** "main:" for their main as usual, "main:holy" for a spec this night, "<alt id>:" for an alt, and so on. */

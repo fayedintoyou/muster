@@ -1694,6 +1694,65 @@ async function boardChecks() {
   await pugDesk.locator('.event-roster :text("Bo")').waitFor();
   assert.equal(await p2.locator('#panel-mine').isVisible(), false, 'on a desktop too');
   await shot(p2, '06k-events-desk');
+
+  // ---- Who's out shows on closed cards; two raids at once are both saved, with a private warning ----
+  const organizer = await p1.evaluate((id) => JSON.parse(localStorage.getItem(`muster:poll:${id}`)).admin, pollId);
+  const asOrganizer = { 'content-type': 'application/json', 'x-admin-token': organizer };
+  const { id: _, version: __, ...like } = (await stateNow()).events.find((e) => e.name === 'Pug night');
+  const soon = Math.ceil((Date.now() + 3_600_000) / 900_000) * 900_000; // Bo's next raid, whichever of the two
+  const twins = [];
+  for (const [name, at] of [['Early run', soon], ['Late run', soon + 2_700_000]]) {
+    const made = await fetch(`${BASE}/api/polls/${pollId}/events`, { method: 'POST', headers: asOrganizer, body: JSON.stringify({ ...like, name, at }) });
+    assert.equal(made.status, 201);
+    twins.push((await made.json()).events.find((e) => e.name === name).id);
+  }
+  const boId = (await stateNow()).people.find((p) => p.name === 'Bo').id;
+  const twinAnswers = async () => {
+    const { signups } = await stateNow();
+    return twins.map((id) => Object.entries(signups).find(([k]) => k.startsWith(`${id}/`))?.[1].people[boId]?.status);
+  };
+  const press = async (card, status) => {
+    await Promise.all([
+      p2.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/signups/')),
+      card.locator(`.raid-answer button:text-is("${status}")`).click(),
+    ]);
+    await card.locator('.raid-answer button[aria-disabled="true"]').waitFor({ state: 'detached' });
+  };
+  await p2.reload();
+  let late = await openRaid(p2, 'Late run');
+  await press(late, 'out');
+  await p2.getByRole('button', { name: 'all raids' }).click();
+  assert.match(await p2.locator('.raid-row, .next-raid').filter({ hasText: 'Late run' }).first().innerText(), /1 out: Bo/, 'who is out shows without opening the raid');
+  await shot(p2, '06m-out-desk');
+  let early = await openRaid(p2, 'Early run');
+  await press(early, 'in');
+  const warning = p2.locator('.signup-clash');
+  assert.equal(await warning.count(), 0, 'out of the other raid: nothing to warn about');
+  await p2.getByRole('button', { name: 'all raids' }).click();
+  late = await openRaid(p2, 'Late run');
+  await press(late, 'late');
+  assert.deepEqual(await twinAnswers(), ['in', 'late'], 'both are saved without asking');
+  assert.match(await warning.innerText(), /overlaps another raid[\s\S]*Early run, \w{3} [^\n]*\d[^\n]*–[^\n]*\d[\s\S]*Both sign-ups are saved/);
+  await shot(p2, '06m-clash-card-desk');
+  await p2.getByRole('button', { name: 'all raids' }).click();
+  const next = p2.locator('.next-raid');
+  assert.match(await next.locator('.signup-clash').innerText(), /Late run/, 'your next raid says it too');
+  await shot(p2, '06m-clash-next-desk');
+  const wide = p2.viewportSize();
+  await p2.setViewportSize({ width: 390, height: 844 });
+  await shot(p2, '06m-clash-next-phone');
+  early = await openRaid(p2, 'Early run');
+  await warning.waitFor();
+  await shot(p2, '06m-clash-card-phone');
+  await press(early, 'in'); // pressed again, the answer is taken back
+  await warning.waitFor({ state: 'detached' });
+  await p2.getByRole('button', { name: 'all raids' }).click();
+  await openRaid(p2, 'Late run');
+  assert.equal(await warning.count(), 0, 'clearing either answer clears both warnings');
+  await p2.setViewportSize(wide);
+  for (const id of twins) assert.equal((await fetch(`${BASE}/api/polls/${pollId}/events/${id}`, { method: 'DELETE', headers: asOrganizer })).status, 200);
+  await p2.reload();
+  await goTab(p2, 'raids');
   // ---- The raids tab: the coming nights by lockout, and one raid opens on its own ----
   const listed = (page) => page.$$eval('.raid-row-name, .next-name', (els) => [...new Set(els.map((e) => e.textContent))].sort());
   for (const [page, name, width] of [[p1, '06l-raids-phone', 390], [p2, '06l-raids-desk', 1366]]) {

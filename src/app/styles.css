@@ -1434,6 +1434,9 @@ button.flex-swap:hover { color: var(--night); background: var(--moon); }
 .segmented.small button { min-height: 1.9rem; padding: 0.15rem 0.7rem; }
 .signup .segmented button[aria-pressed='true'] { background: var(--lamp); color: var(--night); font-weight: 500; }
 .signup [aria-disabled='true'] { opacity: 0.5; cursor: default; }
+/* You're coming to two raids at once: said under the answer, without stopping anything. */
+.signup-clash { margin: 0.6rem 0 0; padding-left: 0.7rem; border-left: 2px solid var(--lamp); font-size: var(--text-m); overflow-wrap: anywhere; }
+.signup-clash-night { display: block; }
 .signup select { width: auto; max-width: 100%; min-width: 8rem; min-height: 1.9rem; padding: 0.1rem 1.7rem 0.1rem 0.4rem; text-overflow: ellipsis; font-size: var(--text-field); }
 .raid-line .signup { margin-left: 0.25rem; }
 

@@ -668,7 +668,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
       });
     }
     if (featured !== undefined) {
-      const counts = [r.standby.length && `Standby ${r.standby.length}`, r.tentative.length && `Maybe ${r.tentative.length}`, r.out.length && `Out ${r.out.length}`];
+      const counts = [r.standby.length && `Standby ${r.standby.length}`, r.tentative.length && `Maybe ${r.tentative.length}`];
       footer = counts.filter(Boolean).join(' · ');
     } else {
       if (r.standby.length) fields.push({ name: `🪑 Standby ${r.standby.length}`, lines: r.standby.map(name) });
@@ -693,9 +693,10 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
       fields.push({ name: `Available ${entry.waiting}`, text: summary || '—' });
     }
   }
-  // Who can't come is named for everyone, on open and curated nights alike; `name` keeps their notes to officers.
+  // Who can't come is named for everyone, on open and curated nights and the public card alike; `name` keeps their
+  // notes to officers, and never puts one on the public card.
   const out = roster(people, event, input.raid, input.team, poll, null).out;
-  if (!featured && out.length) fields.push({ name: `❌ Out ${out.length}`, lines: out.map(name) });
+  if (out.length) fields.push({ name: `❌ Out ${out.length}`, lines: out.map(name) });
 
   const id = (press: Press | 'refresh' | 'ask' | 'request') => {
     const key = panelId(entry.poll, entry.owner, entry.night, press);

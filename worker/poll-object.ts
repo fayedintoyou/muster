@@ -9,7 +9,7 @@ import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
 import { type EventSignups, type GuestAction, type GuestRequests, maySignUp, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, leadSpec, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
-import { elsewhere, overlappingNights, rosterFor } from '../src/core/clash';
+import { elsewhere, overlappingNights, rosterFor, signedUpOverlaps } from '../src/core/clash';
 import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseDay, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
 import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
@@ -80,6 +80,7 @@ import {
   noteModal,
   notice,
   onboardAsk,
+  clashNotice,
   pingFor,
   plain,
   raidCard,
@@ -652,6 +653,17 @@ export class PollObject extends DurableObject<Env> {
   private shutOut(r: RaidOf, night: string, personId: string, name: string): Failure | null {
     if (!r.seats?.closed || maySignUp(r.seats, this.kv.get<EventSignups>(`s:${eventKey(r.owner, night)}`), personId)) return null;
     return fail(403, `${r.kind === 'event' ? r.name : `${r.name}’s raid`} is team only, and ${name} isn’t on ${teamNamesOf(r, 'or') || 'the team'}.`);
+  }
+
+  /**
+   * What to tell someone privately once their answer is saved, if it has just made them in or late over another
+   * night they're already coming to; otherwise ''. Reads only the sign-ups of the nights over this one.
+   */
+  private clashWarning(owner: string, night: string, personId: string, before: Signup | undefined, next: Signup): string {
+    const coming = (s: Signup | undefined) => s?.status === 'in' || s?.status === 'late';
+    if (coming(before) || !coming(next)) return '';
+    const nights = signedUpOverlaps(this.overlapsOf(eventKey(owner, night)), personId, key => this.kv.get<EventSignups>(`s:${key}`));
+    return nights.length ? clashNotice(nights) : '';
   }
 
   private bump(): number {
@@ -1972,14 +1984,15 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** The other raids' nights over the same time as an event key's night (see `overlappingNights`). */
-  private overlapsOf(key: string): { owner: string; night: string }[] {
+  private overlapsOf(key: string) {
     const poll = this.poll();
     const slash = key.indexOf('/');
     if (!poll || slash < 0) return [];
     const owner = key.slice(0, slash);
     const raids = this.raids();
     const r = raids.find((x) => x.owner === owner);
-    const n = r && nightsOf(poll, r, this.now() - DAY, 8).find((x) => x.night === key.slice(slash + 1));
+    // Include yesterday for overnight runs as well as all eight dates offered in the Raider menu.
+    const n = r && nightsOf(poll, r, this.now() - DAY, 9).find((x) => x.night === key.slice(slash + 1));
     return n ? overlappingNights(raids, poll, owner, n) : [];
   }
 
@@ -2543,11 +2556,17 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put(`s:${key}`, event);
     this.answered(owner, night, person.id, next.status);
     this.bump();
+    const warning = this.clashWarning(owner, night, person.id, before, next);
     // On a panel every change marks the night, so its public post is drawn again, and the panel itself is
     // rebuilt from what is stored now.
     if (mode === 'panel') {
       this.touch([key]);
-      return { replace: this.onPanel(poll, owner, night, actor.id) };
+      return { replace: this.onPanel(poll, owner, night, actor.id, warning) };
+    }
+    // A public card's answer is the card for everyone, so the warning is its own private reply and the alarm redraws the card.
+    if (warning && press === 'in') {
+      this.touch([key]);
+      return say(warning);
     }
     if (['in', 'tentative', 'out'].includes(press)) {
       // An old card in a channel that now has a board: the board's count follows the answer too. A card already
@@ -2571,7 +2590,7 @@ export class PollObject extends DurableObject<Env> {
     const text = press.startsWith('late')
       ? `Got it: ${next.late} minutes late. See you there.`
       : `Got it: you’re ${next.status === 'tentative' ? 'a maybe' : next.status === 'late' ? `in, ${next.late} minutes late,` : 'in'} on ${who}.`;
-    return { replace: { content: text, components: [], allowed_mentions: { parse: [] } } };
+    return { replace: { content: warning ? `${text}\n${warning}` : text, components: [], allowed_mentions: { parse: [] } } };
   }
 
   /** Saves or clears a short optional note submitted from the Discord modal for one night's sign-up. */
@@ -2676,14 +2695,16 @@ export class PollObject extends DurableObject<Env> {
       }
       const key = eventKey(action.owner, action.night);
       const event = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
-      const next = nextSignup(event.people[person.id], { status: action.intent }, this.now());
+      const before = event.people[person.id];
+      const next = nextSignup(before, { status: action.intent }, this.now());
       event.people[person.id] = next;
       this.kv.put(`s:${key}`, event);
       this.answered(action.owner, action.night, person.id, next.status);
       this.bump();
       this.touch([key]);
       const word = action.intent === 'tentative' ? 'as a maybe' : action.intent === 'out' ? 'as out' : 'in';
-      const said = `${intro} and signed you ${word}. Next time these buttons are one tap.`;
+      const warning = this.clashWarning(action.owner, action.night, person.id, before, next);
+      const said = `${intro} and signed you ${word}. Next time these buttons are one tap.${warning ? `\n${warning}` : ''}`;
       return panel ? landed(said) : done(said);
     };
 

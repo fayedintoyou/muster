@@ -178,6 +178,13 @@ export function parseOnboardId(id: string): OnboardAction | null {
   return null;
 }
 
+/** The private word after signing up over another night (`clashesFor` in clash.ts): both stand. */
+export function clashNotice(nights: readonly { name: string; start: number; end: number }[]): string {
+  const shown = nights.slice(0, 8).map((n) => `• **${plain(n.name).slice(0, 80)}** <t:${Math.floor(n.start / 1000)}:F> – <t:${Math.floor(n.end / 1000)}:t>`);
+  if (nights.length > shown.length) shown.push(`…and ${nights.length - shown.length} more`);
+  return `⚠️ This overlaps ${nights.length > 1 ? 'other raids' : 'another raid'} you’re signed up for.\n${shown.join('\n')}\n${nights.length > 1 ? 'All' : 'Both'} sign-ups are saved.`;
+}
+
 /** Names that can't break out of Discord's markdown. */
 export function plain(text: string): string {
   return text.replace(/[\\*_~`|>#@[\]()<:]/g, '').trim() || '?';
