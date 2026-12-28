@@ -1779,6 +1779,9 @@ async function boardChecks() {
 
   // The keyboard: a row opens its raid, and the answers follow the way back.
   await goTab(p1, 'raids');
+  // The first Thursday was called off above. Its next active date can be beyond the two visible lockouts.
+  const laterRaids = p1.getByRole('button', { name: 'later raids', exact: true });
+  if (await laterRaids.isVisible()) await laterRaids.click();
   await p1.locator('.raid-row:not([data-off])', { has: p1.locator('.raid-row-name:text-is("Guild raid")') }).first().focus();
   await p1.keyboard.press('Enter');
   const guild1 = p1.locator('.raid-alone .team[aria-label="Raid nights"]');
