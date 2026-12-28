@@ -263,6 +263,8 @@ describe('the private panel', () => {
     expect(card.embeds?.[0]).toMatchObject({ title: name });
     const panel = eventPanel({ ...base, entry, event: signups, viewer: 'tank1', officer: false }, NOW, linked);
     expect(panel.embeds?.[0]).toMatchObject({ title: name });
+    const single = eventPanel({ ...base, entry, event: signups, viewer: 'tank1', officer: false }, NOW, [linked[0]], [linked[1]]);
+    expect(single.embeds?.[0]).toMatchObject({ title: name });
     expect(entry.name).toContain('Barrows Deep');
   });
 
@@ -342,7 +344,17 @@ describe('the private panel', () => {
       title: 'Murky · Barrow Deeps',
       description: expect.stringContaining(`Roster as of <t:${NOW / 1000}:R>`),
     });
-    expect(JSON.stringify(msg)).toContain('private view of the same raid');
+    expect(JSON.stringify(msg)).toContain('private view of the same raid. You only need to sign up once.');
+    const guest = eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false,
+      team: { members: [], size: 10, makeup: {}, closed: true } }, NOW);
+    expect(JSON.stringify(guest)).not.toContain('sign up once');
+    expect((guest.components as Row[])[0].components.map(c => c.label)).toEqual(['Request a spot', 'Refresh', 'View on Muster']);
+    // Only one team may be up next, but the joint event has the same title in both places.
+    const linked = [{ id: 'one', name: 'Ash' }, { id: 'two', name: 'Beech' }];
+    const joint = { ...base, entry: e, event: signups };
+    const publicPost = featuredNight(joint, 'Beech', NOW, linked);
+    const privateView = eventPanel({ ...joint, viewer: 'tank1', officer: false }, NOW, linked);
+    for (const view of [publicPost, privateView]) expect(view.embeds?.[0]).toMatchObject({ title: 'Ash & Beech · Barrow Deeps' });
     expect(msg.flags).toBe(64);
     expect(msg.allowed_mentions).toEqual({ parse: [] });
     const rows = msg.components as Row[];
@@ -440,6 +452,7 @@ describe('the private panel', () => {
     const off = entryFrom(input(signups, { night: { night: '2026-12-17', start: at(17, 20), end: at(17, 23), off: true } }));
     const msg = eventPanel({ ...base, entry: off, event: signups, viewer: 'tank1', officer: false });
     expect((msg.embeds![0] as { title: string }).title).toBe('Called off: Barrow Deeps');
+    expect(JSON.stringify(msg)).not.toContain('Roster as of');
     expect((msg.components as Row[]).flatMap((r) => r.components).map((c) => c.label)).toEqual(['Raider menu']);
   });
 });

@@ -583,8 +583,8 @@ const STANDING_TEXT: Record<Standing, string> = {
 };
 
 /** The night's details and buttons, only for whoever opened it. */
-export function eventPanel(input: PanelInput, now = Date.now(), linked: NightTeam[] = [], teams: Team[] = []): DiscordMessage {
-  return renderNight(input, { now, teamName: linked.map(t => t.name).join(' & '), linked, teams, featured: false });
+export function eventPanel(input: PanelInput, now = Date.now(), linked: NightTeam[] = [], teams: NightTeam[] = []): DiscordMessage {
+  return renderNight(input, { now, teamName: '', linked, teams, featured: false });
 }
 
 // Stable across restarts and independent of which teams happen to have a raid this week.
@@ -598,13 +598,15 @@ function teamColor(team: string): number {
 type NightTeam = Pick<Team, 'id' | 'name' | 'parent'>;
 
 /** A public night has no viewer, officer privileges, notes or private panel controls. */
-export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, now: number, linked: NightTeam[] = [], teams: Team[] = []): DiscordMessage {
+export function featuredNight(input: Omit<PanelInput, 'viewer' | 'officer' | 'detail' | 'ask'>, team: string, now: number, linked: NightTeam[] = [], teams: NightTeam[] = []): DiscordMessage {
   return renderNight({ ...input, viewer: null, officer: false, ask: false, detail: undefined }, { now, teamName: team, linked, teams, featured: true });
 }
 
 function renderNight(input: PanelInput, { now, teamName, linked, teams, featured }: {
-  now: number; teamName: string; linked: NightTeam[]; teams: Team[]; featured: boolean;
+  now: number; teamName: string; linked: NightTeam[]; teams: NightTeam[]; featured: boolean;
 }): DiscordMessage {
+  // The board may feature a joint night for just one team. Name the whole raid in both views.
+  let heading = linked.length ? linked.map(t => t.name).join(' & ') : teamName;
   // A parent and its own subgroup can both be linked for signup eligibility.
   // Only shorten cards where the event already identifies that subgroup.
   if (linked.length === 1 || linked.length === 2) {
@@ -614,7 +616,7 @@ function renderNight(input: PanelInput, { now, teamName, linked, teams, featured
       const name = child.name.toLowerCase().startsWith(parent.name.toLowerCase() + ' ')
         ? child.name.slice(parent.name.length).trim() : child.name;
       input = { ...input, entry: { ...input.entry, name } };
-      teamName = name;
+      heading = teamName = name;
     }
   }
   const { entry, poll, people, event, viewer, officer } = input;
@@ -654,7 +656,7 @@ function renderNight(input: PanelInput, { now, teamName, linked, teams, featured
   const blocked = viewer && !maySignUp(input.team, event, viewer);
   if (!featured && entry.state !== 'off') {
     lines.splice(1, 0, `**Roster as of <t:${Math.floor(now / 1000)}:R>**`,
-      'This is your private view of the same raid. You only need to sign up once.');
+      blocked ? 'This is your private view of the same raid.' : 'This is your private view of the same raid. You only need to sign up once.');
   }
   const own = viewer && !blocked ? signups[viewer] : undefined;
   const guestText = input.guestStatus === 'pending' ? 'Waiting for an organizer to approve your request.'
@@ -759,7 +761,7 @@ function renderNight(input: PanelInput, { now, teamName, linked, teams, featured
     ] });
   }
   // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
-  const team = teamName && plain(teamName);
+  const team = heading && plain(heading);
   const nameText = plain(entry.name);
   const prefix = team && !nameText.toLowerCase().startsWith(team.toLowerCase() + ' ') && nameText.toLowerCase() !== team.toLowerCase() ? team + ' · ' : '';
   const title = clip((entry.state === 'off' ? 'Called off: ' : prefix) + nameText, 256);

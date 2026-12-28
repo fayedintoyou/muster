@@ -2001,7 +2001,8 @@ try {
     assert.equal(res.body.type, 7);
     assert.match(res.body.data.content, /Linked as \*\*Tam\*\* and signed you in/);
     assert.match(words(res.body), /You’re in/, 'back on the panel, signed in');
-    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.style !== 5 && b.custom_id !== 'raider').map((b) => b.custom_id.slice(0, 2)), ['b:', 'b:', 'b:', 'b:', 'b:', 'b:', 'b:']);
+    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.style !== 5 && b.custom_id !== 'raider').map((b) => b.custom_id),
+      ['in', 'late', 'tentative', 'out', 'refresh', 'spec', 'alt', 'note'].map(panelId));
     assert.equal((await signupOf(tam)).status, 'in', 'recorded as the button they pressed');
     await cardEdited(/Tam · mage/, from);
     // Joining with a class, from a panel, as "maybe".
