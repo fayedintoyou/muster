@@ -12,7 +12,7 @@ const NY = 'America/New_York';
 const NOW = zonedInstant({ y: 2026, m: 12, d: 13 }, 12 * 60, NY);
 const SEED = 20261213;
 const CASES = 500;
-/** A board lays out up to two weeks of days through Intl, which is slower: fewer, still crowded, cases. */
+/** A board lays out up to a week of days through Intl, which is slower: fewer, still crowded, cases. */
 const BOARD_CASES = 100;
 
 /** mulberry32: a small seeded generator, so a failing case can be run again. */
@@ -72,7 +72,7 @@ function panelCase(r: Rng) {
 
 function boardCase(r: Rng) {
   const entries: BoardEntry[] = Array.from({ length: r.pick([0, 1, 5, 30, 80]) }, (_, i) => {
-    const d = r.int(10, 30);
+    const d = r.int(12, 21);
     const h = r.int(0, 22);
     const size = r.pick([0, 10, 25]);
     return {

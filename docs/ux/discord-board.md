@@ -8,6 +8,16 @@ the weekly heads-up (`PollObject.headsUp`). A channel gets one only when its id 
 organizer sets for each channel in the Discord settings (`DiscordPanel.tsx`: "one schedule" or "a card per raid"), or that a
 first connection puts there. Every other channel still gets a card per night (`raidCard` in `src/core/card.ts`), with every text, ping and timing it had.
 
+## A week ahead
+
+Discord shows a night from exactly 7 × 24 hours before it starts until it ends, in every sign-up post: board lines,
+featured cards, a card per night (one-off events, new weekly events and Post now included), an announcement's
+night buttons and night roster, and the officers' ask. The alarm is set for the instant a night comes into the
+window. A card's ordinary lead time still applies when it is shorter. A post for a night further off (moved there,
+or posted before this rule) is taken down and returns without a ping. Call-off and new-time notices still go out;
+in a board channel a night is recorded from 14 days ahead for that. The website, calendar and private Raider menu
+are not limited.
+
 ## Featured team raids
 
 In **Organizer → Discord → settings → This channel shows**, select **one schedule** for the main signup channel,
@@ -17,7 +27,7 @@ who can read the channel. Turning off the main schedule also clears the setting.
 - The main schedule includes the upcoming nights from every schedule channel. The bot tries
   to pin it once. **My raids** opens a private list including unanswered team nights.
   **My signups** includes only nights the viewer has answered, including maybe and out.
-- Each team gets its next active night in the same two-week window. Guild-wide events stay
+- Each team gets its next active night in the same seven-day window. Guild-wide events stay
   in the schedule. A joint run can cover more than one team's next night in a single post.
   The public card shows seated characters, classes, lateness and counts for other responses.
   Its four attendance buttons and **Details** open private replies. Personal answers and
@@ -27,7 +37,7 @@ who can read the channel. Turning off the main schedule also clears the setting.
   For an existing channel, explicitly choose **one schedule**. The bot tries to pin that
   schedule with a separate regular roster embed grouped by primary role, recruiting status and the named
   recruiting contact if supplied. Regular membership does not guarantee attendance.
-  Each active night in the next 14 days gets its own dated card in that channel.
+  Each active night in the next seven days gets its own dated card in that channel.
   Joint raids appear once in each participating team signup channel. The same signup record
   feeds all copies. Ended and called-off raids leave the lineup.
 - Both channels show the nearest raid at the bottom. Public cards use class icons, compact role
@@ -57,7 +67,7 @@ Each night of each raid or event gets its own card in #signups. A busy two weeks
 ## The design
 
 Each channel gets **one message**, which the bot edits instead of posting new ones. It shows the next
-**14 days**, grouped by day in the guild's zone. Each night takes one line with counts and needs, and no
+**seven days** (see "A week ahead"), grouped by day in the guild's zone. Each night takes one line with counts and needs, and no
 names. Below the days, a menu opens any night (a channel with just one night to open gets a button instead, because a menu keeps its one option checked and can't be picked twice; its id is `bs:<channel>:<poll>:<owner>:<night>`). Opening a night replies **privately** (an ephemeral
 message only the opener sees) with its details, where the opener stands, the roster and the same
 sign-up buttons as before.
@@ -133,7 +143,7 @@ out or none. The panel and any future direct message use the same words.
 
 | Today | On the board |
 |---|---|
-| A card per night, posted the lead time ahead | The night joins the board's next edit; the 14-day window replaces lead time on the board. The weekly heads-up doesn't use lead time either: it counts the nights left in the current Monday-to-Sunday week. |
+| A card per night, posted the lead time ahead | The night joins the board's next edit; the seven-day window replaces lead time on the board. The weekly heads-up doesn't use lead time either: it counts the nights left in the current Monday-to-Sunday week. |
 | Card edited on every sign-up | Board edited when what it shows changes (`boardSync` compares a fingerprint that leaves out the timestamp), batched with the same 5-per-5-seconds care as now |
 | in / late (+ how late) / maybe / out | Same presses on the panel, `b:` ids, same `Press` grammar |
 | role / spec, on my alt, add note | Same, on the panel; the asks (`specAsk`, `altAsk`, `lateAsk`, `noteModal`) get a prefix argument so their presses come back as `b:` |
@@ -145,7 +155,7 @@ out or none. The panel and any future direct message use the same words.
 | Call-off / move notice naming everyone signed up | **A direct message to each person signed up** (in, late or maybe). The board line is struck through or marked "new time" |
 | Ping on each new card (role or `members`) | **One weekly heads-up** (`weeklyDigest`), roles only, on Monday from 09:00 in the guild's zone: "3 nights this week, 2 still looking for people: <board link>". `members` and `none` post nothing in the channel |
 | A short night | An officer's **ask for people** (a button on their panel), at most once in six hours for a night |
-| Post now | Brings the board up to date at once; a raid whose next night is more than two weeks off is not on it yet, and the answer says so |
+| Post now | Brings the board up to date at once; a raid whose next night is more than seven days off is not shown yet, and the answer says so |
 | Per-team channel override | A subgroup inherits the nearest parent’s channel unless it has its own override. Inheritance leaves raid eligibility and roster membership unchanged. A team's channel keeps its own board (or its cards), listing the nights routed to it by `channelOf`. The poll's connected channel, when it has a board, is the full register: it lists **every** night of the poll, including those routed to a team's channel, once each. Everything else about a routed night (its card, pings, weekly heads-up, ask for people, reminders and nudges) stays with the team's channel; nothing is posted in the connected channel for it |
 | Calendar feed, page sign-up | Unchanged |
 
@@ -226,7 +236,7 @@ the poll's officers list, looked up at press time, never from the custom id.
    edits to an old message" (30046) backs off the same way without a note, a 429 stops the boards until Discord
    says go on, and a refused token takes the existing halt path. Unlike today's lost cards, a board is never
    abandoned, because it's the channel's only way in.
-5. **Emptied, not deleted**, when nothing is planned: "Nothing planned in the next two weeks." and just
+5. **Emptied, not deleted**, when nothing is planned: "Nothing planned in the next seven days." and just
    the muster link. It is taken down (best effort, from a list that outlives the connection) when the channel
    is removed from `boards`, its team's override is removed or changed, its team is deleted, the poll moves to
    another channel, or Discord is disconnected. What comes down with it:
@@ -241,7 +251,7 @@ the poll's officers list, looked up at press time, never from the custom id.
    - **Retries wait.** A failed take-down is tried again after 30 seconds, 2 minutes, 8, 32, whatever else wakes the
      alarm, and given up after five tries.
 6. **Overflow**: past 4 menus of 25 nights, or Discord's 6000 characters for an embed, the extra nights
-   are counted in "N more on muster." Both limits are tested with 126 nights in a fortnight.
+   are counted in "N more on muster." Both limits are tested with 126 nights.
 
 Presses on a panel answer by **updating that panel** (interaction response 7 on the ephemeral
 message) and mark the board dirty. A press never trusts what the panel showed: its ids name the poll, owner
@@ -290,9 +300,9 @@ It is not sent when there is no such night.
 - The alarm wakes for the next Monday 09:00 (`nextDigest`), found by calendar date in the guild's zone, so the hour holds
   across a change to or from summer time. The alarm also comes round at least every six hours, which catches a Monday that
   was missed for a few hours.
-- A night is counted once it is in the week, wherever it was made. A dated one-off event more than 14 days out is posted
-  nowhere when it is made (a board shows two weeks, and a channel with a board has no card); it is on the board once it is
-  within two weeks and in the heads-up's count in the week it falls in. **The page is where far-off events are seen.**
+- A night is counted once it is in the week, wherever it was made. A dated one-off event more than seven days out is posted
+  nowhere when it is made; it shows in Discord once it is
+  within seven days and in the heads-up's count in the week it falls in. **The page is where far-off events are seen.**
 - The end-to-end run can't move the date, so it sets the heads-up's clock through `digestClock` in the settings. That is
   honoured only when the Worker runs with `BOT_TEST_CLOCK=1`, which only `e2e/bot.mjs` sets.
 
@@ -316,7 +326,7 @@ no role to ask, and no button.
 
 The organizer tab's Discord section opens with the composer (`Announce.tsx`; the plan is `docs/ux/announce.md`): "Post to
 #raids", a toggle for each night `announceable` returns (the raids' coming nights that are on, still ahead and inside the
-board's two weeks, soonest first; eight shown, the rest behind "more nights"), a box for the officer's own words (up to 1000
+coming seven days, soonest first; eight shown, the rest behind "more nights"), a box for the officer's own words (up to 1000
 characters, line breaks kept), "ping" (no one, or a role) and "in" (only when the poll posts to more than one channel), a
 preview, and "post". Words, nights or both. Everything else in the section sits in a closed "settings" details below it.
 `POST /bot/post` with words (the old "add a message") still works and uses the same queue.

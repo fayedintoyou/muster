@@ -38,7 +38,7 @@ import { postRoster, rosterEmbed } from '../src/core/postRoster';
 import { SNOWFLAKE, type BotLayout, type BotLink, type NightRef, WORDS_QUEUE, channelOf, firstSettings, movedSettings, pingOf, postsTo, validateAnnouncement, validateBotSettings, validateLayout, validateWords, withKnownBoards } from '../src/core/bot';
 import {
   ASK_GAP_MS,
-  BOARD_DAYS,
+  DISCORD_AHEAD_MS,
   type BoardEntry,
   type BoardRecord,
   type AnnouncedNight,
@@ -54,7 +54,7 @@ import {
   regulars,
   fingerprint,
   goneNightPanel,
-  inBoardWindow,
+  inDiscordWindow,
   jumpUrl,
   movedCard,
   nextDigest,
@@ -180,6 +180,8 @@ interface CardRecord {
   message?: string;
   /** The night's start when it was last shown, to notice a raid that moved. */
   start: number;
+  /** When to remove the answer controls from a standalone post, leaving the roster intact. */
+  end?: number;
   /** Its title when posted, for notices once the raid or event is gone. */
   title?: string;
   /** No longer on: called off, or moved or unlocked. */
@@ -191,11 +193,19 @@ interface CardRecord {
   startSent?: number;
   details?: string;
   nudged?: boolean;
+  /** Its post was taken down for being more than a week ahead. */
+  held?: boolean;
   /** The card was edited into a line saying signing up has moved to its channel's schedule board. */
   onBoard?: boolean;
   /** The night moved after it was first recorded; the board shows "new time" until it passes. */
   shifted?: boolean;
 }
+
+/**
+ * How far ahead a night in a board channel is recorded, so that a call-off or a new time is told to whoever signed
+ * up (on the website, say) before the night shows in Discord.
+ */
+const TRACK_DAYS = 14;
 
 /** A channel's one schedule message ('b:<channel>'): the core's record, and what the Worker keeps beside it. */
 interface StoredBoard extends BoardRecord {
@@ -257,6 +267,8 @@ function stillAllowed(link: BotLink, record: WordsRecord, channel: string) {
 interface WordsRecord {
   roster?: ReturnType<typeof rosterEmbed>;
   recipients?: { person: string; user: string }[];
+  /** The night `roster` is of, when it is one night's and not a team's regulars. */
+  rosterNight?: NightRef;
   words: string;
   /** Raid nights it names, which come up as buttons if they still can at send time. */
   nights?: NightRef[];
@@ -2133,18 +2145,15 @@ export class PollObject extends DurableObject<Env> {
     }
     this.kv.put('bot-post-now', this.now() + 60_000);
     this.wake(this.now());
-    // In a channel with a board, posting a night means bringing the board up to date now, and the board shows two weeks:
-    // a raid whose next night is further off than that isn't on it yet.
-    const boards = this.boardChannels(link);
+    // A raid whose next night is more than a week off isn't shown yet, and the organizer is told.
     const now = this.now();
     const far = this.raids()
-      .filter((r) => boards.has(this.channelFor(link, r)))
       .filter((r) => {
         const next = nightsOf(poll, r, now, 4).find((n) => !n.off);
-        return next && !inBoardWindow(next, poll.tz, now);
+        return next && next.start - DISCORD_AHEAD_MS > now;
       })
       .map((r) => plain(r.name));
-    return far.length ? { ok: true, note: `${far.map((name) => `**${name}**`).join(', ')} ${far.length === 1 ? 'isn’t' : 'aren’t'} on the schedule yet. Nights appear two weeks ahead.` } : { ok: true };
+    return far.length ? { ok: true, note: `${far.map((name) => `**${name}**`).join(', ')} ${far.length === 1 ? 'isn’t' : 'aren’t'} on Discord yet. Nights appear seven days before they start.` } : { ok: true };
   }
 
   /**
@@ -2181,15 +2190,19 @@ export class PollObject extends DurableObject<Env> {
     for (const ref of a.nights) {
       if (open.some(({ r, n }) => r.owner === ref.owner && n.night === ref.night)) continue;
       const raid = raids.find((r) => r.owner === ref.owner);
+      const night = raid && this.nightOf(poll, ref.owner, ref.night)?.n;
+      if (raid && night && !night.off && night.start - DISCORD_AHEAD_MS > now) return fail(400, `${raid.name}’s night can be posted from seven days before it starts.`);
       return fail(400, raid ? `${raid.name}’s night isn’t coming up any more.` : 'A raid you picked isn’t coming up any more.');
     }
     const raw = input as Record<string, unknown>;
-    const extras: Pick<WordsRecord, 'roster' | 'recipients'> = {};
+    const extras: Pick<WordsRecord, 'roster' | 'recipients' | 'rosterNight'> = {};
     if (raw.rosterKey !== undefined) {
       const snapshot = typeof raw.rosterKey === 'string' && postRoster(this.state()!, raw.rosterKey, open);
       if (!snapshot || !snapshot.members.length || JSON.stringify(snapshot) !== raw.rosterPreview) {
         return fail(409, 'The roster changed. Select it again to review the new lineup.');
       }
+      const of = open.find(({ r, n }) => `${r.owner}/${n.night}` === raw.rosterKey);
+      if (of) extras.rosterNight = { owner: of.r.owner, night: of.n.night };
       extras.roster = rosterEmbed(snapshot, discord.cachedEmojis(this.env) ?? this.kv.get<EmojiMap>('bot-emojis'));
       if (extras.roster.description.length > 4096 || extras.roster.title.length > 256) return fail(400, 'This roster is too large for one Discord post.');
       if (a.ping === 'roster') {
@@ -2303,6 +2316,10 @@ export class PollObject extends DurableObject<Env> {
     // No await.
     const poll = this.poll();
     if (!poll || !this.linkedTo(guild)) return { reply: { flags: EPHEMERAL, content: NOT_HERE, allowed_mentions: { parse: [] } } };
+    const found = this.nightOf(poll, owner, night);
+    if (found && found.n.start - DISCORD_AHEAD_MS > this.now()) {
+      return { reply: { flags: EPHEMERAL, content: 'This night will appear on Discord seven days before it starts.', allowed_mentions: { parse: [] } } };
+    }
     return { reply: this.panel(poll, owner, night, actor.id) };
   }
 
@@ -2789,6 +2806,8 @@ export class PollObject extends DurableObject<Env> {
     };
     // One card's trouble doesn't hold up the others: it's noted, and its edit is tried again later.
     const failed = new Set<string>();
+    // New weekly events whose first night is still more than a week off: it goes up when it comes within one.
+    const notYet = new Set<string>();
     // Cards whose edit didn't fit in this run's calls: they stay dirty, and the next run is soon.
     const deferred = new Set<string>();
     let short = false;
@@ -2859,17 +2878,24 @@ export class PollObject extends DurableObject<Env> {
             if (boarded && !record) {
               // A night in a channel with a board has no card, but it keeps its record: that is how a call-off,
               // a move, a reminder and a nudge are noticed and sent once. It starts when the board's window reaches it.
-              if (n.off || !due(n.start - BOARD_DAYS * DAY)) return;
+              if (n.off || !due(n.start - TRACK_DAYS * DAY)) return;
               record = { channel: target, start: n.start, title: title(r, n), details };
               put(key, record);
             }
             // A card taken down when its board went away, or a night never given one: it goes up when its lead
             // time comes, the way a first card does, but quietly. Everyone was told by the board already.
             const restoring = Boolean(record && !record.message && !boarded);
-            if (!record || (restoring && !n.off && due(n.start - link.settings.lead * DAY))) {
-              // Weekly nights go up the guild's lead time ahead; one-off events (and newly created/post-now nights) right away.
-              const immediate = !restoring && ((r.kind === 'event' && r.mode === 'dates') || ((postNow || postOwners.has(owner)) && isFirstActive));
-              if (n.off || (!immediate && !due(n.start - link.settings.lead * DAY))) return;
+            // Weekly nights go up the guild's lead time ahead; one-off events (and newly created/post-now nights) as
+            // soon as they show in Discord, a week ahead. None goes up sooner than that.
+            const dated = r.kind === 'event' && r.mode === 'dates';
+            const early = restoring ? dated && Boolean(record!.held) : dated || ((postNow || postOwners.has(owner)) && isFirstActive);
+            const opens = n.start - (early ? DISCORD_AHEAD_MS : link.settings.lead * DAY);
+            let justRestored = false;
+            if (!record || (restoring && !n.off && due(opens))) {
+              if (n.off || !due(opens)) {
+                if (!n.off && isFirstActive && postOwners.has(owner)) notYet.add(owner);
+                return;
+              }
               const card = this.card(owner, n.night, undefined, emojis);
               if (!card || !afford(2)) return;
               // An event goes to its first team's channel and pings each of its teams the way that team is
@@ -2891,13 +2917,35 @@ export class PollObject extends DurableObject<Env> {
               }
               const sent = await calls.post('here', channel, restoring ? { ...card, allowed_mentions: { parse: [] } } : { ...card, ...pingFor(roles, users) });
               // What the night kept (reminded, nudged) stays: a card brought back sends no second reminder or nudge.
-              const { gone: _gone, shifted: _shifted, onBoard: _onBoard, ...kept } = record ?? { channel };
-              put(key, { ...kept, channel, message: sent.id, start: n.start, title: title(r, n), details });
+              const { gone: _gone, shifted: _shifted, onBoard: _onBoard, held: _held, ...kept } = record ?? { channel };
+              // A move back into range still owes a time-change notice. Keep the last announced
+              // start until the normal change handler below has delivered it, even across a retry.
+              const moved = restoring && record!.start !== n.start;
+              record = { ...kept, channel, message: sent.id, start: moved ? record!.start : n.start, end: n.end, title: title(r, n), details };
+              put(key, record);
+              due(n.end + 1);
               if (n.start > now) {
                 due(n.start);
                 if (due(n.start - 3_600_000) && now < n.start - 3_600_000 + START_GRACE) next = Math.min(next, now + this.brief(1500));
               }
-              return;
+              if (!moved) return;
+              justRestored = true;
+            }
+            if (record.message && n.start - DISCORD_AHEAD_MS > now) {
+              // Posted, and now more than a week off (moved, or posted before the week's limit): it comes down, and
+              // goes up again, without a ping, when it is within a week. Changes to it are still told below.
+              if (!afford(2, key)) return;
+              try {
+                await calls.remove('here', record.channel, record.message);
+              } catch (e) {
+                if (!(e instanceof DiscordError && e.status === 404)) throw e;
+              }
+              if (!here()) throw new Unlinked();
+              delete record.message;
+              delete record.onBoard;
+              record.held = true;
+              put(key, record);
+              due(n.start - DISCORD_AHEAD_MS);
             }
             if (!record.message && record.channel !== target) {
               // No card to leave behind: the night's notices follow its channel as the settings route it.
@@ -2939,16 +2987,20 @@ export class PollObject extends DurableObject<Env> {
             // A card is edited when the night changes or someone answered; a night without one (its channel has a board) has
             // nothing to edit, but is still noticed when it is called off or moves.
             const hasCard = Boolean(record.message) && !record.onBoard;
+            if (hasCard) due(n.end + 1);
             const changed = n.off !== (record.gone === 'off') || (record.gone && !n.off) || record.start !== n.start;
-            if (changed || (hasCard && (all || dirty.has(key)))) {
-              const card = hasCard ? this.card(owner, n.night, undefined, emojis) : null;
+            if (changed || (hasCard && (record.end !== n.end || all || dirty.has(key)))) {
+              const card = hasCard && !justRestored ? this.card(owner, n.night, undefined, emojis) : null;
               const tells = (n.off && record.gone !== 'off') || (!n.off && record.start !== n.start);
               // In a channel with a board the notice is a queued direct message, which takes no calls here.
               const cost = (card ? 2 : 0) + (tells && !boarded ? 2 : 0);
               if (!(boarded && cost === 0) && !afford(cost, key)) return;
               // The edit lets other changes in. What follows is about this night, not the settings, so a
               // settings save doesn't stop it; a disconnect does.
-              if (card && record.message) await calls.edit('here', record.channel, record.message, card);
+              if (card && record.message) {
+                await calls.edit('here', record.channel, record.message, card);
+                record.end = n.end;
+              }
               if (!here()) throw new Unlinked();
               const t = title(r, n);
               if (n.off && record.gone !== 'off') {
@@ -3061,7 +3113,23 @@ export class PollObject extends DurableObject<Env> {
       for (const [k, record] of this.kv.list<CardRecord>({ prefix: 'c:' })) {
         const key = k.slice(2);
         const night = key.slice(key.indexOf('/') + 1);
-        if (seen.has(key) || record.gone || record.lost || night < from || record.start <= now) continue;
+        if (seen.has(key) || record.lost) continue;
+        // Leave historical posts alone. For a card tracked through its end, keep the final
+        // roster but retire the buttons without a cancellation message or another ping.
+        if (record.message && !record.onBoard && record.end !== undefined && record.end <= now) {
+          const message = record.message;
+          await attempt(key, record, async () => {
+            if (!afford(2, key)) return;
+            await calls.edit('here', record.channel, message, { components: [], allowed_mentions: { parse: [] } });
+            if (!here()) throw new Unlinked();
+            // Keep the message and notification history. If the organizer extends the
+            // night, the missing end triggers a quiet edit of this same post.
+            delete record.end;
+            put(key, record);
+          });
+          continue;
+        }
+        if (record.gone || night < from || record.start <= now) continue;
         const owner = key.slice(0, key.indexOf('/'));
         await attempt(key, record, async () => {
           // In a channel with a board the people are told by direct message, which takes no calls here.
@@ -3141,7 +3209,8 @@ export class PollObject extends DurableObject<Env> {
     next = Math.min(next, queueWake(waiting, this.now(), this.kv.get<number>('bot-dm-hold') ?? 0, this.brief(1_500)));
     // A post asked for ahead of its lead time that this run had no room for is asked for again.
     if (short && postNow) this.kv.put('bot-post-now', Math.max(postNowAt, this.kv.get<number>('bot-post-now') ?? 0));
-    if (short && postOwners.size) this.kv.put('bot-post-owners', [...new Set([...(this.kv.get<string[]>('bot-post-owners') ?? []), ...postOwners])]);
+    const owed = short ? postOwners : notYet;
+    if (owed.size) this.kv.put('bot-post-owners', [...new Set([...(this.kv.get<string[]>('bot-post-owners') ?? []), ...owed])]);
     if (failed.size || deferred.size) this.kv.put('bot-dirty', [...new Set([...(this.kv.get<string[]>('bot-dirty') ?? []), ...failed, ...deferred])]);
     await this.schedule(next);
   }
@@ -3396,11 +3465,14 @@ export class PollObject extends DurableObject<Env> {
     const nights: AnnouncedNight[] = [];
     for (const ref of record.nights ?? []) {
       const found = this.nightOf(poll, ref.owner, ref.night);
-      if (!found) continue;
+      if (!found || !inDiscordWindow(found.n, now)) continue;
       nights.push({ poll: poll.id, owner: ref.owner, night: ref.night, name: found.r.name, start: found.n.start, end: found.n.end, off: found.n.off });
     }
-    const users = record.recipients?.filter(r => this.discordIdOf(r.person) === r.user).map(r => r.user);
-    return announceMessage({ roster: record.roster, users, words: record.words, ping: record.ping, nights, tz: poll.tz, realm: poll.realm, url: this.url(), now });
+    // A night's lineup goes, with its pings, once the night is off, gone or no longer within a week.
+    const of = record.rosterNight && this.nightOf(poll, record.rosterNight.owner, record.rosterNight.night)?.n;
+    const stale = Boolean(record.rosterNight) && !(of && !of.off && inDiscordWindow(of, now));
+    const users = stale ? [] : record.recipients?.filter(r => this.discordIdOf(r.person) === r.user).map(r => r.user);
+    return announceMessage({ roster: stale ? undefined : record.roster, users, words: record.words, ping: record.ping, nights, tz: poll.tz, realm: poll.realm, url: this.url(), now });
   }
 
   /** One night's counts, as the board shows it (the same roster the card and the page use). */
@@ -3422,7 +3494,7 @@ export class PollObject extends DurableObject<Env> {
    * to come and not called off, short of seated people, and its raid pings a role (`members` and `none` have none to ask).
    */
   private askRoles(link: BotLink, r: RaidOf, n: RaidNight, entry: BoardEntry, now: number): string[] | null {
-    if (!this.boardChannels(link).has(this.channelFor(link, r)) || n.off || n.start <= now || !stillNeeds(entry)) return null;
+    if (!this.boardChannels(link).has(this.channelFor(link, r)) || n.off || n.start <= now || !inDiscordWindow(n, now) || !stillNeeds(entry)) return null;
     const roles = this.pingRoles(link, r);
     return roles.length ? roles : null;
   }
@@ -3440,6 +3512,7 @@ export class PollObject extends DurableObject<Env> {
     const now = this.now();
     const entry = this.entryOfNight(poll, found.r, found.n);
     if (!stillNeeds(entry)) return say('This night has everyone it needs.');
+    if (!inDiscordWindow(found.n, now)) return say('You can ask the channel from seven days before this night starts.');
     if (!this.askRoles(link, found.r, found.n, entry, now)) return say('No Discord role is set to ping for this raid.');
     const key = eventKey(owner, night);
     const last = this.kv.get<AskRecord>(`ask:${key}`);
@@ -3555,7 +3628,7 @@ export class PollObject extends DurableObject<Env> {
       // A joint raid belongs on every participating team's schedule, once per destination.
       const destinations = new Set(r.teams.map(t => channelOf(link, t.id, state.teams)));
       destinations.delete(link.channel);
-      if (entry.state === 'off' || !inBoardWindow(entry, poll.tz, now)) continue;
+      if (entry.state === 'off' || !inDiscordWindow(entry, now)) continue;
       const next = r.teams.filter(t => !seen.has(t.id));
       const input = {
         entry, poll, people: state.people, team: r.seats, raid: r.raid,
