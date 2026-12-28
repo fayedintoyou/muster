@@ -3184,6 +3184,15 @@ try {
         /seven days before/,
       );
 
+      const oldButton = await press(person(951), `an:${wk.id}:${pug.id}:${annNight}`, { channel: chan(45) });
+      assert.match(oldButton.body.data.content, /seven days before/);
+      assert.equal(oldButton.body.data.components, undefined, 'a button sent before the move cannot open a signup panel');
+      mark7 = sent.length;
+      await move(annAt);
+      await until('the time change when moving back into range', () => channelPosts(chan(45), mark7).some(m =>
+        m.body.content?.includes('has moved') && m.body.content.includes(`<t:${annAt / 1000}:F>`) && m.body.allowed_mentions.users?.includes(person(951))));
+      assert.equal(cardsOf('Later pug').filter(m => m.body.components).length, 1);
+
       // A weekly event first held more than a week off goes up when it comes within one, for that date.
       const wl = await makePoll('A weekly from later', chan(46));
       const weeklyDate = nightOf(base() + 20 * 24 * HOUR);
@@ -3198,6 +3207,11 @@ try {
       await moveClock(wl, weeklyAt - WEEK + 500);
       await until('the weekly post a week ahead', () => weeklyCards().length === 1);
       assert.ok(embedText(weeklyCards()[0]).includes(`<t:${weeklyAt / 1000}:`), 'for the date that was asked for');
+
+      const weeklyMessage = weeklyCards()[0].id;
+      await moveClock(wl, weeklyAt + 13 * HOUR);
+      await until('standalone answer buttons retired after the raid', () => sent.some(m =>
+        m.method === 'PATCH' && m.path === `channels/${chan(46)}/messages/${weeklyMessage}` && m.body.components?.length === 0 && !m.body.embeds));
 
       // A board: the night is added by an edit at the instant it comes into the week.
       await settings(wk, { boards: [chan(45)], pings: { raid: ROLE } });
