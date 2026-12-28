@@ -120,8 +120,9 @@ const api = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): 
     return result.ok ? json(result.requests) : fromFailure(result);
   }
 
-  // /signups/<raid or team>/<night>/<person>: someone's answer for one night; /moves/…: an organizer's call.
-  if ((parts[3] === 'requests' || parts[3] === 'signups' || parts[3] === 'moves') && parts.length === 7) {
+  // /signups/<raid or team>/<night>/<person>: someone's answer for one night; /moves/…: an organizer's call;
+  // /specs/…: the spec an organizer has them play.
+  if ((parts[3] === 'requests' || parts[3] === 'signups' || parts[3] === 'moves' || parts[3] === 'specs') && parts.length === 7) {
     const [, , , kind, owner, night, personId] = parts;
     if ((owner !== POLL_RAID && !TEAM_ID.test(owner)) || !/^\d{4}-\d{2}-\d{2}$/.test(night) || !ID_PATTERN.test(personId)) {
       return error(404, 'Not found.');
@@ -133,7 +134,9 @@ const api = Effect.fnUntraced(function* (request: Request, env: Env, url: URL): 
         ? yield* rpc(() => poll.changeGuest(auth(request), owner, night, personId, body.action, body.requestId))
         : kind === 'signups'
           ? yield* rpc(() => poll.signUp(auth(request), owner, night, personId, body))
-          : yield* rpc(() => poll.moveSignup(auth(request).admin, owner, night, personId, body.move ?? null));
+          : kind === 'specs'
+            ? yield* rpc(() => poll.setSignupSpec(auth(request).admin, owner, night, personId, body.version, body.spec))
+            : yield* rpc(() => poll.moveSignup(auth(request).admin, owner, night, personId, body.move ?? null));
     return result.ok ? json(result.state) : fromFailure(result);
   }
 

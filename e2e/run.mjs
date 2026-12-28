@@ -1336,7 +1336,7 @@ async function boardChecks() {
   // The maker benches Faye for the night, and puts her back.
   await p1.reload();
   await openRaid(p1, 'Thursday 10');
-  await t10Maker.locator('button:text-is("edit seats")').click();
+  await t10Maker.locator('button:text-is("edit seats and specs")').click();
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("bench")').click();
   await t10Maker.locator('.event-line:has-text("standby") :text("Faye")').waitFor();
   await p1.evaluate(() => window.scrollTo(0, 0));
@@ -1345,7 +1345,7 @@ async function boardChecks() {
   await goTab(p1, 'raids');
   assert.match(await p1.locator('.raid-row, .next-raid').filter({ hasText: 'Thursday 10' }).first().innerText(), /standby/);
   await openRaid(p1, 'Thursday 10');
-  await t10Maker.locator('button:text-is("edit seats")').click();
+  await t10Maker.locator('button:text-is("edit seats and specs")').click();
   await shot(p1, '06e-signups-phone');
   await t10Maker.locator('.event-person', { hasText: 'Faye' }).locator('button:text("undo bench")').click();
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
@@ -1934,7 +1934,7 @@ async function boardChecks() {
   const standby = long.locator('.event-line:has-text("standby") .event-person').first();
   await standby.waitFor();
   const waiting = (await standby.locator('.roster-name').innerText()).split(' ')[0];
-  await long.locator('button:text-is("edit seats")').click();
+  await long.locator('button:text-is("edit seats and specs")').click();
   await standby.locator('button:text-is("seat")').click();
   const seatedNow = long.locator('.event-roster .event-person', { hasText: waiting });
   await seatedNow.locator('button:text("undo seat")').click();
@@ -2679,7 +2679,7 @@ async function guildChecks(p1) {
 
       // Seat controls wait behind one toggle; someone moved by hand still says so.
       const toggle = card.locator('.event-seats');
-      assert.equal(await toggle.innerText(), 'edit seats');
+      assert.equal(await toggle.innerText(), 'edit seats and specs');
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
       assert.equal(await card.locator('.event-person button').count(), 0, 'no action beside any name');
       assert.equal(await card.locator('.event-person', { hasText: BENCHED }).locator('.seat-moved').innerText(), 'benched');
@@ -2737,8 +2737,34 @@ async function guildChecks(p1) {
     await shot(bigDesk, '14d-edit-seats-desk');
     await p1.locator(`#raid-${vault} .event-seats`).click();
     await shot(p1, '14d-edit-seats-phone');
+    const nightPhone = p1.locator(`#raid-${vault}`);
+    await nightPhone.getByRole('button', { name: 'Change spec for Corvane' }).click();
+    const phoneSheet = p1.getByRole('dialog');
+    await phoneSheet.getByText('healer · holy', { exact: true }).click();
+    assert.match(await phoneSheet.locator('.night-result').innerText(), /Thistlewick · healer → standby/);
+    await shot(p1, '14d-night-spec-phone', false);
+    await phoneSheet.getByRole('button', { name: 'close', exact: true }).click();
     await p1.locator(`#raid-${vault} .event-seats`).click();
     const person = (who) => card.locator('.event-person', { hasText: who });
+    const changeCorvane = card.getByRole('button', { name: 'Change spec for Corvane' });
+    const specSheet = bigDesk.getByRole('dialog');
+    const specPath = `/api/polls/${guild.id}/specs/${vault}/${guild.nights.vault}/${guild.ids.Corvane}`;
+    const saveSpec = async (spec) => {
+      const sent = await sends(bigDesk, () => specSheet.getByText('save for this night', { exact: true }).click());
+      assert.equal(sent.path, specPath);
+      assert.equal(JSON.parse(sent.body).spec, spec);
+      await specSheet.waitFor({ state: 'detached' });
+    };
+    await changeCorvane.dragTo(card.locator('[data-role="healer"] h3'));
+    assert.match(await specSheet.locator('.night-result').innerText(), /Corvane · healer[\s\S]*Thistlewick · healer → standby/);
+    await shot(bigDesk, '14d-night-spec-desk', false);
+    await saveSpec('holy');
+    await card.locator('[data-role="healer"]').getByText('holy paladin', { exact: true }).waitFor();
+    await card.locator('.event-line').getByRole('button', { name: 'Change spec for Thistlewick' }).waitFor();
+    await changeCorvane.click();
+    await specSheet.getByText(/restore usual/).click();
+    await saveSpec(null);
+    await card.locator('[data-role="tank"]').getByText('protection paladin', { exact: true }).waitFor();
     assert.deepEqual(await sends(bigDesk, () => person('Corvane').locator('button:text-is("bench")').click()), moved('Corvane', 'bench'));
     const undoBench = card.locator('.fill').getByRole('button', { name: 'undo bench · Corvane' });
     assert.deepEqual(await sends(bigDesk, () => undoBench.click()), moved('Corvane', null));
@@ -2851,7 +2877,7 @@ async function guildChecks(p1) {
     await contrast('role label', card.locator('.event-role').first());
     await contrast('meta line', card.locator('.raid-meta'));
     await contrast('not answered', card.locator('details.event-quiet summary'));
-    await contrast('edit seats', card.locator('.event-seats'));
+    await contrast('edit seats and specs', card.locator('.event-seats'));
     await openRaid(bigDesk, 'Barrow Run');
     await contrast('needs', bigDesk.locator(`#raid-${barrow} .raid-needs`));
     await contrast('away note', bigDesk.locator(`#raid-${barrow} .event-line:has-text("away") .signup-note`).first());

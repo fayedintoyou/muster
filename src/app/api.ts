@@ -212,6 +212,11 @@ export const api = {
       body: JSON.stringify(signup),
     });
   },
+  setSignupSpec(id: string, admin: string, owner: string, night: string, personId: string, version: number, spec: string | null) {
+    return call<PollState>(`/api/polls/${id}/specs/${owner}/${night}/${personId}`, {
+      method: 'PUT', admin, body: JSON.stringify({ version, spec }),
+    });
+  },
   /** An organizer seats or benches someone for one night; null leaves it to the usual order. */
   move(id: string, admin: string, event: { owner: string; night: string }, personId: string, move: Move | null) {
     return call<PollState>(`/api/polls/${id}/moves/${event.owner}/${event.night}/${personId}`, {

@@ -205,3 +205,20 @@
 }
 /* An organizer's word beside a name in a roster: not part of the name. */
 .unlinked-tag { color: var(--muted); font-size: var(--text-s); white-space: nowrap; }
+
+/* Editing gives the role columns the full width, with fill suggestions below. */
+.event-split[data-editing] .fill { order: 2; border-top: 1px solid var(--line); padding-top: 1rem; }
+.night-edit { min-width: 0; }
+.night-edit .hint { margin: 0; }
+.night-edit .roster-cols { gap: 0 1.5rem; }
+.night-edit .role { overflow-wrap: anywhere; }
+.night-edit .event-line { display: block; }
+.night-edit .event-line ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 0 1.5rem; }
+.night-edit .event-person { display: flex; width: 100%; align-items: center; gap: 0.5rem; border-bottom: 1px solid var(--line); }
+.night-edit .seat-row { display: grid; gap: 0.15rem; min-width: 0; border-bottom: 0; }
+.night-edit .seat-row:disabled { cursor: default; }
+.night-edit :is(.text-button, .chip, .button) { min-height: 2.75rem; }
+.night-edit .seat-row:hover:not(:disabled) .roster-name { text-decoration: underline; text-underline-offset: 3px; }
+.night-result:empty { display: none; }
+.night-result { overflow-wrap: anywhere; }
+.night-result p { margin: 0.35rem 0 0; }

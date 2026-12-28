@@ -31,7 +31,7 @@ All of this ships today, and the proposal builds on it rather than replacing it.
 | Not-answered people grouped by what the poll says: usually free, if needed, not usually free | `usuallyFree()`, `EventPanel` |
 | Per-night notes ("can flex heal", "hard stop at 11") shown beside the name | `Signup.note` |
 | Playing an alt or another spec for one night, seated as that | `playing()`, `Signup.as` / `specs` |
-| Officer **edit seats**: seat or bench anyone who signed up, or hand it back to the usual order | `EventPanel` `seatControl`, `moveSignup()` |
+| Officer **edit seats and specs** lets you seat or bench players, or tap a name or drag it to a role to change their spec for one night | `EventPanel`, `NightRoster`, `moveSignup()`, `setSignupSpec()` |
 | A private Discord message to the person seated or benched | `tellMoved()` in `worker/poll-object.ts` |
 | Officers are Discord-linked people the hub's maker picks; their organizer token stops working when they're stood down | `adminOk()`, `setOfficer()` |
 | Dated absences visible only to organizers (and the person) | `absences()` |

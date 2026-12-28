@@ -19,6 +19,7 @@ import { RoleIcon } from './icons';
 import { AbsencesContext } from './Absences';
 import { GuestControls } from './GuestRequests';
 import { Groups } from './Groups';
+import { NightRoster } from './NightRoster';
 
 // Sign-ups for a locked-in raid's nights: your answer for a night, and who's seated, on standby, maybe,
 // out, away or still to answer. The raid's team is seated first, then anyone else, first come.
@@ -422,7 +423,7 @@ export function EventPanel({
   const absences = useContext(AbsencesContext);
   // Which nights have their seat controls showing: off until the organizer asks, and kept through refreshes.
   const [seatsOpen, setSeatsOpen] = useState<Record<string, boolean>>({});
-  const editing = Boolean(seatsOpen[night.night]);
+  const editing = Boolean(auth.admin && seatsOpen[night.night]);
   const event = state.signups[eventKey(owner, night.night)];
   const byId = new Map(state.people.map((p) => [p.id, p]));
   const r = useRoster(state, of, night);
@@ -456,7 +457,7 @@ export function EventPanel({
       <span className="roster-name" style={classStyle(now?.cls ?? '')}>
         {now?.alt ? now.name : (p?.name ?? 'someone')}
         {now?.alt && <span className="muted"> ({p!.name}’s alt)</span>}
-        {now?.changed && <span className="muted"> {classLabel(now.cls, now.specs)}</span>}
+        {now?.changed && !(editing && (s?.status === 'in' || s?.status === 'late')) && <span className="muted"> {classLabel(now.cls, now.specs)}</span>}
         {id === me?.id && <span className="muted"> (you)</span>}
         {p?.level60 === false && (
           <>
@@ -605,7 +606,7 @@ export function EventPanel({
       )}
       {!night.off && (
         <>
-          <div className="event-split" data-fill={fill ? true : undefined}>
+          <div className="event-split" data-fill={fill && !editing ? true : undefined} data-editing={editing || undefined}>
             {fill}
             <div className="event-lineup">
               {auth.admin && (r.seating.seated.length > 0 || r.standby.length > 0) && (
@@ -615,10 +616,15 @@ export function EventPanel({
                   aria-expanded={editing}
                   onClick={() => setSeatsOpen((open) => ({ ...open, [night.night]: !editing }))}
                 >
-                  {editing ? 'done' : 'edit seats'}
+                  {editing ? 'done' : 'edit seats and specs'}
                 </button>
               )}
-              {r.seating.seated.length > 0 && (
+              {editing && auth.admin && event && (r.seating.seated.length > 0 || r.standby.length > 0) && (
+                <NightRoster key={eventKey(owner, night.night)} state={state} of={of} night={night.night}
+                  date={nightLabel(night.start, zone)} lineup={r} admin={auth.admin} moving={moving}
+                  name={name} control={seatControl} onState={onState} />
+              )}
+              {!editing && r.seating.seated.length > 0 && (
                 <ul className="event-roster" aria-label="Seated">
                   {roles.map((role) => {
                     const seated = r.seating.seated.filter((s) => s.role === role);
@@ -638,7 +644,7 @@ export function EventPanel({
                   })}
                 </ul>
               )}
-              {r.standby.length > 0 && (
+              {!editing && r.standby.length > 0 && (
                 <p className="event-line">
                   <span className="event-role">standby</span>
                   <span className="event-people" data-list={noted(r.standby)}>
