@@ -209,3 +209,52 @@ it('asks nobody whether they are coming to an event deleted while its card was b
     vi.unstubAllGlobals();
   }
 });
+
+it('lets only an organizer change one night’s spec, from the current version, leaving the rest of the answer', async () => {
+  thursday();
+  const h = await hub();
+  const joined = await h.object.join({ name: 'Invented', cls: 'mage', specs: ['frost'] });
+  if (!joined.ok) throw new Error(joined.error);
+  const person = joined.person.id;
+  const [id] = await teams(h, ['Ember'], [person]);
+  const key = `s:${id}/2026-12-10`;
+  const set = (spec: unknown, version: unknown = h.rows.get('version'), admin = ADMIN) =>
+    h.object.setSignupSpec(admin, id, '2026-12-10', person, version, spec);
+  expect(await set('fire')).toMatchObject({ ok: false, status: 409 });
+  const signed = await h.object.signUp({ admin: ADMIN }, id, '2026-12-10', person, { status: 'in' });
+  if (!signed.ok) throw new Error(signed.error);
+  const stale = h.rows.get('version') as number;
+  // The player changes their answer, and an organizer benches them, after the organizer's page was read.
+  const late = await h.object.signUp({ admin: ADMIN }, id, '2026-12-10', person, { status: 'late', late: 30, note: 'traffic' });
+  if (!late.ok) throw new Error(late.error);
+  await h.object.moveSignup(ADMIN, id, '2026-12-10', person, 'bench');
+  const before = h.rows.get(key) as { people: Record<string, object>; moves: object };
+
+  expect(await set('fire', stale)).toMatchObject({ ok: false, status: 409 });
+  expect(await set('fire', undefined, 'not-the-admin')).toMatchObject({ ok: false, status: 403 });
+  for (const bad of ['holy', ['fire'], undefined]) expect(await set(bad)).toMatchObject({ ok: false, status: 400 });
+  expect(h.rows.get(key)).toEqual(before);
+
+  const changed = await set('fire');
+  if (!changed.ok) throw new Error(changed.error);
+  expect(changed.state.version).toBe(h.rows.get('version'));
+  expect(h.rows.get(key)).toEqual({ ...before, people: { [person]: { ...before.people[person], specs: ['fire'] } } });
+  expect((await set(null)).ok).toBe(true);
+  expect(h.rows.get(key)).toEqual(before);
+});
+
+it('takes the specs of the alt someone signed up on', async () => {
+  thursday();
+  const h = await hub();
+  const joined = await h.object.join({ name: 'Invented', cls: 'mage', specs: ['frost'] });
+  if (!joined.ok) throw new Error(joined.error);
+  const person = joined.person.id;
+  const [id] = await teams(h, ['Ember'], [person]);
+  const stored = h.rows.get(`p:${person}`) as object;
+  h.rows.set(`p:${person}`, { ...stored, alts: [{ id: 'altaltal', name: 'Other', cls: 'priest', specs: ['holy'], roles: ['healer'] }] });
+  h.rows.set(`s:${id}/2026-12-10`, { people: { [person]: { status: 'in', as: 'altaltal', at: 1 } }, moves: {} });
+  const set = (spec: string) => h.object.setSignupSpec(ADMIN, id, '2026-12-10', person, h.rows.get('version'), spec);
+  expect(await set('fire')).toMatchObject({ ok: false, status: 400 });
+  expect((await set('shadow')).ok).toBe(true);
+  expect(h.rows.get(`s:${id}/2026-12-10`)).toEqual({ people: { [person]: { status: 'in', as: 'altaltal', at: 1, specs: ['shadow'] } }, moves: {} });
+});
