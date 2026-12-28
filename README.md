@@ -54,6 +54,8 @@ an existing unlocked entry. Ask an officer for help with a protected character. 
   charts, enter overnight hours in two parts, ending the first at midnight.
   Use **Absences** to manage specific dates away. Only you and organizers see those dates.
 - **Teams** shows schedules, openings, contacts and how your characters and hours fit.
+- **`/who`** shows which teams you’re on. Add **name** (a main or alt, or the start of one) or **member** to
+  look someone else up. Only you see the answer.
 - **My raids** lists your usual nights and ones you answered. **Browse raids** includes open runs.
   Choose a night to see the roster and RSVP. Joining the guild alone leaves your answer blank.
 - **Guild availability** shows shared hours. **Best times** compares raid lengths.

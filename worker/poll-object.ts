@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import { hubLogs } from './logs/access';
 import { nextRaidAlarm, raidAlarm } from './raid-alarm';
 import * as Result from 'effect/Result';
-import { alertMenu, type Alerts, privateView, raider } from './raider';
+import { alertMenu, type Alerts, privateView, raider, whoTeams } from './raider';
 import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
 import { slotKeys } from '../src/core/slots';
@@ -1544,6 +1544,16 @@ export class PollObject extends DurableObject<Env> {
       return error('Saved.');
     }
     return result;
+  }
+
+  /** `/who`: someone's teams, told only to whoever asked. Reads and changes nothing. */
+  async whoFromDiscord(actor: { id: string }, guild: string, asked: { name?: string; member?: string }): Promise<PressReply> {
+    const say = (content: string): PressReply => ({ reply: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } } });
+    // No await: the link, the people and the teams are read as one.
+    if (!this.poll()) return say('This guild schedule is gone.');
+    if (!this.linkedTo(guild)) return say(NOT_HERE);
+    const query = asked.name !== undefined ? { name: asked.name } : { member: asked.member ?? actor.id, self: (asked.member ?? actor.id) === actor.id };
+    return say(whoTeams(this.people(), this.teams(), query));
   }
 
   /**

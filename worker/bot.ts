@@ -211,6 +211,19 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
     });
   }
 
+  if (i.type === COMMAND && i.data?.name === 'who') {
+    if (!guildId || !channelId) return say('Use this in your guild’s server channel.');
+    const option = (name: string) => {
+      const value = i.data?.options?.find((o) => o.name === name)?.value;
+      return value === undefined ? undefined : String(value);
+    };
+    const asked = { name: option('name'), member: option('member') };
+    if (asked.name !== undefined && asked.member !== undefined) return say('Give a **name** or a **member**, not both.');
+    const pollId = yield* rpc(() => env.GUILDS.getByName(guildId).pollFor(channelId));
+    if (!pollId) return say('muster can’t tell which guild this is for. Use /who in a connected raid channel.');
+    return answer(yield* rpc(() => env.POLLS.getByName(pollId).whoFromDiscord(actor, guildId, asked)));
+  }
+
   if (i.type === COMMAND && i.data?.name === 'away') {
     if (!guildId || !channelId) return say('Use this in your guild’s server channel.');
     const option = (name: string) => i.data?.options?.find((o) => o.name === name)?.value;

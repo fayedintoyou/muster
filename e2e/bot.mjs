@@ -987,6 +987,27 @@ try {
   assert.match((await away('100000000000000077', { first: days[2] })).body.data.content, /raider/, 'someone not on the hub gets the way in');
   assert.equal((await api('GET', `/api/polls/${pollId}`)).people.length, peopleBefore, 'and is not added');
 
+  // /who: the teams of yourself, a member or a character, told only to whoever asked.
+  const who = (options = {}, extra = {}) =>
+    interact({
+      type: 2,
+      guild_id: extra.guild ?? GUILD,
+      channel_id: CHANNEL,
+      member: { user: { id: extra.user ?? BO } },
+      data: { name: 'who', options: Object.entries(options).map(([name, value]) => ({ name, value })) },
+    });
+  const own = await who();
+  assert.equal(own.body.type, 4);
+  assert.equal(own.body.data.flags, 64, 'only the asker sees it');
+  assert.deepEqual(own.body.data.allowed_mentions, { parse: [] });
+  assert.match(own.body.data.content, /^\*\*Bo\*\* is on:\n(.*\n)*- Thursday 10/);
+  assert.doesNotMatch(own.body.data.content, /Closed run/, 'not a team Bo isn’t on');
+  console.log(`  /who: ${JSON.stringify(own.body.data.content)}`);
+  assert.match((await who({ member: ANA })).body.data.content, /^\*\*Ana\*\* is on:[\s\S]*Closed run/);
+  assert.match((await who({ name: 'an' })).body.data.content, /^\*\*Ana\*\*/);
+  assert.match((await who({ name: 'Ana', member: ANA })).body.data.content, /not both/);
+  assert.match((await who({}, { guild: '900000000000000099' })).body.data.content, /connected raid channel/);
+
   // ---- An event for two teams pings each the way that team is set, and says itself who can sign up ----
   lap('An event for two teams pings each the way that team is set, and says itself who can sign up');
   const bothAt = new Date(now + 2 * 86_400_000);

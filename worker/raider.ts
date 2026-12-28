@@ -9,8 +9,54 @@ import { awayOn, type Absence } from '../src/core/absence';
 import { matchesFilter, teamSummary } from '../src/core/teamview';
 import { nightsOf, type RaidOf } from '../src/core/event';
 import type { Person, PollState } from '../src/core/types';
-import { ALT_LIMIT, LIMITS } from '../src/core/validate';
+import { ALT_LIMIT, LIMITS, nameKey } from '../src/core/validate';
+import { orderedTeams, teamMembers, type Team } from '../src/core/team';
 import type { PressReply, SaveInput, JoinInput } from './poll-object';
+
+interface Listed {
+  id: string;
+  name: string;
+  alts?: { name: string }[];
+  discord?: { id: string };
+}
+
+/**
+ * `/who`'s answer: the teams of one person, found by a character's name (main or alt) or by their Discord account.
+ * A whole name wins over the start of one; a name that fits more than one person is never guessed at.
+ */
+export function whoTeams(people: Listed[], teams: Team[], query: { name: string } | { member: string; self: boolean }): string {
+  let person: Listed | undefined;
+  let alt: string | undefined;
+  if ('member' in query) {
+    person = people.find((p) => p.discord?.id === query.member);
+    if (!person)
+      return query.self
+        ? 'You’re not on this hub yet. Use /raider to join or claim your character.'
+        : 'That member isn’t linked to a character here. Try /who with a character’s name.';
+  } else {
+    const typed = query.name.trim().slice(0, LIMITS.name);
+    const key = nameKey(typed);
+    const characters = people.flatMap((p) => [
+      { person: p, name: p.name, alt: false },
+      ...(p.alts ?? []).map((a) => ({ person: p, name: a.name, alt: true })),
+    ]);
+    let found = characters.filter((c) => nameKey(c.name) === key);
+    if (!found.length && key) found = characters.filter((c) => nameKey(c.name).startsWith(key));
+    if (!found.length) return `No character here matches “${plain(typed)}”.`;
+    if (new Set(found.map((c) => c.person.id)).size > 1) {
+      const shown = found.slice(0, 10).map((c) => `- ${plain(c.name)}${c.alt ? ` (alt of ${plain(c.person.name)})` : ''}`);
+      if (found.length > shown.length) shown.push(`…and ${found.length - shown.length} more.`);
+      return `More than one character matches “${plain(typed)}”:\n${shown.join('\n')}\nType more of the name, or pick the person with **member**.`;
+    }
+    // Their main if it matched, since the characters list each main before its alts.
+    person = found[0].person;
+    if (found[0].alt) alt = found[0].name;
+  }
+  const who = alt ? `**${plain(alt)}** (alt of ${plain(person.name)})` : `**${plain(person.name)}**`;
+  const mine = orderedTeams(teams).filter(({ team }) => teamMembers(team, teams).includes(person.id));
+  if (!mine.length) return `${who} isn’t on any teams.`;
+  return `${who} is on:\n${mine.map(({ team, depth }) => `${'  '.repeat(depth)}- ${plain(team.name)}`).join('\n')}`;
+}
 
 type Action = PressReply | { save: SaveInput; next: string } | { join: JoinInput } | { night: string; owner: string };
 type Fields = Record<string, string>;
@@ -144,7 +190,7 @@ export function raider(
         'Answer first, then choose a spec or alt and add a note. Choosing a spec or alt on an unanswered raid can sign you in. Raid notes can be visible to others.',
         'Check **My raids** for your seat. **Standby** means you’re waiting for a spot.',
         '**Optional**\nAvailability helps the guild plan. You can RSVP without it. Joining through this menu or setting hours leaves your RSVP blank.',
-        '**Commands**\n`/raider` opens your private menu, including Teams, Guild availability and Best times.\n`/raider-help` brings you back here.\n`/away first:fri last:sun` marks a weekend away. For one night, omit **last**. Add an optional **note** for officers. Review or remove dates in **Absences**. Update any existing RSVPs separately.',
+        '**Commands**\n`/raider` opens your private menu, including Teams, Guild availability and Best times.\n`/raider-help` brings you back here.\n`/away first:fri last:sun` marks a weekend away. For one night, omit **last**. Add an optional **note** for officers. Review or remove dates in **Absences**. Update any existing RSVPs separately.\n`/who` shows which teams you’re on. Add **name** (a main or alt) or **member** to look someone else up. Only you see the answer.',
       ].join('\n\n'),
       [
         me

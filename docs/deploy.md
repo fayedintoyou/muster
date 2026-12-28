@@ -129,6 +129,14 @@ one rather than replacing it.
 - Polls don't expire. Their maker can delete one from the poll page (“Change this poll”); that removes
   its object's storage.
 
+## Adding `/who` to an existing bot
+
+After the Worker deploys, register just this command. The others are left alone.
+
+```sh
+DISCORD_BOT_TOKEN="$(security find-generic-password -a "$USER" -s DISCORD_BOT_TOKEN -w)" node scripts/discord-setup.mjs --who
+```
+
 ## Adding the raider command to an existing bot
 
 After the Worker deploys, register the member commands (`/raider` and `/raider-help`) and the event manager’s menu command. This preserves the existing commands,
