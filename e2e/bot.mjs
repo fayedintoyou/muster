@@ -1299,7 +1299,7 @@ try {
     roles: ['tank', 'healer', 'dps'],
     classes: ['warrior', 'priest', 'mage', 'rogue'],
     size: 10,
-    makeup: {},
+    makeup: { tank: 10 }, // The queue fixture signs up protection warriors and exercises real seat notices.
   });
   const qApi = `/api/polls/${q.id}`;
   const qAdmin = { 'x-admin-token': q.admin };
@@ -2215,7 +2215,7 @@ try {
   const signUp = (night, who, body = { status: 'in' }) => api('PUT', `${mApi}/signups/${night.key}/${who.person.id}`, body, bearer(who));
   for (const who of [al, hal, meg]) await signUp(raid, who);
   await signUp(raid, bea, { status: 'in', as: alt.id });
-  for (const who of [al, hal]) await signUp(other, who);
+  for (const who of [al, hal, bea]) await signUp(other, who);
   const state = () => api('GET', mApi);
   const nightState = async (night = raid) => (await state()).signups[night.key];
   const version = async () => (await state()).version;
@@ -2320,6 +2320,10 @@ try {
   res = await click(ORI, idOf(res, 'Confirm swap'));
   assert.match(res.data.content, /Al moved to standby/);
   await waitFor('a held DM', (m) => m.method === 'POST' && m.path.startsWith('channels/dm-'), from);
+  // A player going Out while their move waits should never hear that they’re on standby.
+  const halView = await pick(await click(ORI, open), hal);
+  assert.match((await click(ORI, idOf(halView, 'Bench'))).data.content, /Benched Hal/);
+  await signUp(raid, hal, { status: 'out' });
   // Removing Bea gives Al the seat again: neither notice is true any more.
   res = await click(ORI, idOf(await pick(await click(ORI, open), bea), 'Remove signup'));
   res = await click(ORI, idOf(res, 'Confirm removal'));
@@ -2328,14 +2332,14 @@ try {
   const released = sent.length;
   for (let i = 0; i < 100 && (await api('GET', `/api/test-clock/${made.id}`)) > 0; i++) await sleep(100);
   assert.equal(await api('GET', `/api/test-clock/${made.id}`), 0, 'the queue drained');
-  assert.deepEqual([...dmsTo(AL, released), ...dmsTo(BEA, released)], []);
+  assert.deepEqual([...dmsTo(AL, released), ...dmsTo(BEA, released), ...dmsTo(HAL, released)], []);
 
   // Removal is that night's list and nothing else.
   const after = await state();
   assert.equal(after.signups[raid.key].people[bea.person.id], undefined);
   assert.equal(after.signups[raid.key].moves[bea.person.id], undefined);
   assert.ok(after.people.some((p) => p.id === bea.person.id), 'still in the guild');
-  assert.deepEqual(Object.keys(after.signups[other.key].people).sort(), [al.person.id, hal.person.id].sort());
+  assert.deepEqual(Object.keys(after.signups[other.key].people).sort(), [al.person.id, hal.person.id, bea.person.id].sort());
   // A maybe can be removed too, and Discord's post follows.
   res = await click(ORI, idOf(await pick(await click(ORI, open), meg), 'Remove signup'));
   from = sent.length;
