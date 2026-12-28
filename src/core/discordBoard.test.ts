@@ -290,13 +290,47 @@ describe('the private panel', () => {
     const text = JSON.stringify(msg);
     expect(text).toContain('tank1');
     expect(text).toContain('30m late');
-    expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|dps3|Bring fire/);
+    expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|Bring fire/);
+    // Who is out is named on the card itself, once, and not counted again in the footer.
+    expect(msg.embeds?.[0]).toMatchObject({ description: expect.stringContaining('**❌ Out 1**　🏹 dps3'), footer: { text: 'Maybe 1' } });
+    expect(text.match(/Out 1/g)).toHaveLength(1);
     const rows = msg.components as Row[];
     expect(rows).toHaveLength(1);
     expect(rows[0].components.map(c => c.label)).toEqual(['In', 'Late', 'Maybe', 'Out', 'Details']);
     expect(rows[0].components.every(c => c.custom_id?.startsWith('f:'))).toBe(true);
     const draft = entryFrom(input(signups, { curation: { published: false } }));
     expect(JSON.stringify(featuredNight({ ...base, entry: draft, event: signups }, 'Murky', NOW))).not.toMatch(/tank1|heal1|dps1/);
+  });
+
+  it.each([false, true])('names who is out on a curated card, published: %s', published => {
+    const card = featuredNight({ ...base, entry: entryFrom(input(signups, { curation: { published } })), event: signups }, 'Murky', NOW);
+    const embed = card.embeds![0] as { fields: { name: string; value: string }[]; footer?: { text: string } };
+    expect(embed.fields.filter(f => f.name.includes('Out'))).toEqual([{ name: '❌ Out 1', value: '🏹 dps3' }]);
+    expect(embed.footer?.text ?? '').not.toContain('Out');
+    expect(JSON.stringify(card)).not.toContain('family thing');
+  });
+
+  it('leaves Out off the card when nobody who may sign up is out', () => {
+    const none: EventSignups = { people: { tank1: signups.people.tank1 }, moves: {} };
+    // An old "out" from someone no longer allowed on a team-only raid is not named either.
+    const stale: EventSignups = { people: { ...none.people, dps3: signups.people.dps3 }, moves: {} };
+    const team = { members: ['tank1'], size: 10, makeup: {}, closed: true };
+    for (const [event, seats] of [[none, null], [stale, team]] as const) {
+      const card = featuredNight({ ...base, team: seats, entry: entryFrom(input(event)), event }, 'Murky', NOW);
+      expect(JSON.stringify(card)).not.toMatch(/Out \d|❌|dps3/);
+    }
+  });
+
+  it('counts everyone out on a card too crowded to name them all', () => {
+    const crowd = Array.from({ length: 400 }, (_, i) => person(`absent${String(i).padStart(3, '0')}`, 'mage', ['frost'], ['dps']));
+    const event: EventSignups = { people: Object.fromEntries(crowd.map((p, i) => [p.id, { status: 'out' as const, at: i, note: 'secret' }])), moves: {} };
+    const card = featuredNight({ ...base, people: crowd, entry: entryFrom({ ...input(event), people: crowd }), event }, 'Murky', NOW);
+    const embed = card.embeds![0] as { fields: { name: string; value: string }[] };
+    const out = embed.fields.find(f => f.name === '❌ Out 400')!;
+    expect(out.value.length).toBeLessThanOrEqual(1024);
+    const shown = out.value.match(/absent\d{3}/g)!.length;
+    expect(out.value).toContain(`…and ${400 - shown} more on muster`);
+    expect(JSON.stringify(card)).not.toContain('secret');
   });
 
   it('keeps the existing sign-up actions, privately, on panel ids', () => {
