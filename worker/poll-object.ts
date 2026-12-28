@@ -306,7 +306,7 @@ interface BoardRun {
 }
 
 /** What to answer a button press with: the card itself, a private reply, a change to the presser's own reply, or a modal. */
-export type PressReply = { card: DiscordMessage } | { reply: DiscordMessage } | { replace: DiscordMessage } | { modal: object };
+export type PressReply = { card: DiscordMessage } | { reply: DiscordMessage; snapshot?: true } | { replace: DiscordMessage } | { modal: object };
 
 /**
  * Where a press came from. A 'card' is a night's public post (`m:` ids): in, maybe and out edit the card
@@ -1703,7 +1703,7 @@ export class PollObject extends DurableObject<Env> {
       return raider(state, me, raids, key, value, fields, notice, person?.absences, this.url(), guests);
     };
     const result = show(action);
-    if ('night' in result) return { reply: this.panel(poll, result.owner, result.night, actor.id) };
+    if ('night' in result) return { snapshot: true, reply: this.panel(poll, result.owner, result.night, actor.id) };
     if ('join' in result) {
       if (result.join.claim) {
         const target = this.people().find((p) => p.key === nameKey(String(result.join.name)));
@@ -2501,7 +2501,7 @@ export class PollObject extends DurableObject<Env> {
     if (!poll || !link || !this.linkedTo(where.guild) || !this.opensFrom(link, owner, r, where.channel)) {
       return { reply: { flags: EPHEMERAL, content: NOT_HERE, allowed_mentions: { parse: [] } } };
     }
-    return { reply: this.panel(poll, owner, night, actor.id) };
+    return { snapshot: true, reply: this.panel(poll, owner, night, actor.id) };
   }
 
   /**
@@ -2517,7 +2517,7 @@ export class PollObject extends DurableObject<Env> {
     if (found && found.n.start - DISCORD_AHEAD_MS > this.now()) {
       return { reply: { flags: EPHEMERAL, content: 'This night will appear on Discord seven days before it starts.', allowed_mentions: { parse: [] } } };
     }
-    return { reply: this.panel(poll, owner, night, actor.id) };
+    return { snapshot: true, reply: this.panel(poll, owner, night, actor.id) };
   }
 
   /**
@@ -2634,7 +2634,7 @@ export class PollObject extends DurableObject<Env> {
     }
     const person = publicPerson(stored);
     const shut = this.shutOut(raid, night, person.id, person.name);
-    if (shut) return { reply: { ...this.panel(poll, owner, night, actor.id), content: shut.error, flags: EPHEMERAL } };
+    if (shut) return { snapshot: true, reply: { ...this.panel(poll, owner, night, actor.id), content: shut.error, flags: EPHEMERAL } };
     const key = eventKey(owner, night);
     const before = this.kv.get<EventSignups>(`s:${key}`)?.people[person.id];
     const now = playing(person, before, poll.roles, leadSpec(raid.seats, person));

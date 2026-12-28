@@ -126,6 +126,19 @@ const send = {
   remove(env: Env, channel: string, message: string, meter: Meter) {
     return call<void>(env, 'DELETE', `channels/${channel}/messages/${message}`, undefined, true, meter);
   },
+  // The short-lived interaction token can delete only its own reply here. Never send bot
+  // credentials or propagate an exception containing the webhook URL.
+  async dismiss(env: Env, token: string, meter: Meter): Promise<void> {
+    const path = `/api/v10/webhooks/${env.DISCORD_CLIENT_ID}/${encodeURIComponent(token)}/messages/@original`;
+    meter.n++;
+    const res = await fetch(new URL(path, env.DISCORD_ORIGIN), {
+      method: 'DELETE', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+      headers: { 'user-agent': 'DiscordBot (https://muster.fayelore.com, 1)' },
+    }).catch(() => { throw new DiscordError(503, 'Could not dismiss the private reply.'); });
+    if (res.ok) return;
+    const retry = res.status === 429 ? retryAfterMs(await res.json().catch(() => ({})), res.headers.get('retry-after')) : undefined;
+    throw new DiscordError(res.status, 'Could not dismiss the private reply.', undefined, retry);
+  },
   /**
    * Pins a message with Discord's own pin route (the old `channels/<id>/pins/<id>` one is deprecated). It needs
    * the Pin Messages permission, which was split out of Manage Messages. One call, never retried: a pin is a
@@ -322,6 +335,10 @@ export class Calls {
 
   remove(guard: Guard, channel: string, message: string) {
     return this.after(guard, send.remove(this.env, channel, message, this.meter));
+  }
+
+  dismiss(guard: 'regardless', token: string) {
+    return this.after(guard, send.dismiss(this.env, token, this.meter));
   }
 
   pin(guard: Guard, channel: string, message: string) {
