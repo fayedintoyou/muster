@@ -1746,7 +1746,8 @@ async function boardChecks() {
   await shot(p2, '06m-clash-card-phone');
   await press(early, 'in'); // pressed again, the answer is taken back
   await warning.waitFor({ state: 'detached' });
-  late = await (await p2.getByRole('button', { name: 'all raids' }).click(), openRaid(p2, 'Late run'));
+  await p2.getByRole('button', { name: 'all raids' }).click();
+  await openRaid(p2, 'Late run');
   assert.equal(await warning.count(), 0, 'clearing either answer clears both warnings');
   await p2.setViewportSize(wide);
   for (const id of twins) assert.equal((await fetch(`${BASE}/api/polls/${pollId}/events/${id}`, { method: 'DELETE', headers: asOrganizer })).status, 200);

@@ -169,7 +169,7 @@ export function ClashWarning({ state, of, night, me, zone }: { state: PollState;
               <b>{o.name}</b>, {nightLabel(o.start, zone)}, {formatRange(o.start, o.end, zone)}
             </span>
           ))}
-          Both sign-ups are saved.
+          {others.length > 1 ? 'All' : 'Both'} sign-ups are saved.
         </p>
       )}
     </div>
