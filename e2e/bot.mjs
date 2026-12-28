@@ -1002,7 +1002,6 @@ try {
   assert.deepEqual(own.body.data.allowed_mentions, { parse: [] });
   assert.match(own.body.data.content, /^\*\*Bo\*\* is on:\n(.*\n)*- Thursday 10/);
   assert.doesNotMatch(own.body.data.content, /Closed run/, 'not a team Bo isn’t on');
-  console.log(`  /who: ${JSON.stringify(own.body.data.content)}`);
   assert.match((await who({ member: ANA })).body.data.content, /^\*\*Ana\*\* is on:[\s\S]*Closed run/);
   assert.match((await who({ name: 'an' })).body.data.content, /^\*\*Ana\*\*/);
   assert.match((await who({ name: 'Ana', member: ANA })).body.data.content, /not both/);

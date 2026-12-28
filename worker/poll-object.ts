@@ -1546,7 +1546,7 @@ export class PollObject extends DurableObject<Env> {
     return result;
   }
 
-  /** `/who`: someone's teams, told only to whoever asked. Reads and changes nothing. */
+  /** `/who`: show team membership privately without changing the roster. */
   async whoFromDiscord(actor: { id: string }, guild: string, asked: { name?: string; member?: string }): Promise<PressReply> {
     const say = (content: string): PressReply => ({ reply: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } } });
     // No await: the link, the people and the teams are read as one.
