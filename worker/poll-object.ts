@@ -1699,7 +1699,11 @@ export class PollObject extends DurableObject<Env> {
       if (i < 0) return fail(404, 'That event doesn’t exist any more.');
       const prev = events[i];
       const next: OneOff = { id: prev.id, ...checked.success, version: prev.version + 1 };
-      if (eventTeamIds(prev).sort().join() !== eventTeamIds(next).sort().join() || prev.repeat !== next.repeat) this.clearGuests(id);
+      const beforeTeams = eventTeamIds(prev);
+      const afterTeams = eventTeamIds(next);
+      if (prev.repeat !== next.repeat || beforeTeams.length !== afterTeams.length || beforeTeams.some(t => !afterTeams.includes(t))) {
+        this.clearGuests(id);
+      }
       // Moving a one-off event to a new date carries its sign-ups and groups over to the new night.
       if (!prev.repeat && !next.repeat) {
         const oldNight = eventRaid(prev, poll.tz).start.slice(0, 10);

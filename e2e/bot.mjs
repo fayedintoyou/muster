@@ -1001,6 +1001,9 @@ try {
   const bothIn = buttonsOf(bothPost.body).find((b) => b.label === 'in').custom_id;
   assert.match((await press(CY, bothIn)).body.data.content, /team only/, 'only its teams, though Thursday 10 is open to anyone');
   assert.match((await press(CY, bothIn)).body.data.content, /isn’t on Thursday 10 or Closed run/, 'and both are named');
+  const ordered = [...both.teams].sort().reverse();
+  const reorderedEvent = await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: ordered }, adminHeaders);
+  assert.deepEqual(reorderedEvent.events.find(o => o.id === bothId).teams, ordered, 'checking guest access preserves the primary team');
   // Opened up on the event alone, for a team that is team only: Closed run stays so for its own raid.
   await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id] }, adminHeaders);
   assert.match((await press(CY, bothIn)).body.data.content, /team only/, 'Closed run’s own event is team only');
