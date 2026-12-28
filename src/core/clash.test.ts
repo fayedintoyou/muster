@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { raidCard } from './card';
-import { elsewhere, rosterFor } from './clash';
+import { clashesFor, elsewhere, rosterFor } from './clash';
 import { type OneOff, nightsOf, raidsOf } from './event';
 import { eventKey } from './signup';
 import type { Person, PollState } from './types';
@@ -53,4 +53,14 @@ it('does not count someone coming on an overlapping night as yet to answer', () 
     url: 'https://muster.test/e/poll', elsewhere: elsewhere(state, 'second', n),
   });
   expect(JSON.stringify(card)).toContain('0 of 5 seated · 4 yet to answer');
+});
+
+it('names the other nights someone is coming to over this one', () => {
+  const night = { start: friday, end: friday + hour };
+  expect(clashesFor(state, 'second', night, 'a')).toEqual([{ owner: 'first', night: '2026-12-18', name: 'first', start: friday, end: friday + hour }]);
+  expect(clashesFor(state, 'second', night, 'b')).toHaveLength(1);
+  // Maybe, back to back, called off, this night itself, or a sign-up a closed team no longer counts.
+  for (const person of ['c', 'd', 'e', 'f']) expect(clashesFor(state, 'second', night, person)).toEqual([]);
+  expect(clashesFor(state, 'first', night, 'a')).toEqual([]);
+  expect(clashesFor({ ...state, teams: [{ ...team, closed: true, members: [] }] }, 'second', night, 'a')).toEqual([]);
 });
