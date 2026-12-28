@@ -639,6 +639,43 @@ try {
   await api('PUT', `/api/polls/${pollId}/signups/${team.id}/${tomorrow}/${cy.person.id}`, { status: 'in' }, { authorization: `Bearer ${cy.token}` });
   await waitFor('the card edited for Cy', (m) => m.method === 'PATCH' && m.path.endsWith(teamMessage) && embedText(m).includes('Cy · mage'), mark);
 
+  // ---- Signing up over a night already taken: both saved, and said privately ----
+  lap('Signing up over a night already taken');
+  {
+    const answerOn = async (who) => (await api('GET', `/api/polls/${pollId}`)).signups[`raid/${tomorrow}`]?.people[who];
+    const clear = (who) => api('PUT', `/api/polls/${pollId}/signups/${POLL_RAID}/${tomorrow}/${who.person.id}`, { status: null }, { authorization: `Bearer ${who.token}` });
+    const cardIn = `m:${pollId}:${POLL_RAID}:${tomorrow}:in`;
+    const both = /overlaps another raid[^]*Thursday 10[^]*Both sign-ups are saved/;
+    // The public card: a private reply, and the alarm redraws the card.
+    mark = sent.length;
+    const warned = await press(ANA, cardIn);
+    assert.equal(warned.body.type, 4);
+    assert.equal(warned.body.data.flags, 64);
+    assert.deepEqual(warned.body.data.allowed_mentions, { parse: [] });
+    assert.match(warned.body.data.content, both);
+    assert.equal((await answerOn(ana.person.id)).status, 'in', 'saved all the same');
+    await waitFor('the poll raid’s card redrawn', (m) => m.method === 'PATCH' && embedText(m).includes('Barrow Deeps') && embedText(m).includes('Ana · warrior'), mark);
+    assert.equal((await press(ANA, cardIn)).body.type, 7, 'already coming: not warned again');
+    await clear(ana);
+    assert.equal((await press(ANA, `m:${pollId}:${POLL_RAID}:${tomorrow}:tentative`)).body.type, 7, 'a maybe is not warned');
+    await clear(ana);
+    // A private panel says it above itself; a late row beside its answer.
+    assert.match((await press(ANA, `b:${pollId}:${POLL_RAID}:${tomorrow}:in`)).body.data.content, both);
+    await clear(ana);
+    assert.match((await press(ANA, `m:${pollId}:${POLL_RAID}:${tomorrow}:late30`)).body.data.content, both);
+    await clear(ana);
+    // Claiming a character keeps its words and adds the warning.
+    const zed = await api('POST', `/api/polls/${pollId}/people`, { add: true, name: 'Zed', cls: 'mage', specs: ['frost'] }, adminHeaders);
+    await api('PUT', `/api/polls/${pollId}/signups/${team.id}/${tomorrow}/${zed.person.id}`, { status: 'in' }, adminHeaders);
+    const ZED = '900000000000000999';
+    const offered = await press(ZED, cardIn, { nick: 'Zed' });
+    const claim = buttonsOf(offered.body.data).find((c) => c.custom_id.startsWith('c:'));
+    const claimed = await press(ZED, claim.custom_id, { nick: 'Zed', values: [zed.person.id] });
+    assert.match(claimed.body.data.content, /Linked as \*\*Zed\*\* and signed you in/);
+    assert.match(claimed.body.data.content, both);
+    await api('DELETE', `/api/polls/${pollId}/people/${zed.person.id}`, undefined, adminHeaders);
+  }
+
   // ---- An organizer benches Cy: Cy hears privately ----
   lap('An organizer benches Cy: Cy hears privately');
   mark = sent.length;

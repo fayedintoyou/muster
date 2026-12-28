@@ -50,6 +50,29 @@ export function elsewhere(state: ClashState, owner: string, night: Pick<RaidNigh
 }
 
 /**
+ * The other raid nights over this one that this person is in or late on, soonest first: the same rule as
+ * `elsewhere`, naming the nights. Read after a sign-up is saved, to tell them privately about both.
+ */
+export function clashesFor(
+  state: ClashState,
+  owner: string,
+  night: Pick<RaidNight, 'start' | 'end'>,
+  personId: string,
+): { owner: string; night: string; name: string; start: number; end: number }[] {
+  const raids = raidsOf(state, state.people.map((p) => p.id));
+  return overlappingNights(raids, state.poll, owner, night)
+    .flatMap((other) => {
+      const raid = raids.find((r) => r.owner === other.owner)!;
+      const event = state.signups[eventKey(other.owner, other.night)];
+      const status = event?.people[personId]?.status;
+      if ((status !== 'in' && status !== 'late') || !maySignUp(raid.seats, event, personId)) return [];
+      const { start, end } = nightsOf(state.poll, raid, night.start, 1)[0];
+      return [{ ...other, name: raid.name, start, end }];
+    })
+    .sort((a, b) => a.start - b.start);
+}
+
+/**
  * One night's roster with everything that decides who still has to answer: dated absences, where known, and
  * clashing sign-ups. Anything that counts, shows or nudges the people yet to answer reads `unanswered` from
  * here, never from a bare `roster` call.
