@@ -46,9 +46,18 @@ export const SIGNUP_NOTE_MAX = 100;
 /** An organizer's call on one person for one night. */
 export type Move = 'seat' | 'bench';
 
+export type GuestAction = 'request' | 'withdraw' | 'approve' | 'decline';
+export type GuestRequests = Record<string, Record<string, { id: string; declined?: boolean }>>;
+
 export interface EventSignups {
+  /** Organizer permission to answer this night. Only regulars get team priority. */
+  guests?: string[];
   people: Record<string, Signup>;
   moves: Record<string, Move>;
+}
+
+export function maySignUp(team: Seats | null, event: EventSignups | undefined, id: string): boolean {
+  return !team?.closed || team.members.includes(id) || !!event?.guests?.includes(id);
 }
 
 /** The raid an event belongs to: a team's id, or 'raid' for the poll's own. */
@@ -230,7 +239,7 @@ export interface Seats {
   members: string[];
   size: number;
   makeup: Record<string, number>;
-  /** Team only: no one else is seated or counted. */
+  /** Team only, except for approved guests on the night. */
   closed?: boolean;
   /**
    * For a team's raid or event: the spec the team has chosen for a member, by person id (see `leadSpec`).
@@ -267,7 +276,7 @@ export function roster(
   );
   const byId = new Map(
     people
-      .filter((p) => !team?.closed || members.has(p.id))
+      .filter((p) => maySignUp(team, event, p.id))
       .map((p) => {
         const now = playing(p, signups[p.id], poll.roles, leads[p.id]);
         return [p.id, { ...p, cls: now.cls, specs: now.specs, roles: now.roles }];

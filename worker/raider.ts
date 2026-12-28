@@ -4,7 +4,7 @@ import { buildGrid } from '../src/core/grid';
 import { slotKey, slotMinutes } from '../src/core/slots';
 import { EPHEMERAL, viewOnMuster, plain, type DiscordMessage } from '../src/core/card';
 import { classLabel } from '../src/core/classes';
-import { eventKey, leadSpec, playing, roster } from '../src/core/signup';
+import { eventKey, leadSpec, maySignUp, playing, roster } from '../src/core/signup';
 import { awayOn, type Absence } from '../src/core/absence';
 import { matchesFilter, teamSummary } from '../src/core/teamview';
 import { nightsOf, type RaidOf } from '../src/core/event';
@@ -139,7 +139,7 @@ export function raider(
       [
         '**Getting started · ' + plain(poll.title) + '**',
         setup,
-        '**Answer a raid**\nChoose **Browse raids** or open a raid post. Team-only nights require a spot on that team. Ask an officer if yours is missing.',
+        '**Answer a raid**\nChoose **Browse raids** or open a raid post. On a team-only night, choose **Request a spot** to ask an organizer for permission to sign up.',
         '**In** means coming. **Late** asks how many minutes. **Maybe** means unsure. **Out** means you can’t make it. Tap another answer to change it.',
         'Answer first, then choose a spec or alt and add a note. Choosing a spec or alt on an unanswered raid can sign you in. Raid notes can be visible to others.',
         'Check **My raids** for your seat. **Standby** means you’re waiting for a spot.',
@@ -514,9 +514,9 @@ export function raider(
       )
       .filter(({ r, key }) => {
         if (op !== 'mine' && op !== 'signups') return true;
-        if (!me) return false;
+        if (!me || !maySignUp(r.seats, state.signups[key], me.id)) return false;
         if (state.signups[key]?.people[me.id]) return true;
-        return op === 'mine' && (!r.seats || r.seats.members.includes(me.id));
+        return op === 'mine' && (!r.seats || r.seats.members.includes(me.id) || state.signups[key]?.guests?.includes(me.id));
       })
       .sort((a, b) => a.n.start - b.n.start);
     if (op === 'night') {
@@ -529,6 +529,7 @@ export function raider(
     const shown = list.slice(i, i + 5);
     const lines = shown.map(({ r, n, key }, j) => {
       const event = state.signups[key];
+      if (me && !maySignUp(r.seats, event, me.id)) return `**${i + j + 1}. ${plain(r.name)}** · ${stamp(n.start)}\nTeam only · open to request a spot`;
       const signup = me && event?.people[me.id];
       const who = me && signup && playing(me, signup, poll.roles, leadSpec(r.seats, me));
       const seats = me && signup && roster(people, event, r.raid, r.seats, poll, null);

@@ -898,6 +898,27 @@ try {
   );
   assert.equal((await press(ANA, buttonsOf(closedPost.body).find((b) => b.label === 'in').custom_id)).body.type, 7, 'its own people sign up');
 
+  // A button in the private refusal requests permission. Only an organizer can grant it.
+  const askGuest = buttonsOf(boClosed.body.data).find(b => b.label === 'Request a spot').custom_id;
+  const guestRoot = `/api/polls/${pollId}/requests`;
+  const guestKey = `${closed.id}/${days[2]}`;
+  const guestPath = `${guestRoot}/${guestKey}/${bo.person.id}`;
+  const asBoGuest = { authorization: `Bearer ${bo.token}` };
+  assert.match(embedText((await press(BO, askGuest)).body.data), /Waiting for an organizer/);
+  assert.deepEqual(await api('GET', guestRoot, undefined, { authorization: `Bearer ${ana.token}` }), {});
+  const requestId = (await api('GET', guestRoot, undefined, adminHeaders))[guestKey][bo.person.id].id;
+  assert.equal(JSON.stringify(await api('GET', `/api/polls/${pollId}`)).includes(requestId), false);
+  await assert.rejects(api('PUT', guestPath, { action: 'approve', requestId }, asBoGuest), /403/);
+  await assert.rejects(api('PUT', guestPath, { action: 'request' }, adminHeaders), /403/);
+  await api('PUT', guestPath, { action: 'withdraw', requestId }, asBoGuest);
+  await press(BO, askGuest);
+  await assert.rejects(api('PUT', guestPath, { action: 'approve', requestId }, adminHeaders), /409/);
+  const currentGuest = (await api('GET', guestRoot, undefined, asBoGuest))[guestKey][bo.person.id];
+  const approved = await api('PUT', guestPath, { action: 'approve', requestId: currentGuest.id }, adminHeaders);
+  assert.equal(approved.signups[guestKey].people[bo.person.id], undefined);
+  assert.equal((await press(BO, buttonsOf(closedPost.body).find(b => b.label === 'in').custom_id)).body.type, 7);
+  assert.equal((await api('GET', `/api/polls/${pollId}`)).signups[guestKey].people[bo.person.id].status, 'in');
+
   // ---- /muster event: a one-off pug night, made in the channel, posted at once ----
   lap('/muster event: a one-off pug night, made in the channel, posted at once');
   const makeEvent = (options) =>
@@ -980,12 +1001,19 @@ try {
   const bothIn = buttonsOf(bothPost.body).find((b) => b.label === 'in').custom_id;
   assert.match((await press(CY, bothIn)).body.data.content, /team only/, 'only its teams, though Thursday 10 is open to anyone');
   assert.match((await press(CY, bothIn)).body.data.content, /isn’t on Thursday 10 or Closed run/, 'and both are named');
+  const ordered = [...both.teams].sort().reverse();
+  const reorderedEvent = await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: ordered }, adminHeaders);
+  assert.deepEqual(reorderedEvent.events.find(o => o.id === bothId).teams, ordered, 'checking guest access preserves the primary team');
   // Opened up on the event alone, for a team that is team only: Closed run stays so for its own raid.
   await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id] }, adminHeaders);
   assert.match((await press(CY, bothIn)).body.data.content, /team only/, 'Closed run’s own event is team only');
   await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id], closed: false }, adminHeaders);
   assert.equal((await press(CY, bothIn)).body.type, 7, 'now anyone signs up');
   assert.equal((await api('GET', `/api/polls/${pollId}`)).teams.find((t) => t.id === closed.id).closed, true);
+  const myNights = async action => (await press(CY, 'raider-' + action)).body.data.content;
+  assert.match(await myNights('signups'), /Both teams night/);
+  await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id], closed: true }, adminHeaders);
+  for (const action of ['mine', 'signups']) assert.doesNotMatch(await myNights(action), /Both teams night/, 'an old answer is hidden when no longer eligible');
   await api('DELETE', `/api/polls/${pollId}/events/${bothId}`, undefined, adminHeaders);
 
   // ---- A night under way, or over, isn't "no longer on" when it leaves the coming nights ----

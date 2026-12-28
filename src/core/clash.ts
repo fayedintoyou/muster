@@ -1,7 +1,7 @@
 import { type Absence } from './absence';
 import { type RaidOf, nightsOf, raidsOf } from './event';
 import type { RaidNight } from './raid';
-import { type Roster, eventKey, roster } from './signup';
+import { type Roster, eventKey, maySignUp, roster } from './signup';
 import type { PollState } from './types';
 
 // Someone can't be in two places: in or late on one raid night, they are not "yet to answer" on another that
@@ -37,10 +37,13 @@ export function overlappingNights(
  */
 export function elsewhere(state: ClashState, owner: string, night: Pick<RaidNight, 'start' | 'end'>): Set<string> {
   const taken = new Set<string>();
-  for (const other of overlappingNights(raidsOf(state, state.people.map((p) => p.id)), state.poll, owner, night)) {
-    const answers = state.signups[eventKey(other.owner, other.night)]?.people ?? {};
-    for (const [id, answer] of Object.entries(answers)) {
-      if (answer.status === 'in' || answer.status === 'late') taken.add(id);
+  const raids = raidsOf(state, state.people.map((p) => p.id));
+  for (const other of overlappingNights(raids, state.poll, owner, night)) {
+    const event = state.signups[eventKey(other.owner, other.night)];
+    if (!event) continue;
+    const seats = raids.find(r => r.owner === other.owner)!.seats;
+    for (const [id, answer] of Object.entries(event.people)) {
+      if (maySignUp(seats, event, id) && (answer.status === 'in' || answer.status === 'late')) taken.add(id);
     }
   }
   return taken;

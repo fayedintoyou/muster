@@ -2,7 +2,7 @@ import { onTeam, primaryRole } from './teamview';
 import { teamMembers, type Team } from './team';
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
-import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, leadSpec, playing, roster } from './signup';
+import { type EventSignups, LATE_STEPS, type Seats, type Signup, type SignupStatus, leadSpec, maySignUp, playing, roster } from './signup';
 import { type DiscordMessage, type EmojiMap, EPHEMERAL, viewOnMuster, RAIDER_WELCOME, type Press, classIcon, plain, roleIcon } from './card';
 import { SNOWFLAKE } from './bot';
 import { classLabel } from './classes';
@@ -94,10 +94,9 @@ export type Standing = 'picked' | 'standby' | 'not picked' | 'pending' | 'seated
 function curatedPicks(input: Pick<EntryInput, 'event' | 'people' | 'team'> & { poll: Pick<PollSettings, 'roles'> }) {
   const signups = input.event?.people ?? {};
   const moves = input.event?.moves ?? {};
-  const allowed = new Set(input.team?.closed ? input.team.members : input.people.map((p) => p.id));
   const byId = new Map(input.people.map((p) => [p.id, p]));
   const available = Object.entries(signups)
-    .filter(([id, s]) => allowed.has(id) && byId.has(id) && coming(s))
+    .filter(([id, s]) => maySignUp(input.team, input.event, id) && byId.has(id) && coming(s))
     .sort((a, b) => a[1].at - b[1].at)
     .map(([id]) => id);
   const roleOf = (id: string) => playing(byId.get(id)!, signups[id], input.poll.roles, leadSpec(input.team, byId.get(id)!)).roles[0] ?? '';
@@ -325,14 +324,14 @@ export function parseEntryValue(value: string): { poll: string; owner: string; n
   return m && parseDate(m[3]) ? { poll: m[1], owner: m[2], night: m[3] } : null;
 }
 
-export function panelId(poll: string, owner: string, night: string, press: Press | 'refresh' | 'ask'): string {
+export function panelId(poll: string, owner: string, night: string, press: Press | 'refresh' | 'ask' | 'request'): string {
   return `b:${poll}:${owner}:${night}:${press}`;
 }
 
-export function parsePanelId(id: string): { poll: string; owner: string; night: string; press: Press | 'refresh' | 'ask' } | null {
-  const m = id.match(/^b:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main|note|refresh|ask)$/);
+export function parsePanelId(id: string): { poll: string; owner: string; night: string; press: Press | 'refresh' | 'ask' | 'request' } | null {
+  const m = id.match(/^b:([a-z0-9]{8}):([a-z0-9]{4,8}):(\d{4}-\d{2}-\d{2}):(in|late|tentative|out|late\d{1,2}|spec|spec\d|usual|alt|alt[a-z0-9]{4}|main|note|refresh|ask|request)$/);
   if (!m || !parseDate(m[3])) return null;
-  const press = m[4] as Press | 'refresh' | 'ask';
+  const press = m[4] as Press | 'refresh' | 'ask' | 'request';
   // Only the real "how late" steps, as parseCustomId in card.ts does.
   if (press.startsWith('late') && press !== 'late' && !LATE_STEPS.includes(Number(press.slice(4)))) return null;
   return { poll: m[1], owner: m[2], night: m[3], press };
@@ -538,6 +537,8 @@ export interface PanelInput {
   detail?: string[];
   /** The muster person behind whoever opened it, or null for a Discord account muster doesn't know yet. */
   viewer: string | null;
+  /** Only on the requesting player's private panel. */
+  guestStatus?: 'pending' | 'declined';
   /** Officers also see everyone's notes and, for a curated night, who is available but not picked. */
   officer: boolean;
   /** Show the officer's "ask for people" button: the caller says so only for an officer, on a night that is short and still to come, whose raid pings a role. */
@@ -642,10 +643,14 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
   // `text` is a fixed value that is never cut.
   const fields: { name: string; inline?: boolean; text?: string; lines?: string[] }[] = [];
   const mine = standing(input);
-  const own = viewer ? signups[viewer] : undefined;
+  const blocked = viewer && !maySignUp(input.team, event, viewer);
+  const own = viewer && !blocked ? signups[viewer] : undefined;
+  const guestText = input.guestStatus === 'pending' ? 'Waiting for an organizer to approve your request.'
+    : input.guestStatus === 'declined' ? 'An organizer declined your request for this night.'
+    : 'Ask an organizer to let you sign up for this night.';
   // Late is an answer of its own: the sentence says so, as the pressed button does.
   const late = own?.status === 'late' && (mine === 'seated' || mine === 'standby') ? `You’re coming${own.late ? ` ${own.late}m late` : ' late'}, ${mine === 'seated' ? 'with a seat' : 'on standby'}.` : null;
-  if (featured === undefined) fields.push({ name: 'Your answer', text: (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
+  if (featured === undefined) fields.push({ name: 'Your answer', text: blocked ? guestText : (late ?? STANDING_TEXT[mine]) + (own?.note ? `\nNote: *${plain(own.note)}*` : '') });
 
   if (entry.selection === 'open') {
     const r = roster(people, event, input.raid, input.team, poll, null);
@@ -689,7 +694,7 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
   const out = roster(people, event, input.raid, input.team, poll, null).out;
   if (!featured && out.length) fields.push({ name: `❌ Out ${out.length}`, lines: out.map(name) });
 
-  const id = (press: Press | 'refresh' | 'ask') => {
+  const id = (press: Press | 'refresh' | 'ask' | 'request') => {
     const key = panelId(entry.poll, entry.owner, entry.night, press);
     return featured === undefined ? key : 'f:' + key.slice(2);
   };
@@ -728,6 +733,13 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
           // Only an officer's panel carries it, and only when the caller found the night short, still to come and its raid pinging a role.
           ...(officer && input.ask ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'ask for people', custom_id: id('ask') }] }] : []),
         ];
+  if (blocked && entry.state !== 'off') {
+    components.splice(0, 2, { type: ROW, components: [
+      ...(!input.guestStatus ? [{ type: BUTTON, style: STYLE.primary, label: 'Request a spot', custom_id: id('request') }] : []),
+      { type: BUTTON, style: STYLE.secondary, label: 'Refresh', custom_id: id('refresh') },
+      viewOnMuster(input.url),
+    ] });
+  }
   // Discord's caps: 256 for a title, 6000 for the whole embed, 1024 for a field value.
   const team = featured && plain(featured.team);
   const nameText = plain(entry.name);

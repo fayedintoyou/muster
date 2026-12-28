@@ -4,7 +4,7 @@ import { seatsFor } from './seating';
 import { type Team, teamMembers, teamSpots } from './team';
 import { type RaidOf, eventTeamIds, nightsOf, raidsOf } from './event';
 import type { Raid, RaidNight } from './raid';
-import { type Roster, eventKey, roster } from './signup';
+import { type Roster, eventKey, maySignUp, roster } from './signup';
 import type { Absence } from './absence';
 import { parseSlotKey } from './slots';
 import { type LocalTime, addDays, dateKey, localTime, parseDate, tzOffset, weekdayOf } from './time';
@@ -258,7 +258,7 @@ export function nextNight(
     night,
     roster: r,
     size: run.seats ? run.seats.size : state.poll.size,
-    teamOnly: closed && !(meId && run.seats?.members.includes(meId)),
+    teamOnly: closed && !(meId && maySignUp(run.seats, state.signups[eventKey(run.owner, night.night)], meId)),
   };
 }
 

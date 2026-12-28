@@ -1605,6 +1605,20 @@ async function boardChecks() {
   assert.doesNotMatch(await t10Maker.locator('.event-roster').innerText(), /Faye/, 'and isn’t seated');
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06i-team-only-phone');
+  await t10Maker.getByRole('button', { name: 'request a spot' }).click();
+  await t10Maker.getByText('Waiting for an organizer', { exact: false }).waitFor();
+  await p1.getByRole('button', { name: 'all raids' }).click();
+  await p1.getByRole('button', { name: /Thursday 10 .*1 request/ }).click();
+  await t10Maker.getByRole('button', { name: 'approve', exact: true }).click();
+  await t10Maker.getByText('You’re approved', { exact: false }).waitFor();
+  assert.doesNotMatch(await t10Maker.locator('.event-roster').innerText(), /Faye/, 'approval did not bring back the old answer');
+  await t10Maker.locator('.raid-answer button:text-is("in")').click();
+  await t10Maker.locator('.event-roster :text("Faye")').waitFor();
+  await t10Maker.locator('.event-nights button').nth(1).click();
+  await t10Maker.getByRole('button', { name: 'request a spot' }).click();
+  await t10Maker.getByRole('button', { name: 'decline', exact: true }).click();
+  await t10Maker.getByText('An organizer declined', { exact: false }).waitFor();
+  assert.equal(await t10Maker.locator('.raid-answer').count(), 0, 'permission did not carry over');
   await signUps('team first, then the guild');
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
 
@@ -1779,6 +1793,9 @@ async function boardChecks() {
 
   // The keyboard: a row opens its raid, and the answers follow the way back.
   await goTab(p1, 'raids');
+  // The first Thursday was called off above. Its next active date can be beyond the two visible lockouts.
+  const laterRaids = p1.getByRole('button', { name: 'later raids', exact: true });
+  if (await laterRaids.isVisible()) await laterRaids.click();
   await p1.locator('.raid-row:not([data-off])', { has: p1.locator('.raid-row-name:text-is("Guild raid")') }).first().focus();
   await p1.keyboard.press('Enter');
   const guild1 = p1.locator('.raid-alone .team[aria-label="Raid nights"]');
