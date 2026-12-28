@@ -33,6 +33,10 @@ who can read the channel. Turning off the main schedule also clears the setting.
   standby and maybe.
   Its four attendance buttons and **Details** open private replies. Personal answers and
   notes stay off the public card.
+- If a player answers **In** or **Late** while already in or late for an overlapping raid in this
+  hub, save both answers and tell them privately which other raid overlaps. This includes alts
+  and standby players. A **Maybe**, an **Out**, a canceled raid or two raids that meet at the
+  same minute do not count. No one has to confirm or change an answer.
 - Assign each team a dedicated signup channel under **Team channels**. Leave chat channels unassigned. While
   featured raids are enabled, a newly assigned channel starts with **one schedule**.
   For an existing channel, explicitly choose **one schedule**. The bot tries to pin that

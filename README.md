@@ -58,6 +58,8 @@ an existing unlocked entry. Ask an officer for help with a protected character. 
   look someone else up. Only you see the answer.
 - **My raids** lists your usual nights and ones you answered. **Browse raids** includes open runs.
   Choose a night to see the roster and RSVP. Joining the guild alone leaves your answer blank.
+  The raid card lists who is **Out**. If you answer **In** or **Late** for two raids that overlap,
+  both answers are saved. Only you see the warning about the other raid.
 - For a team-only raid, choose **Request a spot**. An organizer opens **Raider menu** → **Guest requests**
   to approve or decline. After approval, press **Refresh** and then **in**. The permission lasts one night.
   Regular members keep priority, and joining as a guest leaves your teams unchanged.
