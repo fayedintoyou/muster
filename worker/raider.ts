@@ -130,6 +130,7 @@ function pages(title: string, lines: string[], key: string, index: number, contr
 
 /** One pending request to join a team-only night, as an organizer is shown it. */
 export interface GuestItem {
+  version: number;
   owner: string;
   night: string;
   person: string;
@@ -143,7 +144,8 @@ export interface GuestItem {
 const describeGuest = (g: GuestItem) =>
   `**${plain(g.name)}**\n${plain(g.event)}${g.team && g.team !== g.event ? ' · ' + plain(g.team) : ''}\n<t:${Math.floor(g.start / 1000)}:F>`;
 // A decision names its request in full, never a place in the list, which moves as others are answered.
-const decision = (op: string, poll: string, g: GuestItem) => [op, poll, g.owner, g.night, g.person, g.requestId].join(':');
+// The version changes even if a raid moves back to its original date.
+export const guestDecision = (op: string, poll: string, g: GuestItem) => [op, poll, g.owner, g.night, g.person, g.requestId, g.version].join(':');
 
 /** One request to a view, so there's no doubt whose button is whose. */
 export function guestView(poll: string, items: GuestItem[], index: number, notice = ''): PressReply {
@@ -155,7 +157,7 @@ export function guestView(poll: string, items: GuestItem[], index: number, notic
         ? `**Guest requests** · ${i + 1} of ${items.length}\n${describeGuest(g)}\nApproval is for this night only. It doesn’t sign them up or add them to the team.`
         : '**Guest requests**\nNo requests are waiting.'),
     [
-      ...(g ? [row(button('Approve', decision('gapprove', poll, g), 3), button('Decline', decision('gdecline', poll, g), 4))] : []),
+      ...(g ? [row(button('Approve', guestDecision('gapprove', poll, g), 3), button('Decline', guestDecision('gdecline', poll, g), 4))] : []),
       row(
         ...(i ? [button('Previous', 'guests:' + (i - 1))] : []),
         ...(i + 1 < items.length ? [button('Next', 'guests:' + (i + 1))] : []),
@@ -167,7 +169,7 @@ export function guestView(poll: string, items: GuestItem[], index: number, notic
 
 export function guestConfirm(poll: string, g: GuestItem, index: number): PressReply {
   return privateView(`**Decline this request?** This is final for this night.\n${describeGuest(g)}`, [
-    row(button('Confirm decline', decision('gconfirm', poll, g), 4), button('Back', 'guests:' + index), home),
+    row(button('Confirm decline', guestDecision('gconfirm', poll, g), 4), button('Back', 'guests:' + index), home),
   ]);
 }
 

@@ -954,7 +954,6 @@ try {
   const home = await menu(ANA);
   assert.ok(labels(home).includes('Guest requests (2)'), labels(home).join(', '));
   const page1 = await menu(ANA, idOf(home, 'Guest requests (2)'));
-  console.log(page1.content);
   assert.equal(page1.flags, 64);
   assert.deepEqual(page1.allowed_mentions, { parse: [] });
   assert.match(page1.content, /1 of 2\n\*\*Bo\*\*\nFirstguest night everyone · Closed run\n<t:\d+:F>/);
@@ -979,19 +978,25 @@ try {
   assert.match((await menu(ANA, staleCy)).content, /no longer pending/);
   assert.match((await menu(ANA, idOf(page2, 'Decline'))).content, /no longer pending/, 'nor is a confirmation offered for it');
   // Moved to another date, the request goes along under the same id. The button was for the old night.
-  const beforeMove = idOf(await menu(ANA, 'r:guests:1'), 'Approve');
+  const oldPage = await menu(ANA, 'r:guests:1');
+  const beforeMove = idOf(oldPage, 'Approve');
+  const beforeConfirm = idOf(await menu(ANA, idOf(oldPage, 'Decline')), 'Confirm decline');
   const kept = await rowOf(second.id, cy.person.id);
   const movedAt = second.body.at + 86_400_000;
   await api('PUT', `/api/polls/${pollId}/events/${second.id}`, { ...second.body, at: movedAt }, adminHeaders);
   assert.equal((await requests())[`${second.id}/${local(movedAt).date}`][cy.person.id].id, kept.id);
   assert.match((await menu(ANA, beforeMove)).content, /no longer pending/);
-  assert.ok(await rowOf(second.id, cy.person.id), 'still waiting');
+  // Back on the original date, even the same request must be reviewed on the updated schedule.
+  await api('PUT', `/api/polls/${pollId}/events/${second.id}`, second.body, adminHeaders);
+  for (const button of [beforeMove, beforeConfirm]) {
+    assert.match((await menu(ANA, button)).content, /raid has changed/);
+    assert.deepEqual(await rowOf(second.id, cy.person.id), kept, 'still waiting after a stale decision');
+  }
   await nap(2500);
   const beforeAnswers = sent.length;
 
   const approve = idOf(page1, 'Approve');
   const after = await menu(ANA, approve);
-  console.log(after.content);
   assert.match(after.content, /Approved \*\*Bo\*\*.*\*\*Refresh\*\*, then \*\*In\*\*/);
   assert.match(after.content, /1 of 1\n\*\*Cy\*\*/);
   const firstKey = `${first.id}/${local(first.body.at).date}`;
@@ -1013,7 +1018,6 @@ try {
   assert.equal((await rowOf(second.id, cy.person.id)).declined, undefined);
   await api('PUT', `/api/polls/${pollId}/officers/${ana.person.id}`, undefined, adminHeaders);
   const confirm = await menu(ANA, idOf(last, 'Decline'));
-  console.log(confirm.content);
   assert.match(confirm.content, /final/);
   assert.equal((await rowOf(second.id, cy.person.id)).declined, undefined, 'not until confirmed');
   const declined = await menu(ANA, idOf(confirm, 'Confirm decline'));

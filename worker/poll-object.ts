@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import { hubLogs } from './logs/access';
 import { nextRaidAlarm, raidAlarm } from './raid-alarm';
 import * as Result from 'effect/Result';
-import { alertMenu, type Alerts, privateView, raider, whoTeams, guestConfirm, guestDenied, guestView, type GuestItem } from './raider';
+import { alertMenu, type Alerts, privateView, raider, whoTeams, guestConfirm, guestDecision, guestDenied, guestView, type GuestItem } from './raider';
 import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
 import { slotKeys } from '../src/core/slots';
@@ -559,6 +559,7 @@ export class PollObject extends DurableObject<Env> {
             night,
             person,
             requestId: request.id,
+            version: raid.raid.version,
             name: names.get(person)!,
             event: raid.name,
             team: teamNamesOf(raid, '&'),
@@ -574,15 +575,15 @@ export class PollObject extends DurableObject<Env> {
    */
   private guestMenu(poll: Poll, person: StoredPerson | undefined, action: string): PressReply {
     if (!person || !this.organizes(person.id)) return guestDenied();
-    const [op, pollId, owner, night, id, requestId] = action.split(':');
+    const [op, page] = action.split(':');
     const items = this.pendingGuests(poll);
-    if (op === 'guests') return guestView(poll.id, items, Number(pollId));
-    const at = items.findIndex(g => g.owner === owner && g.night === night && g.person === id && g.requestId === requestId);
+    if (op === 'guests') return guestView(poll.id, items, Number(page));
+    const at = items.findIndex(g => guestDecision(op, poll.id, g) === action);
     const item = items[at];
-    if (pollId !== poll.id || !item) return guestView(poll.id, items, 0, 'That request is no longer pending.');
+    if (!item) return guestView(poll.id, items, 0, 'That request is no longer pending or the raid has changed. Check the current list.');
     if (op === 'gdecline') return guestConfirm(poll.id, item, at);
     const approve = op === 'gapprove';
-    const error = this.updateGuest(poll, owner, night, id, approve ? 'approve' : 'decline', requestId);
+    const error = this.updateGuest(poll, item.owner, item.night, item.person, approve ? 'approve' : 'decline', item.requestId);
     const who = `**${plain(item.name)}** for ${plain(item.event)} · <t:${Math.floor(item.start / 1000)}:F>`;
     const notice = error
       ? error.error
