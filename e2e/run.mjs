@@ -2761,9 +2761,11 @@ async function guildChecks(p1) {
     await saveSpec('holy');
     await card.locator('[data-role="healer"]').getByText('holy paladin', { exact: true }).waitFor();
     await card.locator('.event-line').getByRole('button', { name: 'Change spec for Thistlewick' }).waitFor();
-    await changeCorvane.click();
+    await changeCorvane.and(card.locator(':focus')).waitFor();
+    await changeCorvane.press('Enter');
     await specSheet.getByText(/restore usual/).click();
     await saveSpec(null);
+    await changeCorvane.and(card.locator(':focus')).waitFor();
     await card.locator('[data-role="tank"]').getByText('protection paladin', { exact: true }).waitFor();
     assert.deepEqual(await sends(bigDesk, () => person('Corvane').locator('button:text-is("bench")').click()), moved('Corvane', 'bench'));
     const undoBench = card.locator('.fill').getByRole('button', { name: 'undo bench · Corvane' });

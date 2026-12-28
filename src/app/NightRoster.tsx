@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { classLabel, rolesFor, specsFor } from '../core/classes';
 import type { RaidOf } from '../core/event';
 import type { PollState } from '../core/types';
@@ -25,6 +25,15 @@ export function NightRoster({ state, of, night, date, lineup, admin, moving, onS
   const [pick, setPick] = useState<PickSpec>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // A move replaces the button Sheet would normally return focus to.
+  const rows = useRef(new Map<string, HTMLButtonElement>());
+  const saved = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pick && saved.current) {
+      rows.current.get(saved.current)?.focus();
+      saved.current = null;
+    }
+  }, [pick]);
   const canDrag = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
   const byId = new Map(people.map(p => [p.id, p]));
   const character = (id: string, usual = false) => {
@@ -49,6 +58,7 @@ export function NightRoster({ state, of, night, date, lineup, admin, moving, onS
     setError('');
     try {
       const updated = await Effect.runPromise(api.setSignupSpec(poll.id, admin, of.owner, night, choice.id, choice.version, choice.spec));
+      saved.current = choice.id;
       onState(updated);
       setPick(undefined);
       say(`Saved ${character(choice.id).name}’s spec for ${date}.`);
@@ -69,6 +79,7 @@ export function NightRoster({ state, of, night, date, lineup, admin, moving, onS
     return (
       <li className="event-person" key={id}>
         <button type="button" className="seat-row" disabled={!editable || moving}
+          ref={node => { if (node) rows.current.set(id, node); else rows.current.delete(id); }}
           aria-label={editable ? `Change spec for ${as.name}` : undefined}
           draggable={canDrag && editable && !moving}
           onDragStart={e => {
