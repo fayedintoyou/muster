@@ -261,6 +261,10 @@ describe('the private panel', () => {
     const entry = { ...entryFrom(input(signups)), name: 'Murky ' + name + ' (Group) - Barrows Deep' };
     const card = featuredNight({ ...base, entry, event: signups }, 'Murky & Murky ' + name, NOW, linked);
     expect(card.embeds?.[0]).toMatchObject({ title: name });
+    const panel = eventPanel({ ...base, entry, event: signups, viewer: 'tank1', officer: false }, NOW, linked);
+    expect(panel.embeds?.[0]).toMatchObject({ title: name });
+    const single = eventPanel({ ...base, entry, event: signups, viewer: 'tank1', officer: false }, NOW, [linked[0]], [linked[1]]);
+    expect(single.embeds?.[0]).toMatchObject({ title: name });
     expect(entry.name).toContain('Barrows Deep');
   });
 
@@ -290,7 +294,7 @@ describe('the private panel', () => {
     const text = JSON.stringify(msg);
     expect(text).toContain('tank1');
     expect(text).toContain('30m late');
-    expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|Bring fire/);
+    expect(text).not.toMatch(/hard stop|family thing|Your answer|dps2|Bring fire|Roster as of|Private copy|updates automatically/);
     // Who is out is named on the card itself, once, and not counted again in the footer.
     expect(msg.embeds?.[0]).toMatchObject({ description: expect.stringContaining('**❌ Out 1**　🏹 dps3'), footer: { text: 'Maybe 1' } });
     expect(text.match(/Out 1/g)).toHaveLength(1);
@@ -335,15 +339,34 @@ describe('the private panel', () => {
 
   it('keeps the existing sign-up actions, privately, on panel ids', () => {
     const e = entryFrom(input(signups));
-    const msg = eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false });
+    const msg = eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false }, NOW, [{ id: 'team', name: 'Murky' }]);
+    expect(msg.embeds?.[0]).toMatchObject({
+      title: 'Murky · Barrow Deeps',
+      description: expect.stringContaining(`Private copy · Roster as of <t:${NOW / 1000}:R>`),
+    });
+    const text = JSON.stringify(msg);
+    expect(text).toContain('same raid. Your signup counts once.');
+    expect(text).toContain('public post updates automatically and keeps its original date');
+    expect(text).toContain('This copy doesn’t update on its own. Tap **Refresh roster**');
+    const guest = eventPanel({ ...base, entry: e, event: signups, viewer: 'tank1', officer: false,
+      team: { members: [], size: 10, makeup: {}, closed: true } }, NOW);
+    expect(JSON.stringify(guest)).not.toContain('Your signup counts once');
+    expect(JSON.stringify(guest)).toContain('Tap **Refresh**');
+    expect((guest.components as Row[])[0].components.map(c => c.label)).toEqual(['Request a spot', 'Refresh', 'View on Muster']);
+    // Only one team may be up next, but the joint event has the same title in both places.
+    const linked = [{ id: 'one', name: 'Ash' }, { id: 'two', name: 'Beech' }];
+    const joint = { ...base, entry: e, event: signups };
+    const publicPost = featuredNight(joint, 'Beech', NOW, linked);
+    const privateView = eventPanel({ ...joint, viewer: 'tank1', officer: false }, NOW, linked);
+    for (const view of [publicPost, privateView]) expect(view.embeds?.[0]).toMatchObject({ title: 'Ash & Beech · Barrow Deeps' });
     expect(msg.flags).toBe(64);
     expect(msg.allowed_mentions).toEqual({ parse: [] });
     const rows = msg.components as Row[];
     const labels = rows.flatMap((r) => r.components.map((c) => c.label));
-    expect(labels).toEqual(['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
+    expect(labels).toEqual(['in', 'late', 'maybe', 'out', 'Refresh roster', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
     expect(rows[0].components[0].style).toBe(3);
     const presses = rows.flatMap((r) => r.components).filter((c) => c.custom_id?.startsWith('b:')).map((c) => parsePanelId(c.custom_id!)?.press);
-    expect(presses).toEqual(['in', 'late', 'tentative', 'out', 'spec', 'alt', 'note']);
+    expect(presses).toEqual(['in', 'late', 'tentative', 'out', 'refresh', 'spec', 'alt', 'note']);
     // Panel ids never collide with the old cards' ids, so both work during the switch-over.
     expect(parseCustomId(panelId('abcdefgh', 'raid', '2026-12-17', 'in'))).toBeNull();
     expect(parsePanelId('m:abcdefgh:raid:2026-12-17:in')).toBeNull();
@@ -402,7 +425,7 @@ describe('the private panel', () => {
     expect(memberJson).toContain('1 tank · 1 healer · 1 dps');
     expect(memberJson).toContain('Officers pick the roster');
     const labels = (member.components as Row[])[0].components.map((c) => c.label);
-    expect(labels).toEqual(['available', 'late', 'maybe', 'can’t']);
+    expect(labels).toEqual(['available', 'late', 'maybe', 'can’t', 'Refresh roster']);
     const officer = JSON.stringify(eventPanel({ ...base, entry: draft, event: curated, viewer: 'dps1', officer: true }));
     expect(officer).toContain('Picked so far (only officers see this) 1/10');
     expect(officer).toContain('Available, not picked 2');
@@ -433,6 +456,7 @@ describe('the private panel', () => {
     const off = entryFrom(input(signups, { night: { night: '2026-12-17', start: at(17, 20), end: at(17, 23), off: true } }));
     const msg = eventPanel({ ...base, entry: off, event: signups, viewer: 'tank1', officer: false });
     expect((msg.embeds![0] as { title: string }).title).toBe('Called off: Barrow Deeps');
+    expect(JSON.stringify(msg)).not.toContain('Roster as of');
     expect((msg.components as Row[]).flatMap((r) => r.components).map((c) => c.label)).toEqual(['Raider menu']);
   });
 });

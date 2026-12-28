@@ -1853,7 +1853,7 @@ try {
     assert.equal(opened.body.data.flags, 64, 'only the opener sees it');
     assert.match(words(opened.body), /Panel night/);
     assert.match(words(opened.body), /You haven’t answered yet/);
-    assert.deepEqual(labels(opened.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
+    assert.deepEqual(labels(opened.body), ['in', 'late', 'maybe', 'out', 'Refresh roster', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
     assert.ok(buttonsOf(opened.body.data).filter((b) => b.custom_id && b.custom_id !== 'raider').every((b) => /^b:[a-z0-9]{8}:raid:\d{4}-\d{2}-\d{2}:/.test(b.custom_id)), 'whose buttons are panel presses');
     assert.deepEqual(buttonsOf(opened.body.data).at(-1), {
       type: 2, style: 5, label: 'View on Muster', url: `${BASE}/e/${pid}?raid=${POLL_RAID}&night=${tomorrow}`,
@@ -1861,7 +1861,8 @@ try {
     const oneNight = await via(PIA, `bs:${PANEL_CHANNEL}:${night}`);
     assert.equal(oneNight.body.type, 4);
     assert.equal(oneNight.body.data.flags, 64);
-    assert.equal(words(oneNight.body), words(opened.body), 'the one-night button opens the same panel');
+    const withoutAge = body => words(body).replace(/Roster as of <t:\d+:R>/, '');
+    assert.equal(withoutAge(oneNight.body), withoutAge(opened.body), 'the one-night button opens the same panel');
     assert.equal(await signupOf(pia), undefined, 'looking signs no one up');
     assert.equal(await version(), before, 'and changes nothing');
 
@@ -1887,7 +1888,9 @@ try {
     await cardEdited(/Out 1/, from);
     res = await via(PIA, panelId('in'));
     assert.match(words(res.body), /You’re in, with a seat/);
-    res = await via(PIA, panelId('refresh'));
+    const beforeRefresh = await version();
+    res = await via(PIA, button(opened.body, 'Refresh roster'));
+    assert.equal(await version(), beforeRefresh, 'refreshing an old panel does not change signups');
     assertPanel(res, 'refresh');
     assert.match(words(res.body), /You’re in, with a seat/, 'refresh rebuilds from what is stored');
 
@@ -1980,7 +1983,7 @@ try {
     res = await openBy(NEO, { nick: 'Neo' });
     assert.equal(res.body.type, 4);
     assert.match(words(res.body), /You haven’t answered yet/, 'sees the night, with no answer of their own');
-    assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
+    assert.deepEqual(labels(res.body), ['in', 'late', 'maybe', 'out', 'Refresh roster', 'role / spec', 'on my alt', 'add note', 'Raider menu', 'View on Muster']);
     assert.doesNotMatch(words(res.body), /family thing/);
     assert.equal(await version(), versionBefore, 'looking changes nothing');
     assert.equal((await api('GET', pApi)).people.length, peopleBefore, 'and links no one');
@@ -1998,7 +2001,8 @@ try {
     assert.equal(res.body.type, 7);
     assert.match(res.body.data.content, /Linked as \*\*Tam\*\* and signed you in/);
     assert.match(words(res.body), /You’re in/, 'back on the panel, signed in');
-    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.style !== 5 && b.custom_id !== 'raider').map((b) => b.custom_id.slice(0, 2)), ['b:', 'b:', 'b:', 'b:', 'b:', 'b:', 'b:']);
+    assert.deepEqual(buttonsOf(res.body.data).filter((b) => b.style !== 5 && b.custom_id !== 'raider').map((b) => b.custom_id),
+      ['in', 'late', 'tentative', 'out', 'refresh', 'spec', 'alt', 'note'].map(panelId));
     assert.equal((await signupOf(tam)).status, 'in', 'recorded as the button they pressed');
     await cardEdited(/Tam · mage/, from);
     // Joining with a class, from a panel, as "maybe".
