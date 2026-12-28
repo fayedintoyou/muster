@@ -56,6 +56,9 @@ interface InteractionUser {
 }
 
 interface Interaction {
+  id?: string;
+  application_id?: string;
+  token?: string;
   type: number;
   guild_id?: string;
   channel_id?: string;
@@ -78,7 +81,7 @@ function actorOf(i: Interaction): { id: string; name: string } | null {
 }
 
 /** What the Durable Object answered, in Discord's words: a modal, an update of the message pressed, or a new private message. */
-function answer(result: PressReply): Response {
+function responseFor(result: PressReply): Response {
   if ('modal' in result) return json({ type: MODAL, data: result.modal });
   if ('card' in result) return json({ type: UPDATE, data: result.card });
   // A press on someone's own "how late?", "which spec?" or "which character?" row replaces that row.
@@ -129,6 +132,21 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
   const actor = actorOf(i);
   if (!actor) return say('Something went wrong. Try again.');
   const user = actor.id;
+
+  // Only a new private reply owns a disposable original. Updates may target the public
+  // post, and a refresh of a private message keeps the timer it already has.
+  const answer = (result: PressReply) => {
+    if ('reply' in result && result.snapshot && result.reply.flags === EPHEMERAL &&
+        i.id && i.token && i.application_id === env.DISCORD_CLIENT_ID) {
+      const { id, token } = i;
+      const opened = Number(request.headers.get('x-signature-timestamp')) * 1000;
+      // Failure to schedule must never delay or lose a signup response.
+      ctx.waitUntil(Promise.resolve().then(() =>
+        env.GUILDS.getByName(`roster-reply:${id}`).expireRoster(token, opened),
+      ).catch(() => {}));
+    }
+    return responseFor(result);
+  };
 
   const control = i.data?.custom_id ?? '';
   const postMenu = i.type === COMMAND && i.data?.name === 'raider-menu';
@@ -270,7 +288,8 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
       if (!panel || !['in', 'late', 'tentative', 'out', 'refresh'].includes(panel.press))
         return say('Open the current schedule instead.');
       const result = yield* rpc(() => env.POLLS.getByName(panel.poll).press(actor, panel.owner, panel.night, panel.press, 'panel', guildId));
-      return answer('replace' in result ? { reply: { ...result.replace, flags: EPHEMERAL } } : result);
+      // A featured signup can start with a private question that turns into the roster in place.
+      return answer('replace' in result ? { snapshot: true, reply: { ...result.replace, flags: EPHEMERAL } } : result);
     }
     // A press on a private panel.
     if (id.startsWith('b:')) {

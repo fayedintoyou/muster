@@ -46,6 +46,9 @@ Use `/raider` in a connected raid channel or tap **Raider menu** on a raid post.
 Choose **Join** to enter a character name, class and up to two specs, or **Claim my character** for
 an existing unlocked entry. Ask an officer for help with a protected character. Never share a password.
 
+- **Details** opens a private copy of the roster. **Refresh roster** shows newer signups.
+  Muster tries to close the copy ten minutes after you open it. The public post and your signup stay in place.
+  Tap **Details** again any time.
 - **Characters** manages your main, alts, level and standing note.
 - **Availability** uses the chart’s time zone. Pick a night and choose **Available** or **If needed**.
   Tap **Choose hours** and enter both times, like `7pm` and `10:30pm`. Repeat to add another range.

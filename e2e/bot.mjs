@@ -114,6 +114,7 @@ const CY = '100000000000000003';
 const STRANGER = '100000000000000009';
 const NEWCOMER = '100000000000000010';
 const DRUID = '100000000000000011';
+const APPLICATION = '1575719104306880626'; // DISCORD_CLIENT_ID in wrangler.jsonc
 const QUEUE_CHANNEL = '900000000000000021';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -129,6 +130,7 @@ let nextMessage = 1;
 const deleted = new Set(); // posts someone deleted in Discord: editing them is a 404
 const nonces = new Map(); // `${channel}:${nonce}` -> message id: a second post with the same nonce and enforce_nonce gets the first message back, as Discord does
 const pinned = new Set(); // `${channel}/${message}`
+const dismissed = []; // { method, path, authorization, at }: private replies removed through their interaction's token
 const fake = createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let raw = '';
@@ -149,6 +151,11 @@ const fake = createServer((req, res) => {
     }
     if (path === 'oauth2/token') return reply(200, { access_token: `at-${new URLSearchParams(raw).get('code')}` });
     if (path === 'users/@me') return reply(200, { ...discordUser, id: req.headers.authorization.replace('Bearer at-', '') });
+    // A private reply is removed with its interaction's token, not the bot's.
+    if (req.method === 'DELETE' && path.startsWith('webhooks/')) {
+      dismissed.push({ method: req.method, path, authorization: req.headers.authorization, at: Date.now() });
+      return res.writeHead(204).end();
+    }
     // The bot's own calls.
     assert.equal(req.headers.authorization, 'Bot e2e-bot-token', `the bot uses its token for ${path}`);
     const body = raw ? JSON.parse(raw) : undefined;
@@ -2223,8 +2230,9 @@ try {
   const state = () => api('GET', mApi);
   const nightState = async (night = raid) => (await state()).signups[night.key];
   const version = async () => (await state()).version;
-  const click = async (user, id, { values, guild = GUILD } = {}) =>
+  const click = async (user, id, { values, guild = GUILD, extra } = {}) =>
     (await interact({
+      ...extra,
       type: 3, guild_id: guild, channel_id: channel, member: { user: { id: user, username: 'raider' } },
       data: { custom_id: id, component_type: values ? 3 : 2, ...(values ? { values } : {}) },
     })).body;
@@ -2247,7 +2255,15 @@ try {
   const memberPanel = await click(HAL, details.custom_id);
   assert.deepEqual([memberPanel.type, memberPanel.data.flags], [4, 64], 'a new private message, the post left as it was');
   assert.ok(!labels(memberPanel).includes('Manage signups'));
-  const panel = await click(ORI, details.custom_id);
+  // Its private reply is removed ten minutes later, on the Worker's faster clock.
+  const reply = { id: '700000000000000001', application_id: APPLICATION, token: 'e2e-details-token' };
+  const pressedAt = Date.now();
+  const panel = await click(ORI, details.custom_id, { extra: reply });
+  // Refresh on the private panel edits it in place and schedules no removal of its own.
+  const refreshed = await click(ORI, idOf(panel, 'Refresh roster'), {
+    extra: { id: '700000000000000002', application_id: APPLICATION, token: 'e2e-refresh-token', message: { id: '700000000000000003', flags: 64 } },
+  });
+  assert.equal(refreshed.type, 7);
   const open = idOf(panel, 'Manage signups');
   assert.ok(!labels(panel).includes('ask for people'), 'offered without there being anyone to ask');
   assert.equal(await version(), unchanged);
@@ -2395,6 +2411,14 @@ try {
   res = await click(ORI, idOf(dropping, 'Confirm removal'));
   assert.equal(picker(res), undefined);
   assert.deepEqual(labels(res), ['Raider menu']);
+
+  // Only the Details reply was removed, once and not early, with no bot token; the raid post stays.
+  for (let i = 0; i < 200 && !dismissed.length; i++) await sleep(50);
+  await sleep(Math.max(0, pressedAt + 8_000 - Date.now()));
+  assert.deepEqual(dismissed.map((d) => [d.method, d.path, d.authorization]), [['DELETE', `webhooks/${APPLICATION}/${reply.token}/messages/@original`, undefined]]);
+  // The signed timestamp is in whole seconds, so the six seconds can start up to one early.
+  assert.ok(dismissed[0].at - pressedAt >= 600_000 / WAIT_SPEED - 1_000, `removed after ${dismissed[0].at - pressedAt} ms`);
+  assert.ok(!deleted.has(raid.post.id));
   }
 
   // BOARD-SECTION-START
