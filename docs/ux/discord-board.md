@@ -29,7 +29,8 @@ who can read the channel. Turning off the main schedule also clears the setting.
   **My signups** includes only nights the viewer has answered, including maybe and out.
 - Each team gets its next active night in the same seven-day window. Guild-wide events stay
   in the schedule. A joint run can cover more than one team's next night in a single post.
-  The public card shows seated characters, classes, lateness and counts for other responses.
+  The public card shows seated characters, classes, lateness, who is out by name, and counts for
+  standby and maybe.
   Its four attendance buttons and **Details** open private replies. Personal answers and
   notes stay off the public card.
 - Assign each team a dedicated signup channel under **Team channels**. Leave chat channels unassigned. While
