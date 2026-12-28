@@ -3,7 +3,7 @@ import type { Absence } from '../core/absence';
 import { type RaidOf, nightsOf } from '../core/event';
 import { formatDate, formatTime, weekdayName } from '../core/format';
 import { placeOf } from '../core/readiness';
-import { eventKey, roster } from '../core/signup';
+import { eventKey, maySignUp, roster } from '../core/signup';
 import { type YMD, addDays, compareDates, dateKey, localTime, today, weekdayOf } from '../core/time';
 import type { Poll, PollState } from '../core/types';
 import { AbsencesContext } from './Absences';
@@ -104,7 +104,7 @@ export function calendarBoard({
     for (const n of nightsOf(poll, r, now, r.mode === 'weekly' ? 4 : 1)) {
       const key = dateKey(localTime(n.start, zone));
       const event = state.signups[eventKey(r.owner, n.night)];
-      const mine = meId ? event?.people[meId]?.status : undefined;
+      const mine = meId && maySignUp(r.seats, event, meId) ? event?.people[meId]?.status : undefined;
       const standby =
         Boolean(meId && !n.off && (mine === 'in' || mine === 'late')) &&
         placeOf(roster(state.people, event, r.raid, r.seats, poll, { night: n.night, of: absences, elsewhere: null }), meId!).kind === 'standby';

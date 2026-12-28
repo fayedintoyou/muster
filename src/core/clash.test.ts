@@ -43,6 +43,11 @@ it('does not count someone coming on an overlapping night as yet to answer', () 
   expect(r.elsewhere).toEqual(['a', 'b']);
   expect([...elsewhere(state, 'second', n)].sort()).toEqual(['a', 'b', 'g']);
   expect(r.out).toEqual(['g']);
+  const restricted = { ...state, teams: [{ ...team, closed: true, members: ['b'] }] };
+  expect([...elsewhere(restricted, 'second', n)]).toEqual(['b']);
+  const key = eventKey('first', n.night);
+  const approved = { ...restricted, signups: { [key]: { ...state.signups[key], guests: ['a'] } } };
+  expect([...elsewhere(approved, 'second', n)].sort()).toEqual(['a', 'b']);
   const card = raidCard({
     poll, people, team: of.seats, raid: of.raid, night: n, event: state.signups[eventKey('second', n.night)],
     url: 'https://muster.test/e/poll', elsewhere: elsewhere(state, 'second', n),

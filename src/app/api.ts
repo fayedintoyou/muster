@@ -4,7 +4,7 @@ import type { Raid } from '../core/raid';
 import type { Recruit, Team } from '../core/team';
 import type { RosterChange } from '../core/roster';
 import type { OneOff } from '../core/event';
-import type { Move, SignupStatus } from '../core/signup';
+import type { GuestAction, GuestRequests, Move, SignupStatus } from '../core/signup';
 import type { Absence } from '../core/absence';
 import type { GroupMove } from '../core/groups';
 import type { Roster } from '../core/crafting/types';
@@ -303,6 +303,14 @@ export const api = {
   /** Takes off someone's password and Discord link, for an organizer helping them back in. */
   unlock(id: string, personId: string, admin: string) {
     return call<PollState>(`/api/polls/${id}/people/${personId}/unlock`, { method: 'POST', admin });
+  },
+  guestRequests(id: string, auth: { token?: string; admin?: string }) {
+    return call<GuestRequests>(`/api/polls/${id}/requests`, auth);
+  },
+  changeGuest(id: string, auth: { token?: string; admin?: string }, key: string, person: string, action: GuestAction, requestId?: string) {
+    return call<PollState>(`/api/polls/${id}/requests/${key}/${person}`, {
+      ...auth, method: 'PUT', body: JSON.stringify({ action, requestId }),
+    });
   },
   /** The dated absences this browser may see: everyone's for an organizer, or just your own. */
   absences(id: string, auth: { token?: string; admin?: string }) {

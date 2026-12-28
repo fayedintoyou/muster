@@ -264,6 +264,13 @@ describe('next night', () => {
     const closed = team({ ...ember, closed: true });
     const st = state({ people: [...regulars, dps('visitor')], teams: [closed] });
     expect(teamSummary(st, closed, { now: WINTER, meId: 'visitor' }).next?.teamOnly).toBe(true);
+    st.signups[key] = { ...coming(['visitor', 'd1']), guests: ['visitor'] };
+    const approved = teamSummary(st, closed, { now: WINTER, meId: 'visitor' }).next!;
+    expect(approved.teamOnly).toBe(false);
+    expect(approved.roster.seating.seated.map(s => s.id)).toContain('visitor');
+    const full = roster(st.people, st.signups[key], THURSDAY_RAID, { ...closed, size: 1, makeup: {} }, poll, null);
+    expect(full.standby).toEqual(['visitor']);
+    expect(teamSummary(st, closed, { now: WINTER + 7 * 86_400_000, meId: 'visitor' }).next?.teamOnly).toBe(true);
     expect(teamSummary(st, closed, { now: WINTER, meId: 'd1' }).next?.teamOnly).toBe(false);
   });
 });

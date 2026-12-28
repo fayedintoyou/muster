@@ -14,7 +14,7 @@ import { Who } from './Roster';
 import { Sheet } from './Sheet';
 import { orderedTeams, teamMembers } from '../core/team';
 import { type RaidNight, raidCalendar } from '../core/raid';
-import { POLL_RAID, eventKey, leadSpec, playing } from '../core/signup';
+import { POLL_RAID, eventKey, leadSpec, maySignUp, playing } from '../core/signup';
 import { type AgendaNight, nextFor, placeOf, readiness, standing } from '../core/readiness';
 import { classLabel } from '../core/classes';
 import { formatDate, formatDuration, formatMinute, formatRange, plural, serverTime, weekdayName, zonePlace } from '../core/format';
@@ -26,6 +26,7 @@ import { useCopied } from './copy';
 import { RaidSize } from './RaidSize';
 import { EventPanel, SignupButtons, StandbyNote, needs, rosterOf, shortWords, useRoster } from './Signups';
 import { AbsencesContext } from './Absences';
+import { RequestList, RequestsContext, useRequests } from './GuestRequests';
 import './raids.css';
 
 // The guild's upcoming raids: recurring weekly raids (for teams or the whole guild) and one-off events
@@ -174,7 +175,7 @@ export function EventsPanel({
       night,
       of: r,
       title: r.owner === POLL_RAID ? 'Guild raid' : r.name,
-      eligible: Boolean(me) && !(r.seats?.closed && me && !r.seats.members.includes(me.id)),
+      eligible: !!me && maySignUp(r.seats, state.signups[eventKey(r.owner, night.night)], me.id),
       status: me ? state.signups[eventKey(r.owner, night.night)]?.people[me.id]?.status : undefined,
     })),
   );
@@ -195,21 +196,24 @@ export function EventsPanel({
   // The zone events are made in: the server's, which is how a guild says "8pm".
   const makeZone = poll.realm || zone;
 
+  const requests = useRequests(poll.id, token, admin, state.version, all.some(r => r.seats?.closed));
   const focused = focusRaid ? coming.find((c) => c.raid.owner === focusRaid.owner) : undefined;
   if (focused) {
     const { raid: r, next: first } = focused;
     const common = { of: r, first, poll, state, zone, admin, me, token, initialNight: focusRaid?.night, onSignIn, onState, ...card(r.owner) };
     return (
-      <div className="events raid-alone">
-        <button type="button" className="text-button raid-back" onClick={() => onOpenRaid()}>
-          all raids
-        </button>
-        {r.kind === 'event' ? (
-          <EventCard key={`${r.owner}/${focusRaid?.night}`} {...common} makeZone={makeZone} />
-        ) : (
-          <ScheduledRaidCard key={`${r.owner}/${focusRaid?.night}`} {...common} />
-        )}
-      </div>
+      <RequestsContext.Provider value={requests}>
+        <div className="events raid-alone">
+          <button type="button" className="text-button raid-back" onClick={() => onOpenRaid()}>
+            all raids
+          </button>
+          {r.kind === 'event' ? (
+            <EventCard key={`${r.owner}/${focusRaid?.night}`} {...common} makeZone={makeZone} />
+          ) : (
+            <ScheduledRaidCard key={`${r.owner}/${focusRaid?.night}`} {...common} />
+          )}
+        </div>
+      </RequestsContext.Provider>
     );
   }
 
@@ -231,6 +235,7 @@ export function EventsPanel({
           )}
         </div>
       </div>
+      {admin && <RequestList requests={requests} state={state} show={show} />}
       {poll.notes && <p className="poll-notes">{poll.notes}</p>}
 
       {admin && making && (
@@ -395,7 +400,12 @@ function RaidCard({
     setPicked(pick.night);
   }
   const sending = useState(false);
+  // A request can come from the longer Discord browse list. Keep its exact date selected.
   const nights = nightsOf(poll, of, Date.now(), of.mode === 'weekly' ? 4 : 1);
+  if (initialNight && !nights.some(n => n.night === initialNight)) {
+    const extra = nightsOf(poll, of, Date.now(), 8).find(n => n.night === initialNight);
+    if (extra) nights.push(extra);
+  }
   const night = (picked ? nights.find((n) => n.night === picked) : null) ?? nights.find((n) => !n.off) ?? nights[0] ?? first;
   const key = eventKey(owner, night.night);
   const { seating } = useRoster(state, of, night);
@@ -441,7 +451,7 @@ function RaidCard({
           <p className="raid-answer raid-off">called off</p>
         ) : (
           me &&
-          !(team?.closed && !team.members.includes(me.id)) && (
+          maySignUp(team, state.signups[key], me.id) && (
             <div className="raid-answer">
               <SignupButtons
                 key={night.night}
@@ -1111,6 +1121,7 @@ function EventForm({
               only {teamList}
             </button>
           </div>
+          {closed && <p className="hint">Other guild members can ask to sign up for one night. An organizer has to approve each request.</p>}
           {!closed && <p className="hint">{teamList} {teamNames.length > 1 ? 'are' : 'is'} seated first.</p>}
         </fieldset>
       )}

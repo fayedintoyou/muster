@@ -70,7 +70,10 @@ gets first claim on the seats:
 3. An officer can move anyone between seated and standby, either way.
 
 So a team's regulars are never bumped by an outsider, and a team that's short fills itself from the
-guild without anyone having to ask. A team can also be set to "team only" for a closed run.
+guild without anyone having to ask. A team or event can also be set to "team only" for a closed run.
+Other guild members can request a spot from the night on muster or in Discord. An organizer
+reviews requests under Raids. Approval lets the player answer for that night. Regulars
+keep priority, and the guest stays on their own team.
 
 **The poll stays as it is: everyone answers once, for the guild.** Organizers read everyone's answers,
 then split people into teams and find each team its own time. Done (PR #19): a poll's maker makes
