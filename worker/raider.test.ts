@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { raider } from './raider';
+import { raider, whoTeams } from './raider';
 import type { Person, PollState } from '../src/core/types';
 
 const me: Person = {
@@ -154,5 +154,54 @@ describe('Discord availability picker', () => {
     expect(raider(full, me, [], 'range:w2:2', '', { from: 'noon', to: '1pm' })).toMatchObject({
       save: { marks: { 'w2/720': 2 } },
     });
+  });
+});
+
+describe('/who', () => {
+  const people = [
+    { id: 'a', name: 'Sam', discord: { id: '111111', username: 'secretname' }, alts: [{ name: 'Thorn' }] },
+    { id: 'b', name: 'Samwise', alts: [{ name: 'Ｓｔｅｒｎ' }] },
+    { id: 'c', name: 'Bo', alts: [{ name: 'sam' }, { name: 'Lonely' }] },
+    { id: 'd', name: 'Lone' },
+  ];
+  const teams = [
+    { id: 'sub', name: 'Sparks', parent: 'top', members: ['b'] },
+    { id: 'top', name: 'Ember *Hall*', members: ['a'], spots: [] },
+  ];
+  const ask = (name: string) => whoTeams(people, teams, { name });
+
+  it('finds mains, alts and unambiguous starts, with sub-groups under their team', () => {
+    expect(ask('SAMWISE')).toBe('**Samwise** is on:\n- Ember Hall\n  - Sparks');
+    expect(ask('tho')).toBe('**Thorn** (alt of Sam) is on:\n- Ember Hall');
+    expect(ask('stern')).toContain('(alt of Samwise)');
+    expect(ask('samw')).toContain('**Samwise**');
+    // A whole name wins over another that only starts with it.
+    expect(ask('lone')).toBe('**Lone** isn’t on any teams.');
+    expect(ask('@<nobody>')).toBe('No character here matches “nobody”.');
+  });
+  it('never guesses between people', () => {
+    // A main and someone else's alt of the same name, then a start that fits several.
+    for (const name of ['Sam', 'sa']) {
+      expect(ask(name)).toMatch(/^More than one character matches/);
+      expect(ask(name)).toContain('- sam (alt of Bo)');
+      expect(ask(name)).not.toContain('Ember');
+    }
+  });
+  it('matches a Discord account without showing it', () => {
+    expect(whoTeams(people, teams, { member: '111111', self: true })).toBe('**Sam** is on:\n- Ember Hall');
+    expect(whoTeams(people, teams, { member: '222222', self: true })).toContain('/raider');
+    const other = whoTeams(people, teams, { member: '222222', self: false });
+    expect(other).toContain('isn’t linked');
+    expect(other).not.toContain('222222');
+    expect(JSON.stringify([ask('Sam'), ask('Thorn')])).not.toMatch(/111111|secretname/);
+  });
+  it('stays within a Discord message at the team and name limits', () => {
+    const long = 'x'.repeat(40);
+    const many = Array.from({ length: 24 }, (_, n) => ({ id: String(n), name: long, members: ['d'], parent: n ? String(n - 1) : undefined }));
+    expect(whoTeams(people, many, { name: 'Lone' }).length).toBeLessThanOrEqual(2000);
+    const crowd = Array.from({ length: 150 }, (_, n) => ({ id: String(n), name: 'y'.repeat(29) + n }));
+    const list = whoTeams(crowd, [], { name: 'y' });
+    expect(list).toContain('…and 140 more.');
+    expect(list.length).toBeLessThanOrEqual(2000);
   });
 });

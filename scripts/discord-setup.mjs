@@ -48,6 +48,23 @@ if (craftAt !== -1) {
   process.exit(0);
 }
 
+const who = {
+  name: 'who',
+  description: 'See which teams someone is on (only you see the answer)',
+  contexts: [0],
+  options: [
+    { type: 3, name: 'name', description: 'A character’s name, main or alt (leave both empty for yourself)', max_length: 32 },
+    { type: 6, name: 'member', description: 'Or a server member' },
+  ],
+};
+
+// `--who`: adds or updates only `/who` (a POST, which leaves the other commands alone), then stops.
+if (process.argv.includes('--who')) {
+  await discord('POST', `applications/${app.id}/commands`, who);
+  console.log('registered /who');
+  process.exit(0);
+}
+
 const raider = { name: 'raider', description: 'Private raid signups, characters, availability and teams', contexts: [0] };
 const help = { name: 'raider-help', description: 'Getting started, first raid signup and raider commands', contexts: [0] };
 const postMenu = {
@@ -68,6 +85,7 @@ await discord('PUT', `applications/${app.id}/commands`, [
   raider,
   help,
   postMenu,
+  who,
   {
     name: 'muster',
     description: 'Raid posts from muster',
@@ -138,7 +156,7 @@ await discord('PUT', `applications/${app.id}/commands`, [
     ],
   },
 ]);
-console.log('registered /raider, /raider-help, /raider-menu, /muster connect, /muster event and /away');
+console.log('registered /raider, /raider-help, /raider-menu, /muster connect, /muster event, /away and /who');
 
 if (process.argv.includes('--endpoint')) {
   await discord('PATCH', 'applications/@me', { interactions_endpoint_url: endpoint });

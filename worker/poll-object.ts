@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import { hubLogs } from './logs/access';
 import { nextRaidAlarm, raidAlarm } from './raid-alarm';
 import * as Result from 'effect/Result';
-import { alertMenu, type Alerts, privateView, raider } from './raider';
+import { alertMenu, type Alerts, privateView, raider, whoTeams, guestConfirm, guestDecision, guestDenied, guestView, type GuestItem } from './raider';
 import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
 import { slotKeys } from '../src/core/slots';
@@ -525,19 +525,72 @@ export class PollObject extends DurableObject<Env> {
     const people = this.people();
     const visible = new Set(people.filter(p => admin || (hash && p.tokens.some(t => sameHash(t, hash)))).map(p => p.id));
     if (!visible.size) return { ok: true, requests: {} };
-    const raids = this.raids().filter(r => r.seats?.closed);
-    const requests = this.fromYesterday<GuestRequests[string]>('j:', raids.map(r => r.owner), poll.tz);
-    for (const [key, rows] of Object.entries(requests)) {
-      const [owner, night] = key.split('/');
-      const raid = raids.find(r => r.owner === owner)!;
-      if (!nightsOf(poll, raid, this.now(), 8).some(n => !n.off && n.night === night)) {
-        delete requests[key];
-        continue;
-      }
-      for (const id of Object.keys(rows)) if (!visible.has(id) || raid.seats!.members.includes(id)) delete rows[id];
-      if (!Object.keys(rows).length) delete requests[key];
+    const requests: GuestRequests = {};
+    for (const { key, rows } of this.openRequests(poll, people)) {
+      const own = rows.filter(([id]) => visible.has(id));
+      if (own.length) requests[key] = Object.fromEntries(own);
     }
     return { ok: true, requests };
+  }
+
+  /** Requests, declined ones too, for team-only nights still on, from people in the hub who aren't on the team. */
+  private openRequests(poll: Poll, people: { id: string }[]) {
+    const raids = this.raids().filter(r => r.seats?.closed);
+    const stored = this.fromYesterday<GuestRequests[string]>('j:', raids.map(r => r.owner), poll.tz);
+    const here = new Set(people.map(p => p.id));
+    return Object.entries(stored).flatMap(([key, all]) => {
+      const [owner, night] = key.split('/');
+      const raid = raids.find(r => r.owner === owner)!;
+      const n = nightsOf(poll, raid, this.now(), 8).find(n => !n.off && n.night === night);
+      const rows = Object.entries(all).filter(([id]) => here.has(id) && !raid.seats!.members.includes(id));
+      return n && rows.length ? [{ key, owner, night, raid, n, rows }] : [];
+    });
+  }
+
+  /** What an organizer has left to answer on Discord, soonest night first. */
+  private pendingGuests(poll: Poll, people: Pick<Person, 'id' | 'name'>[] = this.people()): GuestItem[] {
+    const names = new Map(people.map(p => [p.id, p.name]));
+    return this.openRequests(poll, people)
+      .flatMap(({ owner, night, raid, n, rows }) =>
+        rows
+          .filter(([, request]) => !request.declined)
+          .map(([person, request]) => ({
+            owner,
+            night,
+            person,
+            requestId: request.id,
+            version: raid.raid.version,
+            name: names.get(person)!,
+            event: raid.name,
+            team: teamNamesOf(raid, '&'),
+            start: n.start,
+          })),
+      )
+      .sort((a, b) => a.start - b.start || a.owner.localeCompare(b.owner) || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * The organizer's guest requests in the private Raider menu. Standing is looked up on every press, and
+   * nothing is awaited between that and the change.
+   */
+  private guestMenu(poll: Poll, person: StoredPerson | undefined, action: string): PressReply {
+    if (!person || !this.organizes(person.id)) return guestDenied();
+    const [op, page] = action.split(':');
+    const items = this.pendingGuests(poll);
+    if (op === 'guests') return guestView(poll.id, items, Number(page));
+    const at = items.findIndex(g => guestDecision(op, poll.id, g) === action);
+    const item = items[at];
+    if (!item) return guestView(poll.id, items, 0, 'That request is no longer pending or the raid has changed. Check the current list.');
+    if (op === 'gdecline') return guestConfirm(poll.id, item, at);
+    const approve = op === 'gapprove';
+    const error = this.updateGuest(poll, item.owner, item.night, item.person, approve ? 'approve' : 'decline', item.requestId);
+    const who = `**${plain(item.name)}** for ${plain(item.event)} · <t:${Math.floor(item.start / 1000)}:F>`;
+    const notice = error
+      ? error.error
+      : approve
+        ? `Approved ${who}. To sign up, they still need to press **Refresh**, then **In**.`
+        : `Declined ${who}.`;
+    return guestView(poll.id, this.pendingGuests(poll), at, notice);
   }
 
   async changeGuest(auth: Auth, owner: string, night: string, id: string, action: unknown, requestId: unknown): Promise<Outcome<{ state: PollState }>> {
@@ -1361,15 +1414,13 @@ export class PollObject extends DurableObject<Env> {
     const teams = this.teams();
     const i = teams.findIndex((t) => t.id === teamId);
     if (i < 0) return fail(404, 'That team doesn’t exist any more.');
-    if (input === null) {
-      teams[i] = { ...teams[i], raid: null };
-    } else {
-      const checked = validateRaid(input, poll);
-      if (Result.isFailure(checked)) return fail(400, checked.failure);
-      teams[i] = { ...teams[i], raid: { ...checked.success, version: (teams[i].raid?.version ?? 0) + 1 } };
-    }
+    const checked = input === null ? null : validateRaid(input, poll);
+    if (checked && Result.isFailure(checked)) return fail(400, checked.failure);
+    // The hub revision survives an unlock. Reusing version 1 on relock could revive
+    // an old Discord decision button for a different start time on the same date.
+    const version = this.bump();
+    teams[i] = { ...teams[i], raid: checked ? { ...checked.success, version } : null };
     this.kv.put('teams', teams);
-    this.bump();
     this.touch();
     return { ok: true, state: this.state()! };
   }
@@ -1506,6 +1557,7 @@ export class PollObject extends DurableObject<Env> {
       }
       return alertMenu(prefs);
     }
+    if (/^(guests|gapprove|gdecline|gconfirm)(:|$)/.test(action)) return this.guestMenu(poll, person, action);
     if (action === 'away' && person) return this.awayFromDiscord(actor, guild, { list: true });
     const show = (key: string, notice = '') => {
       const state = this.state()!;
@@ -1514,7 +1566,8 @@ export class PollObject extends DurableObject<Env> {
         state,
         state.people.map((p) => p.id),
       ).filter((r) => !r.seats?.closed || me);
-      return raider(state, me, raids, key, value, fields, notice, person?.absences, this.url());
+      const guests = person && this.organizes(person.id) ? this.pendingGuests(poll, state.people).length : undefined;
+      return raider(state, me, raids, key, value, fields, notice, person?.absences, this.url(), guests);
     };
     const result = show(action);
     if ('night' in result) return { reply: this.panel(poll, result.owner, result.night, actor.id) };
@@ -1544,6 +1597,16 @@ export class PollObject extends DurableObject<Env> {
       return error('Saved.');
     }
     return result;
+  }
+
+  /** `/who`: show team membership privately without changing the roster. */
+  async whoFromDiscord(actor: { id: string }, guild: string, asked: { name?: string; member?: string }): Promise<PressReply> {
+    const say = (content: string): PressReply => ({ reply: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } } });
+    // No await: the link, the people and the teams are read as one.
+    if (!this.poll()) return say('This guild schedule is gone.');
+    if (!this.linkedTo(guild)) return say(NOT_HERE);
+    const query = asked.name !== undefined ? { name: asked.name } : { member: asked.member ?? actor.id, self: (asked.member ?? actor.id) === actor.id };
+    return say(whoTeams(this.people(), this.teams(), query));
   }
 
   /**
