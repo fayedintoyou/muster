@@ -1574,6 +1574,7 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put(`s:${key}`, event);
     version = this.bump();
     this.touch([key]);
+    for (const other of effect.promoted) this.tellMoved(other, owner, night, 'seat');
     const also = filled ? ` ${filled} now has a seat.` : '';
     if (!move) return list(`Removed ${player.name} from this night’s signups.${also}`);
     this.tellMoved(id, owner, night, move);

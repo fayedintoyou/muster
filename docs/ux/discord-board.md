@@ -325,8 +325,8 @@ manage a team-only night even if they aren’t on that team.
   and any seat or bench decision for that night. Their other dates, team membership and guest
   approval stay intact. They can sign up again.
 
-The picker and confirmations stay private. The shared roster updates as it does after a
-player changes their answer. Muster checks the organizer’s access again on every press.
+The picker and confirmations stay private. When a bench or removal opens a seat, Muster
+privately tells the linked player who gets it. The shared roster updates as usual. Muster checks the organizer’s access again on every press.
 If the roster changed while the menu was open, check the current lineup and choose again.
 
 ## The officer's ask for people

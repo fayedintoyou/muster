@@ -2291,6 +2291,7 @@ try {
   assert.match(res.data.content, /Benched Beabear \(Bea\)\. Al now has a seat\./);
   assert.equal((await nightState()).moves[bea.person.id], 'bench');
   await dmTo(BEA, /You’re on standby for/, from);
+  await dmTo(AL, /You’re seated for/, from);
 
   // A view drawn before someone else's change does nothing, neither the choice nor the confirmation.
   const oldList = await click(ORI, open);
@@ -2324,7 +2325,7 @@ try {
   const halView = await pick(await click(ORI, open), hal);
   assert.match((await click(ORI, idOf(halView, 'Bench'))).data.content, /Benched Hal/);
   await signUp(raid, hal, { status: 'out' });
-  // Removing Bea gives Al the seat again: neither notice is true any more.
+  // Removing Bea gives Al the seat again: only his new seat notice should go through.
   res = await click(ORI, idOf(await pick(await click(ORI, open), bea), 'Remove signup'));
   res = await click(ORI, idOf(res, 'Confirm removal'));
   assert.match(res.data.content, /Removed Beabear \(Bea\) from this night’s signups\. Al now has a seat\./);
@@ -2332,7 +2333,9 @@ try {
   const released = sent.length;
   for (let i = 0; i < 100 && (await api('GET', `/api/test-clock/${made.id}`)) > 0; i++) await sleep(100);
   assert.equal(await api('GET', `/api/test-clock/${made.id}`), 0, 'the queue drained');
-  assert.deepEqual([...dmsTo(AL, released), ...dmsTo(BEA, released), ...dmsTo(HAL, released)], []);
+  assert.deepEqual([...dmsTo(BEA, released), ...dmsTo(HAL, released)], []);
+  assert.equal(dmsTo(AL, released).length, 1);
+  assert.match(dmsTo(AL, released)[0], /You’re seated for/);
 
   // Removal is that night's list and nothing else.
   const after = await state();
