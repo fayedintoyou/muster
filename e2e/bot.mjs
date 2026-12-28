@@ -789,9 +789,10 @@ try {
   });
   assert.equal(laterSlash.status, 200);
   const laterAt = Number(laterSlash.body.data.content.match(/<t:(\d+):F>/)[1]);
-  const laterPost = await waitFor('Later Weekly card', (m) => m.method === 'POST' && embedText(m).includes('Later Weekly'), mark);
-  assert.ok(embedText(laterPost).includes(`<t:${laterAt}:`), 'the first card is for the date that was asked for');
-  assert.ok(!embedText(laterPost).includes(`<t:${laterAt - 7 * 86_400}:`), 'and not for a week before it');
+  assert.match(laterSlash.body.data.content, /seven days before it starts/);
+  await nap(2500);
+  assert.equal(sent.slice(mark).filter((m) => embedText(m).includes('Later Weekly')).length, 0, 'ten days off: nothing yet (the post itself is checked with the clock moved, in the notices part)');
+  assert.ok(laterAt > 0);
 
   // ---- Change spec for a night: Bo, a holy priest, plays shadow ----
   lap('Change spec for a night: Bo, a holy priest, plays shadow');
@@ -3092,15 +3093,15 @@ try {
       const nearNight = nightOf(base() + 30 * HOUR);
       await wait(2500);
       const noFar = await api('POST', `${pn.api}/bot/post`, undefined, pn.admin);
-      assert.equal(noFar.note, undefined, 'a night inside the two weeks: nothing to add');
+      assert.equal(noFar.note, undefined, 'a night within the week: nothing to add');
       const mark3 = sent.length;
       const farAt = base() + 20 * 24 * HOUR;
       await addEvent(pn, 'Far night', farAt);
       await wait(3500);
-      assert.equal(channelPosts(chan(28), mark3).length, 0, 'a night more than two weeks off is not posted when it is made');
+      assert.equal(channelPosts(chan(28), mark3).length, 0, 'a night more than a week off is not posted when it is made');
       assert.equal(boardEdits(chan(28), pnBoard.id, mark3).filter((m) => /Far night/.test(boardText(m))).length, 0, 'and isn’t on the board');
       const farAnswer = await api('POST', `${pn.api}/bot/post`, undefined, pn.admin);
-      assert.equal(farAnswer.note, '**Far night** isn’t on the schedule yet. Nights appear two weeks ahead.');
+      assert.equal(farAnswer.note, '**Far night** isn’t on Discord yet. Nights appear seven days before they start.');
       // The board is brought up to date at once, not after the gap between edits.
       await wait(5500);
       const mark4 = sent.length;
@@ -3113,6 +3114,121 @@ try {
       const secondEdit = await waitFor('the board with Jun counted', (m) => m.method === 'PATCH' && m.path === `channels/${chan(28)}/messages/${pnBoard.id}` && /Near night\*\*[^"]*· 2\/10/.test(boardText(m)), mark4);
       assert.ok(secondEdit.at - firstEdit.at < EDIT_GAP * 0.8, `posted now: the board is edited at once (${secondEdit.at - firstEdit.at} ms after the last edit, the gap is ${EDIT_GAP})`);
       assert.equal(channelPosts(chan(28), mark4).length, 0, 'and no card is posted');
+    }
+
+    // ---- (l) Discord shows a night from seven times 24 hours before it starts ----
+    lap('(l) Discord shows a night from a week before it starts');
+    {
+      const WEEK = 7 * 24 * HOUR;
+      const wk = await makePoll('A week ahead', chan(45));
+      const [wkA] = await linkedPeople(wk, [person(951)], ['Wyn']);
+      let mark7 = sent.length;
+      const cardsOf = (name) => channelPosts(chan(45), mark7).filter((m) => embedText(m).includes(name));
+      const startsAt = base() + 15 * 24 * HOUR;
+      const made = await interact({
+        type: 2, guild_id: GUILD, channel_id: chan(45), member: { user: { id: ANA } },
+        data: { name: 'muster', options: [{ type: 1, name: 'event', options: Object.entries({ name: 'Later pug', date: nightOf(startsAt), time: '12pm' }).map(([name, value]) => ({ name, value })) }] },
+      });
+      assert.match(made.body.data.content, /goes up in the raid channel seven days before it starts/, 'the maker is told when it will show');
+      const pug = (await api('GET', wk.api)).events.find((o) => o.name === 'Later pug');
+      await wait(2500);
+      assert.equal(cardsOf('Later pug').length, 0, 'fifteen days ahead: no post');
+      assert.match((await api('POST', `${wk.api}/bot/post`, undefined, wk.admin)).note, /Later pug.*isn’t on Discord yet/);
+      await wait(2500);
+      assert.equal(cardsOf('Later pug').length, 0, 'and Post now does not put it up early');
+      // The alarm is set for the very instant it comes into the week.
+      await moveClock(wk, pug.at - WEEK - 2500);
+      await wait(1500);
+      assert.equal(cardsOf('Later pug').length, 0, 'still a moment early');
+      assert.equal((await moveClock(wk, pug.at - WEEK - 2500)).deadline, pug.at - WEEK, 'the alarm is set for exactly seven days before');
+      await until('the post a week ahead', () => cardsOf('Later pug').length === 1);
+      const first = cardsOf('Later pug')[0];
+      assert.deepEqual(first.body.allowed_mentions.users, [person(951)], 'the first post pings');
+
+      // Moved later the same day, it is more than a week off again: the post comes down, and returns without a ping.
+      mark7 = sent.length;
+      const move = (at) => api('PUT', `${wk.api}/events/${pug.id}`, { ...pug, at }, wk.admin);
+      await move(pug.at + 3 * HOUR);
+      await until('the early post taken down', () => sent.slice(mark7).some((m) => m.method === 'DELETE' && m.path === `channels/${chan(45)}/messages/${first.id}`));
+      await wait(1500);
+      assert.equal(cardsOf('Later pug').filter((m) => buttonsOf(m.body).length).length, 0, 'no sign-up post while it is too far off');
+      await moveClock(wk, pug.at + 3 * HOUR - WEEK + 500);
+      await until('the post back', () => cardsOf('Later pug').some((m) => m.body.components));
+      const back = cardsOf('Later pug').find((m) => m.body.components);
+      assert.equal(back.body.content, undefined);
+      assert.deepEqual(back.body.allowed_mentions, { parse: [] }, 'no second ping');
+
+      // A queued announcement is checked again when it is sent: a night moved out of the week loses its button and roster.
+      const annAt = pug.at + 3 * HOUR;
+      const annNight = nightOf(annAt);
+      await answerTo(wk, pug.id, annNight, wkA, { status: 'in' });
+      const words = 'Come to the pug';
+      const lift = answerWith((m) => m.method === 'POST' && m.body?.content?.includes(words), { status: 500, body: {} });
+      mark7 = sent.length;
+      const me = (await api('GET', wk.api)).people.find((p) => p.id === wkA.person.id);
+      const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ }).format(annAt).replace(',', '');
+      const rosterKey = `${pug.id}/${annNight}`;
+      const rosterPreview = JSON.stringify({ key: rosterKey, title: `Later pug · ${label} · seated`, members: [{ id: me.id, role: me.roles[0], name: me.name, cls: me.cls, linked: true }] });
+      await api('POST', `${wk.api}/bot/announce`, { words, nights: [{ owner: pug.id, night: annNight }], channel: chan(45), ping: 'roster', rosterKey, rosterPreview }, wk.admin);
+      await until('the announcement to be refused once', () => sent.slice(mark7).some((m) => m.status === 500));
+      assert.match(JSON.stringify(sent.slice(mark7).find((m) => m.status === 500).body.components), /an:/, 'first tried with its button');
+      await move(annAt + 2 * HOUR);
+      lift();
+      await until('the announcement', () => sent.slice(mark7).some((m) => m.status === 200 && m.body?.content?.includes(words)), 60_000);
+      const announced = sent.slice(mark7).find((m) => m.status === 200 && m.body?.content?.includes(words));
+      assert.equal(announced.body.components, undefined, 'no button for a night too far off');
+      assert.equal(announced.body.embeds, undefined, 'nor its lineup');
+      assert.equal(announced.body.content, words, 'the words go as written, with no roster pings');
+      await assert.rejects(
+        api('POST', `${wk.api}/bot/announce`, { words, nights: [{ owner: pug.id, night: annNight }], channel: chan(45), ping: 'none' }, wk.admin),
+        /seven days before/,
+      );
+
+      // A weekly event first held more than a week off goes up when it comes within one, for that date.
+      const wl = await makePoll('A weekly from later', chan(46));
+      const weeklyDate = nightOf(base() + 20 * 24 * HOUR);
+      const weekly = await interact({
+        type: 2, guild_id: GUILD, channel_id: chan(46), member: { user: { id: ANA } },
+        data: { name: 'muster', options: [{ type: 1, name: 'event', options: Object.entries({ name: 'Later weekly', date: weeklyDate, time: '8pm', repeat: 'weekly' }).map(([name, value]) => ({ name, value })) }] },
+      });
+      const weeklyAt = Number(weekly.body.data.content.match(/<t:(\d+):F>/)[1]) * 1000;
+      const weeklyCards = () => channelPosts(chan(46), mark7).filter((m) => embedText(m).includes('Later weekly'));
+      await wait(2500);
+      assert.equal(weeklyCards().length, 0);
+      await moveClock(wl, weeklyAt - WEEK + 500);
+      await until('the weekly post a week ahead', () => weeklyCards().length === 1);
+      assert.ok(embedText(weeklyCards()[0]).includes(`<t:${weeklyAt / 1000}:`), 'for the date that was asked for');
+
+      // A board: the night is added by an edit at the instant it comes into the week.
+      await settings(wk, { boards: [chan(45)], pings: { raid: ROLE } });
+      const wkBoard = await firstBoard(chan(45), 0);
+      const boardAt = pug.at + 10 * 24 * HOUR;
+      mark7 = sent.length;
+      await addEvent(wk, 'Board later', boardAt);
+      await wait(2500);
+      const onBoard = () => boardEdits(chan(45), wkBoard.id, mark7).filter((m) => /Board later/.test(boardText(m)));
+      assert.equal(onBoard().length, 0, 'not on the board yet');
+      await moveClock(wk, boardAt - WEEK - 2000);
+      await wait(1500);
+      assert.equal(onBoard().length, 0);
+      await until('the night on the board', () => onBoard().length >= 1);
+      assert.equal(channelPosts(chan(45), mark7).length, 0, 'an edit, with nothing posted');
+
+      // Officers cannot ask for people, and a featured board shows no card, for a night more than a week off.
+      await api('PUT', `${wk.api}/officers/${wkA.person.id}`, undefined, wk.admin);
+      const team = (await api('POST', `${wk.api}/teams`, { name: 'Far team', members: [wkA.person.id], size: 4, makeup: {} }, wk.admin)).teams[0];
+      await settings(wk, { featured: true, pings: { [team.id]: ROLE } });
+      const teamAt = boardAt + 10 * 24 * HOUR;
+      mark7 = sent.length;
+      const farId = await addEvent(wk, 'Far team run', teamAt, { team: team.id });
+      const asked = await press(person(951), `b:${wk.id}:${farId}:${nightOf(teamAt)}:ask`, { channel: chan(45) });
+      assert.match(JSON.stringify(asked.body.data), /from seven days before/);
+      await wait(2500);
+      const featured = () => channelPosts(chan(45), mark7).filter((m) => embedText(m).includes('Far team run'));
+      assert.equal(featured().length, 0, 'no featured card yet');
+      await moveClock(wk, teamAt - WEEK + 500);
+      await until('the featured card a week ahead', () => featured().length === 1);
+      assert.deepEqual(featured()[0].body.allowed_mentions, { parse: [] });
     }
 
     // ---- (k) An officer's words to go with a post ----

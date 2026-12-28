@@ -44,7 +44,7 @@ At the top of the Discord section, once connected, before any setting:
 
 - The toggles are what `announceable(state, now)` returns, a new function in core that the Worker uses for
   its own check too, so the page never offers a night the Worker refuses: for each of `raidsOf(state, ids)`,
-  `nightsOf(poll, r, now, 4)` filtered to `!off && start > now && inBoardWindow(n, tz, now)`, soonest first.
+  `nightsOf(poll, r, now, 4)` filtered to `!off && start > now && inDiscordWindow(n, now)` (a week ahead at most), soonest first.
   They are `.toggle` pills with `aria-pressed` (a choice, not an action), in a group named by the heading.
   More than five: the rest sit behind a quiet "more nights". At most `ANNOUNCE_NIGHTS` = 8 can be on.
 - A picked night that is team-only gets one line under the toggles: "<name> is team-only: only its team can
@@ -151,7 +151,7 @@ Connected, in this order:
 3. `<details>` with the summary "settings", closed by default, holding everything else:
    - Linked count and the not-linked names (as now).
    - **Reminders**: "Remind those coming", "Nudge who hasn’t answered, privately". "Posts go up" only when
-     some channel has cards (a board shows two weeks whatever the lead is).
+     some channel has cards (a board shows seven days whatever the lead is).
    - **Roles**: one row per raid, the raid's name as the label and its ping select, under one line of
      explanation for the group instead of a hint per raid (the line and the `members` wording as in
      section 2).

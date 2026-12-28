@@ -20,7 +20,7 @@ import {
   featuredNight,
   regulars,
   fingerprint,
-  inBoardWindow,
+  inDiscordWindow,
   jumpUrl,
   movedCard,
   needsText,
@@ -155,14 +155,14 @@ describe('the board', () => {
     entry({ night: '2026-12-13', start: at(13, 20), end: at(13, 23), name: 'Sunday clears' }),
     entry({ night: '2026-12-14', start: at(14, 21), end: at(14, 23), name: 'Pug night', owner: 'pug001', state: 'off' }),
     entry({}),
-    entry({ night: '2026-12-26', start: at(26, 20), end: at(26, 23), name: 'Last day in view' }),
-    entry({ night: '2026-12-27', start: at(27, 20), end: at(27, 23), name: 'Too far' }),
+    entry({ night: '2026-12-20', start: at(20, 12), end: at(20, 15), name: 'Last day in view' }),
+    entry({ night: '2026-12-20', start: at(20, 23) + 60_000, end: at(21, 2), name: 'Too far' }),
     entry({ night: '2026-12-12', start: at(12, 20), end: at(12, 23), name: 'Ended' }),
   ];
 
-  it('groups two weeks by the guild’s days, today first, dropping ended and later nights', () => {
+  it('groups a week ahead by the guild’s days, today first, dropping ended and later nights', () => {
     const days = boardDays(entries, NY, NOW);
-    expect(days.map((d) => d.date)).toEqual(['2026-12-13', '2026-12-14', '2026-12-17', '2026-12-26']);
+    expect(days.map((d) => d.date)).toEqual(['2026-12-13', '2026-12-14', '2026-12-17', '2026-12-20']);
     expect(dayHeading('2026-12-13', NY, NOW)).toBe('today · Sun Dec 13');
     expect(dayHeading('2026-12-14', NY, NOW)).toBe('tomorrow · Mon Dec 14');
     expect(dayHeading('2026-12-17', NY, NOW)).toBe('Thu Dec 17');
@@ -181,13 +181,13 @@ describe('the board', () => {
     const json = JSON.stringify(msg);
     expect(json).not.toMatch(/<@/);
     const embed = msg.embeds![0] as { fields: { name: string; value: string }[] };
-    expect(embed.fields.map((f) => f.name)).toEqual(['today · Sun Dec 13', 'tomorrow · Mon Dec 14', 'Thu Dec 17', 'Sat Dec 26']);
+    expect(embed.fields.map((f) => f.name)).toEqual(['today · Sun Dec 13', 'tomorrow · Mon Dec 14', 'Thu Dec 17', 'Sun Dec 20']);
     const rows = msg.components as Row[];
     expect(rows).toHaveLength(2);
     const select = rows[0].components[0];
     expect(parseBoardSelectId(select.custom_id!)).toEqual({ channel: '123456789012', page: 0 });
     // Called-off nights are on the board but not in the menu.
-    expect(select.options!.map((o) => o.label)).toEqual(['today · Sunday clears', 'Thu Dec 17 · Barrow Deeps', 'Sat Dec 26 · Last day in view']);
+    expect(select.options!.map((o) => o.label)).toEqual(['today · Sunday clears', 'Thu Dec 17 · Barrow Deeps', 'Sun Dec 20 · Last day in view']);
     expect(select.options![1].description).toBe('7–10pm server · needs 1 tank, 2 healers, 4 dps');
     expect(parseEntryValue(select.options![1].value)).toEqual({ poll: 'abcdefgh', owner: 'raid', night: '2026-12-17' });
     expect(rows[1].components[2]).toEqual({ type: 2, style: 5, label: 'Open website (optional)', url: 'https://muster.fayelore.com/e/abcdefgh' });
@@ -197,13 +197,13 @@ describe('the board', () => {
 
   it('says so when nothing is planned', () => {
     const msg = board({ channel: '123456789012', tz: NY, realm: '', url: 'https://x', entries: [], now: NOW });
-    expect((msg.embeds![0] as { description: string }).description).toContain('Nothing planned in the next two weeks.');
+    expect((msg.embeds![0] as { description: string }).description).toContain('Nothing planned in the next seven days.');
     expect(msg.components).toHaveLength(1);
   });
 
-  it('stays inside Discord’s limits with a crowded fortnight', () => {
+  it('stays inside Discord’s limits with a crowded week', () => {
     const many: BoardEntry[] = [];
-    for (let d = 13; d <= 26; d++) {
+    for (let d = 13; d <= 19; d++) {
       for (let h = 0; h < 9; h++) {
         many.push(entry({ night: `2026-12-${d}`, owner: `ev${String(d * 10 + h).padStart(4, '0')}`, start: at(d, 13 + h), end: at(d, 14 + h), name: `A rather long event name number ${h}` }));
       }
@@ -235,6 +235,11 @@ describe('the board', () => {
     expect(nextRefresh(entries, NY, NOW, true)).toBe(at(13, 20));
     expect(nextRefresh(entries, NY, NOW)).toBe(at(13, 23));
     expect(nextRefresh([], NY, NOW)).toBe(at(14, 0));
+    // A night not yet shown is come back for at the exact instant it is a week ahead, before anything else.
+    const later = entry({ night: '2026-12-20', start: at(20, 13), end: at(20, 15) });
+    expect(nextRefresh([later], NY, NOW)).toBe(at(13, 13));
+    expect(boardDays([later], NY, at(13, 13) - 1)).toEqual([]);
+    expect(boardDays([later], NY, at(13, 13)).map((d) => d.date)).toEqual(['2026-12-20']);
   });
 });
 
@@ -607,7 +612,7 @@ describe('the menu’s placeholder with several pages', () => {
   it('dates a night already under way past midnight as today, like its option', () => {
     const now = at(13, 1);
     const entries = [entry({ night: '2026-12-12', start: at(12, 23), end: at(13, 2), name: 'Late run' })];
-    for (let i = 0; i < 29; i++) entries.push(entry({ night: `2026-12-${14 + (i % 12)}`, owner: `ev${String(i).padStart(4, '0')}`, start: at(14 + (i % 12), 10 + (i % 10)), end: at(14 + (i % 12), 12 + (i % 10)) }));
+    for (let i = 0; i < 29; i++) entries.push(entry({ night: `2026-12-${14 + (i % 6)}`, owner: `ev${String(i).padStart(4, '0')}`, start: at(14 + (i % 6), 10 + (i % 10)), end: at(14 + (i % 6), 12 + (i % 10)) }));
     const msg = board({ channel: '123456789012', tz: NY, realm: CHI, url: 'https://x', entries, now });
     const first = (msg.components as Row[])[0].components[0] as unknown as { placeholder: string; options: { label: string }[] };
     expect(first.options[0].label).toBe('today · Late run');
@@ -825,14 +830,13 @@ describe('when the heads-up is next due', () => {
   });
 });
 
-describe('which nights the board shows', () => {
-  it('is those within fourteen days in the guild’s calendar, and not one that is over', () => {
-    const day = (d: number) => entry({ start: at(d, 20), end: at(d, 23) });
-    expect(inBoardWindow(day(14), NY, NOW)).toBe(true);
-    expect(inBoardWindow(day(26), NY, NOW)).toBe(true);
-    expect(inBoardWindow(day(27), NY, NOW)).toBe(false);
-    expect(inBoardWindow(entry({ start: at(13, 8), end: at(13, 10) }), NY, NOW)).toBe(false);
-    expect(inBoardWindow(entry({ start: at(13, 8), end: at(13, 14) }), NY, NOW)).toBe(true);
+describe('which nights Discord shows', () => {
+  it('is those from seven times 24 hours before the start until the end', () => {
+    const night = entry({ start: at(20, 20), end: at(20, 23) });
+    expect(inDiscordWindow(night, at(13, 20) - 1)).toBe(false);
+    expect(inDiscordWindow(night, at(13, 20))).toBe(true);
+    expect(inDiscordWindow(night, at(20, 23) - 1)).toBe(true);
+    expect(inDiscordWindow(night, at(20, 23))).toBe(false);
   });
 });
 
@@ -882,7 +886,7 @@ describe('an officer’s announcement', () => {
     expect(announceMessage({ ...input, nights: nights.slice(1) })).toEqual({ content: `<@&${ROLE}>\n${input.words}`, allowed_mentions: { roles: [ROLE] } });
   });
 
-  it('offers the nights that are on, still ahead and inside the board’s two weeks', () => {
+  it('offers the nights that are on, still ahead and within a week', () => {
     const event = (id: string, d: number, hour: number, extra: object = {}) => ({ id, name: id, at: at(d, hour), minutes: 120, size: 10, makeup: {}, team: null, note: '', off: false, version: 1, ...extra });
     const state = {
       poll: { title: 'Hub', mode: 'weekly' as const, tz: NY },
@@ -891,14 +895,14 @@ describe('an officer’s announcement', () => {
       events: [
         event('started', 13, 11), // under way at NOW: no longer ahead
         event('soonest', 13, 18),
-        event('lastday', 26, 20), // the 14th day counting today
-        event('toofar', 27, 20),
+        event('lastday', 20, 12), // exactly seven times 24 hours ahead
+        event('toofar', 20, 13),
         event('calledoff', 14, 20, { off: true }),
       ],
     };
     expect(announceable(state, NOW).map(({ r, n }) => [r.name, n.night])).toEqual([
       ['soonest', '2026-12-13'],
-      ['lastday', '2026-12-26'],
+      ['lastday', '2026-12-20'],
     ]);
   });
 });

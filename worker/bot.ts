@@ -6,7 +6,7 @@ import { ID_PATTERN } from './crypto';
 import { auth, error, fromFailure, json } from './http';
 import { botReady, discord } from './discord-api';
 import { RAIDER_WELCOME, parseCustomId, parseOnboardId } from '../src/core/card';
-import { parseAnnounceOpenId, parseBoardOpenId, parseBoardSelectId, parseEntryValue, parsePanelId } from '../src/core/discordBoard';
+import { DISCORD_AHEAD_MS, parseAnnounceOpenId, parseBoardOpenId, parseBoardSelectId, parseEntryValue, parsePanelId } from '../src/core/discordBoard';
 import type { PressReply } from './poll-object';
 import { craft } from './crafting/handlers';
 import type { Interaction as CraftInteraction } from './crafting/discord';
@@ -300,10 +300,12 @@ const makeEvent = Effect.fnUntraced(function* (env: Env, guild: string, channel:
   if (!result.ok) return say(result.error);
   const s = Math.floor(result.event.at / 1000);
   const cadence = result.event.repeat === 'weekly' ? ' (every week)' : '';
+  const opens = result.event.at - DISCORD_AHEAD_MS;
+  const when = opens > Date.now() ? `seven days before it starts (<t:${Math.ceil(opens / 1000)}:F>)` : 'in a moment';
   return json({
     type: REPLY,
     data: {
-      content: `Made **${result.title.replace(/[*_~`|]/g, '')}**${cadence} for <t:${s}:F> (<t:${s}:R>). Its sign-up post goes up in the raid channel in a moment; change it on the raids tab.`,
+      content: `Made **${result.title.replace(/[*_~`|]/g, '')}**${cadence} for <t:${s}:F> (<t:${s}:R>). Its sign-up post goes up in the raid channel ${when}; change it on the raids tab.`,
       flags: EPHEMERAL,
       allowed_mentions: { parse: [] },
     },

@@ -13,8 +13,8 @@ import { addDays, compareDates, dateKey, localTime, parseDate, today, zonedInsta
 // The Worker's alarm posts and keeps these (PollObject.boardStep); a channel gets a board only when it is in
 // `settings.boards`. See docs/ux/discord-board.md.
 //
-// The board: one living message per Discord channel in place of a card per night. It lists the next two
-// weeks of that channel's raids and events by day, with counts and needs but no names and no mentions, and
+// The board: one living message per Discord channel in place of a card per night. It lists the next seven
+// days of that channel's raids and events by day, with counts and needs but no names and no mentions, and
 // a menu to open any one of them. Opening one replies privately (ephemeral) with that night's details,
 // the opener's own answer, the roster and the sign-up buttons, so in, late, maybe, out, role / spec, alt
 // and note still work, without eight buttons per night in the channel.
@@ -22,7 +22,11 @@ import { addDays, compareDates, dateKey, localTime, parseDate, today, zonedInsta
 // A night can be open (today's rule: whoever is coming is seated, team first, first come) or curated:
 // signing up says "I'm available", and officers pick the roster, which is shown once they publish it.
 
-export const BOARD_DAYS = 14;
+/**
+ * How long before it starts a night shows in Discord: its card, its line on a board, a button for it or an ask
+ * about it. Exactly seven times 24 hours, whatever the guild's clocks do in between.
+ */
+export const DISCORD_AHEAD_MS = 7 * 24 * 3_600_000;
 
 /** Discord's limits that the board is built to stay under. */
 export const LIMITS = { options: 25, rows: 5, fields: 25, field: 1024, embed: 6000, label: 100, content: 2000 } as const;
@@ -202,27 +206,25 @@ export interface BoardDay {
   entries: BoardEntry[];
 }
 
-/** The date a night is shown under: its own day, or today for one still under way from yesterday. Null when it is over or past the window. */
-function shownDate(e: Pick<BoardEntry, 'start' | 'end'>, tz: string, now: number, days: number): ReturnType<typeof today> | null {
-  if (e.end <= now) return null;
+/** The date a night is shown under: its own day, or today for one still under way from yesterday. Null when it is over or more than a week off. */
+function shownDate(e: Pick<BoardEntry, 'start' | 'end'>, tz: string, now: number): ReturnType<typeof today> | null {
+  if (!inDiscordWindow(e, now)) return null;
   const first = today(tz, now);
-  const last = addDays(first, days - 1);
   const t = localTime(e.start, tz);
   const date = { y: t.y, m: t.m, d: t.d };
-  const shown = compareDates(date, first) < 0 ? first : date;
-  return compareDates(shown, last) > 0 ? null : shown;
+  return compareDates(date, first) < 0 ? first : date;
 }
 
-/** Whether a night is within the days the board shows (and hasn't ended): the others appear on it once they are. */
-export function inBoardWindow(e: Pick<BoardEntry, 'start' | 'end'>, tz: string, now: number, days = BOARD_DAYS): boolean {
-  return shownDate(e, tz, now, days) !== null;
+/** Whether Discord shows a night now: from a week before it starts until it ends. */
+export function inDiscordWindow(e: Pick<BoardEntry, 'start' | 'end'>, now: number): boolean {
+  return e.start - DISCORD_AHEAD_MS <= now && e.end > now;
 }
 
-/** The next `days` days in the guild's zone, today first, with each night that hasn't ended yet. Empty days are left out. */
-export function boardDays(entries: BoardEntry[], tz: string, now: number, days = BOARD_DAYS): BoardDay[] {
+/** Each day, in the guild's zone, with a night Discord shows now, today first. Empty days are left out. */
+export function boardDays(entries: BoardEntry[], tz: string, now: number): BoardDay[] {
   const byDate = new Map<string, BoardEntry[]>();
   for (const e of entries) {
-    const shown = shownDate(e, tz, now, days);
+    const shown = shownDate(e, tz, now);
     if (!shown) continue;
     const key = dateKey(shown);
     byDate.set(key, [...(byDate.get(key) ?? []), e]);
@@ -350,7 +352,6 @@ export interface BoardInput {
   url: string;
   entries: BoardEntry[];
   now: number;
-  days?: number;
 }
 
 /**
@@ -359,7 +360,7 @@ export interface BoardInput {
  */
 export function board(input: BoardInput): DiscordMessage {
   const { tz, realm, now } = input;
-  const days = boardDays(input.entries, tz, now, input.days ?? BOARD_DAYS);
+  const days = boardDays(input.entries, tz, now);
   // Discord caps a whole embed at 6000 characters: days fill in order, and whatever doesn't fit is counted.
   const title = clip(plain(input.title ?? 'Raids and events'), 256);
   const welcome = input.shortcuts ? '' : RAIDER_WELCOME;
@@ -431,7 +432,7 @@ export function board(input: BoardInput): DiscordMessage {
     ? unlisted > 0
       ? `${unlisted} more on muster.`
       : undefined
-    : 'Nothing planned in the next two weeks.';
+    : 'Nothing planned in the next seven days.';
   return {
     embeds: [
       {
@@ -516,12 +517,14 @@ export function boardSync(record: BoardRecord | undefined, next: DiscordMessage)
 
 /**
  * When a board next needs editing even if nobody answers: a night ending (it drops off), a night starting
- * (featured cards switch to in progress), or the guild’s midnight
- * (today / tomorrow headings move, and day 14 comes into view).
+ * (featured cards switch to in progress), a night coming within a week (it appears), or the guild’s midnight
+ * (today / tomorrow headings move).
  */
 export function nextRefresh(entries: BoardEntry[], tz: string, now: number, featured = false): number {
   const midnight = zonedInstant(addDays(today(tz, now), 1), 0, tz);
-  const transitions = entries.flatMap(e => featured && e.state !== 'off' ? [e.start, e.end] : [e.end]).filter((t) => t > now);
+  const transitions = entries
+    .flatMap(e => [e.start - DISCORD_AHEAD_MS, ...(featured && e.state !== 'off' ? [e.start, e.end] : [e.end])])
+    .filter((t) => t > now);
   return Math.min(midnight, ...transitions);
 }
 
@@ -938,7 +941,7 @@ export function askMessage(input: { roles: string[]; title: string; needs: strin
 
 // An officer's announcement: some raid nights, words and one role.
 
-/** The nights an organizer may announce now, soonest first: each raid's coming nights that are on, still ahead and on the board's window. The page and the Worker both ask this. */
+/** The nights an organizer may announce now, soonest first: each raid's coming nights that are on, still ahead and no more than a week off. The page and the Worker both ask this. */
 export function announceable(
   state: Parameters<typeof raidsOf>[0],
   now: number,
@@ -946,7 +949,7 @@ export function announceable(
   const out: { r: RaidOf; n: ReturnType<typeof nightsOf>[number] }[] = [];
   for (const r of raidsOf(state, [])) {
     for (const n of nightsOf(state.poll, r, now, 4)) {
-      if (!n.off && n.start > now && inBoardWindow(n, state.poll.tz, now)) out.push({ r, n });
+      if (!n.off && n.start > now && inDiscordWindow(n, now)) out.push({ r, n });
     }
   }
   return out.sort((a, b) => a.n.start - b.n.start || a.r.name.localeCompare(b.r.name));

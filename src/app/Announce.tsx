@@ -172,7 +172,7 @@ export function Announce({
       {manageChannels}
       {draftError && <p className="error" role="alert">{draftError}</p>}
       {channelIds.includes(channel) && <p className="hint">This post will appear in a signup channel.</p>}
-      {offered.length > 0 && <p className="hint">Optionally add signup buttons for these nights.</p>}
+      {offered.length > 0 && <p className="hint">Optionally add signup buttons for these nights. A night is listed from seven days before it starts.</p>}
       {offered.length > 0 && (
         <div className="org-nights" role="group" aria-labelledby="org-post-heading">
           {shown.map((o) => (

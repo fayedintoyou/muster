@@ -106,8 +106,8 @@ export function DiscordPanel({ state, admin, bot }: { state: PollState; admin: s
           }
           onPostNow={() =>
             run(async () => {
-              await Effect.runPromise(api.botPostNow(poll.id, admin));
-              setStatus('Posted next raid nights to Discord.');
+              const { note } = await Effect.runPromise(api.botPostNow(poll.id, admin));
+              setStatus(note ? note.replaceAll('**', '') : 'Posting this week’s raid nights to Discord.');
             })
           }
           onDisconnect={() =>
@@ -397,7 +397,7 @@ function Connected({
                     <p className="hint">
                       #{link.channelName} shows each team’s next raid with names and classes.
                       Choose dedicated signup channels below, separate from team chat. Each gets a pinned schedule
-                      with regulars and recruiting contacts, plus a card for every raid in the next two weeks.
+                      with regulars and recruiting contacts, plus a card for every raid in the next seven days.
                       Cards disappear when raids end. For existing channels, choose “one schedule” to include them.
                     </p>
                   </div>
@@ -462,7 +462,7 @@ function Connected({
                 });
               }}
             >
-              {posted ? 'posted' : someCards ? 'post next raid nights now' : 'bring the schedule up to date'}
+              {posted ? 'posted' : someCards ? 'post this week’s raid nights now' : 'bring the schedule up to date'}
             </button>
           </p>
         )}
