@@ -47,6 +47,7 @@ it.each([204, 401, 404])('dismisses only the original private reply at ten minut
   const [url, init] = request.mock.calls[0];
   expect(String(url)).toBe('https://discord.invalid/api/v10/webhooks/123/first/messages/@original');
   expect(init?.method).toBe('DELETE');
+  expect(init?.redirect).toBe('manual');
   expect(new Headers(init?.headers).has('authorization')).toBe(false);
   expect(rows.size).toBe(0);
 });

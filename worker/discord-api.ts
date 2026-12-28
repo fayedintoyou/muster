@@ -132,7 +132,7 @@ const send = {
     const path = `/api/v10/webhooks/${env.DISCORD_CLIENT_ID}/${encodeURIComponent(token)}/messages/@original`;
     meter.n++;
     const res = await fetch(new URL(path, env.DISCORD_ORIGIN), {
-      method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(10_000),
+      method: 'DELETE', redirect: 'manual', signal: AbortSignal.timeout(10_000),
       headers: { 'user-agent': 'DiscordBot (https://muster.fayelore.com, 1)' },
     }).catch(() => { throw new DiscordError(503, 'Could not dismiss the private reply.'); });
     if (res.ok) return;
