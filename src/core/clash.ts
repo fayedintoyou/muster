@@ -1,7 +1,7 @@
 import { type Absence } from './absence';
 import { type RaidOf, nightsOf, raidsOf } from './event';
 import type { RaidNight } from './raid';
-import { type Roster, eventKey, maySignUp, roster } from './signup';
+import { type EventSignups, type Roster, eventKey, maySignUp, roster } from './signup';
 import type { PollState } from './types';
 
 // Someone can't be in two places: in or late on one raid night, they are not "yet to answer" on another that
@@ -10,6 +10,13 @@ import type { PollState } from './types';
 
 /** What finding a night's clashes needs from the poll. */
 export type ClashState = Pick<PollState, 'people' | 'teams' | 'events' | 'raid' | 'signups'> & { poll: Pick<PollState['poll'], 'tz' | 'mode' | 'title'> };
+
+type Overlap = Pick<RaidNight, 'night' | 'start' | 'end'> & Pick<RaidOf, 'owner' | 'name' | 'seats'>;
+
+function attending(other: Overlap, event: EventSignups | undefined, id: string): boolean {
+  const status = event?.people[id]?.status;
+  return (status === 'in' || status === 'late') && maySignUp(other.seats, event, id);
+}
 
 /**
  * The other raids' nights that overlap this one in time: not the raid's own, not an event called off, and
@@ -20,13 +27,13 @@ export function overlappingNights(
   poll: Pick<PollState['poll'], 'tz'>,
   owner: string,
   night: Pick<RaidNight, 'start' | 'end'>,
-): { owner: string; night: string }[] {
-  const out: { owner: string; night: string }[] = [];
+): Overlap[] {
+  const out: Overlap[] = [];
   for (const other of raids) {
     if (other.owner === owner || other.event?.off) continue;
     const overlap = nightsOf(poll, other, night.start, 1)[0];
     if (!overlap || overlap.off || overlap.start >= night.end || overlap.end <= night.start) continue;
-    out.push({ owner: other.owner, night: overlap.night });
+    out.push({ owner: other.owner, name: other.name, seats: other.seats, night: overlap.night, start: overlap.start, end: overlap.end });
   }
   return out;
 }
@@ -41,10 +48,7 @@ export function elsewhere(state: ClashState, owner: string, night: Pick<RaidNigh
   for (const other of overlappingNights(raids, state.poll, owner, night)) {
     const event = state.signups[eventKey(other.owner, other.night)];
     if (!event) continue;
-    const seats = raids.find(r => r.owner === other.owner)!.seats;
-    for (const [id, answer] of Object.entries(event.people)) {
-      if (maySignUp(seats, event, id) && (answer.status === 'in' || answer.status === 'late')) taken.add(id);
-    }
+    for (const id of Object.keys(event.people)) if (attending(other, event, id)) taken.add(id);
   }
   return taken;
 }
@@ -60,15 +64,14 @@ export function clashesFor(
   personId: string,
 ): { owner: string; night: string; name: string; start: number; end: number }[] {
   const raids = raidsOf(state, state.people.map((p) => p.id));
-  return overlappingNights(raids, state.poll, owner, night)
-    .flatMap((other) => {
-      const raid = raids.find((r) => r.owner === other.owner)!;
-      const event = state.signups[eventKey(other.owner, other.night)];
-      const status = event?.people[personId]?.status;
-      if ((status !== 'in' && status !== 'late') || !maySignUp(raid.seats, event, personId)) return [];
-      const { start, end } = nightsOf(state.poll, raid, night.start, 1)[0];
-      return [{ ...other, name: raid.name, start, end }];
-    })
+  return signedUpOverlaps(overlappingNights(raids, state.poll, owner, night), personId, key => state.signups[key]);
+}
+
+/** The Worker reads just the overlapping signup records. The page has them already. */
+export function signedUpOverlaps(overlaps: Overlap[], personId: string, read: (key: string) => EventSignups | undefined) {
+  return overlaps
+    .filter(other => attending(other, read(eventKey(other.owner, other.night)), personId))
+    .map(({ owner, night, name, start, end }) => ({ owner, night, name, start, end }))
     .sort((a, b) => a.start - b.start);
 }
 

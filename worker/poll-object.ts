@@ -9,7 +9,7 @@ import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
 import { type EventSignups, type GuestAction, type GuestRequests, maySignUp, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, leadSpec, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
-import { elsewhere, overlappingNights, rosterFor, clashesFor } from '../src/core/clash';
+import { elsewhere, overlappingNights, rosterFor, signedUpOverlaps } from '../src/core/clash';
 import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseDay, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
 import { usualMakeup } from '../src/core/seating';
 import { specsFor, classLabel } from '../src/core/classes';
@@ -659,18 +659,10 @@ export class PollObject extends DurableObject<Env> {
    * What to tell someone privately once their answer is saved, if it has just made them in or late over another
    * night they're already coming to; otherwise ''. Reads only the sign-ups of the nights over this one.
    */
-  private clashWarning(poll: Poll, owner: string, night: string, personId: string, before: Signup | undefined, next: Signup): string {
+  private clashWarning(owner: string, night: string, personId: string, before: Signup | undefined, next: Signup): string {
     const coming = (s: Signup | undefined) => s?.status === 'in' || s?.status === 'late';
-    const found = coming(before) || !coming(next) ? null : this.nightOf(poll, owner, night);
-    if (!found) return '';
-    const signups: Record<string, EventSignups> = {};
-    for (const o of this.overlapsOf(eventKey(owner, night))) {
-      const key = eventKey(o.owner, o.night);
-      const event = this.kv.get<EventSignups>(`s:${key}`);
-      if (event) signups[key] = event;
-    }
-    const state = { poll, people: this.people().map(publicPerson), raid: this.kv.get<Raid>('raid') ?? null, teams: this.teams(), events: this.events(), signups };
-    const nights = clashesFor(state, owner, found.n, personId);
+    if (coming(before) || !coming(next)) return '';
+    const nights = signedUpOverlaps(this.overlapsOf(eventKey(owner, night)), personId, key => this.kv.get<EventSignups>(`s:${key}`));
     return nights.length ? clashNotice(nights) : '';
   }
 
@@ -1992,14 +1984,15 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** The other raids' nights over the same time as an event key's night (see `overlappingNights`). */
-  private overlapsOf(key: string): { owner: string; night: string }[] {
+  private overlapsOf(key: string) {
     const poll = this.poll();
     const slash = key.indexOf('/');
     if (!poll || slash < 0) return [];
     const owner = key.slice(0, slash);
     const raids = this.raids();
     const r = raids.find((x) => x.owner === owner);
-    const n = r && nightsOf(poll, r, this.now() - DAY, 8).find((x) => x.night === key.slice(slash + 1));
+    // Include yesterday for overnight runs as well as all eight dates offered in the Raider menu.
+    const n = r && nightsOf(poll, r, this.now() - DAY, 9).find((x) => x.night === key.slice(slash + 1));
     return n ? overlappingNights(raids, poll, owner, n) : [];
   }
 
@@ -2563,7 +2556,7 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put(`s:${key}`, event);
     this.answered(owner, night, person.id, next.status);
     this.bump();
-    const warning = this.clashWarning(poll, owner, night, person.id, before, next);
+    const warning = this.clashWarning(owner, night, person.id, before, next);
     // On a panel every change marks the night, so its public post is drawn again, and the panel itself is
     // rebuilt from what is stored now.
     if (mode === 'panel') {
@@ -2710,7 +2703,7 @@ export class PollObject extends DurableObject<Env> {
       this.bump();
       this.touch([key]);
       const word = action.intent === 'tentative' ? 'as a maybe' : action.intent === 'out' ? 'as out' : 'in';
-      const warning = this.clashWarning(poll, action.owner, action.night, person.id, before, next);
+      const warning = this.clashWarning(action.owner, action.night, person.id, before, next);
       const said = `${intro} and signed you ${word}. Next time these buttons are one tap.${warning ? `\n${warning}` : ''}`;
       return panel ? landed(said) : done(said);
     };

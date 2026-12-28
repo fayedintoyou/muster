@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { raidCard } from './card';
+import { clashNotice, raidCard } from './card';
 import { clashesFor, elsewhere, rosterFor } from './clash';
 import { type OneOff, nightsOf, raidsOf } from './event';
 import { eventKey } from './signup';
@@ -63,4 +63,18 @@ it('names the other nights someone is coming to over this one', () => {
   for (const person of ['c', 'd', 'e', 'f']) expect(clashesFor(state, 'second', night, person)).toEqual([]);
   expect(clashesFor(state, 'first', night, 'a')).toEqual([]);
   expect(clashesFor({ ...state, teams: [{ ...team, closed: true, members: [] }] }, 'second', night, 'a')).toEqual([]);
+  // A guest signing up on an alt or on standby is still the same player, including across midnight.
+  const midnight = Date.parse('2026-12-19T00:00:00Z');
+  const cross = {
+    ...state,
+    events: events.slice(0, 2).map((event, i) => ({ ...event, closed: true, at: midnight - i * hour / 2 })),
+    teams: [{ ...team, members: [] }],
+    signups: Object.fromEntries(['first/2026-12-19', 'second/2026-12-18'].map(key => [
+      key, { guests: ['a'], people: { a: { ...answer('in'), as: 'alt' } }, moves: { a: 'bench' as const } },
+    ])),
+  };
+  const clashes = clashesFor(cross, 'third', { start: midnight, end: midnight + hour }, 'a');
+  expect(clashes.map(c => c.name)).toEqual(['second', 'first']);
+  expect(clashNotice(clashes)).toContain('All sign-ups are saved.');
+
 });
