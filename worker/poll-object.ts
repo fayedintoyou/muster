@@ -2681,8 +2681,10 @@ export class PollObject extends DurableObject<Env> {
   private comingUsers(owner: string, night: string): string[] {
     const event = this.kv.get<EventSignups>(`s:${eventKey(owner, night)}`);
     if (!event) return [];
+    // Keep saved answers for a run that opens again, but only remind eligible players.
+    const seats = this.raids().find(r => r.owner === owner)?.seats ?? null;
     return Object.entries(event.people)
-      .filter(([, s]) => s.status === 'in' || s.status === 'late' || s.status === 'tentative')
+      .filter(([id, s]) => maySignUp(seats, event, id) && (s.status === 'in' || s.status === 'late' || s.status === 'tentative'))
       .map(([id]) => this.discordIdOf(id))
       .filter((u): u is string => Boolean(u));
   }
@@ -3900,6 +3902,9 @@ export class PollObject extends DurableObject<Env> {
     const channels = this.dmChannels();
     const start = calls.spent;
     let failures = 0;
+    // One eligibility read per night, refreshed if the hub changes during a send.
+    const coming = new Map<string, Set<string>>();
+    let version = this.kv.get<number>('version');
     const rows = inOrder([...this.kv.list<Notice>({ prefix: 'q:' })].map(([key, row]) => ({ key, row })));
     for (const { key, row } of rows) {
       // The list was read before earlier sends waited on Discord: nothing is judged or deleted from it
@@ -3911,6 +3916,21 @@ export class PollObject extends DurableObject<Env> {
       };
       if (!same()) continue;
       const now = this.now();
+      if (row.night && (row.kind === 'remind' || row.kind === 'hour' || row.kind === 'start')) {
+        const current = this.kv.get<number>('version');
+        if (current !== version) {
+          version = current;
+          coming.clear();
+        }
+        if (!coming.has(row.night)) {
+          const [owner, night] = row.night.split('/');
+          coming.set(row.night, new Set(this.comingUsers(owner, night)));
+        }
+        if (!coming.get(row.night)!.has(row.user)) {
+          this.kv.delete(key);
+          continue;
+        }
+      }
       if (stale(row, link.channel, now)) {
         this.kv.delete(key);
         continue;

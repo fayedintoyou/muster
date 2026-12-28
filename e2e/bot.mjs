@@ -1010,6 +1010,10 @@ try {
   await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id], closed: false }, adminHeaders);
   assert.equal((await press(CY, bothIn)).body.type, 7, 'now anyone signs up');
   assert.equal((await api('GET', `/api/polls/${pollId}`)).teams.find((t) => t.id === closed.id).closed, true);
+  const myNights = async action => (await press(CY, 'raider-' + action)).body.data.content;
+  assert.match(await myNights('signups'), /Both teams night/);
+  await api('PUT', `/api/polls/${pollId}/events/${bothId}`, { ...both, teams: [closed.id], closed: true }, adminHeaders);
+  for (const action of ['mine', 'signups']) assert.doesNotMatch(await myNights(action), /Both teams night/, 'an old answer is hidden when no longer eligible');
   await api('DELETE', `/api/polls/${pollId}/events/${bothId}`, undefined, adminHeaders);
 
   // ---- A night under way, or over, isn't "no longer on" when it leaves the coming nights ----
