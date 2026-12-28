@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect';
+import { type ManageInput, type ManagePress, confirmRemove, confirmSwap, manageList, managePlayer, manageStop, managedPlayers, seatEffect } from '../src/core/manage';
 import { hubLogs } from './logs/access';
 import { nextRaidAlarm, raidAlarm } from './raid-alarm';
 import * as Result from 'effect/Result';
@@ -200,7 +201,12 @@ interface CardRecord {
   onBoard?: boolean;
   /** The night moved after it was first recorded; the board shows "new time" until it passes. */
   shifted?: boolean;
+  /** The CARD_VERSION its post was last drawn with. */
+  v?: number;
 }
+
+/** Raised when a standalone card gains something old posts should get too: each is edited once, quietly. 1: Details. */
+const CARD_VERSION = 1;
 
 /**
  * How far ahead a night in a board channel is recorded, so that a call-off or a new time is told to whoever signed
@@ -1504,6 +1510,78 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /**
+   * An organizer's Manage signups press on Discord. The server, their standing, the night and the player are all
+   * looked up again on every press, a press from a view older than the hub changes nothing, and nothing is
+   * awaited from those checks to the write.
+   */
+  async manageSignups(actor: { id: string }, guild: string | undefined, press: ManagePress, picked?: string): Promise<PressReply> {
+    const stop = (content: string): PressReply => ({ replace: manageStop(content) });
+    const poll = this.poll();
+    if (!poll || !this.linkedTo(guild)) return stop(NOT_HERE);
+    const me = this.people().find((p) => p.discord?.id === actor.id);
+    if (!me || !this.organizes(me.id)) return stop('Only organizers can manage signups.');
+    const { owner, night, op, page } = press;
+    const raid = this.eventRaid(poll, owner, night);
+    if ('ok' in raid) return stop(raid.error);
+    const key = eventKey(owner, night);
+    const input: ManageInput = {
+      poll: poll.id,
+      owner,
+      night,
+      settings: poll,
+      name: raid.name,
+      start: nightsOf(poll, raid, this.now(), 8).find((n) => n.night === night)!.start,
+      people: this.people().map(publicPerson),
+      team: raid.seats,
+      raid: raid.raid,
+      event: this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} },
+    };
+    let version = this.kv.get<number>('version') ?? 0;
+    const list = (notice = ''): PressReply => ({ replace: manageList(input, page, version, notice) });
+    if (op === 'open' || op === 'list') return list();
+    // Looking again is safe from an old view; choosing and changing are not.
+    if (op !== 'view' && press.version !== version) return list('Signups or the schedule changed since that screen was drawn, so nothing was done. Choose again.');
+    const id = op === 'pick' ? (picked ?? '') : press.person;
+    const player = managedPlayers(input).find((p) => p.id === id);
+    if (!player) return list('That player isn’t signed up for this night any more.');
+    const show = (notice = '', who = player): PressReply => ({ replace: managePlayer(input, who, page, version, notice) });
+    if (op === 'pick' || op === 'view') return show();
+    if (op === 'remove') return { replace: confirmRemove(input, player, page, version) };
+    const move = op === 'drop' ? null : op === 'bench' ? 'bench' : 'seat';
+    if ((move === 'bench' && player.status !== 'seated') || (move === 'seat' && player.status !== 'standby')) return show();
+    const effect = seatEffect(input, id, move);
+    const names = (ids: string[]) => ids.map((x) => managedPlayers(input).find((p) => p.id === x)!.name).join(' and ');
+    if (move === 'seat') {
+      if (!effect.seated) {
+        return show(`There’s no seat ${player.name} can take, so nothing changed. Their role is full of players an organizer seated, or isn’t one this raid seats. Bench someone in that role first.`);
+      }
+      if (op === 'seat' && effect.displaced.length) return { replace: confirmSwap(input, player, names(effect.displaced), page, version) };
+    }
+    const moved = names(effect.displaced);
+    const filled = names(effect.promoted);
+    const event = input.event;
+    if (move) event.moves[id] = move;
+    else {
+      delete event.people[id];
+      delete event.moves[id];
+      // Off the list: nothing already queued about their place on this night should still reach them.
+      this.unanswered(owner, night, id);
+      const user = this.discordIdOf(id);
+      if (user) for (const kind of ['seat', 'time'] as const) this.kv.delete(noticeKey(kind, key, user));
+    }
+    this.kv.put(`s:${key}`, event);
+    version = this.bump();
+    this.touch([key]);
+    const also = filled ? ` ${filled} now has a seat.` : '';
+    if (!move) return list(`Removed ${player.name} from this night’s signups.${also}`);
+    this.tellMoved(id, owner, night, move);
+    for (const other of effect.displaced) this.tellMoved(other, owner, night, 'bench');
+    const after = managedPlayers(input).find((p) => p.id === id)!;
+    const done = move === 'bench' ? `Benched ${after.name}.${also}` : `Seated ${after.name}.${moved ? ` ${moved} moved to standby.` : ''}`;
+    return show(done, after);
+  }
+
+  /**
    * Dated absences, kept out of the state everyone with the link reads: an organizer gets everyone's, and
    * anyone signed in gets their own.
    */
@@ -2071,14 +2149,14 @@ export class PollObject extends DurableObject<Env> {
    * Queues a private message, in the same step (no await) as the change that causes it. The same notice
    * twice is one row; for a seat or bench notice a newer text replaces an older unsent one.
    */
-  private enqueue(kind: Notice['kind'], night: string, user: string, text: string, until: number): void {
+  private enqueue(kind: Notice['kind'], night: string, user: string, text: string, until: number, held = false): void {
     const link = this.bot();
     if (!link) return;
     const key = noticeKey(kind, night, user);
     const old = this.kv.get<Notice>(key);
     if (old && old.kind === kind && old.text === text) return;
     const now = this.now();
-    this.kv.put(key, { user, text, kind, night, channel: link.channel, until, at: now, tries: 0, notBefore: 0 } satisfies Notice);
+    this.kv.put(key, { user, text, kind, night, channel: link.channel, until, at: now, tries: 0, notBefore: 0, ...(held ? { held } : {}) } satisfies Notice);
   }
 
   private discordIdOf(personId: string): string | undefined {
@@ -3005,7 +3083,7 @@ export class PollObject extends DurableObject<Env> {
               // A move back into range still owes a time-change notice. Keep the last announced
               // start until the normal change handler below has delivered it, even across a retry.
               const moved = restoring && record!.start !== n.start;
-              record = { ...kept, channel, message: sent.id, start: moved ? record!.start : n.start, end: n.end, title: title(r, n), details };
+              record = { ...kept, channel, message: sent.id, start: moved ? record!.start : n.start, end: n.end, title: title(r, n), details, v: CARD_VERSION };
               put(key, record);
               due(n.end + 1);
               if (n.start > now) {
@@ -3044,6 +3122,7 @@ export class PollObject extends DurableObject<Env> {
               if (!afford(2, key)) return;
               await calls.edit('here', record.channel, record.message, { ...card, content: '', allowed_mentions: { parse: [] } });
               delete record.onBoard;
+              record.v = CARD_VERSION;
               put(key, record);
             }
             if (boarded && record.message && !record.onBoard && record.channel === target && n.end > now) {
@@ -3073,7 +3152,7 @@ export class PollObject extends DurableObject<Env> {
             const hasCard = Boolean(record.message) && !record.onBoard;
             if (hasCard) due(n.end + 1);
             const changed = n.off !== (record.gone === 'off') || (record.gone && !n.off) || record.start !== n.start;
-            if (changed || (hasCard && (record.end !== n.end || all || dirty.has(key)))) {
+            if (changed || (hasCard && (record.v !== CARD_VERSION || record.end !== n.end || all || dirty.has(key)))) {
               const card = hasCard && !justRestored ? this.card(owner, n.night, undefined, emojis) : null;
               const tells = (n.off && record.gone !== 'off') || (!n.off && record.start !== n.start);
               // In a channel with a board the notice is a queued direct message, which takes no calls here.
@@ -3084,6 +3163,7 @@ export class PollObject extends DurableObject<Env> {
               if (card && record.message) {
                 await calls.edit('here', record.channel, record.message, card);
                 record.end = n.end;
+                record.v = CARD_VERSION;
               }
               if (!here()) throw new Unlinked();
               const t = title(r, n);
@@ -4088,6 +4168,11 @@ export class PollObject extends DurableObject<Env> {
           continue;
         }
       }
+      // A seat or bench notice that was so when queued and isn't now (moved back, pushed off, or taken off the night) isn't sent.
+      if (row.held && row.night && (row.kind === 'seat' || row.kind === 'bench') && !this.moveHolds(row.night, row.user, row.kind)) {
+        this.kv.delete(key);
+        continue;
+      }
       if (stale(row, link.channel, now)) {
         this.kv.delete(key);
         continue;
@@ -4149,6 +4234,22 @@ export class PollObject extends DurableObject<Env> {
     this.kv.put('bot-dm-error', { message, at: this.now(), user });
   }
 
+  /** Whether what a queued seat or bench notice says is still so. A maybe or out has no seat to check. */
+  private moveHolds(key: string, user: string, kind: 'seat' | 'bench'): boolean {
+    const poll = this.poll();
+    const [owner] = key.split('/');
+    const r = this.raids().find((x) => x.owner === owner);
+    const stored = this.people();
+    const people = stored.map(publicPerson);
+    const person = stored.find((p) => p.discord?.id === user);
+    const event = this.kv.get<EventSignups>(`s:${key}`);
+    const answer = person && event?.people[person.id];
+    if (!poll || !r || !person || !answer) return false;
+    if (answer.status !== 'in' && answer.status !== 'late') return true;
+    const seated = roster(people, event, r.raid, r.seats, poll, null).seating.seated.some((x) => x.id === person.id);
+    return seated === (kind === 'seat');
+  }
+
   /** An organizer's seat or bench, told privately to whoever it moved. */
   private tellMoved(personId: string, owner: string, night: string, move: 'seat' | 'bench' | null): void {
     const user = this.discordIdOf(personId);
@@ -4164,7 +4265,8 @@ export class PollObject extends DurableObject<Env> {
     if (!r || !n) return;
     const t = cardTitle({ poll, team: r.seats, night: n });
     const text = move === 'seat' ? `You’re seated for **${t}**.` : `You’re on standby for **${t}**. You’ll hear if a seat opens up.`;
-    this.enqueue(move, eventKey(owner, night), user, text, n.end);
+    const key = eventKey(owner, night);
+    this.enqueue(move, key, user, text, n.end, this.moveHolds(key, user, move));
     this.wake(this.now() + this.brief(1500));
   }
 

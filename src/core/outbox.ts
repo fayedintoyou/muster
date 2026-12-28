@@ -32,6 +32,8 @@ export interface Notice {
   at: number;
   /** The night's event key (`<owner>/<night>`), for rows about one night; they go if the night is called off, moved or deleted. */
   night?: string;
+  /** A seat or bench notice the seats bore out when it was queued: it is checked again before it goes. */
+  held?: boolean;
   /** Failed sends so far that count against it: Discord's 5xx and network trouble, not a 429. */
   tries: number;
   /** Not before this instant: the backoff after a failed try. */

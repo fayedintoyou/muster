@@ -1,4 +1,5 @@
 import { postsTo } from '../src/core/bot';
+import { parseManageId } from '../src/core/manage';
 import { rpc } from './rpc';
 import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
@@ -256,6 +257,12 @@ export const interactions = Effect.fnUntraced(function* (request: Request, env: 
       const night = id.length <= MAX_ID ? parseAnnounceOpenId(id) : null;
       if (!night) return say('That button is from an older muster. Open the guild hub instead.');
       return answer(yield* rpc(() => env.POLLS.getByName(night.poll).openAnnounced(actor, guildId, night.owner, night.night)));
+    }
+    // An organizer's Manage signups views, on their private panel.
+    if (id.startsWith('ms:')) {
+      const press = id.length <= MAX_ID ? parseManageId(id) : null;
+      if (!press) return say('That button is from an older muster. Open the night again.');
+      return answer(yield* rpc(() => env.POLLS.getByName(press.poll).manageSignups(actor, guildId, press, i.data?.values?.[0])));
     }
     // Featured buttons start a private panel. Never replace the public post with personal data.
     if (id.startsWith('f:')) {

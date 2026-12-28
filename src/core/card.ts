@@ -346,6 +346,8 @@ export function raidCard(input: CardInput): DiscordMessage {
           viewOnMuster(input.url),
         ],
       },
+      // The night's private panel, as a board post's Details opens it: the other two rows are full.
+      { type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'Details', custom_id: `f:${poll.id}:${team?.id ?? 'raid'}:${night.night}:refresh` }] },
     ],
     allowed_mentions: { parse: [] },
   };

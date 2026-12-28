@@ -25,6 +25,7 @@ const PARTS = {
   board: 'the schedule board from switching it on to switching it off',
   boards: 'a team’s board, what Discord says about a board, changes while one is posted, and many nights',
   notices: 'reminders, the weekly heads-up, the officer’s ask, and taking boards down',
+  manage: 'Details on a raid post, and an organizer’s Manage signups',
 };
 const ONLY = process.env.E2E_ONLY;
 if (ONLY !== undefined && !(ONLY in PARTS)) throw new Error(`E2E_ONLY is one of ${Object.keys(PARTS).join(', ')}`);
@@ -268,7 +269,7 @@ for (let attempt = 1; ; attempt++) {
     BOT_TEST_CLOCK: '1', // lets a test set the clock the weekly heads-up goes by (settings `digestClock`, in milliseconds): the date can't be moved here
   };
   logs = '';
-  const entry = inPart('board') || inPart('boards') || inPart('notices') ? ['e2e/clock-worker.ts'] : [];
+  const entry = inPart('board') || inPart('boards') || inPart('notices') || inPart('manage') ? ['e2e/clock-worker.ts'] : [];
   server = spawn(
     'npx',
     ['wrangler', 'dev', ...entry, '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0', '--persist-to', store, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])],
@@ -554,7 +555,7 @@ try {
   await api('DELETE', `/api/polls/${pollId}/people/${(await character()).id}`, undefined, adminHeaders);
 
   const teamButtons = buttonsOf(teamPost.body);
-  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'Raider menu', 'role / spec', 'on my alt', 'add note', 'Getting started', 'View on Muster']);
+  assert.deepEqual(teamButtons.map((b) => b.label), ['in', 'late', 'maybe', 'out', 'Raider menu', 'role / spec', 'on my alt', 'add note', 'Getting started', 'View on Muster', 'Details']);
   assert.equal(teamButtons[0].emoji.name, '✅', 'sign-up buttons carry clear emojis');
   assert.equal(teamPost.body.embeds[0].url, undefined);
   assert.match(embedText(teamPost), /<:muster_tank:800000000000000001> Tanks 0\/2/, 'custom application emojis show in the embed');
@@ -2172,6 +2173,218 @@ try {
   }
 
   } // end of the part
+
+  skipped2c: {
+  if (!inPart('manage')) break skipped2c;
+  // ---- Details on a raid post, and an organizer's Manage signups ----
+  lap('Details on a raid post, and an organizer’s Manage signups');
+  const channel = '900000000000199';
+  const made = await api('POST', '/api/polls', {
+    title: 'Manage night', mode: 'dates', days, start: 0, end: 0, slot: 15, tz: TZ, realm: TZ,
+    roles: ['tank', 'healer', 'dps'], classes: ['warrior', 'priest', 'mage'], size: 10, makeup: {},
+  });
+  const mApi = `/api/polls/${made.id}`;
+  const maker = { 'x-admin-token': made.admin };
+  const [ORI, AL, BEA, HAL, MEG] = [1, 2, 3, 4, 5].map((n) => `30000000000000000${n}`);
+  const ori = await joinLinked(made.id, ORI, { name: 'Ori', cls: 'mage', specs: ['frost'] });
+  const al = await joinLinked(made.id, AL, { name: 'Al', cls: 'warrior', specs: ['protection'] });
+  const bea = await joinLinked(made.id, BEA, { name: 'Bea', cls: 'warrior', specs: ['protection'] });
+  const hal = await joinLinked(made.id, HAL, { name: 'Hal', cls: 'priest', specs: ['holy'] });
+  const meg = await joinLinked(made.id, MEG, { name: 'Meg', cls: 'mage', specs: ['frost'] });
+  const bearer = (who) => ({ authorization: `Bearer ${who.token}` });
+  const alt = (await api('PUT', `${mApi}/people/${bea.person.id}`, { alts: [{ name: 'Beabear', cls: 'warrior', specs: ['protection'] }] }, bearer(bea))).person.alts[0];
+  await api('PUT', `${mApi}/officers/${ori.person.id}`, undefined, maker);
+  const code = (await api('POST', `${mApi}/bot/code`, { layout: 'cards' }, maker)).code;
+  const connected = await interact({
+    type: 2, guild_id: GUILD, channel_id: channel, member: { user: { id: ORI } },
+    data: { name: 'muster', options: [{ type: 1, name: 'connect', options: [{ type: 3, name: 'code', value: code }] }] },
+  });
+  assert.match(connected.body.data.content, /Connected: raid posts for/);
+  // One tank seat, nine healer seats, none for dps.
+  const addNight = async (name, inDays, size = 10, makeup = { tank: 1, healer: 9 }) => {
+    const at = new Date(now + inDays * 86_400_000);
+    at.setUTCSeconds(0, 0);
+    const from = sent.length;
+    const state = await api('POST', `${mApi}/events`, { name, at: at.getTime(), minutes: 120, size, makeup, team: null, note: '' }, maker);
+    const post = await waitFor(`${name}’s post`, (m) => m.method === 'POST' && m.path === `channels/${channel}/messages` && embedText(m).includes(name), from);
+    const owner = state.events.find((o) => o.name === name).id;
+    return { owner, date: local(at).date, at: at.getTime(), post, key: `${owner}/${local(at).date}` };
+  };
+  const raid = await addNight('Keep night', 2);
+  const other = await addNight('Other night', 3);
+  const signUp = (night, who, body = { status: 'in' }) => api('PUT', `${mApi}/signups/${night.key}/${who.person.id}`, body, bearer(who));
+  for (const who of [al, hal, meg]) await signUp(raid, who);
+  await signUp(raid, bea, { status: 'in', as: alt.id });
+  for (const who of [al, hal]) await signUp(other, who);
+  const state = () => api('GET', mApi);
+  const nightState = async (night = raid) => (await state()).signups[night.key];
+  const version = async () => (await state()).version;
+  const click = async (user, id, { values, guild = GUILD } = {}) =>
+    (await interact({
+      type: 3, guild_id: guild, channel_id: channel, member: { user: { id: user, username: 'raider' } },
+      data: { custom_id: id, component_type: values ? 3 : 2, ...(values ? { values } : {}) },
+    })).body;
+  const idOf = (body, label) => {
+    const found = buttonsOf(body.data).find((b) => b.label === label);
+    assert.ok(found, `no “${label}” among ${buttonsOf(body.data).map((b) => b.label)}: ${body.data.content}`);
+    return found.custom_id;
+  };
+  const labels = (body) => buttonsOf(body.data).map((b) => b.label);
+  const picker = (body) => buttonsOf(body.data).find((b) => b.type === 3);
+  const pick = (body, who) => click(ORI, picker(body).custom_id, { values: [who.person.id] });
+  const dmsTo = (user, from) => sent.slice(from).filter((m) => m.method === 'POST' && m.path === `channels/dm-${user}/messages`).map((m) => m.body.content);
+  const dmTo = (user, text, from) => waitFor(`a DM saying ${text}`, (m) => m.method === 'POST' && m.path === `channels/dm-${user}/messages` && text.test(m.body.content), from);
+
+  // The post's own Details opens the private panel, and records nothing. Only an organizer's has Manage signups.
+  assert.equal(raid.post.body.components.length, 3);
+  const details = raid.post.body.components[2].components[0];
+  assert.deepEqual([details.label, details.custom_id], ['Details', `f:${made.id}:${raid.owner}:${raid.date}:refresh`]);
+  const unchanged = await version();
+  const memberPanel = await click(HAL, details.custom_id);
+  assert.deepEqual([memberPanel.type, memberPanel.data.flags], [4, 64], 'a new private message, the post left as it was');
+  assert.ok(!labels(memberPanel).includes('Manage signups'));
+  const panel = await click(ORI, details.custom_id);
+  const open = idOf(panel, 'Manage signups');
+  assert.ok(!labels(panel).includes('ask for people'), 'offered without there being anyone to ask');
+  assert.equal(await version(), unchanged);
+
+  // A member who has the id gets nothing, and nor does another server.
+  let res = await click(HAL, open);
+  assert.match(res.data.content, /Only organizers can manage signups/);
+  assert.equal(picker(res), undefined);
+  assert.match((await click(ORI, open, { guild: '900000000000000999' })).data.content, /isn’t connected to this server/);
+
+  res = await click(ORI, open);
+  assert.equal(res.type, 7);
+  assert.deepEqual(picker(res).options.map((o) => [o.label, o.description.split(' · ')[0]]), [['Al', 'Seated'], ['Hal', 'Seated'], ['Meg', 'Standby'], ['Beabear (Bea)', 'Standby']]);
+
+  // A seat that doesn't exist is never claimed.
+  res = await pick(res, meg);
+  assert.deepEqual(labels(res), ['Seat', 'Remove signup', 'Back to list', 'Back to night']);
+  res = await click(ORI, idOf(res, 'Seat'));
+  assert.match(res.data.content, /There’s no seat Meg can take, so nothing changed/);
+  assert.equal(await version(), unchanged);
+
+  // Seating Bea would push Al off the one tank seat: both are named, and nothing happens until confirmed.
+  res = await click(ORI, idOf(res, 'Back to list'));
+  res = await pick(res, bea);
+  const ask = await click(ORI, idOf(res, 'Seat'));
+  assert.match(ask.data.content, /Seat Beabear \(Bea\) and move Al to standby\?/);
+  assert.equal(await version(), unchanged);
+  const cancelled = await click(ORI, idOf(ask, 'Cancel'));
+  assert.ok(labels(cancelled).includes('Seat'));
+  let from = sent.length;
+  const swap = idOf(ask, 'Confirm swap');
+  res = await click(ORI, swap);
+  assert.match(res.data.content, /Seated Beabear \(Bea\)\. Al moved to standby\./);
+  assert.deepEqual((await nightState()).moves, { [bea.person.id]: 'seat' });
+  await dmTo(BEA, /You’re seated for/, from);
+  await dmTo(AL, /You’re on standby for/, from);
+  // The same button again changes nothing.
+  const swapped = await version();
+  assert.match((await click(ORI, swap)).data.content, /nothing was done/);
+  assert.equal(await version(), swapped);
+
+  // Bench: the freed seat goes to the next on standby, and the organizer is told who.
+  from = sent.length;
+  res = await click(ORI, idOf(res, 'Bench'));
+  assert.match(res.data.content, /Benched Beabear \(Bea\)\. Al now has a seat\./);
+  assert.equal((await nightState()).moves[bea.person.id], 'bench');
+  await dmTo(BEA, /You’re on standby for/, from);
+
+  // A view drawn before someone else's change does nothing, neither the choice nor the confirmation.
+  const oldList = await click(ORI, open);
+  const oldRemove = await click(ORI, idOf(await pick(oldList, hal), 'Remove signup'));
+  assert.match(oldRemove.data.content, /Remove Hal’s signup\?\*\*\nKeep night · <t:\d+:F>/);
+  await signUp(raid, meg, { status: 'tentative' });
+  const moved = await version();
+  assert.match((await click(ORI, idOf(oldRemove, 'Confirm removal'))).data.content, /nothing was done/);
+  assert.match((await pick(oldList, hal)).data.content, /nothing was done/);
+  assert.equal(await version(), moved);
+  assert.ok((await nightState()).people[hal.person.id]);
+
+  // Standing is looked up on every press: stood down, an open confirmation is dead.
+  const live = await click(ORI, idOf(await pick(await click(ORI, open), hal), 'Remove signup'));
+  await api('DELETE', `${mApi}/officers/${ori.person.id}`, undefined, maker);
+  const demoted = await version();
+  for (const id of [idOf(live, 'Confirm removal'), idOf(live, 'Cancel'), open]) assert.match((await click(ORI, id)).data.content, /Only organizers/);
+  assert.equal(await version(), demoted);
+  await api('PUT', `${mApi}/officers/${ori.person.id}`, undefined, maker);
+
+  // Queued notices are held back by Discord. One made untrue before it goes, or about a player since removed, never does.
+  const slow = { test: (c) => c.method === 'POST' && c.path.startsWith('channels/dm-'), times: 1000, respond: () => ({ status: 429, body: { retry_after: 4 } }) };
+  rules.push(slow);
+  from = sent.length;
+  // Al is seated. Swapping Bea back in queues "standby" for Al and "seated" for Bea.
+  res = await click(ORI, idOf(await pick(await click(ORI, open), bea), 'Seat'));
+  res = await click(ORI, idOf(res, 'Confirm swap'));
+  assert.match(res.data.content, /Al moved to standby/);
+  await waitFor('a held DM', (m) => m.method === 'POST' && m.path.startsWith('channels/dm-'), from);
+  // Removing Bea gives Al the seat again: neither notice is true any more.
+  res = await click(ORI, idOf(await pick(await click(ORI, open), bea), 'Remove signup'));
+  res = await click(ORI, idOf(res, 'Confirm removal'));
+  assert.match(res.data.content, /Removed Beabear \(Bea\) from this night’s signups\. Al now has a seat\./);
+  rules.splice(rules.indexOf(slow), 1);
+  const released = sent.length;
+  for (let i = 0; i < 100 && (await api('GET', `/api/test-clock/${made.id}`)) > 0; i++) await sleep(100);
+  assert.equal(await api('GET', `/api/test-clock/${made.id}`), 0, 'the queue drained');
+  assert.deepEqual([...dmsTo(AL, released), ...dmsTo(BEA, released)], []);
+
+  // Removal is that night's list and nothing else.
+  const after = await state();
+  assert.equal(after.signups[raid.key].people[bea.person.id], undefined);
+  assert.equal(after.signups[raid.key].moves[bea.person.id], undefined);
+  assert.ok(after.people.some((p) => p.id === bea.person.id), 'still in the guild');
+  assert.deepEqual(Object.keys(after.signups[other.key].people).sort(), [al.person.id, hal.person.id].sort());
+  // A maybe can be removed too, and Discord's post follows.
+  res = await click(ORI, idOf(await pick(await click(ORI, open), meg), 'Remove signup'));
+  from = sent.length;
+  await click(ORI, idOf(res, 'Confirm removal'));
+  await waitFor('the post without Meg', (m) => m.method === 'PATCH' && m.path === `channels/${channel}/messages/${raid.post.id}` && !embedText(m).includes('Meg'), from);
+
+  // A post from before Details gets it on the next run: one quiet edit, no repost.
+  await nap(1500);
+  from = sent.length;
+  await api('PUT', `/api/test-clock/${made.id}`, true);
+  for (const night of [raid, other]) {
+    const edit = await waitFor('the old post redrawn', (m) => m.method === 'PATCH' && m.path === `channels/${channel}/messages/${night.post.id}`, from);
+    assert.equal(edit.body.components[2].components[0].label, 'Details');
+    assert.deepEqual([edit.body.content, edit.body.allowed_mentions], [undefined, { parse: [] }]);
+  }
+  await nap(1500);
+  const redrawn = sent.length;
+  await api('PUT', `/api/test-clock/${made.id}`, false);
+  await nap(2500);
+  assert.equal(sent.slice(redrawn).filter((m) => m.method === 'PATCH').length, 0, 'once only');
+  assert.equal(sent.slice(from).filter((m) => m.method === 'POST').length, 0);
+
+  // More than a menu holds: 25 to a page, everyone on one of them.
+  const big = await addNight('Big night', 4, 40, { tank: 4, healer: 10 });
+  const crowd = [];
+  for (let i = 0; i < 41; i++) {
+    const added = await api('POST', `${mApi}/people`, { add: true, name: `Crowd ${i}`, cls: 'mage', specs: ['frost'] }, maker);
+    await api('PUT', `${mApi}/signups/${big.key}/${added.person.id}`, { status: 'in' }, maker);
+    crowd.push(added.person.id);
+  }
+  const bigPanel = await click(ORI, big.post.body.components[2].components[0].custom_id);
+  const first = await click(ORI, idOf(bigPanel, 'Manage signups'));
+  assert.match(first.data.content, /41 signed up · page 1 of 2/);
+  assert.deepEqual(labels(first).slice(1), ['Next', 'Back to night']);
+  const second = await click(ORI, idOf(first, 'Next'));
+  assert.deepEqual(labels(second).slice(1), ['Previous', 'Back to night']);
+  assert.equal(picker(first).options.length, 25);
+  assert.deepEqual([...picker(first).options, ...picker(second).options].map((o) => o.value), crowd);
+  for (const page of [first, second]) assert.ok(buttonsOf(page.data).every((b) => b.custom_id.length <= 100));
+  const back = await click(ORI, idOf(second, 'Back to night'));
+  assert.deepEqual([back.type, back.data.embeds.length], [7, 1]);
+
+  // Called off: the views open on it change nothing.
+  const dropping = await click(ORI, idOf(await click(ORI, picker(first).custom_id, { values: [crowd[0]] }), 'Remove signup'));
+  await api('DELETE', `${mApi}/events/${big.owner}`, undefined, maker);
+  res = await click(ORI, idOf(dropping, 'Confirm removal'));
+  assert.equal(picker(res), undefined);
+  assert.deepEqual(labels(res), ['Raider menu']);
+  }
 
   // BOARD-SECTION-START
   // ---- The schedule board: one living message per channel, kept up to date by the alarm ----

@@ -1,4 +1,5 @@
 import { onTeam, primaryRole } from './teamview';
+import { manageId } from './manage';
 import { teamMembers, type Team } from './team';
 import type { Person, PollSettings } from './types';
 import type { Raid, RaidNight } from './raid';
@@ -734,8 +735,13 @@ function renderNight(input: PanelInput, featured?: { team: string; now: number }
               viewOnMuster(input.url),
             ],
           },
-          // Only an officer's panel carries it, and only when the caller found the night short, still to come and its raid pinging a role.
-          ...(officer && input.ask ? [{ type: ROW, components: [{ type: BUTTON, style: STYLE.secondary, label: 'ask for people', custom_id: id('ask') }] }] : []),
+          // Only an officer's panel carries this row. Asking is offered only when the caller found the night short, still to come and its raid pinging a role.
+          ...(officer
+            ? [{ type: ROW, components: [
+                { type: BUTTON, style: STYLE.secondary, label: 'Manage signups', custom_id: manageId(entry, 'open') },
+                ...(input.ask ? [{ type: BUTTON, style: STYLE.secondary, label: 'ask for people', custom_id: id('ask') }] : []),
+              ] }]
+            : []),
         ];
   if (blocked && entry.state !== 'off') {
     components.splice(0, 2, { type: ROW, components: [
