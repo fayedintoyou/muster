@@ -2123,7 +2123,8 @@ try {
     await settings(lamp, { remind: 120, nudge: 48 });
     await until('the nudges for the nights nobody has answered', () => dmsAfter(mark).length >= 2);
     await wait(2500);
-    // The first night is over, and its card is no concern of a board.
+    // Ending the night removes only its buttons, even if the board is switched on at the same time.
+    const beforeEnd = sent.length;
     await moveClock(lamp, pastEnd + 1000);
 
     // (a) With no board on, the channel has cards, as before: nothing above is a board.
@@ -2159,7 +2160,9 @@ try {
     }
     await until('the pin', () => pinsOf(lamp.channel, mark).length >= 1);
     await wait(2500);
-    assert.equal(editsTo(lamp.channel, cards['Past night'].id, mark).length, 0, 'the card of a night that is over is left alone');
+    const retired = editsTo(lamp.channel, cards['Past night'].id, beforeEnd);
+    assert.equal(retired.length, 1, 'the ended card is retired once and never turned into a pointer');
+    assert.deepEqual(retired[0].body, { components: [], allowed_mentions: { parse: [] } }, 'keep the final roster and ping nobody');
     assert.equal(boardPosts(lamp.channel, mark).length, 1, 'exactly one board');
     assert.equal(pinsOf(lamp.channel, mark).length, 1, 'pinned once');
     assert.equal(pinned.has(`${lamp.channel}/${boardId}`), true);
