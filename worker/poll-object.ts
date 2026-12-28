@@ -2987,15 +2987,9 @@ export class PollObject extends DurableObject<Env> {
             // A card is edited when the night changes or someone answered; a night without one (its channel has a board) has
             // nothing to edit, but is still noticed when it is called off or moves.
             const hasCard = Boolean(record.message) && !record.onBoard;
-            if (hasCard) {
-              due(n.end + 1);
-              if (record.end !== n.end) {
-                record.end = n.end;
-                put(key, record);
-              }
-            }
+            if (hasCard) due(n.end + 1);
             const changed = n.off !== (record.gone === 'off') || (record.gone && !n.off) || record.start !== n.start;
-            if (changed || (hasCard && (all || dirty.has(key)))) {
+            if (changed || (hasCard && (record.end !== n.end || all || dirty.has(key)))) {
               const card = hasCard && !justRestored ? this.card(owner, n.night, undefined, emojis) : null;
               const tells = (n.off && record.gone !== 'off') || (!n.off && record.start !== n.start);
               // In a channel with a board the notice is a queued direct message, which takes no calls here.
@@ -3003,7 +2997,10 @@ export class PollObject extends DurableObject<Env> {
               if (!(boarded && cost === 0) && !afford(cost, key)) return;
               // The edit lets other changes in. What follows is about this night, not the settings, so a
               // settings save doesn't stop it; a disconnect does.
-              if (card && record.message) await calls.edit('here', record.channel, record.message, card);
+              if (card && record.message) {
+                await calls.edit('here', record.channel, record.message, card);
+                record.end = n.end;
+              }
               if (!here()) throw new Unlinked();
               const t = title(r, n);
               if (n.off && record.gone !== 'off') {
@@ -3125,7 +3122,10 @@ export class PollObject extends DurableObject<Env> {
             if (!afford(2, key)) return;
             await calls.edit('here', record.channel, message, { components: [], allowed_mentions: { parse: [] } });
             if (!here()) throw new Unlinked();
-            this.kv.delete(k);
+            // Keep the message and notification history. If the organizer extends the
+            // night, the missing end triggers a quiet edit of this same post.
+            delete record.end;
+            put(key, record);
           });
           continue;
         }

@@ -3240,9 +3240,19 @@ try {
       assert.ok(embedText(weeklyCards()[0]).includes(`<t:${weeklyAt / 1000}:`), 'for the date that was asked for');
 
       const weeklyMessage = weeklyCards()[0].id;
-      await moveClock(wl, weeklyAt + 13 * HOUR);
+      const later = (await api('GET', wl.api)).events.find(o => o.name === 'Later weekly');
+      await moveClock(wl, weeklyAt + (later.minutes + 5) * MIN);
       await until('standalone answer buttons retired after the raid', () => sent.some(m =>
         m.method === 'PATCH' && m.path === `channels/${chan(46)}/messages/${weeklyMessage}` && m.body.components?.length === 0 && !m.body.embeds));
+
+      // A raid ran long. Reopen the original card without posting or pinging again.
+      const extending = sent.length;
+      await api('PUT', `${wl.api}/events/${later.id}`, { ...later, minutes: later.minutes + 60 }, wl.admin);
+      const reopened = await waitFor('extended raid reuses the same card', m =>
+        m.method === 'PATCH' && m.path === `channels/${chan(46)}/messages/${weeklyMessage}` &&
+        buttonsOf(m.body).some(b => b.custom_id?.startsWith('m:')), extending);
+      assert.deepEqual(reopened.body.allowed_mentions, { parse: [] });
+      assert.equal(channelPosts(chan(46), extending).filter(m => embedText(m).includes(`<t:${weeklyAt / 1000}:`)).length, 0);
 
       // A board: the night is added by an edit at the instant it comes into the week.
       await settings(wk, { boards: [chan(45)], pings: { raid: ROLE } });
