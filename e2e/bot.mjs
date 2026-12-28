@@ -898,6 +898,27 @@ try {
   );
   assert.equal((await press(ANA, buttonsOf(closedPost.body).find((b) => b.label === 'in').custom_id)).body.type, 7, 'its own people sign up');
 
+  // A button in the private refusal requests permission. Only an organizer can grant it.
+  const askGuest = buttonsOf(boClosed.body.data).find(b => b.label === 'Request a spot').custom_id;
+  const guestRoot = `/api/polls/${pollId}/requests`;
+  const guestKey = `${closed.id}/${days[2]}`;
+  const guestPath = `${guestRoot}/${guestKey}/${bo.person.id}`;
+  const asBoGuest = { authorization: `Bearer ${bo.token}` };
+  assert.match(embedText((await press(BO, askGuest)).body.data), /Waiting for an organizer/);
+  assert.deepEqual(await api('GET', guestRoot, undefined, { authorization: `Bearer ${ana.token}` }), {});
+  const requestId = (await api('GET', guestRoot, undefined, adminHeaders))[guestKey][bo.person.id].id;
+  assert.equal(JSON.stringify(await api('GET', `/api/polls/${pollId}`)).includes(requestId), false);
+  await assert.rejects(api('PUT', guestPath, { action: 'approve', requestId }, asBoGuest), /403/);
+  await assert.rejects(api('PUT', guestPath, { action: 'request' }, adminHeaders), /403/);
+  await api('PUT', guestPath, { action: 'withdraw', requestId }, asBoGuest);
+  await press(BO, askGuest);
+  await assert.rejects(api('PUT', guestPath, { action: 'approve', requestId }, adminHeaders), /409/);
+  const currentGuest = (await api('GET', guestRoot, undefined, asBoGuest))[guestKey][bo.person.id];
+  const approved = await api('PUT', guestPath, { action: 'approve', requestId: currentGuest.id }, adminHeaders);
+  assert.equal(approved.signups[guestKey].people[bo.person.id], undefined);
+  assert.equal((await press(BO, buttonsOf(closedPost.body).find(b => b.label === 'in').custom_id)).body.type, 7);
+  assert.equal((await api('GET', `/api/polls/${pollId}`)).signups[guestKey].people[bo.person.id].status, 'in');
+
   // ---- /muster event: a one-off pug night, made in the channel, posted at once ----
   lap('/muster event: a one-off pug night, made in the channel, posted at once');
   const makeEvent = (options) =>

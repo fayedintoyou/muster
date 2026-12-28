@@ -1605,6 +1605,20 @@ async function boardChecks() {
   assert.doesNotMatch(await t10Maker.locator('.event-roster').innerText(), /Faye/, 'and isn’t seated');
   await p1.evaluate(() => window.scrollTo(0, 0));
   await shot(p1, '06i-team-only-phone');
+  await t10Maker.getByRole('button', { name: 'request a spot' }).click();
+  await t10Maker.getByText('Waiting for an organizer', { exact: false }).waitFor();
+  await p1.getByRole('button', { name: 'all raids' }).click();
+  await p1.getByRole('button', { name: /Thursday 10 .*1 request/ }).click();
+  await t10Maker.getByRole('button', { name: 'approve', exact: true }).click();
+  await t10Maker.getByText('You’re approved', { exact: false }).waitFor();
+  assert.doesNotMatch(await t10Maker.locator('.event-roster').innerText(), /Faye/, 'approval did not bring back the old answer');
+  await t10Maker.locator('.raid-answer button:text-is("in")').click();
+  await t10Maker.locator('.event-roster :text("Faye")').waitFor();
+  await t10Maker.locator('.event-nights button').nth(1).click();
+  await t10Maker.getByRole('button', { name: 'request a spot' }).click();
+  await t10Maker.getByRole('button', { name: 'decline', exact: true }).click();
+  await t10Maker.getByText('An organizer declined', { exact: false }).waitFor();
+  assert.equal(await t10Maker.locator('.raid-answer').count(), 0, 'permission did not carry over');
   await signUps('team first, then the guild');
   await t10Maker.locator('.event-roster :text("Faye")').waitFor();
 

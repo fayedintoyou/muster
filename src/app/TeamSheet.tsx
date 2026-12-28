@@ -136,6 +136,7 @@ export function TeamSheet({ board, team, onClose }: { board: Board; team: Team; 
                   only the team
                 </button>
               </div>
+              {team.closed && <p className="hint">Other guild members can ask to sign up for one night. Review requests under Raids.</p>}
             </Fold>
             <Fold label="Name and place" value="change">
               <form

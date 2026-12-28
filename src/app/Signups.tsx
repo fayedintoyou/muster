@@ -5,7 +5,7 @@ import { type RaidOf, teamNamesOf } from '../core/event';
 import type { RaidNight } from '../core/raid';
 import { formatDate, plural, weekdayName } from '../core/format';
 import { localTime } from '../core/time';
-import { LATE_STEPS, SIGNUP_NOTE_MAX, type EventSignups, type Move, type Roster, type Signup, type SignupStatus, type Usually, eventKey, leadSpec, playing } from '../core/signup';
+import { LATE_STEPS, SIGNUP_NOTE_MAX, type EventSignups, type Move, type Roster, type Signup, type SignupStatus, type Usually, eventKey, leadSpec, maySignUp, playing } from '../core/signup';
 import { rosterFor } from '../core/clash';
 import type { Seating } from '../core/seating';
 import { type Absence, awayOn } from '../core/absence';
@@ -17,6 +17,7 @@ import { notLinked, usesDiscord } from '../core/linked';
 import { classStyle } from './ClassPicker';
 import { RoleIcon } from './icons';
 import { AbsencesContext } from './Absences';
+import { GuestControls } from './GuestRequests';
 import { Groups } from './Groups';
 
 // Sign-ups for a locked-in raid's nights: your answer for a night, and who's seated, on standby, maybe,
@@ -530,13 +531,15 @@ export function EventPanel({
           })}
         </div>
       )}
+      {team?.closed && !night.off && (
+        <GuestControls key={eventKey(owner, night.night)} state={state} nightKey={eventKey(owner, night.night)}
+          auth={auth} me={me} blocked={!!me && !maySignUp(team, event, me.id)} teams={teamNamesOf(of, '&')} onState={onState} />
+      )}
       {night.off ? (
         <p className="event-me muted">
           <span className="raid-off">called off</span> for {nightLabel(night.start, zone)}.
         </p>
-      ) : me && team?.closed && !members.has(me.id) ? (
-        <p className="event-me muted">Team only: for the people on {teamNamesOf(of, '&') || 'the team'}.</p>
-      ) : me ? (
+      ) : me && !maySignUp(team, event, me.id) ? null : me ? (
         (meAway || signup(me.id) || (me.cls && me.specs.length > 1)) && (
           <div className="event-me">
             <span className="muted">You, {nightLabel(night.start, zone)}:</span>{' '}

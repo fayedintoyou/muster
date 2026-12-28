@@ -7,7 +7,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { Alt, Person, Poll, PollSettings, PollState } from '../src/core/types';
 import { slotKeys } from '../src/core/slots';
 import { type Raid, type RaidNight, validateRaid } from '../src/core/raid';
-import { type EventSignups, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, leadSpec, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
+import { type EventSignups, type GuestAction, type GuestRequests, maySignUp, POLL_RAID, type Signup, type SignupChange, checkPlaying, eventKey, leadSpec, nextSignup, playing, roster, validateSignup } from '../src/core/signup';
 import { type Groups, arrange, groupCount, moveInGroups, validateGroupMove } from '../src/core/groups';
 import { elsewhere, overlappingNights, rosterFor } from '../src/core/clash';
 import { EVENT_LIMITS, type OneOff, type RaidOf, currentEvents, eventRaid, eventTeamIds, nightsOf, parseDay, parseWhen, raidsOf, teamNamesOf, validateEvent } from '../src/core/event';
@@ -297,7 +297,7 @@ export type PressReply = { card: DiscordMessage } | { reply: DiscordMessage } | 
 export type PressMode = 'card' | 'panel';
 
 /** A panel's buttons, which add a way to rebuild it from the night as it is now. */
-export type PanelPress = Press | 'refresh' | 'ask';
+export type PanelPress = Press | 'refresh' | 'ask' | 'request';
 
 const NOT_HERE = 'This schedule isn’t connected to this server.';
 
@@ -459,7 +459,7 @@ export class PollObject extends DurableObject<Env> {
    * '<kind><owner>/<night>' and nothing prunes them. A hub with little history reads them all in one list; once
    * the past nights outgrow the raids, each raid is listed from yesterday instead, so the rest are never read.
    */
-  private fromYesterday<T>(kind: 's:' | 'g:', owners: string[], tz: string): Record<string, T> {
+  private fromYesterday<T>(kind: 's:' | 'g:' | 'j:', owners: string[], tz: string): Record<string, T> {
     const from = dateKey(addDays(today(tz), -1));
     const mine = new Set(owners);
     const out: Record<string, T> = {};
@@ -504,9 +504,88 @@ export class PollObject extends DurableObject<Env> {
     return r;
   }
 
-  /** Team only: someone not on the team can't sign up. */
-  private shutOut(r: RaidOf, personId: string, name: string): Failure | null {
-    if (!r.seats?.closed || r.seats.members.includes(personId)) return null;
+  /** Requests are private, separate from the shared roster, even after a decline. */
+  async guestRequests(auth: Auth): Promise<Outcome<{ requests: GuestRequests }>> {
+    const hash = auth.token ? await sha256(auth.token) : undefined;
+    const admin = await this.adminOk(auth.admin);
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
+    const people = this.people();
+    const visible = new Set(people.filter(p => admin || (hash && p.tokens.some(t => sameHash(t, hash)))).map(p => p.id));
+    if (!visible.size) return { ok: true, requests: {} };
+    const raids = this.raids().filter(r => r.seats?.closed);
+    const requests = this.fromYesterday<GuestRequests[string]>('j:', raids.map(r => r.owner), poll.tz);
+    for (const [key, rows] of Object.entries(requests)) {
+      const [owner, night] = key.split('/');
+      const raid = raids.find(r => r.owner === owner)!;
+      if (!nightsOf(poll, raid, this.now(), 8).some(n => !n.off && n.night === night)) {
+        delete requests[key];
+        continue;
+      }
+      for (const id of Object.keys(rows)) if (!visible.has(id) || raid.seats!.members.includes(id)) delete rows[id];
+      if (!Object.keys(rows).length) delete requests[key];
+    }
+    return { ok: true, requests };
+  }
+
+  async changeGuest(auth: Auth, owner: string, night: string, id: string, action: unknown, requestId: unknown): Promise<Outcome<{ state: PollState }>> {
+    if (action === 'approve' || action === 'decline') {
+      if (!(await this.adminOk(auth.admin))) return fail(403, 'Only organizers can decide requests.');
+    } else if (action === 'request' || action === 'withdraw') {
+      const hash = auth.token && await sha256(auth.token);
+      if (!hash || !this.kv.get<StoredPerson>(`p:${id}`)?.tokens.some(t => sameHash(t, hash))) return fail(403, 'Sign in as this player first.');
+    } else return fail(400, 'Unknown request action.');
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
+    const error = this.updateGuest(poll, owner, night, id, action, requestId);
+    return error ?? { ok: true, state: this.state()! };
+  }
+
+  /** Web and Discord both resolve the actor first. No awaits while checking and changing the night. */
+  private updateGuest(poll: Poll, owner: string, night: string, id: string, action: GuestAction, requestId?: unknown): Failure | null {
+    const raid = this.eventRaid(poll, owner, night);
+    if ('ok' in raid) return raid;
+    if (!this.kv.get(`p:${id}`)) return fail(404, 'This player has left the guild.');
+    const key = eventKey(owner, night);
+    const event: EventSignups = this.kv.get<EventSignups>(`s:${key}`) ?? { people: {}, moves: {} };
+    if (maySignUp(raid.seats, event, id)) return fail(409, 'This player can already sign up.');
+    const rows = this.kv.get<GuestRequests[string]>(`j:${key}`) ?? {};
+    const current = rows[id];
+    if (action === 'request') {
+      if (current) return null;
+      rows[id] = { id: randomId() };
+    } else {
+      if (!current || current.declined || current.id !== requestId) return fail(409, 'That request is no longer pending.');
+      if (action === 'decline') current.declined = true;
+      else delete rows[id];
+      if (action === 'approve') {
+        // A previously open run may still have an old answer. Approval never signs someone up.
+        delete event.people[id];
+        delete event.moves[id];
+        this.unanswered(owner, night, id);
+        (event.guests ??= []).push(id);
+        this.kv.put(`s:${key}`, event);
+        this.touch([key]);
+      }
+    }
+    if (Object.keys(rows).length) this.kv.put(`j:${key}`, rows);
+    else this.kv.delete(`j:${key}`);
+    this.bump();
+    return null;
+  }
+
+  /** Reassigning a raid to different teams must not grant access to the new team's nights. */
+  private clearGuests(owner: string): void {
+    for (const [key] of this.kv.list({ prefix: `j:${owner}/` })) this.kv.delete(key);
+    for (const [key, event] of this.kv.list<EventSignups>({ prefix: `s:${owner}/` })) {
+      if (!event.guests) continue;
+      delete event.guests;
+      this.kv.put(key, event);
+    }
+  }
+
+  private shutOut(r: RaidOf, night: string, personId: string, name: string): Failure | null {
+    if (!r.seats?.closed || maySignUp(r.seats, this.kv.get<EventSignups>(`s:${eventKey(r.owner, night)}`), personId)) return null;
     return fail(403, `${r.kind === 'event' ? r.name : `${r.name}’s raid`} is team only, and ${name} isn’t on ${teamNamesOf(r, 'or') || 'the team'}.`);
   }
 
@@ -1240,6 +1319,7 @@ export class PollObject extends DurableObject<Env> {
         events.map((o) => {
           const ids = eventTeamIds(o).filter((x) => x !== teamId);
           if (ids.length === eventTeamIds(o).length) return o;
+          this.clearGuests(o.id);
           const next: OneOff = { ...o, team: ids[0] ?? null };
           if (ids.length > 1) next.teams = ids;
           else delete next.teams;
@@ -1306,7 +1386,7 @@ export class PollObject extends DurableObject<Env> {
     const key = `s:${eventKey(owner, night)}`;
     const event = this.kv.get<EventSignups>(key) ?? { people: {}, moves: {} };
     if (change.success) {
-      const shut = this.shutOut(raid, personId, person.name);
+      const shut = this.shutOut(raid, night, personId, person.name);
       if (shut) return shut;
       const checked = checkPlaying(publicPerson(person), change.success, event.people[personId]);
       if (Result.isFailure(checked)) return fail(400, checked.failure);
@@ -1421,7 +1501,7 @@ export class PollObject extends DurableObject<Env> {
       const raids = raidsOf(
         state,
         state.people.map((p) => p.id),
-      ).filter((r) => !r.seats?.closed || (me && r.seats.members.includes(me.id)));
+      ).filter((r) => !r.seats?.closed || me);
       return raider(state, me, raids, key, value, fields, notice, person?.absences, this.url());
     };
     const result = show(action);
@@ -1619,11 +1699,17 @@ export class PollObject extends DurableObject<Env> {
       if (i < 0) return fail(404, 'That event doesn’t exist any more.');
       const prev = events[i];
       const next: OneOff = { id: prev.id, ...checked.success, version: prev.version + 1 };
+      if (eventTeamIds(prev).sort().join() !== eventTeamIds(next).sort().join() || prev.repeat !== next.repeat) this.clearGuests(id);
       // Moving a one-off event to a new date carries its sign-ups and groups over to the new night.
       if (!prev.repeat && !next.repeat) {
         const oldNight = eventRaid(prev, poll.tz).start.slice(0, 10);
         const newNight = eventRaid(next, poll.tz).start.slice(0, 10);
         if (oldNight !== newNight) {
+          const requests = this.kv.get<GuestRequests[string]>(`j:${id}/${oldNight}`);
+          if (requests && !this.kv.get(`j:${id}/${newNight}`) && !this.kv.get(`s:${id}/${newNight}`)) {
+            this.kv.put(`j:${id}/${newNight}`, requests);
+            this.kv.delete(`j:${id}/${oldNight}`);
+          }
           const oldSignups = this.kv.get<EventSignups>(`s:${id}/${oldNight}`);
           if (oldSignups && !this.kv.get(`s:${id}/${newNight}`)) {
             this.kv.put(`s:${id}/${newNight}`, oldSignups);
@@ -2158,8 +2244,10 @@ export class PollObject extends DurableObject<Env> {
     const event = this.kv.get<EventSignups>(`s:${eventKey(owner, night)}`);
     const entry = entryFrom({ poll, owner, name: r.name, people, team: r.seats, raid: r.raid, night: n, event });
     const officer = Boolean(person && this.organizes(person.id));
+    const request = person && r.seats?.closed && this.kv.get<GuestRequests[string]>(`j:${eventKey(owner, night)}`)?.[person.id];
     const link = this.bot();
     return eventPanel({
+      guestStatus: request ? (request.declined ? 'declined' : 'pending') : undefined,
       entry,
       poll,
       people,
@@ -2284,6 +2372,11 @@ export class PollObject extends DurableObject<Env> {
       raid = found;
     }
     const stored = this.people().find((p) => p.discord?.id === actor.id);
+    if (press === 'request') {
+      if (mode !== 'panel' || !stored) return say('Join or claim your character first.', open);
+      const error = this.updateGuest(poll, owner, night, stored.id, 'request');
+      return { replace: this.onPanel(poll, owner, night, actor.id, error?.error) };
+    }
     if (!stored) {
       // Opening profile controls must never count as an RSVP.
       const answers = press === 'in' || press === 'late' || press === 'tentative' || press === 'out';
@@ -2322,8 +2415,8 @@ export class PollObject extends DurableObject<Env> {
       );
     }
     const person = publicPerson(stored);
-    const shut = this.shutOut(raid, person.id, person.name);
-    if (shut) return say(shut.error);
+    const shut = this.shutOut(raid, night, person.id, person.name);
+    if (shut) return { reply: { ...this.panel(poll, owner, night, actor.id), content: shut.error, flags: EPHEMERAL } };
     const key = eventKey(owner, night);
     const before = this.kv.get<EventSignups>(`s:${key}`)?.people[person.id];
     const now = playing(person, before, poll.roles, leadSpec(raid.seats, person));
@@ -2426,7 +2519,7 @@ export class PollObject extends DurableObject<Env> {
       if ('ok' in found) return say(found.error);
       raid = found;
     }
-    const shut = this.shutOut(raid, person.id, person.name);
+    const shut = this.shutOut(raid, night, person.id, person.name);
     if (shut) return say(shut.error);
     const key = eventKey(owner, night);
     const before = this.kv.get<EventSignups>(`s:${key}`)?.people[person.id];
@@ -2480,7 +2573,7 @@ export class PollObject extends DurableObject<Env> {
         }
         raid = found;
       }
-      const shut = this.shutOut(raid, person.id, person.name);
+      const shut = this.shutOut(raid, action.night, person.id, person.name);
       if (shut) {
         this.bump();
         this.touch();
