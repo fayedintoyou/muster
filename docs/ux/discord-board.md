@@ -311,6 +311,24 @@ It is not sent when there is no such night.
 - The end-to-end run can't move the date, so it sets the heads-up's clock through `digestClock` in the settings. That is
   honoured only when the Worker runs with `BOT_TEST_CLOCK=1`, which only `e2e/bot.mjs` sets.
 
+## Manage signups in Discord
+
+Open **Details** on the raid post, or pick a night from the schedule. In the private reply,
+a linked Muster owner or officer can choose **Manage signups** and pick a player. They can
+manage a team-only night even if they aren’t on that team.
+
+- **Bench** keeps the player signed up on standby. The usual seating rules fill the opening
+  if someone waiting can play the role.
+- **Seat** moves a standby player into the lineup. If that would put someone else on
+  standby, check both names before confirming. If the player can’t fit, the lineup stays as it is.
+- **Remove signup** asks for confirmation for that player and night. It clears their answer
+  and any seat or bench decision for that night. Their other dates, team membership and guest
+  approval stay intact. They can sign up again.
+
+The picker and confirmations stay private. When a bench or removal opens a seat, Muster
+privately tells the linked player who gets it. The shared roster updates as usual. Muster checks the organizer’s access again on every press.
+If the roster changed while the menu was open, check the current lineup and choose again.
+
 ## The officer's ask for people
 
 On an **officer's** panel, and no one else's, a night that is short of seated people, still to come, and whose raid pings a
