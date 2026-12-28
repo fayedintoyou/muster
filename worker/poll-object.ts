@@ -1510,6 +1510,46 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /**
+   * An organizer picks the spec someone plays for one night, or with null goes back to their usual. `version` is
+   * the hub's as the organizer saw it, so a choice never lands on an answer, alt or seating that has changed since.
+   */
+  async setSignupSpec(
+    admin: string | undefined,
+    owner: string,
+    night: string,
+    personId: string,
+    version: unknown,
+    spec: unknown,
+  ): Promise<Outcome<{ state: PollState }>> {
+    if (!(await this.adminOk(admin))) return fail(403, 'Only organizers can change someone’s spec.');
+    // No await from here.
+    const poll = this.poll();
+    if (!poll) return fail(404, 'This hub doesn’t exist.');
+    if (version !== (this.kv.get<number>('version') ?? 0)) {
+      return fail(409, 'The roster or schedule has changed. Refresh, then open them again.');
+    }
+    const raid = this.eventRaid(poll, owner, night);
+    if ('ok' in raid) return raid;
+    const person = this.kv.get<StoredPerson>(`p:${personId}`);
+    if (!person) return fail(404, 'That person isn’t in this hub any more.');
+    const shut = this.shutOut(raid, night, personId, person.name);
+    if (shut) return shut;
+    const key = `s:${eventKey(owner, night)}`;
+    const event = this.kv.get<EventSignups>(key);
+    const signup = event?.people[personId];
+    if (!event || (signup?.status !== 'in' && signup?.status !== 'late')) return fail(409, 'They aren’t coming that night.');
+    const { cls } = playing(publicPerson(person), signup, poll.roles);
+    if (spec !== null && (typeof spec !== 'string' || !specsFor(cls).includes(spec))) return fail(400, 'Pick one of their class’s specs.');
+    if (spec && !rolesFor(cls, [spec]).some(role => poll.roles.includes(role))) return fail(400, 'This guild doesn’t use that role.');
+    if (spec === null) delete signup.specs;
+    else signup.specs = [spec];
+    this.kv.put(key, event);
+    this.bump();
+    this.touch([eventKey(owner, night)]);
+    return { ok: true, state: this.state()! };
+  }
+
+  /**
    * An organizer's Manage signups press on Discord. The server, their standing, the night and the player are all
    * looked up again on every press, a press from a view older than the hub changes nothing, and nothing is
    * awaited from those checks to the write.
