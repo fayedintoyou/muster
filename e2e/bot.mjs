@@ -920,6 +920,111 @@ try {
   assert.equal((await press(BO, buttonsOf(closedPost.body).find(b => b.label === 'in').custom_id)).body.type, 7);
   assert.equal((await api('GET', `/api/polls/${pollId}`)).signups[guestKey].people[bo.person.id].status, 'in');
 
+  // ---- Organizers answer guest requests in the private Raider menu, without leaving Discord ----
+  lap('Organizers answer guest requests in the private Raider menu');
+  const guestEvent = async (name, inDays) => {
+    const at = new Date(now + inDays * 86_400_000);
+    at.setUTCSeconds(0, 0);
+    const body = { name, at: at.getTime(), minutes: 120, size: 10, makeup: {}, teams: [closed.id], closed: true, note: '' };
+    const from = sent.length;
+    const added = await api('POST', `/api/polls/${pollId}/events`, body, adminHeaders);
+    const post = await waitFor(`${name}’s post`, (m) => m.method === 'POST' && embedText(m).includes(name.split(' ')[0]), from);
+    const id = added.events.find((o) => o.name === name).id;
+    return { id, body, post };
+  };
+  const first = await guestEvent('Firstguest *night* @everyone', 3);
+  const second = await guestEvent('Secondguest night', 4);
+  const requests = async () => api('GET', guestRoot, undefined, adminHeaders);
+  const rowOf = async (eventId, personId) => Object.entries(await requests()).find(([key]) => key.startsWith(eventId + '/'))?.[1][personId];
+  // Bo asks from the post, and keeps the panel that answered. Cy asks on the page.
+  const refused = await press(BO, buttonsOf(first.post.body).find((b) => b.label === 'in').custom_id);
+  const waiting = (await press(BO, buttonsOf(refused.body.data).find((b) => b.label === 'Request a spot').custom_id)).body.data;
+  const cyKey = (at) => `${second.id}/${local(at).date}/${cy.person.id}`;
+  const asCy = { authorization: `Bearer ${cy.token}` };
+  await api('PUT', `${guestRoot}/${cyKey(second.body.at)}`, { action: 'request' }, asCy);
+  await nap(1500);
+  const quiet = sent.length;
+
+  const menu = async (user, id = 'raider') => (await press(user, id)).body.data;
+  const labels = (data) => buttonsOf(data).map((b) => b.label);
+  const idOf = (data, label) => buttonsOf(data).find((b) => b.label === label).custom_id;
+  assert.equal(labels(await menu(ANA)).some((l) => l.startsWith('Guest requests')), false, 'no officer, no button');
+  assert.match((await menu(ANA, 'r:guests')).content, /Only organizers/);
+  await api('PUT', `/api/polls/${pollId}/officers/${ana.person.id}`, undefined, adminHeaders);
+  const home = await menu(ANA);
+  assert.ok(labels(home).includes('Guest requests (2)'), labels(home).join(', '));
+  const page1 = await menu(ANA, idOf(home, 'Guest requests (2)'));
+  console.log(page1.content);
+  assert.equal(page1.flags, 64);
+  assert.deepEqual(page1.allowed_mentions, { parse: [] });
+  assert.match(page1.content, /1 of 2\n\*\*Bo\*\*\nFirstguest night everyone · Closed run\n<t:\d+:F>/);
+  assert.doesNotMatch(page1.content, /@everyone|\*night\*/);
+  assert.deepEqual(labels(page1), ['Approve', 'Decline', 'Next', 'Raider menu']);
+  assert.ok(buttonsOf(page1).every((b) => b.custom_id.length <= 100));
+  const page2 = await menu(ANA, idOf(page1, 'Next'));
+  assert.match(page2.content, /2 of 2\n\*\*Cy\*\*\nSecondguest night/);
+  assert.deepEqual(labels(page2), ['Approve', 'Decline', 'Previous', 'Raider menu']);
+  for (const id of ['r:guests', idOf(page1, 'Approve'), idOf(page1, 'Decline'), idOf(page1, 'Decline').replace('gdecline', 'gconfirm')]) {
+    const denied = await menu(CY, id);
+    assert.match(denied.content, /Only organizers/);
+    assert.doesNotMatch(JSON.stringify(denied), /Bo|guest night/);
+  }
+  assert.ok(await rowOf(first.id, bo.person.id), 'a member’s forged presses change nothing');
+
+  // Withdrawn and asked again: the old button names the old request.
+  const staleCy = idOf(page2, 'Approve');
+  const old = await rowOf(second.id, cy.person.id);
+  await api('PUT', `${guestRoot}/${cyKey(second.body.at)}`, { action: 'withdraw', requestId: old.id }, asCy);
+  await api('PUT', `${guestRoot}/${cyKey(second.body.at)}`, { action: 'request' }, asCy);
+  assert.match((await menu(ANA, staleCy)).content, /no longer pending/);
+  assert.match((await menu(ANA, idOf(page2, 'Decline'))).content, /no longer pending/, 'nor is a confirmation offered for it');
+  // Moved to another date, the request goes along under the same id. The button was for the old night.
+  const beforeMove = idOf(await menu(ANA, 'r:guests:1'), 'Approve');
+  const kept = await rowOf(second.id, cy.person.id);
+  const movedAt = second.body.at + 86_400_000;
+  await api('PUT', `/api/polls/${pollId}/events/${second.id}`, { ...second.body, at: movedAt }, adminHeaders);
+  assert.equal((await requests())[`${second.id}/${local(movedAt).date}`][cy.person.id].id, kept.id);
+  assert.match((await menu(ANA, beforeMove)).content, /no longer pending/);
+  assert.ok(await rowOf(second.id, cy.person.id), 'still waiting');
+  await nap(2500);
+  const beforeAnswers = sent.length;
+
+  const approve = idOf(page1, 'Approve');
+  const after = await menu(ANA, approve);
+  console.log(after.content);
+  assert.match(after.content, /Approved \*\*Bo\*\*.*\*\*Refresh\*\*, then \*\*In\*\*/);
+  assert.match(after.content, /1 of 1\n\*\*Cy\*\*/);
+  const firstKey = `${first.id}/${local(first.body.at).date}`;
+  assert.equal((await api('GET', `/api/polls/${pollId}`)).signups[firstKey].people[bo.person.id], undefined, 'not signed up');
+  assert.equal((await api('GET', `/api/polls/${pollId}`)).teams.find((t) => t.id === closed.id).members.includes(bo.person.id), false);
+  assert.match((await menu(ANA, approve)).content, /no longer pending/, 'approved once');
+  const refreshed = (await press(BO, idOf(waiting, 'Refresh'))).body.data;
+  await press(BO, idOf(refreshed, 'in'));
+  assert.equal((await api('GET', `/api/polls/${pollId}`)).signups[firstKey].people[bo.person.id].status, 'in');
+
+  // An officer stood down keeps no power and sees no more of the list.
+  const last = await menu(ANA, 'r:guests');
+  await api('DELETE', `/api/polls/${pollId}/officers/${ana.person.id}`, undefined, adminHeaders);
+  for (const id of [idOf(last, 'Approve'), idOf(last, 'Decline'), 'r:guests:0']) {
+    const denied = await menu(ANA, id);
+    assert.match(denied.content, /Only organizers/);
+    assert.doesNotMatch(JSON.stringify(denied), /Cy|guest night/);
+  }
+  assert.equal((await rowOf(second.id, cy.person.id)).declined, undefined);
+  await api('PUT', `/api/polls/${pollId}/officers/${ana.person.id}`, undefined, adminHeaders);
+  const confirm = await menu(ANA, idOf(last, 'Decline'));
+  console.log(confirm.content);
+  assert.match(confirm.content, /final/);
+  assert.equal((await rowOf(second.id, cy.person.id)).declined, undefined, 'not until confirmed');
+  const declined = await menu(ANA, idOf(confirm, 'Confirm decline'));
+  assert.match(declined.content, /Declined \*\*Cy\*\*[\s\S]*No requests are waiting/);
+  assert.equal((await rowOf(second.id, cy.person.id)).declined, true);
+  assert.match((await menu(ANA, idOf(confirm, 'Confirm decline'))).content, /no longer pending/);
+  assert.ok(labels(await menu(ANA)).includes('Guest requests (0)'));
+  assert.deepEqual(sent.slice(beforeAnswers).filter((m) => m.method === 'POST'), [], 'no posts and no DMs');
+  await api('DELETE', `/api/polls/${pollId}/officers/${ana.person.id}`, undefined, adminHeaders);
+  for (const { id } of [first, second]) await api('DELETE', `/api/polls/${pollId}/events/${id}`, undefined, adminHeaders);
+
   // ---- /muster event: a one-off pug night, made in the channel, posted at once ----
   lap('/muster event: a one-off pug night, made in the channel, posted at once');
   const makeEvent = (options) =>
