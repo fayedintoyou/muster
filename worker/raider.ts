@@ -82,6 +82,51 @@ function pages(title: string, lines: string[], key: string, index: number, contr
   );
 }
 
+/** One pending request to join a team-only night, as an organizer is shown it. */
+export interface GuestItem {
+  owner: string;
+  night: string;
+  person: string;
+  requestId: string;
+  name: string;
+  event: string;
+  team: string;
+  start: number;
+}
+
+const describeGuest = (g: GuestItem) =>
+  `**${plain(g.name)}**\n${plain(g.event)} · ${plain(g.team)}\n<t:${Math.floor(g.start / 1000)}:F>`;
+// A decision names its request in full, never a place in the list, which moves as others are answered.
+const decision = (op: string, poll: string, g: GuestItem) => [op, poll, g.owner, g.night, g.person, g.requestId].join(':');
+
+/** One request to a view, so there's no doubt whose button is whose. */
+export function guestView(poll: string, items: GuestItem[], index: number, notice = ''): PressReply {
+  const i = Math.max(0, Math.min(index || 0, items.length - 1));
+  const g = items[i];
+  return privateView(
+    (notice ? notice + '\n\n' : '') +
+      (g
+        ? `**Guest requests** · ${i + 1} of ${items.length}\n${describeGuest(g)}\nApproval is for this night only. It doesn’t sign them up or add them to the team.`
+        : '**Guest requests**\nNo requests are waiting.'),
+    [
+      ...(g ? [row(button('Approve', decision('gapprove', poll, g), 3), button('Decline', decision('gdecline', poll, g), 4))] : []),
+      row(
+        ...(i ? [button('Previous', 'guests:' + (i - 1))] : []),
+        ...(i + 1 < items.length ? [button('Next', 'guests:' + (i + 1))] : []),
+        home,
+      ),
+    ],
+  );
+}
+
+export function guestConfirm(poll: string, g: GuestItem, index: number): PressReply {
+  return privateView(`**Decline this request?** This is final for this night.\n${describeGuest(g)}`, [
+    row(button('Confirm decline', decision('gconfirm', poll, g), 4), button('Back', 'guests:' + index), home),
+  ]);
+}
+
+export const guestDenied = () => privateView('Only organizers can see guest requests.', [row(home)]);
+
 export function raider(
   state: PollState,
   me: Person | undefined,
@@ -92,6 +137,7 @@ export function raider(
   notice = '',
   absences?: Absence[],
   url = 'https://muster.fayelore.com/e/' + state.poll.id,
+  guestCount?: number,
 ): Action {
   const web = (query = '') => viewOnMuster(url + query);
   const availability = web('?view=availability');
@@ -115,6 +161,8 @@ export function raider(
             ),
         ...(me ? [row(button('Characters', 'profile'), button('Availability', 'days'), button('Absences', 'away'))] : []),
         row(button('Guild availability', 'guild'), button('Best times', 'best'), button('Getting started', 'help'), web()),
+        // Only an organizer is given a count.
+        ...(guestCount === undefined ? [] : [row(button(`Guest requests (${guestCount})`, 'guests'))]),
       ],
     );
   if (op === 'addaway' && me)
