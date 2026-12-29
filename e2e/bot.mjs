@@ -3371,6 +3371,16 @@ try {
       assert.match(headUps(roleOne, 0)[2].body.content, /^<@&\d+>\n1 night this week, still looking for people: /);
       for (const p of [membersOne, noneOne]) assert.equal(total(p), 0, 'never, for a raid with no role');
       assert.equal(await problemOf(roleOne), null);
+      // Only digestClock changed between weeks. All three posts are still less than a day old on the poll clock.
+      const summaries = headUps(roleOne, 0);
+      const before = first.at + 24 * HOUR - MIN;
+      await moveClock(roleOne, before);
+      await until('the alarm before expiry to finish', async () => (await moveClock(roleOne, before)).deadline > before);
+      const removed = () => deletes(roleOne.channel, nine.from).map(m => m.path).sort();
+      assert.deepEqual(removed(), [], 'no heads-up removed before 24 hours');
+      await moveClock(roleOne, summaries.at(-1).at + 24 * HOUR + 2000);
+      await until('the weekly heads-ups taken down', () => removed().length >= summaries.length);
+      assert.deepEqual(removed(), summaries.map(m => `channels/${roleOne.channel}/messages/${m.id}`).sort(), 'only the heads-ups, never the board');
     }
 
     // ---- (g) The officer's ask for people ----

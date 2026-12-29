@@ -302,6 +302,9 @@ It is not sent when there is no such night.
   this existed) is given the current one the first time the alarm looks.
 - The post carries a nonce made from the week, so a run cut off after Discord took it and run again within minutes gets the
   same message back.
+- After Discord confirms the post, Muster queues that message ID and channel for deletion 24 hours later.
+  This removes only the weekly heads-up. The schedule and signups stay in place. Earlier posts without a saved
+  message ID are left alone.
 - The alarm wakes for the next Monday 09:00 (`nextDigest`), found by calendar date in the guild's zone, so the hour holds
   across a change to or from summer time. The alarm also comes round at least every six hours, which catches a Monday that
   was missed for a few hours.

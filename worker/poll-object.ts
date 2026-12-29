@@ -239,7 +239,7 @@ interface BoardHold {
 }
 
 /**
- * A message that must be taken down ('bot-retire'): a board that went away, or one posted by a run that was cut off.
+ * A message that must be taken down ('bot-retire'): a weekly heads-up, a board that went away or a post from a cut-off run.
  * Or a post that may have reached Discord without its answer reaching here (`nonce`): posting again with the nonce,
  * for the few minutes Discord remembers it, gives back that message's id, and then it is deleted.
  */
@@ -250,7 +250,7 @@ interface Retiring {
   /** When the nonce was made. */
   at?: number;
   tries?: number;
-  /** Not before this instant: the backoff after a failed try. */
+  /** Earliest removal time, including any backoff after a failed try. */
   notBefore?: number;
 }
 
@@ -3510,8 +3510,9 @@ export class PollObject extends DurableObject<Env> {
    * The weekly heads-up: for each board channel, on or after Monday 09:00 in the guild's zone and once a week, one
    * post with the roles of the raids that have a night this week and a count of the nights, linking the board. `members`
    * and `none` name no role, so they post nothing. The week is stored once the post is made; the post's nonce is the
-   * week's, so a run cut off after Discord took it and sent again gets the same message back. Returns when the alarm
-   * should come back for it (the next Monday 09:00 of any board).
+   * week's, so a run cut off after Discord took it and sent again gets the same message back. The post is taken down
+   * 24 hours after Discord took it. Returns when the alarm should come back for either (a take-down, or the next
+   * Monday 09:00 of any board).
    */
   private async headsUp(run: BoardRun, afford: (worst: number) => boolean): Promise<number> {
     const { calls, link, poll, boards } = run;
@@ -3533,7 +3534,15 @@ export class PollObject extends DurableObject<Env> {
       if (!afford(2)) return wake;
       // One bot posts for every poll and channel, and Discord answers a repeated nonce from the same bot with the
       // first message: the channel is in it, or a second board's heads-up would never be posted.
-      await calls.post('here', channel, digest.message, { nonce: `wk${channel.slice(-12)}${digest.week.replaceAll('-', '')}` });
+      // Listed for tomorrow even if the connection changed while Discord took it: the post is up either way.
+      const expire = ({ id }: { id: string }) => {
+        const at = this.now() + DAY;
+        this.retire(channel, id, at);
+        wake = Math.min(wake, at);
+      };
+      const nonce = `wk${channel.slice(-12)}${digest.week.replaceAll('-', '')}`;
+      const posted = await calls.post('here', channel, digest.message, { nonce, stale: expire });
+      expire(posted);
       // Discord has it: the week is stored with no await before it.
       this.kv.put(`bw:${channel}`, digest.week);
     }
@@ -3730,11 +3739,11 @@ export class PollObject extends DurableObject<Env> {
   }
 
   /** Puts a message on the list to take down. Kept apart from the connection, so a disconnect can't lose it. */
-  private retire(channel: string, message: string | undefined): void {
+  private retire(channel: string, message: string | undefined, notBefore?: number): void {
     if (!message) return;
     const rows = this.kv.get<Retiring[]>('bot-retire') ?? [];
     if (rows.some((r) => r.channel === channel && r.message === message)) return;
-    this.kv.put('bot-retire', [...rows, { channel, message }]);
+    this.kv.put('bot-retire', [...rows, { channel, message, notBefore }]);
   }
 
   /** Puts a post that may have reached Discord on the list to take down, by its nonce. */
