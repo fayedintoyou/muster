@@ -3750,7 +3750,9 @@ try {
       const asked = await press(person(951), `b:${wk.id}:${farId}:${nightOf(teamAt)}:ask`, { channel: chan(45) });
       assert.match(JSON.stringify(asked.body.data), /from seven days before/);
       await wait(2500);
-      const featured = () => channelPosts(chan(45), mark7).filter((m) => embedText(m).includes('Far team run'));
+      // Posted, or edited into the slot of a guild-wide night that has ended.
+      const featured = () => sent.slice(mark7).filter((m) => (m.method === 'POST' || m.method === 'PATCH') && m.path.startsWith(`channels/${chan(45)}/messages`)
+        && !isBoardBody(m) && m.body?.components?.[0]?.components[0].custom_id === `f:${wk.id}:${farId}:${nightOf(teamAt)}:in`);
       assert.equal(featured().length, 0, 'no featured card yet');
       await moveClock(wk, teamAt - WEEK + 500);
       await until('the featured card a week ahead', () => featured().length === 1);
