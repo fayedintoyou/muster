@@ -55,7 +55,7 @@ export interface BotSettings {
    * Left out or empty: every channel gets cards, as before. 
    */
   boards?: string[];
-  /** Show one upcoming card per team in the main channel and every upcoming card in team schedule channels. */
+  /** Show all guild-wide events and each team's next raid in the main channel. Team channels show all their raids. */
   featured?: boolean;
 }
 

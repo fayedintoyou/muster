@@ -395,7 +395,7 @@ function Connected({
                       {s.featured ? '✓ ' : ''}show next raid per team
                     </button>
                     <p className="hint">
-                      #{link.channelName} shows each team’s next raid with names and classes.
+                      #{link.channelName} shows names and classes for each team’s next raid and every guild-wide event in the next seven days.
                       Choose dedicated signup channels below, separate from team chat. Each gets a pinned schedule
                       with regulars and recruiting contacts, plus a card for every raid in the next seven days.
                       Cards disappear when raids end. For existing channels, choose “one schedule” to include them.

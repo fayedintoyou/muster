@@ -2768,7 +2768,14 @@ try {
     assert.equal(sent.slice(mark).filter((m) => m.method === 'POST' && m.path === `channels/${chan(2)}/messages`).length, 0, 'nothing is posted in the main channel for it');
     assert.equal(boardEdits(chan(2), mainBoard.id, mark).length, 1, 'one edit of the main board');
     // Featured cards only appear after opt-in.
+    assert.equal(cardPosts(chan(2), 'Guild night').length, 0, 'no guild-wide card before opt-in');
     mark = sent.length;
+    const featuredMark = mark;
+    /** The main channel's cards as they are now, top of the channel first. */
+    const mainCards = () => cardPosts(chan(2), '', featuredMark)
+      .filter((m) => m.id && !m.deduped && !deletes(chan(2), featuredMark).some((d) => d.path.endsWith('/' + m.id)))
+      .map((m) => ({ id: m.id, body: editsTo(chan(2), m.id, featuredMark).at(-1)?.body ?? m.body }));
+    const mainTitles = () => mainCards().map((c) => c.body.embeds[0].title);
     await settings(guild2, { featured: true });
     const shared = await cardPost(chan(2), 'Ember pug', mark);
     const local = await cardPost(chan(3), 'Ember pug', mark);
@@ -2804,6 +2811,33 @@ try {
       const updated = await waitFor('both cards follow one signup', m => m.method === 'PATCH' && m.path.endsWith('/' + card.id) && /Maybe 1/.test(embedText(m)), mark);
       assert.doesNotMatch(JSON.stringify(updated.body), /Your answer|Ash/);
     }
+    // Every guild-wide night in the week has its own main-channel card, beside the team's next one.
+    await until('a card for the guild-wide night', () => mainTitles().join() === 'Guild night,Ember Hall · Ember pug');
+    mark = sent.length;
+    const social = await addEvent(guild2, 'Guild social', flo + 40 * HOUR);
+    await addEvent(guild2, 'Guild called off', flo + 41 * HOUR, { off: true });
+    await addEvent(guild2, 'Guild far off', flo + 9 * 24 * HOUR);
+    await until('two guild-wide cards, nearest at the bottom', () => mainTitles().join() === 'Guild night,Guild social,Ember Hall · Ember pug');
+    const guildCard = mainCards()[0];
+    const guildButton = guildCard.body.components[0].components[0].custom_id;
+    assert.equal(guildButton, `f:${guild2.id}:${mainEv}:${nightOf(flo + 52 * HOUR)}:in`);
+    mark = sent.length;
+    await api('PUT', `${guild2.api}/signups/${mainEv}/${nightOf(flo + 52 * HOUR)}/${ash.person.id}`, { status: 'tentative', note: 'private guild note' }, bearer(ash));
+    await until('the guild-wide card with the answer', () => /Maybe 1/.test(JSON.stringify(mainCards()[0].body)));
+    assert.equal((await press('100000000000000111', guildButton)).body.data.flags, 64);
+    await until('the guild-wide card with Ash in', () => /Ash/.test(JSON.stringify(mainCards()[0].body)));
+    assert.equal((await answerOf(guild2, mainEv, nightOf(flo + 52 * HOUR), ash)).status, 'in', 'the card and the schedule share one signup');
+    await wait(1500);
+    assert.deepEqual(mainTitles(), ['Guild night', 'Guild social', 'Ember Hall · Ember pug'], 'nothing called off or over a week away');
+    for (const card of mainCards()) {
+      assert.ok(!card.body.content, 'no ping');
+      assert.deepEqual(card.body.allowed_mentions, { parse: [] });
+      assert.doesNotMatch(JSON.stringify(card.body), /private guild note/);
+    }
+    assert.equal(cardPosts(chan(3), 'Guild ', featuredMark).length, 0, 'no guild-wide card in a team’s channel');
+    // Calling one off takes its card away.
+    await api('PUT', `${guild2.api}/events/${social}`, { name: 'Guild social', at: flo + 40 * HOUR, minutes: 120, size: 10, makeup: { tank: 2, healer: 3 }, team: null, note: '', off: true }, guild2.admin);
+    await until('the called-off card gone', () => mainTitles().join() === 'Guild night,Ember Hall · Ember pug');
     await addEvent(guild2, 'Earlier run', flo + 6 * HOUR, { team: team.id });
     const earlier = await cardPost(chan(3), 'Earlier run', mark);
     assert.notEqual(earlier.id, local.id);
@@ -2837,8 +2871,10 @@ try {
     await waitFor('subgroup keeps its parent channel and short title', m => m.method === 'PATCH' &&
       m.path === `channels/${chan(3)}/messages/${local.id}` && titleOf(m) === 'Sparks', mark);
     mark = sent.length;
+    assert.ok(mainTitles().includes('Guild night'));
+    const remaining = mainCards();
     await settings(guild2, { featured: false });
-    for (const card of [shared, local, bottom]) {
+    for (const card of [...remaining, local, bottom]) {
       await waitFor('retire featured night', m => m.method === 'DELETE' && m.path.endsWith('/' + card.id), mark);
     }
     await waitFor('restore compact schedule', m => m.method === 'PATCH' && m.path.endsWith('/' + mainBoard.id) && !JSON.stringify(m.body.components).includes('raider-signups'), mark);

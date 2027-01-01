@@ -3822,7 +3822,10 @@ export class PollObject extends DurableObject<Env> {
     return out;
   }
 
-  /** The main channel rotates one post per team. A team channel keeps a post per dated night. */
+  /**
+   * The main channel rotates one post per team and keeps one per guild-wide event night. A team channel keeps a
+   * post per dated night.
+   */
   private featuredPosts(link: BotLink, poll: Poll, boards: ReadonlySet<string>, entries: Map<string, BoardEntry[]>, now: number) {
     const posts = new Map<string, { channel: string; message: DiscordMessage }>();
     if (!link.settings.featured || !boards.has(link.channel)) return posts;
@@ -3840,22 +3843,25 @@ export class PollObject extends DurableObject<Env> {
     };
     for (const entry of all.sort((a, b) => a.start - b.start)) {
       const r = raids.get(entry.owner);
-      if (!r || !r.teams?.length) continue;
+      // The poll's own raid has no card here; an event for no team is the guild's.
+      if (!r || (!r.teams?.length && r.kind !== 'event')) continue;
       // A joint raid belongs on every participating team's schedule, once per destination.
-      const destinations = new Set(r.teams.map(t => channelOf(link, t.id, state.teams)));
+      const teams = r.teams ?? [];
+      const destinations = new Set(teams.map(t => channelOf(link, t.id, state.teams)));
       destinations.delete(link.channel);
       if (entry.state === 'off' || !inDiscordWindow(entry, now)) continue;
-      const next = r.teams.filter(t => !seen.has(t.id));
+      const next = teams.filter(t => !seen.has(t.id));
       const input = {
         entry, poll, people: state.people, team: r.seats, raid: r.raid,
         event: state.signups[eventKey(entry.owner, entry.night)], emojis, url: this.raidUrl(entry.owner, entry.night),
       };
-      if (next.length) {
+      // With no team, the card is titled by the event's name alone.
+      if (next.length || !teams.length) {
         for (const t of next) seen.add(t.id);
-        add(link.channel, featuredNight(input, next.map(t => t.name).join(' & '), now, r.teams, state.teams));
+        add(link.channel, featuredNight(input, next.map(t => t.name).join(' & '), now, teams, state.teams));
       }
       for (const channel of destinations) {
-        if (boards.has(channel)) add(channel, featuredNight(input, teamNamesOf(r, ' & '), now, r.teams, state.teams));
+        if (boards.has(channel)) add(channel, featuredNight(input, teamNamesOf(r, ' & '), now, teams, state.teams));
       }
     }
     // Discord opens at the bottom. Keep the oldest physical slots (including legacy
