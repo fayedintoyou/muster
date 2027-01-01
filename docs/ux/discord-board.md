@@ -27,8 +27,10 @@ who can read the channel. Turning off the main schedule also clears the setting.
 - The main schedule includes the upcoming nights from every schedule channel. The bot tries
   to pin it once. **My raids** opens a private list including unanswered team nights.
   **My signups** includes only nights the viewer has answered, including maybe and out.
-- Each team gets its next active night in the same seven-day window. Guild-wide events stay
-  in the schedule. A joint run can cover more than one team's next night in a single post.
+- The main channel shows a card for every guild-wide event in the next seven days, alongside
+  each team's next active night. A joint run can cover more than one team's next night in a single post.
+  An event with no team stays on the main schedule and gets no team-channel card. Its card and the
+  schedule menu open the same signup.
   The public card shows seated characters, classes, lateness, who is out by name, and counts for
   standby and maybe.
   Its four attendance buttons and **Details** open private replies. The public card leaves out
